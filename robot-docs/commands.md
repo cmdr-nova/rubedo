@@ -79,3 +79,18 @@ This needs permission to read the terminal's clipboard; OSC 52 alone supports te
 Bubble Tea's existing terminal reader delivers the replies; no subprocess opens a competing TTY reader. One read may be pending per chat. Request IDs reject delayed replies, session generations reject delayed completions, and replies continue reaching the chat while a modal is open. Reads accept at most 5 MiB total, with individual decoded chunks capped at 4096 bytes, and expire after 30 seconds (including time spent granting permission). Denied permission, unsupported terminals, malformed responses, and timeout report an error without changing the draft. Closing the chat drops its pending buffer.
 
 Each reply chunk is larger than one terminal read. `cli/go.mod` replaces ultraviolet with [okami.mom/ultraviolet](https://tangled.org/okami.mom/ultraviolet), whose reader waits for a reply cut between the ESC and backslash of its terminator, and holds a partial `ESC ]5522;` reply for up to 5 seconds after its last byte instead of flushing it at the 50 ms escape timeout. Upstream dropped the first kind and typed a `\` into the draft, and typed the rest of the payload for the second; both lost image bytes. proxy.golang.org cannot fetch from tangled knots, so Go falls back to fetching the fork with git; `go.sum` pins it.
+
+## CLI terminal handoff
+
+`cli/internal/cli/root.go` keeps output-error tracking on Cobra's command/help
+writers, but passes actual `*os.File` streams to the terminal service. Exposing
+`Fd` on a writer wrapper is not enough: Go's `os/exec` gives interactive children
+a pipe unless their stream is a concrete `*os.File`, breaking editor TTY
+recognition, sizing, rendering, and keyboard input.
+
+`cli/internal/tui/editor.go` owns Ctrl-G's temporary prompt file and uses
+`tea.Exec` to stop Bubble Tea's input reader and renderer while the editor owns
+the terminal. It restores the cursor column and negotiated grapheme mode before
+Bubble Tea resumes, retains successful edits even if restoration fails, reports
+editor failures without replacing the draft, and removes the temporary file.
+SSH sign-in also uses Bubble Tea's interactive process handoff.

@@ -45,8 +45,8 @@ func Execute(ctx context.Context, args []string, deps Dependencies, streams Stre
 	}
 	root := NewRoot(deps)
 	root.SetIn(streams.In)
-	root.SetOut(preserveFile(output))
-	root.SetErr(preserveFile(errorOutput))
+	root.SetOut(output)
+	root.SetErr(errorOutput)
 	root.SetArgs(args)
 	err := root.ExecuteContext(ctx)
 	if outputErr := output.Err(); outputErr != nil && !errors.Is(err, outputErr) {
@@ -85,19 +85,12 @@ func (w *checkedWriter) Err() error {
 	return w.err
 }
 
-// Bubble Tea uses the output file descriptor to detect size and terminal modes.
-// Keep those methods when tracking writes to an actual file.
-type checkedFile struct {
-	*os.File
-	writer *checkedWriter
-}
-
-func (f *checkedFile) Write(data []byte) (int, error)        { return f.writer.Write(data) }
-func (f *checkedFile) WriteString(value string) (int, error) { return f.writer.Write([]byte(value)) }
-
+// Interactive children need the actual *os.File: os/exec connects any wrapper
+// through a pipe, even one exposing Fd. Keep error tracking on Cobra output and
+// injected writers, but pass terminal files directly to Bubble Tea.
 func preserveFile(writer *checkedWriter) io.Writer {
 	if file, ok := writer.Writer.(*os.File); ok {
-		return &checkedFile{File: file, writer: writer}
+		return file
 	}
 	return writer
 }
