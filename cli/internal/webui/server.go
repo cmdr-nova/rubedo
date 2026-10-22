@@ -41,6 +41,7 @@ type Server struct {
 	proxy    *httputil.ReverseProxy
 	static   http.Handler
 	frames   *httputil.ReverseProxy
+	messages guard
 }
 
 // New checks that dist holds a built client and draws a fresh launch key.
@@ -143,8 +144,12 @@ var frameHeaders = map[string]string{
 
 // frame serves an artifact's files from the daemon. The key in the path is
 // the capability, so it needs no sign-in, and a page may only read and save
-// its own state and failures.
+// its own state and failures, and post a message to its own chat.
 func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/.albedo/message") {
+		s.message(w, r)
+		return
+	}
 	allowed := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if r.Method == http.MethodPost {
 		allowed = strings.HasSuffix(r.URL.Path, "/.albedo/state") || strings.HasSuffix(r.URL.Path, "/.albedo/errors")

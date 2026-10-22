@@ -403,6 +403,27 @@
     }, true);
   });
 
+  // A message from a page in a tab of its own, through albedo web's frame
+  // route, which answers 204 or {error: {detail}}.
+  function message(text, gesture) {
+    return fetch(base + '.albedo/message', {
+      method: 'POST',
+      // A text/plain body keeps it a simple request, with no preflight.
+      body: JSON.stringify({ text: text, gesture: gesture }),
+      credentials: 'omit'
+    }).then(function (response) {
+      if (response.ok) return;
+      return response.json().then(
+        function (problem) {
+          throw new Error((problem && problem.error && problem.error.detail) || 'albedo did not take the message');
+        },
+        function () {
+          throw new Error('this page cannot reach albedo web to send a message');
+        }
+      );
+    });
+  }
+
   window.albedo = Object.freeze({
     artifact: Object.freeze({ id: boot.id, version: boot.version, latest: boot.latest, title: boot.title }),
     get theme() {
@@ -419,11 +440,12 @@
       // the person asking again.
       var gesture = fresh && !!(navigator.userActivation ? navigator.userActivation.isActive : true);
       fresh = false;
-      return request('ui/message', {
-        role: 'user',
-        content: [{ type: 'text', text: String(text) }],
-        gesture: gesture
-      }).then(
+      text = String(text);
+      // In a tab of its own there is no window: albedo web posts it instead.
+      var posted = embedded
+        ? request('ui/message', { role: 'user', content: [{ type: 'text', text: text }], gesture: gesture })
+        : message(text, gesture);
+      return posted.then(
         function () {
           return { sent: true };
         },

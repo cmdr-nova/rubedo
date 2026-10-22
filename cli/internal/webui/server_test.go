@@ -2,11 +2,13 @@ package webui
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -253,5 +255,70 @@ func TestArtifactFrameBoundary(t *testing.T) {
 	server.ServeHTTP(response, request(http.MethodPost, "/frame/id.key/1/index.html", ""))
 	if response.Code != http.StatusMethodNotAllowed {
 		t.Errorf("post file answered %d", response.Code)
+	}
+}
+
+func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
+	var inputs []map[string]string
+	var paths []string
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/extensions/artifacts/items/art":
+			_, _ = w.Write([]byte(`{"key":"right","title":"garden","session_id":"chat","session_deleted":false}`))
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/chat/inputs/"):
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			inputs = append(inputs, body)
+			paths = append(paths, r.URL.Path)
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	post := func(capability, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/frame/"+capability+"/2/.albedo/message", strings.NewReader(body))
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, r)
+		return response
+	}
+
+	if response := post("art.right", `{"text":"pick 3","gesture":true}`); response.Code != http.StatusNoContent {
+		t.Fatalf("message answered %d: %s", response.Code, response.Body)
+	}
+	if len(inputs) != 1 || inputs[0]["kind"] != "message" || inputs[0]["text"] != "From the artifact “garden” (v2):\n\npick 3" {
+		t.Fatalf("posted %v", inputs)
+	}
+	if id := strings.TrimPrefix(paths[0], "/sessions/chat/inputs/"); len(id) != 36 || id[14] != '7' {
+		t.Errorf("input id %q is not a UUIDv7", id)
+	}
+	if response := post("art.wrong", `{"text":"pick 3","gesture":true}`); response.Code != http.StatusNotFound {
+		t.Errorf("a wrong key answered %d", response.Code)
+	}
+	if response := post("art.right", `{"text":"  "}`); response.Code != http.StatusBadRequest {
+		t.Errorf("an empty message answered %d", response.Code)
+	}
+	for i := range unpromptedPerMinute {
+		if response := post("art.right", `{"text":"tick"}`); response.Code != http.StatusNoContent {
+			t.Fatalf("unprompted message %d answered %d", i, response.Code)
+		}
+	}
+	held := post("art.right", `{"text":"tick"}`)
+	if held.Code != http.StatusTooManyRequests || !strings.Contains(held.Body.String(), "beside the chat") {
+		t.Errorf("past the loop guard: %d %s", held.Code, held.Body)
+	}
+	if response := post("art.right", `{"text":"a click","gesture":true}`); response.Code != http.StatusNoContent {
+		t.Errorf("a message with a gesture past the guard answered %d", response.Code)
+	}
+	if got := len(inputs); got != 2+unpromptedPerMinute {
+		t.Errorf("posted %d messages, want %d", got, 2+unpromptedPerMinute)
+	}
+	for _, header := range []string{"Content-Security-Policy", "Access-Control-Allow-Origin"} {
+		if held.Header().Get(header) == "" {
+			t.Errorf("a refused message lacks %s", header)
+		}
 	}
 }
