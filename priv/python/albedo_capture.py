@@ -201,8 +201,13 @@ class Capture:
             return self.read(0, PREVIEW)
         return self.tail().decode("utf-8", errors="ignore")
 
-    def attach(self, data: bytes) -> str:
-        """Queue one image for this cell's result; raises ValueError past the limits."""
+    def attach(self, data: bytes | os.PathLike[str]) -> str:
+        """Queue one image, or save overflow that would fit in an empty cell."""
+        if isinstance(data, os.PathLike):
+            with open(data, "rb") as source:
+                self._check_image_bytes(os.fstat(source.fileno()).st_size)
+                data = source.read(MAX_IMAGE_BYTES + 1)
+        self._check_image_bytes(len(data))
         mime = image_type(data)
         if mime is None:
             raise ValueError("image must be PNG, JPEG, or WebP bytes")
@@ -219,15 +224,34 @@ class Capture:
                 raise ValueError(
                     f"{width}x{height} image is over this model's {self.max_edge}px edge limit"
                 )
-        if len(self.images) >= MAX_IMAGES:
-            raise ValueError(f"a cell returns at most {MAX_IMAGES} images")
-        if sum(map(len, self.images)) + len(data) > MAX_IMAGE_BYTES:
-            raise ValueError(
-                f"a cell's images total at most {MAX_IMAGE_BYTES} bytes; "
-                f"this {len(data)}-byte image does not fit"
-            )
+        if (
+            len(self.images) >= MAX_IMAGES
+            or sum(map(len, self.images)) + len(data) > MAX_IMAGE_BYTES
+        ):
+            return self._save_image(data, mime)
         self.images.append(data)
-        return f"{mime}, {len(data)} bytes"
+        return f"attached {mime}, {len(data)} bytes"
+
+    def _check_image_bytes(self, size: int) -> None:
+        if size > MAX_IMAGE_BYTES:
+            raise ValueError(
+                f"this {size}-byte image exceeds the 5 MiB ({MAX_IMAGE_BYTES} bytes) "
+                "per-cell limit; downscale or crop it before showing it"
+            )
+
+    def _save_image(self, data: bytes, mime: str) -> str:
+        """Save an overflow image without adding it to this cell's result."""
+        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[
+            mime
+        ]
+        fd, path = tempfile.mkstemp(prefix="image-", suffix=suffix, dir=SPILL_DIR)
+        try:
+            with os.fdopen(fd, "wb") as destination:
+                destination.write(data)
+        except BaseException:
+            os.unlink(path)
+            raise
+        return f"not attached, this cell's image count or 5 MiB budget is full: saved to {path}; show_image({path!r}) in another cell"
 
     def encoded_images(self) -> list[str]:
         return [base64.b64encode(image).decode("ascii") for image in self.images]

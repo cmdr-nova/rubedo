@@ -61,6 +61,103 @@ def cell_result(output):
 
 
 class ImageLimitsTest(unittest.TestCase):
+    def test_overflow_images_are_saved_and_can_be_shown_in_another_cell(self):
+        small = base64.b64encode(png(2, 3)).decode()
+        code = f"""
+image = base64.b64decode({small!r})
+notice = str(show_image(image, image, image, image, image, image))
+print(notice)
+paths = re.findall(r"saved to (.*?); show_image", notice)
+assert len(paths) == 2, notice
+assert all(Path(path).read_bytes() == image for path in paths)
+print('six images preserved')
+"""
+        calls = 0
+
+        def reply(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return python(code)
+            if calls == 2:
+                return python("show_image(*paths)")
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "show six images").close()
+            app.idle(session)
+            outputs = [
+                item
+                for item in provider.requests[-1]["request"]["input"]
+                if item.get("type") == "function_call_output"
+            ]
+            self.assertEqual(len(outputs), 2)
+            results = [cell_result(item) for item in outputs]
+            self.assertTrue(all(r["status"] == "ok" for r in results), results)
+            self.assertIn("six images preserved", results[0]["output"])
+            self.assertIn("in another cell", results[0]["output"])
+            counts = [
+                len(re.findall("data:image/png;base64,", json.dumps(item)))
+                for item in outputs
+            ]
+            self.assertEqual(counts, [4, 2])
+
+    def test_image_byte_budget_saves_overflow_without_failing_the_cell(self):
+        import inspect
+
+        code = (
+            "import struct, zlib\n"
+            + inspect.getsource(png)
+            + """
+image = png(2, 3, b'x' * (3 * 1024 * 1024))
+notice = str(show_image(image, image))
+print(notice)
+path = re.search(r"saved to (.*?); show_image", notice)[1]
+assert Path(path).read_bytes() == image
+large = png(2, 3, b'x' * (6 * 1024 * 1024))
+original = Path('large.png')
+original.write_bytes(large)
+for source in (original, large):
+    try:
+        show_image(source)
+    except ValueError as error:
+        message = str(error)
+        assert str(len(large)) in message, message
+        assert '5 MiB' in message, message
+        assert 'downscale or crop' in message, message
+    else:
+        raise AssertionError('oversize image must not suggest showing it again')
+assert original.read_bytes() == large
+print('byte overflow preserved')
+"""
+        )
+
+        def reply(request):
+            if request["input"][-1].get("type") == "function_call_output":
+                return text("done")
+            return python(code)
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "show large images").close()
+            app.idle(session)
+            output = next(
+                item
+                for item in provider.requests[-1]["request"]["input"]
+                if item.get("type") == "function_call_output"
+            )
+            result = cell_result(output)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertIn("byte overflow preserved", result["output"])
+            self.assertEqual(
+                len(re.findall("data:image/png;base64,", json.dumps(output))), 1
+            )
+
     @exclusive
     def test_large_valid_image_remains_available_after_durable_reload(self):
         # A valid ancillary chunk makes encoded length exceed 5 MiB while the

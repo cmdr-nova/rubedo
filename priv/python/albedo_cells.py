@@ -7,7 +7,7 @@ import albedo_bundle
 import albedo_state
 from albedo_values import Unencodable, decode, encode
 import albedo_capture
-from albedo_capture import Capture, PREVIEW, MAX_IMAGE_BYTES
+from albedo_capture import Capture, PREVIEW
 import albedo_link
 import albedo_memory
 from albedo_protocol import parse_incoming
@@ -363,32 +363,41 @@ def host_now(method: str, args: dict[str, object]) -> object:
 
 def attach_image(data: bytes) -> str:
     """Attach image bytes to the running cell; plugins reach this as api.attach_image."""
+    return _image_capture().attach(bytes(data))
+
+
+def _image_capture() -> Capture:
     capture = CELL.get()
     # Spawned tasks inherit context even after their creating cell finishes.
     if capture is None or capture.kind != "cell" or capture.id not in ACTIVE_CAPTURES:
         raise RuntimeError(
             "images attach to a running cell; background work has no result to carry them"
         )
-    return capture.attach(bytes(data))
+    return capture
 
 
 def show_image(
     source: bytes | bytearray | memoryview | str | os.PathLike[str],
+    *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
 ) -> albedo_api.Text:
-    """Return an image to yourself with this cell's result. `source` is PNG,
-    JPEG, or WebP bytes, or a path to such a file. At most 4 images and 5 MiB
-    per cell, each within the model's edge limit, or it raises ValueError; the
-    image arrives after the cell finishes, not mid-cell."""
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        data = bytes(source)
-    elif isinstance(source, (str, os.PathLike)):
-        with open(source, "rb") as file:
-            data = file.read(MAX_IMAGE_BYTES + 1)
-    else:
-        raise TypeError(
-            f"show_image takes image bytes or a path, not {type(source).__name__}"
-        )
-    return albedo_api.Text("attached " + attach_image(data))
+    """Show PNG/JPEG/WebP bytes or paths, several at once, after the cell finishes.
+
+    At most 4 images and 5 MiB attach per cell, within the model's edge limit.
+    Overflow is saved to paths named in the result; a single image over 5 MiB raises.
+    """
+    capture = _image_capture()
+    results = []
+    for item in (source, *sources):
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            data = bytes(item)
+        elif isinstance(item, (str, os.PathLike)):
+            data = pathlib.Path(item)
+        else:
+            raise TypeError(
+                f"show_image takes image bytes or a path, not {type(item).__name__}"
+            )
+        results.append(capture.attach(data))
+    return albedo_api.Text("\n".join(results))
 
 
 def display(

@@ -171,8 +171,8 @@ class PythonApi:
     # search job, say) never crowds the model's own output out of retention.
     forget_output: Callable[[str], None] | None = None
     # Attaches PNG, JPEG, or WebP bytes to the running cell's result, so the
-    # model sees the image; returns a short description, raises ValueError
-    # past the per-cell limits. Absent when the host pre-dates images.
+    # model sees the image; returns a description or an overflow file path.
+    # Invalid images raise ValueError. Absent when the host pre-dates images.
     attach_image: Callable[[bytes], str] | None = None
     # A host call that blocks until its answer, for synchronous APIs over
     # routes that answer at once. Absent when the host pre-dates it.

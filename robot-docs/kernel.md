@@ -37,6 +37,19 @@ later cells. The process-wide `builtins` module is unchanged. Plugin instances
 are owned by this kernel's API, not module-level singletons. This fallback is
 built once after plugins load and is not serialized with user state.
 
+## images
+
+`show_image(source, *sources)` returns PNG, JPEG, or WebP bytes or paths with the
+cell result. `albedo_capture.Capture` owns the four-image and 5 MiB attachment
+budgets. Overflow is saved losslessly under the session's output directory (or
+in a temporary directory without one); the returned Text names each file and
+says to use `show_image(path)` in another cell. Output-directory files share
+its 14-day retention. An image over 5 MiB cannot fit even in an empty cell: it
+raises with its size and advice to downscale or crop, without reading a large
+file path into memory.
+Invalid, cut-short, or over-edge attachments still raise. No image decoder is
+required, so overflow is not tiled.
+
 ## spawned browsers
 
 `priv/python/albedo_plugins/browser/launch.py` owns browser discovery and spawned
