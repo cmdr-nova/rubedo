@@ -50,6 +50,23 @@ file path into memory.
 Invalid, cut-short, or over-edge attachments still raise. No image decoder is
 required, so overflow is not tiled.
 
+## browser gestures
+
+`priv/python/albedo_plugins/browser/page.py` owns page actions and their lock.
+Use `await page.click((x, y))` for viewport coordinates and
+`await page.drag(start, end, steps=20)` for left-button drags. Endpoints may be
+observed nodes, references, or viewport `(x, y)` points; node endpoints must
+both fit in the viewport. Drag steps are 1–1000, and mouse release runs even
+if a move fails. Document-level mouse/pointer listeners do not need capture.
+Use `await page.click_text(text)` to click a unique button or link whose
+accessible name contains the case-sensitive text. Zero or multiple matches
+raise `SelectionError` rather than choosing one.
+
+`await page.evaluate(source)` accepts expressions, zero-argument functions, and
+statement bodies such as `localStorage.clear(); return 1`. It selects the syntax
+before running the source, so a runtime exception never causes a retry.
+Promises are awaited. This escape hatch still bypasses action locking.
+
 ## spawned browsers
 
 `priv/python/albedo_plugins/browser/launch.py` owns browser discovery and spawned

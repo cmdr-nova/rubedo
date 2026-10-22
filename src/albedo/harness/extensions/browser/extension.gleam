@@ -14,6 +14,9 @@ pub fn extension() -> extension.Extension {
       <> " await page.select(node, value), await page.hover(node), await page.press(key),"
       <> " await page.wait_for(...), and await page.screenshot()."
       <> " browser.find(snapshot, ...) and browser.one(snapshot, ...) locate nodes in an observation."
+      <> " Use await page.click((x, y)) for coordinates, await page.drag(start, end, steps=20) for drags (observed nodes or viewport points),"
+      <> " and await page.click_text(text) for a unique button/link whose accessible name contains text; none or several raises SelectionError."
+      <> " await page.evaluate(source) accepts expressions, zero-argument functions, or statement bodies such as 'localStorage.clear(); return 1'."
       <> " Finish with await b.close(). Failures raise BrowserError.",
     ["python"],
   )

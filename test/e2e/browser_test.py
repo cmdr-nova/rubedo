@@ -1,6 +1,10 @@
 """Browser discovery through the real kernel, without starting a GUI app."""
 
 import unittest
+import http.server
+import threading
+import shutil
+from pathlib import Path
 
 from harness import Albedo, Provider, exclusive, python, text
 
@@ -81,3 +85,120 @@ Path({str(app.workspace / "passed")!r}).write_text('passed')
             app.prompt(session, "try the installed browsers").close()
             app.idle(session)
             self.assertTrue((app.workspace / "passed").exists(), app.history(session))
+
+
+class BrowserGestureTests(unittest.TestCase):
+    def test_gestures_and_statement_bodies_in_a_real_browser(self):
+        if not (
+            shutil.which("chromium")
+            or shutil.which("google-chrome")
+            or shutil.which("chrome-headless-shell")
+            or Path(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            ).exists()
+            or Path("/Applications/Chromium.app/Contents/MacOS/Chromium").exists()
+        ):
+            self.skipTest("No Chrome or Chromium installed on this system")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"<!doctype html><title>CSP test</title>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Security-Policy", "script-src 'self'")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        code = """
+from albedo_plugins.browser import SelectionError, JavaScriptError
+b = await browser.spawn()
+try:
+    page = await b.new_page()
+    await page.goto('data:text/html,<button style="position:absolute;left:10px;top:10px;width:90px;height:40px" onclick="window.clicks=(window.clicks||0)+1">Drag handle</button><a href="#">Other link</a><button>Other button</button>')
+    assert await page.evaluate('1 + 2') == 3
+    assert await page.evaluate('() => 4') == 4
+    assert await page.evaluate('window.runs = 0; return 5') == 5
+    try:
+        await page.evaluate("window.runs++; throw new SyntaxError('runtime')")
+    except JavaScriptError:
+        pass
+    else:
+        raise AssertionError('runtime error was swallowed')
+    assert await page.evaluate('window.runs') == 1
+    try:
+        await page.evaluate("(() => { window.runs++; throw new SyntaxError('runtime'); })()")
+    except JavaScriptError:
+        pass
+    else:
+        raise AssertionError('expression runtime error was swallowed')
+    assert await page.evaluate('window.runs') == 2
+    await page.click((30, 30))
+    await page.click_text('Drag handle')
+    assert await page.evaluate('window.clicks') == 2
+    for label in ('missing', 'Other'):
+        try:
+            await page.click_text(label)
+        except SelectionError as error:
+            assert ('found 0' if label == 'missing' else 'found 2') in str(error)
+        else:
+            raise AssertionError('ambiguous or missing text was clicked')
+    await page.evaluate('''
+        window.moves = []; window.releases = 0;
+        document.addEventListener('pointermove', e => {if(e.buttons === 1) window.moves.push([e.clientX,e.clientY]);});
+        document.addEventListener('pointerup', () => window.releases++);
+        return true;
+    ''')
+    snapshot = await page.observe()
+    node = browser.one(snapshot, role='button', name='Drag handle')
+    await page.drag(node, (200, 150), steps=5)
+    assert await page.evaluate('window.moves.length') == 5
+    assert await page.evaluate('window.moves.at(-1)') == [200, 150]
+    assert await page.evaluate('window.releases') == 1
+    await page.drag((200, 150), node, steps=3)
+    assert await page.evaluate('window.moves.length') == 8
+    assert await page.evaluate('window.releases') == 2
+    print('document drag: 8 held-button moves, 2 releases; clicks: 2')
+    await page.goto(CSP_URL)
+    try:
+        await page.evaluate("new Function('return 1')()")
+    except JavaScriptError as error:
+        assert 'unsafe-eval' in str(error.details), error
+    else:
+        raise AssertionError('CSP must block Function compilation')
+    assert await page.evaluate('1 + 2') == 3
+    assert await page.evaluate('localStorage.clear(); return 5') == 5
+    print('CSP expression and statement body passed')
+finally:
+    await b.close()
+"""
+
+        def reply(request):
+            if request["messages"][-1].get("role") == "user":
+                return python(
+                    code.replace(
+                        "CSP_URL", repr(f"http://127.0.0.1:{server.server_port}/")
+                    )
+                )
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            session = app.session()
+            app.prompt(session, "exercise browser gestures").close()
+            app.idle(session)
+            history = str(app.history(session))
+            self.assertIn("CSP expression and statement body passed", history)
+            self.assertIn(
+                "document drag: 8 held-button moves, 2 releases; clicks: 2", history
+            )
