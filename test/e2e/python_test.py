@@ -114,6 +114,72 @@ class PythonToolsTests(unittest.TestCase):
             "edit 2 of 2 failed, so none were made: string not found", lines[1]
         )
 
+    def test_text_returns_plain_output_and_raises_with_the_last_lines(self):
+        program = (
+            "import sys; print('\\x1b[32mgreen\\x1b[0m'); "
+            "print('10%\\r100%'); sys.exit(int(sys.argv[1]))"
+        )
+        output = self.execute(
+            f"program = {program!r}\n"
+            "print(repr(await run(sys.executable, '-c', program, '0').text()))\n"
+            "try:\n"
+            "    await run(sys.executable, '-c', program, '3').text()\n"
+            "except RuntimeError as error:\n"
+            "    print(type(error).__name__, repr(str(error).splitlines()[0]))\n"
+            "    print(repr(error.output))\n"
+            "print(repr(await run(sys.executable, '-c', program, '3').text(check=False)))"
+        )
+        lines = output.splitlines()
+        self.assertEqual(lines[0], repr("green\n100%\n"))
+        self.assertEqual(lines[1].split()[0], "JobFailed")
+        self.assertIn("exited 3", lines[1])
+        self.assertEqual(lines[2], repr("green\n100%\n"))
+        self.assertEqual(lines[3], repr("green\n100%\n"))
+
+    def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
+        server = (
+            "import sys, time; print('starting', flush=True); time.sleep(0.4); "
+            "print('ready on 4321', flush=True); time.sleep(60)"
+        )
+        output = self.execute(
+            "import re\n"
+            f"server = run(sys.executable, '-c', {server!r})\n"
+            "print(repr(await server.wait_for('ready', timeout=20)))\n"
+            "print(repr(await server.wait_for(re.compile(r'on \\d+'), timeout=1)))\n"
+            "print(server.exit_code)\n"
+            "try:\n"
+            "    await server.wait_for('never', timeout=0.5)\n"
+            "except TimeoutError as error:\n"
+            "    print('timeout', 'still running' in str(error))\n"
+            "await server.stop()\n"
+            "quick = run(sys.executable, '-c', 'print(1)')\n"
+            "try:\n"
+            "    await quick.wait_for('ready', timeout=20)\n"
+            "except RuntimeError as error:\n"
+            "    print(type(error).__name__, 'without printing' in str(error))"
+        )
+        self.assertEqual(
+            output.splitlines(),
+            [
+                repr("ready on 4321"),
+                repr("ready on 4321"),
+                "None",
+                "timeout True",
+                "JobFailed True",
+            ],
+        )
+
+    def test_chdir_moves_run_and_files(self):
+        (self.app.workspace / "sub").mkdir()
+        (self.app.workspace / "sub" / "note.txt").write_text("inside\n")
+        output = self.execute(
+            "os.chdir('sub')\n"
+            "print(await run(sys.executable, '-c', 'import os; print(os.getcwd())').text())\n"
+            "print(files.read('note.txt'))"
+        )
+        self.assertIn(str((self.app.workspace / "sub").resolve()), output)
+        self.assertIn("inside", output)
+
     def test_an_edit_miss_says_when_only_whitespace_differs(self):
         (self.app.workspace / "note.txt").write_text("if ok:\n    run()\n")
         output = self.execute(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import tempfile
 
 from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, Text, excerpt
@@ -39,6 +40,17 @@ def read_page(capture: OutputCapture, offset: int, limit: int) -> Text:
     if min(offset + limit, capture.seen) > capture.retained:
         raise _retention_error(capture)
     return Text(capture.read(offset, limit))
+
+
+# Colour and cursor codes (CSI), and terminal titles and links (OSC).
+ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def plain(text: str) -> str:
+    """Output as a person reads it: escape codes dropped, and a line a program
+    redrew with \\r (a progress bar) shows its last draw."""
+    lines = ESCAPES.sub("", text).split("\n")
+    return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 
 
 def whole_characters(data: bytes) -> int:
