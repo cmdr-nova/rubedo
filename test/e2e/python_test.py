@@ -97,6 +97,23 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn("same", output)
         self.assertIn("changed", output)
 
+    def test_a_list_of_edits_applies_all_or_none(self):
+        note = self.app.workspace / "note.txt"
+        note.write_text("alpha\nbeta\ngamma\n")
+        output = self.execute(
+            "print(files.edit('note.txt', [('alpha', 'one'), ('gamma', 'three')]))\n"
+            "try:\n"
+            "    files.edit('note.txt', [('one', 'uno'), ('absent', 'x')])\n"
+            "except ValueError as error:\n"
+            "    print(str(error).splitlines()[0])"
+        )
+        self.assertEqual(note.read_text(), "one\nbeta\nthree\n")
+        lines = output.splitlines()
+        self.assertIn("2 replacements", lines[0])
+        self.assertIn(
+            "edit 2 of 2 failed, so none were made: string not found", lines[1]
+        )
+
     def test_an_edit_miss_says_when_only_whitespace_differs(self):
         (self.app.workspace / "note.txt").write_text("if ok:\n    run()\n")
         output = self.execute(

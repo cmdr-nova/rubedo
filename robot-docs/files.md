@@ -27,6 +27,8 @@ Reads decode UTF-8 with replacement and recognize Python line boundaries, includ
 - A string that does not appear reports the closest candidates with line numbers and a similarity score. When the text is there and only whitespace differs (indentation, tabs, trailing spaces, line endings) the message says so first. `cells.run` replacements say the same.
 - A string that appears several times changes nothing and lists every occurrence's line range with numbered context. Retry with `line_hint=<a line inside the range you want>`, or widen `old_str`. A hint only chooses between exact occurrences; it never moves the edit elsewhere.
 
+`edit(path, [(old, new), ...])` applies several replacements to one file in order, each against the text the ones before it left, under the same identity check and one write. Each `old` must occur exactly once; the first that misses or repeats fails the whole call with `edit N of M failed, so none were made:` and the message a single edit would give, and nothing is written. A list takes no `new_str` or `line_hint`. Hooks see the list as `old_string`.
+
 `write(path, content)` replaces a whole file and creates parent directories, for new files rather than edits.
 
 ## search
