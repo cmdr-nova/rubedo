@@ -431,6 +431,8 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
           <> "CREATE TABLE IF NOT EXISTS transcript_calls(session TEXT NOT NULL REFERENCES sessions(id),call_id TEXT NOT NULL,seq INTEGER NOT NULL REFERENCES transcript(seq),name TEXT NOT NULL,call_index INTEGER NOT NULL,arguments_bytes INTEGER NOT NULL,PRIMARY KEY(session,call_id,seq)); CREATE INDEX IF NOT EXISTS transcript_calls_position ON transcript_calls(session,seq);"
           <> "CREATE TABLE IF NOT EXISTS transcript_traces(session TEXT NOT NULL REFERENCES sessions(id),cell_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,cell_id));"
           <> "CREATE TABLE IF NOT EXISTS transcript_quarantine(seq INTEGER PRIMARY KEY,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,healed_at INTEGER NOT NULL);"
+          <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
+          <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
           <> creation_schema,
       ))
       use _ <- result.try(conversation_columns.apply(db))
@@ -921,6 +923,82 @@ pub fn assign_provider(
   )
 }
 
+/// A session's note that its rows up to `through` tagged `from` were written
+/// by the profile now named `to`.
+pub type ProfileRename {
+  ProfileRename(from: String, to: String, through: Int)
+}
+
+/// Moves every session on a renamed profile to its new name. Rewriting the
+/// provider tag of each row would rewrite every payload, so each session with
+/// rows from it (`session_profiles`, whether it still runs on it or not) notes
+/// the rename instead, and its rows are read under the new name. The
+/// configuration revision moves too, so a client holding the old name reads
+/// again.
+pub fn rename_provider(
+  store: store.Store,
+  from: String,
+  to: String,
+) -> Result(Nil, String) {
+  store.query(store, fn(db) {
+    store.transaction(db, fn() {
+      // Notes already naming `from` now name `to`, so one note is one step.
+      use _ <- result.try(
+        store.run(
+          db,
+          "UPDATE session_profile_renames SET to_name=? WHERE to_name=?",
+          [sqlight.text(to), sqlight.text(from)],
+        ),
+      )
+      use _ <- result.try(
+        store.run(
+          db,
+          "INSERT INTO session_profile_renames(session,from_name,to_name,through_seq) SELECT session,?,?,(SELECT COALESCE(MAX(seq),0) FROM transcript) FROM session_profiles WHERE provider=?",
+          [sqlight.text(from), sqlight.text(to), sqlight.text(from)],
+        ),
+      )
+      store.run(
+        db,
+        "UPDATE sessions SET provider=?,config_revision=config_revision+1 WHERE provider=?",
+        [sqlight.text(to), sqlight.text(from)],
+      )
+    })
+  })
+}
+
+/// The renames a session noted, oldest first.
+pub fn profile_renames(
+  store: store.Store,
+  session: String,
+) -> Result(List(ProfileRename), String) {
+  store.read(
+    store,
+    "SELECT from_name,to_name,through_seq FROM session_profile_renames WHERE session=? ORDER BY through_seq",
+    [sqlight.text(session)],
+    {
+      use from <- decode.field(0, decode.string)
+      use to <- decode.field(1, decode.string)
+      use through <- decode.field(2, decode.int)
+      decode.success(ProfileRename(from, to, through))
+    },
+  )
+}
+
+/// The profile a row tagged `provider` at `seq` belongs to now: the earliest
+/// note that covers it, since a later one renamed a profile that reused the
+/// name.
+pub fn renamed(
+  renames: List(ProfileRename),
+  provider: String,
+  seq: Int,
+) -> String {
+  list.find(renames, fn(rename) {
+    rename.from == provider && seq <= rename.through
+  })
+  |> result.map(fn(rename) { rename.to })
+  |> result.unwrap(provider)
+}
+
 pub fn assign_session_provider(
   store: store.Store,
   id: String,
@@ -1083,6 +1161,8 @@ fn delete_in(
         "session_extensions",
         "session_selection",
         "session_family",
+        "session_profile_renames",
+        "session_profiles",
       ],
       fn(table) {
         case list.contains(tables, table) {

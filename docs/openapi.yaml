@@ -5548,6 +5548,14 @@ components:
             anyOf:
             - $ref: '#/components/schemas/ProviderProfilePatch'
             - type: 'null'
+        renames:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ID'
+          description: Existing profile names mapped to new ones, applied before profiles, which then use
+            the new names. The saved key, default_profile and every session on the old name follow. An
+            unknown old name is 409 unknown_profile; a new name another profile already has is 409
+            profile_exists.
       description: Removing the selected profile requires replacing or clearing default_profile in this
         same patch.
       additionalProperties: false

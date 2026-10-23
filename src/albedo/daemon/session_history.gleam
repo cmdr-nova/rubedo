@@ -48,6 +48,49 @@ pub fn tag_unknown_provider(
   }
 }
 
+/// Rows keep the profile name they were written under; the session's notes
+/// say which profile renamed since owns them.
+fn follow_renames(
+  entries: List(transcript.Entry),
+  renames: List(conversation.ProfileRename),
+) -> List(transcript.Entry) {
+  case renames {
+    [] -> entries
+    _ ->
+      list.map(entries, fn(entry) {
+        case entry.provider, entry.source {
+          Some(name), Some(source) ->
+            transcript.Entry(
+              ..entry,
+              provider: Some(conversation.renamed(renames, name, source.seq)),
+            )
+          _, _ -> entry
+        }
+      })
+  }
+}
+
+/// Follows profiles renamed while this session was loaded: its own provider
+/// and the rows it holds in memory.
+pub fn rename_profiles(
+  state: session_state.State(message),
+  renames: List(#(String, String)),
+) -> session_state.State(message) {
+  let rename = fn(name) { list.key_find(renames, name) |> result.unwrap(name) }
+  let history =
+    option.map(
+      state.history,
+      list.map(_, fn(entry) {
+        transcript.Entry(..entry, provider: option.map(entry.provider, rename))
+      }),
+    )
+  session_state.State(
+    ..state,
+    info: conversation.Info(..state.info, provider: rename(state.info.provider)),
+    history: history,
+  )
+}
+
 pub fn recover_pending(
   host: runtime.Runtime,
   history: Option(List(transcript.Entry)),
@@ -70,6 +113,10 @@ pub fn ensure_history(
     None -> {
       let ledger = runtime.ledger(state.host)
       use entries <- result.try(conversation.load_entries(ledger, state.info.id))
+      use renames <- result.try(conversation.profile_renames(
+        ledger,
+        state.info.id,
+      ))
       // Transcripts saved before results were kept beside their calls.
       let #(entries, moves) = tool_results.settle_entries(entries)
       use _ <- result.try(conversation.move_rows(ledger, state.info.id, moves))
@@ -78,6 +125,7 @@ pub fn ensure_history(
           ..state,
           history: Some(
             entries
+            |> follow_renames(renames)
             |> tag_unknown_provider(state.info.provider)
             |> list.reverse,
           ),

@@ -92,6 +92,8 @@ pub type Message {
   /// Start an idle session that waits on work, so it can warm again.
   Rewarm(String)
   Existing(String, Subject(Result(Option(session.Session), String)))
+  /// Saved profiles were renamed, old name first; sessions on them follow.
+  RenameProfiles(List(#(String, String)))
   SessionDeleted(String)
   /// What an agent asks of other sessions, through the agents seam. A spawn or
   /// start carries the provider and model its caller resolved.
@@ -322,6 +324,21 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       }
     }
     WorkerDown(_) -> actor.continue(state)
+    RenameProfiles(renames) -> {
+      let sessions =
+        dict.map_values(state.sessions, fn(_, entry) {
+          let #(info, worker) = entry
+          case worker {
+            Some(worker) -> session.rename_profiles(worker, renames)
+            None -> Nil
+          }
+          let provider =
+            list.key_find(renames, info.provider)
+            |> result.unwrap(info.provider)
+          #(conversation.Info(..info, provider: provider), worker)
+        })
+      actor.continue(State(..state, sessions: sessions))
+    }
     SessionDeleted(id) ->
       actor.continue(State(..state, sessions: dict.delete(state.sessions, id)))
     ScheduleTick -> {
@@ -413,7 +430,7 @@ fn refuse(state: State, message: Message) -> Nil {
       )
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
     Lookup(_, reply) -> process.send(reply, Error(closed))
-    Adopt(_) | Rewarm(_) -> Nil
+    Adopt(_) | Rewarm(_) | RenameProfiles(_) -> Nil
     Existing(_, reply) -> process.send(reply, Error(closed))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
     List(reply) -> process.send(reply, [])
@@ -1369,6 +1386,15 @@ fn selected_effort(
         False -> Error("unsupported effort")
       }
   }
+}
+
+/// Tells every held session that saved profiles were renamed, once the store
+/// already names the new profiles.
+pub fn rename_profiles(
+  registry: Subject(Message),
+  renames: List(#(String, String)),
+) -> Nil {
+  process.send(registry, RenameProfiles(renames))
 }
 
 /// Hold a session another path just created in the store.

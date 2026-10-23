@@ -1607,6 +1607,10 @@ export interface components {
             profiles?: {
                 [key: string]: components["schemas"]["ProviderProfilePatch"] | null;
             };
+            /** @description Existing profile names mapped to new ones, applied before profiles, which then use the new names. The saved key, default_profile and every session on the old name follow. An unknown old name is 409 unknown_profile; a new name another profile already has is 409 profile_exists. */
+            renames?: {
+                [key: string]: components["schemas"]["ID"];
+            };
         };
         /** @description For env, value is a daemon-host environment variable name. */
         ValueSource: {

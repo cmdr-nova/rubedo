@@ -91,7 +91,7 @@ encode(Value) -> iolist_to_binary(json:encode(Value)).
 nonempty(<<>>) -> null; nonempty(Value) -> Value.
 
 candidate(_, <<"providers">>, Patch, Docs, _, _, _) ->
-    fields(Patch, [<<"profiles">>, <<"default_profile">>]),
+    fields(Patch, [<<"profiles">>, <<"default_profile">>, <<"renames">>]),
     Config = saved_config(maps:get(<<"config.json">>, Docs)), Creds = maps:get(<<"creds.json">>, Docs),
     Changes = object(<<"profiles">>, Patch),
     {SavedProfiles, SavedKeys} = maps:fold(fun(Name, Profile, {Profiles0, Keys0}) ->
@@ -101,6 +101,8 @@ candidate(_, <<"providers">>, Patch, Docs, _, _, _) ->
         end,
         {Profiles0#{Name => maps:remove(<<"apiKey">>, Profile)}, Keys}
     end, {#{}, object(<<"providers">>, Creds)}, object(<<"providers">>, Config)),
+    {RenamedProfiles, RenamedKeys, Active} = rename_profiles(object(<<"renames">>, Patch),
+        SavedProfiles, SavedKeys, nonempty(maps:get(<<"active">>, Config, null))),
     {Profiles, Keys} = maps:fold(fun(Name, Change, {Profiles0, Keys0}) ->
         text(Name, 1, 64),
         case Change of
@@ -126,8 +128,8 @@ candidate(_, <<"providers">>, Patch, Docs, _, _, _) ->
                 end,
                 {Profiles0#{Name => Valid}, NewKeys}
         end
-    end, {SavedProfiles, SavedKeys}, Changes),
-    Default = maps:get(<<"default_profile">>, Patch, nonempty(maps:get(<<"active">>, Config, null))),
+    end, {RenamedProfiles, RenamedKeys}, Changes),
+    Default = maps:get(<<"default_profile">>, Patch, Active),
     ensure(Default =:= null orelse maps:is_key(Default, Profiles), 409, <<"invalid_default_profile">>, <<"replace or clear the selected profile">>),
     {Docs#{<<"config.json">> => Config#{<<"providers">> => Profiles, <<"active">> => case Default of null -> <<>>; _ -> Default end},
            <<"creds.json">> => Creds#{<<"providers">> => Keys}}, <<"not_applicable">>};
@@ -200,6 +202,22 @@ candidate(_, <<"mcp">>, Patch, Docs, _, _, _) ->
     end, {object(<<"servers">>, MCP), object(<<"mcp">>, Creds)}, object(<<"definitions">>, Patch)),
     {Docs#{<<"extensions.json">> => Ext#{<<"mcp">> => MCP#{<<"servers">> => Definitions}}, <<"creds.json">> => Creds#{<<"mcp">> => Secrets}},
      case Probe of true -> <<"passed">>; false -> <<"skipped">> end}.
+
+%% A rename moves the profile, its key and the default to the new name. The
+%% sessions on it are the daemon's to move once this is published.
+rename_profiles(Renames, Profiles0, Keys0, Default0) ->
+    Targets = maps:values(Renames),
+    ensure(length(lists:usort(Targets)) =:= length(Targets), 400, <<"invalid_request">>, <<"two profiles cannot take one name">>),
+    lists:foldl(fun({From, To}, {Profiles, Keys, Default}) ->
+        ensure(maps:is_key(From, Profiles), 409, <<"unknown_profile">>, <<"no profile is named ", From/binary>>),
+        text(To, 1, 64),
+        ensure(not maps:is_key(To, Profiles0), 409, <<"profile_exists">>, <<"a profile is already named ", To/binary>>),
+        {Profile, Rest} = maps:take(From, Profiles),
+        {ok, _} = 'albedo@daemon@configuration':normalize_profile(To, Profile),
+        {Rest#{To => Profile},
+         case maps:take(From, Keys) of {Key, Others} -> Others#{To => Key}; error -> Keys end,
+         case Default of From -> To; _ -> Default end}
+    end, {Profiles0, Keys0, Default0}, lists:sort(maps:to_list(Renames))).
 
 provider_fields() -> [{<<"extension">>, <<"extension">>}, {<<"endpoint">>, <<"baseUrl">>}, {<<"protocol">>, <<"protocol">>},
     {<<"model">>, <<"model">>}, {<<"effort">>, <<"effort">>}, {<<"image_edge">>, <<"imageEdge">>}, {<<"account_id">>, <<"accountId">>},

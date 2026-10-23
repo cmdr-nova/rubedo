@@ -195,6 +195,8 @@ pub type Message {
   /// An idle session started after a daemon restart because it waits on
   /// work that will wake it: its extensions hear its last turn call again.
   Rewarm
+  /// Saved profiles were renamed, old name first.
+  RenameProfiles(List(#(String, String)))
   ReadCapture(Subject(Result(Unobserved, String)))
   ReadSummary(Subject(Summary))
   /// The live facts alone, for a client that keeps its history over the stream.
@@ -754,6 +756,13 @@ pub fn rewarm(session: Session) -> Nil {
   process.send(session, Rewarm)
 }
 
+pub fn rename_profiles(
+  session: Session,
+  renames: List(#(String, String)),
+) -> Nil {
+  process.send(session, RenameProfiles(renames))
+}
+
 pub fn close(session: Session) -> Nil {
   actor.call(session, 30_000, Close)
 }
@@ -1268,6 +1277,18 @@ fn handle(
             Ok(state) -> actor.continue(restore_last_call(state))
           }
       }
+    RenameProfiles(renames) -> {
+      let previous = state.info.provider
+      let state = session_history.rename_profiles(state, renames)
+      case state.info.provider == previous {
+        True -> actor.continue(state)
+        False -> {
+          let base = "/sessions/" <> state.info.id
+          bus.invalidate(["/sessions", base], [state.info.id], False)
+          actor.continue(state |> session_state.invalidate("session", base))
+        }
+      }
+    }
     KernelOpened(result) -> actor.continue(kernel_opened(state, result))
     StartQueued -> actor.continue(start_queued(state))
     AdmitOperation(operation, submission, reply) ->

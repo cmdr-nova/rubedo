@@ -2117,6 +2117,9 @@ type ProviderSettingsChange struct {
 type ProviderSettingsPatch struct {
 	DefaultProfile *ID                              `json:"default_profile,omitempty" nullable:"true"`
 	Profiles       map[string]*ProviderProfilePatch `json:"profiles,omitempty"`
+
+	// Renames Existing profile names mapped to new ones, applied before profiles, which then use the new names. The saved key, default_profile and every session on the old name follow. An unknown old name is 409 unknown_profile; a new name another profile already has is 409 profile_exists.
+	Renames map[string]ID `json:"renames,omitempty"`
 }
 
 // ProviderSettingsResource defines model for ProviderSettingsResource.

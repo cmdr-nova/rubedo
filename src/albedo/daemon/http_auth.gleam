@@ -1,6 +1,7 @@
 //// Provider settings, account resources, and sign-in operations.
 
 import albedo/daemon/bus
+import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Config, type Message, Logins}
 import albedo/daemon/settings
@@ -63,7 +64,7 @@ pub fn settings(
       }
       _ -> {
         let allowed = case group {
-          "providers" -> ["default_profile", "profiles"]
+          "providers" -> ["default_profile", "profiles", "renames"]
           "mcp" -> ["definitions", "validate_connection"]
           "extensions" -> ["defaults"]
           "extension_settings" -> ["values"]
@@ -138,6 +139,10 @@ pub fn settings(
           |> result.map_error(http_api.native_failure),
         )
         use fields <- result.try(http_api.fields(changed))
+        let warnings = case group {
+          "providers" -> follow_renames(registry, host, patch)
+          _ -> []
+        }
         use revision <- result.try(
           extension_settings.composition_revision(config.home)
           |> result.map_error(http_api.failure),
@@ -171,7 +176,7 @@ pub fn settings(
               list.key_find(fields, "validation")
                 |> result.unwrap(json.string("not_applicable")),
             ),
-            #("warnings", json.array([], fn(value) { value })),
+            #("warnings", json.array(warnings, fn(value) { value })),
           ])
         let fields = list.filter(fields, fn(field) { field.0 != "validation" })
         bus.invalidate(["/settings", "/sessions"], [], True)
@@ -183,6 +188,51 @@ pub fn settings(
     }
   }
   http_api.answer(outcome)
+}
+
+/// Sessions on a renamed profile take its new name, once the settings that
+/// rename it are published.
+fn follow_renames(
+  registry: Subject(Message),
+  host: runtime.Runtime,
+  patch: Dynamic,
+) -> List(json.Json) {
+  let renames =
+    decode.run(
+      patch,
+      decode.optional_field(
+        "renames",
+        dict.new(),
+        decode.dict(decode.string, decode.string),
+        decode.success,
+      ),
+    )
+    |> result.unwrap(dict.new())
+    |> dict.to_list
+  let failed =
+    list.filter_map(renames, fn(rename) {
+      case
+        conversation.rename_provider(runtime.ledger(host), rename.0, rename.1)
+      {
+        Ok(_) -> Error(Nil)
+        Error(_) -> Ok(rename.0)
+      }
+    })
+  case renames {
+    [] -> Nil
+    _ -> registry.rename_profiles(registry, renames)
+  }
+  list.map(failed, fn(name) {
+    json.object([
+      #("code", json.string("sessions_not_renamed")),
+      #(
+        "detail",
+        json.string(
+          "sessions on " <> name <> " still name it; choose their profile again",
+        ),
+      ),
+    ])
+  })
 }
 
 pub fn auth(

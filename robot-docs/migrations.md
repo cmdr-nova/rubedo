@@ -84,7 +84,11 @@ sessions; session selection and live reload never rerun migrations.
 3. `migrations.run(ledger, backup)` runs the core `image_store.run`, which first
    externalizes legacy transcript images, then converts image-table TEXT data
    to decoded BLOB. It then runs `transcript_classes.run` to classify old
-   transcript rows. `runtime.migrate(host, backup)` then collects installed
+   transcript rows, and `session_profiles.run`, which once fills
+   `session_profiles` (each session's distinct row providers, what a profile
+   rename looks up; see [settings](settings.md#provider-and-mcp-values)) from
+   every transcript row and installs the triggers that keep it. That first
+   start reads the whole transcript, about 7 seconds for a 3 GB store. `runtime.migrate(host, backup)` then collects installed
    extensions' `DataMigration` callbacks in registry/plugin order and applies
    them with the same backup path. python contributes `cell_images.run`, which
    requires the core image and marker tables. callbacks report named row counts;

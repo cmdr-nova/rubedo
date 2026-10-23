@@ -398,17 +398,17 @@ fn copy_prefix(
   checkpoint: Int,
   rows: List(Row),
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id) SELECT ?,payload,timestamp,provider,thought_ms,row_class,turn_id FROM transcript WHERE session=? AND seq<=? ORDER BY seq",
-      [
-        sqlight.text(branch_id),
-        sqlight.text(source_id),
-        sqlight.int(checkpoint),
-      ],
-    ),
-  )
+  use _ <- result.try(store.run(
+    db,
+    // A branch starts with no rename notes, so the rows it copies carry the
+    // profile they belong to now (conversation.renamed in SQL).
+    "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id) SELECT ?,payload,timestamp,COALESCE((SELECT r.to_name FROM session_profile_renames r WHERE r.session=t.session AND r.from_name=t.provider AND t.seq<=r.through_seq ORDER BY r.through_seq LIMIT 1),provider),thought_ms,row_class,turn_id FROM transcript t WHERE session=? AND seq<=? ORDER BY seq",
+    [
+      sqlight.text(branch_id),
+      sqlight.text(source_id),
+      sqlight.int(checkpoint),
+    ],
+  ))
   use positions <- result.try(store.rows(
     db,
     "SELECT seq FROM transcript WHERE session=? ORDER BY seq",
