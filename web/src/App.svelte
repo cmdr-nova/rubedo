@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { boards } from './lib/boards.svelte';
+  import { sendAllNotes } from './lib/notes';
   import Canvas from './lib/Canvas.svelte';
   import { ago, place, rank } from './lib/format';
   import { mac, shortcut, typing } from './lib/keys';
@@ -142,6 +143,7 @@
     { label: 'close board tab', run: () => boards.active && boards.close(boards.active) },
     { label: 'delete board', run: () => boards.active && boards.delete(boards.active) },
     { label: 'new note', hint: 'N', run: () => boards.board?.noteAt() },
+    { label: 'send all notes', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
     { label: 'about albedo', run: () => (aboutOpen = true) },
     { label: 'fit all windows', hint: '⇧1', run: () => boards.board?.fit() },
     { label: 'zoom to 100%', hint: '⇧0', run: () => boards.board?.zoomTo(1) },

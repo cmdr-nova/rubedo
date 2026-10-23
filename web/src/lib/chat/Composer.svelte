@@ -17,6 +17,8 @@
     commands = [],
     oncommand,
     placeholder = 'message albedo…',
+    tray,
+    attached = 0,
   }: {
     onsend: (text: string, images: Attached[]) => void;
     onpopout?: (text: string) => void;
@@ -30,6 +32,10 @@
     commands?: Command[];
     oncommand?: (command: Command, rest: string) => void;
     placeholder?: string;
+    /** What goes with the next message besides the draft, shown above the field: the chat's notes. */
+    tray?: Snippet;
+    /** How many things the tray sends; with any, an empty draft can be sent. */
+    attached?: number;
   } = $props();
   let stopping = $state(false);
 
@@ -65,7 +71,7 @@
     text = command.slash_name + (command.arguments.length || commands.some((other) => other.slash_name === command.slash_name && other.arguments.length) ? ' ' : '');
     field?.focus();
   }
-  const ready = $derived(text.trim().length > 0 || marked.length > 0);
+  const ready = $derived(text.trim().length > 0 || marked.length > 0 || attached > 0);
 
   function send() {
     if (!ready) return;
@@ -197,6 +203,7 @@
       {/each}
     </ul>
   {/if}
+  {@render tray?.()}
   <textarea bind:this={field} bind:value={text} onkeydown={keydown} onpaste={paste} {placeholder} rows="1" spellcheck="true" aria-label="message"></textarea>
   <div class="bar">
     <button type="button" class="attach" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>

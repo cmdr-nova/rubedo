@@ -5,13 +5,14 @@
   import { copyText, interruptSession, uuidv7, type Session } from '../api';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
-  import { sendNotes } from '../notes';
+  import { compose, drafts } from '../notes';
   import type { Attached } from './attachments';
   import LiveFace from '../LiveFace.svelte';
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
   import Markdown from './Markdown.svelte';
+  import NotesTray from './NotesTray.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
   import ReviewView from '../views/ReviewView.svelte';
@@ -201,18 +202,10 @@
     frame = requestAnimationFrame(step);
   }
 
-  // Notes tied to this chat or anything in it go as one message.
-  const tied = $derived((boards.board?.notesOn(windowId) ?? []).filter((note) => !note.data.sent && note.data.text.trim()));
-  let sendingNotes = $state(false);
-  async function sendTied() {
-    if (!boards.board) return;
-    sendingNotes = true;
-    try {
-      await sendNotes(boards.board, tied);
-    } finally {
-      sendingNotes = false;
-    }
-  }
+  // Notes tied to this chat or any window of its session wait in the
+  // composer and go with the next message, after what was typed.
+  const waiting = $derived(!inline && boards.board ? drafts(boards.board, sessionId) : []);
+  const going = $derived(waiting.filter((note) => !note.data.held));
 
   /** Moves the draft into a note beside the window, for writing at length. */
   function popout(text: string) {
@@ -224,7 +217,10 @@
 
   function send(text: string, images: Attached[]) {
     pinned = true;
-    transcript.send(text, images);
+    const board = boards.board;
+    if (!board || !going.length) return void transcript.send(text, images);
+    transcript.send(compose(board, going, text), images);
+    for (const note of going) board.updateNote(note.id, { sent: true });
   }
 
   // Slash commands: skills and command inputs join the transcript like a
@@ -256,6 +252,7 @@
   }
 </script>
 
+{#snippet notesTray()}<NotesTray board={boards.board!} notes={waiting} {windowId} />{/snippet}
 {#snippet modelChip()}<ModelPicker session={session!} /><ContextMeter session={session!} {transcript} />{/snippet}
 
 <div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
@@ -368,9 +365,6 @@
       </button>
     {/if}
     {@render handle?.()}
-    {#if tied.length}
-      <button class="notes" disabled={sendingNotes} onclick={sendTied}>send {tied.length} {tied.length === 1 ? 'note' : 'notes'} tied to this chat</button>
-    {/if}
     {#if answer}
       <section class="answer" class:failed={answer.failed} aria-live="polite">
         <header><span>{answer.name}</span><button aria-label="dismiss" onclick={() => (answer = null)}>×</button></header>
@@ -405,7 +399,7 @@
         <JobsButton {sessionId} up onopen={(job) => (terminal = { job, command: '' })} />
       </span>
     {/if}
-    <Composer onsend={send} busy={running} {commands} oncommand={command} compact={inline} extra={session && !inline ? modelChip : undefined} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} />
+    <Composer onsend={send} busy={running} {commands} oncommand={command} compact={inline} extra={session && !inline ? modelChip : undefined} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} tray={waiting.length ? notesTray : undefined} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 
@@ -716,18 +710,6 @@
     gap: 2px;
     align-self: flex-start;
     margin: 0 0 4px 6px;
-  }
-  .notes {
-    align-self: flex-start;
-    margin: 0 0 8px 6px;
-    padding: 3px 10px;
-    color: var(--accent);
-    font: inherit;
-    font-size: 12px;
-    background: color-mix(in oklab, var(--accent) 10%, transparent);
-    border: 0;
-    border-radius: 999px;
-    cursor: pointer;
   }
   .bubble {
     max-width: 85%;

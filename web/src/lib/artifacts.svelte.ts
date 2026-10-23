@@ -1,5 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, getArtifact, sendMessage, uuidv7, type ArtifactDetail } from './api';
+import type { Target } from './board.svelte';
+import { selection } from './tie.svelte';
 
 // Artifacts on the client: the details every window and chat row shares, the
 // colours a page is given, and the window's side of the bridge a page talks
@@ -59,12 +61,25 @@ function rect(value: any): PageRect | null {
   return { x: value.x, y: value.y, width: Math.max(0, value.width), height: Math.max(0, value.height) };
 }
 
+function selector(value: any): value is string {
+  return typeof value === 'string' && !!value && value.length <= 1000;
+}
+
+function passage(value: any): PagePassage | undefined {
+  const [quote, prefix, suffix] = [value?.exact, value?.prefix, value?.suffix];
+  if (typeof quote !== 'string' || !quote.trim() || typeof prefix !== 'string' || typeof suffix !== 'string') return undefined;
+  return { quote: quote.slice(0, 2000), prefix: prefix.slice(-32), suffix: suffix.slice(0, 32) };
+}
+
+function lines(value: any): PageRect[] | null {
+  return Array.isArray(value) ? value.slice(0, 64).flatMap((line) => rect(line) ?? []) : null;
+}
+
 function pointed(value: any): Pointed | null {
   if (typeof value?.x !== 'number' || typeof value?.y !== 'number') return null;
   const part = rect(value.rect);
-  if (typeof value.selector !== 'string' || !value.selector || value.selector.length > 1000 || typeof value.quote !== 'string' || !part)
-    return { x: value.x, y: value.y, selector: null };
-  return { x: value.x, y: value.y, selector: value.selector, quote: value.quote.slice(0, 601), rect: part };
+  if (!selector(value.selector) || typeof value.quote !== 'string' || !part) return { x: value.x, y: value.y, selector: null };
+  return { x: value.x, y: value.y, selector: value.selector, quote: value.quote.slice(0, 601), rect: part, passage: passage(value.passage) };
 }
 
 // The client's palette, as the page's --albedo-* variables. The client's own
@@ -106,8 +121,19 @@ type Request = { jsonrpc: '2.0'; id?: string | number; method?: string; params?:
 /** A part of a page, in the page's own pixels. */
 export type PageRect = { x: number; y: number; width: number; height: number };
 
-/** What the page said is under a point of it: the part a note would be tied to. */
-export type Pointed = { x: number; y: number; selector: string; quote: string; rect: PageRect } | { x: number; y: number; selector: null };
+/** A passage of a page's text: the exact words, and a little of what is either side of them. */
+export type PagePassage = { quote: string; prefix: string; suffix: string };
+
+/**
+ * What the page said is under a point of it: the part a note would be tied
+ * to, and when that is only a passage of a larger text, the passage.
+ */
+export type Pointed = { x: number; y: number; selector: string; quote: string; rect: PageRect; passage?: PagePassage } | { x: number; y: number; selector: null };
+
+/** How a page knows a passage it reports on. */
+export function passageKey(target: { selector: string; quote: string; prefix: string; suffix: string }): string {
+  return JSON.stringify([target.selector, target.prefix, target.quote, target.suffix]);
+}
 
 /** The bridge of each artifact window on the board, by window id, for notes tied into its page. */
 export const pageHosts = new Map<string, PageHost>();
@@ -130,7 +156,10 @@ export class PageHost {
   pointed: Pointed | null = null;
   /** Where each part notes are tied to is now, as the page last said; null when it is gone. */
   rects = new Map<string, PageRect | null>();
+  /** The lines of each passage notes are tied to, by `passageKey`, as the page last said; null when it is gone. */
+  passages = new Map<string, PageRect[] | null>();
   #watched: string[] = [];
+  #passages: (PagePassage & { key: string; selector: string })[] = [];
   #unprompted: number[] = [];
 
   constructor(
@@ -144,6 +173,8 @@ export class PageHost {
     this.height = null;
     this.pointed = null;
     this.rects.clear();
+    this.passages.clear();
+    if (selection.current?.page === this) selection.current = null;
   }
 
   /** The version of the page shown. */
@@ -170,7 +201,23 @@ export class PageHost {
   watch(selector: string) {
     if (this.#watched.includes(selector)) return;
     this.#watched = [...this.#watched, selector].slice(-64);
-    this.notify('albedo/watch', { selectors: this.#watched });
+    this.#follow();
+  }
+
+  /** Has the page report the lines of a passage, found by its words inside the part `selector` names. */
+  watchPassage(target: Extract<Target, { kind: 'passage' }>): string {
+    const key = passageKey(target);
+    if (!this.#passages.some((watched) => watched.key === key)) {
+      const { selector, quote, prefix, suffix } = target;
+      this.#passages = [...this.#passages, { key, selector, quote, prefix, suffix }].slice(-64);
+      this.#follow();
+    }
+    return key;
+  }
+
+  #follow() {
+    const passages = this.#passages.map(({ key, selector, quote, prefix, suffix }) => ({ key, selector, exact: quote, prefix, suffix }));
+    this.notify('albedo/watch', { selectors: this.#watched, passages });
   }
 
   /** Where a page rect is on screen. */
@@ -197,7 +244,7 @@ export class PageHost {
         });
       case 'ui/notifications/initialized':
         // A page loaded again starts with nothing to watch.
-        if (this.#watched.length) this.notify('albedo/watch', { selectors: this.#watched });
+        if (this.#watched.length || this.#passages.length) this.#follow();
         return;
       case 'ui/message':
         return void this.#message(id, params);
@@ -216,11 +263,29 @@ export class PageHost {
         for (const [selector, part] of Object.entries(params?.rects ?? {})) {
           if (this.#watched.includes(selector)) this.rects.set(selector, rect(part));
         }
+        for (const [key, found] of Object.entries(params?.passages ?? {})) {
+          if (this.#passages.some((watched) => watched.key === key)) this.passages.set(key, lines(found));
+        }
         return;
+      case 'albedo/selected':
+        return this.#selected(params);
       default:
         // tools/call among them: a page cannot reach the agent's tools.
         if (id !== undefined) this.#fail(id, -32601, `${method} is not available to an artifact`);
     }
+  }
+
+  // The person selected text in the page (or let go of it), which a note can
+  // be made for. The page says only what and where; the window is ours.
+  #selected(params: any) {
+    const window = [...pageHosts].find(([, host]) => host === this)?.[0];
+    const found = passage({ ...params, exact: params?.text });
+    const spans = lines(params?.rects);
+    if (!window || !found || !selector(params?.selector) || !spans?.length) {
+      if (selection.current?.page === this) selection.current = null;
+      return;
+    }
+    selection.current = { target: { kind: 'passage', window, selector: params.selector, version: this.version, ...found }, page: this, lines: spans };
   }
 
   /** The theme and colours, for a page that has started or when they change. */

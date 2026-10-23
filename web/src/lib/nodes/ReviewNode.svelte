@@ -4,7 +4,7 @@
   import { useViewport } from '@xyflow/svelte';
   import { diffKey, diffs, quoteLines } from '../anchors';
   import { sendMessage, uuidv7 } from '../api';
-  import { NOTE, type ReviewWindow } from '../board.svelte';
+  import type { ReviewWindow } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { sendNotes } from '../notes';
   import type { FileChanges } from '../review';
@@ -50,11 +50,7 @@
     if (!board?.flow || !node || !known) return;
     const side = range.endSide ?? range.side ?? 'additions';
     const [start, end] = range.start <= range.end ? [range.start, range.end] : [range.end, range.start];
-    const spot = board.besideWindow(id, pointerY - 16);
-    if (!spot) return;
-    // Step down past notes already there, so they never stack.
-    for (const other of board.notesOn(id)) if (Math.abs(other.position.x - spot.x) < NOTE.width && Math.abs(other.position.y - spot.y) < 60) spot.y = other.position.y + 72;
-    board.addNote(spot, { kind: 'lines', window: id, path, change, side, start, end, quote: quoteLines(known.diff, side, start, end) });
+    board.noteBeside({ kind: 'lines', window: id, path, change, side, start, end, quote: quoteLines(known.diff, side, start, end) }, pointerY - 16);
   }
 
   async function send() {

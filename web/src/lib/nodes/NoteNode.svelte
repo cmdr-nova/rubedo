@@ -1,33 +1,24 @@
 <script lang="ts">
   import type { NodeProps } from '@xyflow/svelte';
   import { describe, targetAt } from '../anchors';
-  import { artifacts } from '../artifacts.svelte';
   import type { NoteWindow } from '../board.svelte';
   import { boards } from '../boards.svelte';
-  import { sendable, sendNotes } from '../notes';
-  import { sessions } from '../sessions.svelte';
+  import { sendable, sendNotes, windowName } from '../notes';
   import { tying } from '../tie.svelte';
 
   // A note on the canvas. Drag its top edge to move it; drag the tie from
-  // its corner onto a window, a message or step in a chat, or lines in a
-  // diff to make it about that (drop it on empty canvas to set it loose).
-  // A sent note stays, faded, until it is dismissed.
+  // its corner onto a window, a message, a block or the selected text in a
+  // chat, lines in a diff, or a part of a page to make it about that (drop
+  // it on empty canvas to set it loose). A written, tied note goes with its
+  // chat's next message unless held back; ⌘↵ sends it alone. A sent note
+  // stays, faded, until it is dismissed.
   let { id, data, selected }: NodeProps<NoteWindow> = $props();
   const board = $derived(boards.board);
   let field = $state<HTMLTextAreaElement>();
   let sending = $state(false);
   let problem = $state('');
 
-  const about = $derived(
-    describe(data.target, (window) => {
-      const node = board?.nodes.find((candidate) => candidate.id === window);
-      if (!node || node.type === 'note') return 'a closed window';
-      const name = sessions.byId.get(node.data.sessionId)?.name || 'untitled session';
-      if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
-      if (node.type === 'trace') return `the trace of ${name}`;
-      return node.type === 'review' ? `the review of ${name}` : node.type === 'terminal' ? `a terminal of ${name}` : name;
-    }),
-  );
+  const about = $derived(describe(data.target, (window) => (board ? windowName(board, window) : 'a closed window')));
   const ready = $derived(!!board && !data.sent && sendable(board, { id, data } as NoteWindow));
 
   // A note just made is for writing in. The canvas keeps a node hidden
@@ -119,9 +110,14 @@
     <footer><span class="state">sent ✓</span></footer>
   {:else if data.target}
     <footer>
-      {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
+      {#if problem}<span class="problem" title={problem}>not sent</span>
+      {:else if ready}
+        <button class="state nodrag" title={data.held ? 'put it back with your next message' : 'keep it out of your next message'} onclick={() => board?.updateNote(id, { held: !data.held })}>
+          {data.held ? 'held back' : 'goes with your next message'}
+        </button>
+      {/if}
       <span class="spacer"></span>
-      <button class="send nodrag" disabled={!ready || sending} onclick={send} title="send to albedo (⌘↵)">send</button>
+      <button class="send nodrag" disabled={!ready || sending} onclick={send} title="send it to albedo now, on its own (⌘↵)">send</button>
     </footer>
   {/if}
 </article>
@@ -216,6 +212,24 @@
   .state {
     color: var(--muted);
     font-size: 11.5px;
+  }
+  button.state {
+    min-width: 0;
+    padding: 2px 4px;
+    margin-left: -4px;
+    overflow: hidden;
+    font: inherit;
+    font-size: 11.5px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  button.state:hover {
+    color: var(--text);
+    background: var(--hover);
   }
   .problem {
     color: var(--danger);

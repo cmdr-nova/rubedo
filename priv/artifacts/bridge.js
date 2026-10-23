@@ -235,17 +235,93 @@
     }
   });
 
-  // Notes. A note on the canvas can be tied to a part of the page: while its
-  // tie is drawn over the page the window asks what is under the pointer, and
-  // for every part a note is tied to, where it is now.
-  var PARTS = 'h1,h2,h3,h4,h5,h6,p,li,dt,dd,button,a,label,img,svg,canvas,video,figure,blockquote,pre,table,tr,td,th,input,select,textarea,article,section,aside,nav,header,footer,form,[role],[id]';
+  // Notes. A note on the canvas can be tied to a part of the page or a
+  // passage of its text: while its tie is drawn over the page the window
+  // asks what is under the pointer, and for every part and passage a note
+  // is tied to, where it is now. Text the person selects is reported too,
+  // so the window can offer a note on it. The page only says what and where.
+  var CONTROLS = 'button,a[href],input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=option]';
+  var PICTURES = /^(img|picture|svg|canvas|video|audio|iframe|object|embed)$/i;
+  var CONTEXT = 32;
+  var LONGEST = 2000;
+  // Something covering most of the viewport is the page, not a part of it.
+  function huge(rect) {
+    return rect.width * rect.height > 0.6 * window.innerWidth * window.innerHeight;
+  }
+  function seen(color) {
+    return !!color && color !== 'transparent' && !/[,/]\s*0(\.0*)?\s*\)$/.test(color);
+  }
+  // Whether a box paints anything of its own: a background, a border or a shadow.
+  function paints(style) {
+    if (seen(style.backgroundColor) || style.backgroundImage !== 'none' || style.boxShadow !== 'none') return true;
+    return ['Top', 'Right', 'Bottom', 'Left'].some(function (side) {
+      return parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Style'] !== 'none' && seen(style['border' + side + 'Color']);
+    });
+  }
+  function inline(style) {
+    return style.display === 'inline' || style.display === 'contents';
+  }
+  // Text of its own: words directly in it, or in inline elements directly in it.
+  function worded(element) {
+    for (var child = element.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3 ? /\S/.test(child.data) : child.nodeType === 1 && !PICTURES.test(child.tagName) && inline(getComputedStyle(child)) && /\S/.test(child.textContent)) return true;
+    }
+    return false;
+  }
+  // Whether a reader would see an element as a thing of its own: a picture,
+  // a box that paints something, or a block with its own words. Wrappers
+  // that only lay others out are not.
+  function distinct(element) {
+    if (PICTURES.test(element.tagName)) return true;
+    var style = getComputedStyle(element);
+    if (style.visibility === 'hidden') return false;
+    return paints(style) || (!inline(style) && worded(element));
+  }
+  // The smallest thing a reader sees under a point: a control, else the
+  // first element up from the deepest one there that is distinct, short of
+  // one covering most of the page. With only those, the sentence under the
+  // pointer, else the smallest of them.
   function partAt(x, y) {
-    var element = document.elementFromPoint(x, y);
-    if (element && element.closest) element = element.closest(PARTS) || element;
-    if (!element || element === document.body || element === document.documentElement) return null;
+    var hit = document.elementFromPoint(x, y);
+    if (!hit || hit === document.body || hit === document.documentElement) return null;
     // An svg's shapes are one picture.
-    if (element.ownerSVGElement) element = element.ownerSVGElement;
-    return element;
+    while (hit.ownerSVGElement) hit = hit.ownerSVGElement;
+    var control = hit.closest(CONTROLS);
+    if (control && !huge(control.getBoundingClientRect())) return { element: control };
+    var covering = null;
+    for (var node = hit; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      var rect = node.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2 || !distinct(node)) continue;
+      if (!huge(rect)) return { element: node };
+      covering = covering || node;
+    }
+    return sentenceAt(x, y) || (covering ? { element: covering } : huge(hit.getBoundingClientRect()) ? null : { element: hit });
+  }
+  function sentenceAt(x, y) {
+    var caret = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    var node = caret && (caret.offsetNode || caret.startContainer);
+    if (!node || node.nodeType !== 3 || !node.parentElement) return null;
+    var text = node.data;
+    var at = caret.offsetNode ? caret.offset : caret.startOffset;
+    var start = 0;
+    var end = text.length;
+    var stop = /[.!?]\s/g;
+    for (var match; (match = stop.exec(text)); ) {
+      if (match.index < at) start = match.index + 1;
+      else {
+        end = match.index + 1;
+        break;
+      }
+    }
+    while (start < end && /\s/.test(text[start])) start++;
+    var range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    var near = [].some.call(range.getClientRects(), function (line) {
+      return x >= line.left && x <= line.right && y >= line.top && y <= line.bottom;
+    });
+    if (!near || !/\S/.test(range.toString())) return null;
+    return { element: node.parentElement, range: range };
   }
   function selectorOf(element) {
     var steps = [];
@@ -266,55 +342,174 @@
     steps.unshift('body');
     return steps.join(' > ');
   }
+  function tidy(text) {
+    return String(text).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+  }
   function quoteOf(element) {
     var tag = element.tagName.toLowerCase();
     var text = tag === 'img' ? element.alt || '' : tag === 'input' || tag === 'textarea' ? element.value || element.placeholder || '' : element.innerText || element.textContent || '';
-    text = String(text).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    text = tidy(text);
     if (!text) return 'a <' + tag + '>';
     return text.length > 600 ? text.slice(0, 600) + '…' : text;
   }
-  function box(element) {
-    var rect = element.getBoundingClientRect();
+  function box(rect) {
     return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+  }
+  // A passage as the window keeps it (web/src/lib/quote.ts): its words, and
+  // a little of the text either side, inside the element that holds it.
+  function passageOf(scope, range) {
+    var before = document.createRange();
+    before.setStart(scope, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    var start = before.toString().length;
+    var text = scope.textContent;
+    var exact = range.toString().slice(0, LONGEST);
+    var end = start + exact.length;
+    return { exact: exact, prefix: text.slice(Math.max(0, start - CONTEXT), start), suffix: text.slice(end, end + CONTEXT) };
+  }
+  function shared(a, b, fromEnd) {
+    var n = 0;
+    while (n < a.length && n < b.length && (fromEnd ? a[a.length - 1 - n] === b[b.length - 1 - n] : a[n] === b[n])) n++;
+    return n;
+  }
+  // Finds a passage again: of every place its words appear, the one whose
+  // surroundings match best.
+  function find(scope, passage) {
+    var text = scope.textContent;
+    var exact = passage.exact;
+    var best = -1;
+    var score = -1;
+    if (!exact) return null;
+    for (var at = text.indexOf(exact), count = 0; at >= 0 && count < 1000; at = text.indexOf(exact, at + 1), count++) {
+      var around = shared(text.slice(Math.max(0, at - passage.prefix.length), at), passage.prefix, true) + shared(text.slice(at + exact.length, at + exact.length + passage.suffix.length), passage.suffix, false);
+      if (around > score) {
+        best = at;
+        score = around;
+      }
+    }
+    if (best < 0) return null;
+    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    var range = document.createRange();
+    var passed = 0;
+    var begun = false;
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var next = passed + node.data.length;
+      if (!begun && best < next) {
+        range.setStart(node, best - passed);
+        begun = true;
+      }
+      if (begun && best + exact.length <= next) {
+        range.setEnd(node, best + exact.length - passed);
+        return range;
+      }
+      passed = next;
+    }
+    return null;
+  }
+  // The lines of text a range covers; the boxes of elements it holds whole are left out.
+  function lines(range) {
+    var all = [].filter.call(range.getClientRects(), function (rect) {
+      return rect.width > 0;
+    }).slice(0, 200);
+    return all.filter(function (rect) {
+      return !all.some(function (other) {
+        return other !== rect && other.top >= rect.top && other.bottom <= rect.bottom && other.left >= rect.left && other.right <= rect.right && (other.width < rect.width || other.height < rect.height);
+      });
+    }).slice(0, 64).map(box);
   }
   function point(params) {
     if (!params || typeof params.x !== 'number' || typeof params.y !== 'number') return;
-    var element = partAt(params.x, params.y);
-    send({
-      method: 'albedo/pointed',
-      params: element
-        ? { x: params.x, y: params.y, selector: selectorOf(element), quote: quoteOf(element), rect: box(element) }
-        : { x: params.x, y: params.y, selector: null }
-    });
+    var part = partAt(params.x, params.y);
+    var answer = { x: params.x, y: params.y, selector: null };
+    if (part && part.range) {
+      var passage = passageOf(part.element, part.range);
+      answer = { x: params.x, y: params.y, selector: selectorOf(part.element), quote: tidy(passage.exact), rect: box(part.range.getBoundingClientRect()), passage: passage };
+    } else if (part) {
+      answer = { x: params.x, y: params.y, selector: selectorOf(part.element), quote: quoteOf(part.element), rect: box(part.element.getBoundingClientRect()) };
+    }
+    send({ method: 'albedo/pointed', params: answer });
   }
   var watched = [];
-  var measuring = 0;
+  var passages = [];
   function locate() {
-    measuring = 0;
     var rects = {};
     watched.forEach(function (selector) {
       var element = null;
       try {
         element = document.querySelector(selector);
       } catch (_) {}
-      rects[selector] = element ? box(element) : null;
+      rects[selector] = element ? box(element.getBoundingClientRect()) : null;
     });
-    send({ method: 'albedo/rects', params: { rects: rects } });
+    var spans = {};
+    passages.forEach(function (passage) {
+      var scope = null;
+      try {
+        scope = document.querySelector(passage.selector);
+      } catch (_) {}
+      var range = find(scope || document.body, passage);
+      spans[passage.key] = range ? lines(range) : null;
+    });
+    send({ method: 'albedo/rects', params: { rects: rects, passages: spans } });
+  }
+  // What the person has selected, sent when it changes and they have let go.
+  var pressed = false;
+  var said = '';
+  var showing = false;
+  function selected() {
+    var chosen = document.getSelection();
+    var range = chosen && chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
+    var params = { text: '' };
+    if (range && /\S/.test(range.toString())) {
+      var scope = range.commonAncestorContainer;
+      if (scope.nodeType !== 1) scope = scope.parentElement;
+      if (!scope || scope === document.documentElement) scope = document.body;
+      var passage = passageOf(scope, range);
+      params = { text: passage.exact, prefix: passage.prefix, suffix: passage.suffix, selector: selectorOf(scope), rects: lines(range) };
+    }
+    var next = JSON.stringify(params);
+    if (next === said) return;
+    said = next;
+    showing = !!params.text;
+    send({ method: 'albedo/selected', params: params });
+  }
+  var measuring = 0;
+  function refresh() {
+    measuring = 0;
+    if (watched.length || passages.length) locate();
+    if (!pressed) selected();
   }
   function soon() {
-    if (watched.length && !measuring) measuring = requestAnimationFrame(locate);
+    if (!measuring) measuring = requestAnimationFrame(refresh);
   }
   function follow(params) {
-    watched = params && Array.isArray(params.selectors) ? params.selectors.filter(function (item) {
+    var listed = function (items) {
+      return Array.isArray(items) ? items.slice(0, 64) : [];
+    };
+    watched = listed(params && params.selectors).filter(function (item) {
       return typeof item === 'string';
-    }).slice(0, 64) : [];
+    });
+    passages = listed(params && params.passages).filter(function (item) {
+      return item && typeof item.key === 'string' && typeof item.selector === 'string' && typeof item.exact === 'string' && typeof item.prefix === 'string' && typeof item.suffix === 'string';
+    });
     soon();
   }
   if (embedded) {
     window.addEventListener('scroll', soon, true);
     window.addEventListener('resize', soon);
+    document.addEventListener('selectionchange', function () {
+      if (!pressed) soon();
+    });
+    window.addEventListener('pointerdown', function () {
+      pressed = true;
+    }, true);
+    window.addEventListener('pointerup', function () {
+      pressed = false;
+      soon();
+    }, true);
     if (typeof MutationObserver === 'function') {
-      var changes = new MutationObserver(soon);
+      var changes = new MutationObserver(function () {
+        if (watched.length || passages.length || showing) soon();
+      });
       var observe = function () {
         changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
       };

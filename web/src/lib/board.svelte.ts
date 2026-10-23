@@ -36,12 +36,21 @@ export type Target =
   | { kind: 'window'; window: string }
   | { kind: 'entry'; window: string; entry: string; step?: boolean; quote: string }
   | { kind: 'lines'; window: string; path: string; change: number; side: 'additions' | 'deletions'; start: number; end: number; quote: string }
-  | { kind: 'element'; window: string; selector: string; version: number; quote: string };
-/** A note on the canvas: free, or tied to a window, a message or step in a chat, lines in a diff, or a part of an artifact's page. */
-export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean }, 'note'>;
+  | { kind: 'element'; window: string; selector: string; version: number; quote: string }
+  /** A passage of text in a window, inside the entry it was found in when there is one (quote.ts). */
+  | { kind: 'text'; window: string; entry?: string; quote: string; prefix: string; suffix: string }
+  /** A passage of an artifact's page, inside the part `selector` names. */
+  | { kind: 'passage'; window: string; selector: string; version: number; quote: string; prefix: string; suffix: string };
+/**
+ * A note on the canvas: free, or tied to a window, a message or step in a
+ * chat, a passage of text, lines in a diff, or a part of an artifact's page.
+ * An unsent note goes with its session's next message unless `held` back.
+ */
+export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; held?: boolean }, 'note'>;
 export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | ArtifactWindow | NoteWindow;
 
-export const NOTE = { width: 260 };
+/** A note's width, and about how tall one just made stands. */
+export const NOTE = { width: 260, height: 110 };
 const ARTIFACT = { width: 720 };
 const TRACE = { width: 940 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
@@ -269,6 +278,19 @@ export class Board {
     return blocked ? { x: node.position.x - NOTE.width - 40, y } : right;
   }
 
+  /**
+   * Puts a note tied to something beside its window, level with a height on
+   * screen, stepping down past notes already there so they never stack.
+   */
+  noteBeside(target: Target, screenY: number): string | null {
+    const spot = this.besideWindow(target.window, screenY);
+    if (!spot) return null;
+    for (const other of this.notesOn(target.window)) if (Math.abs(other.position.x - spot.x) < NOTE.width && Math.abs(other.position.y - spot.y) < 60) spot.y = other.position.y + 72;
+    const id = this.addNote(spot, target);
+    this.#withFlow(() => this.reveal(id));
+    return id;
+  }
+
   /** Notes tied to anything in one window. */
   notesOn(window: string): NoteWindow[] {
     return this.nodes.filter((node): node is NoteWindow => node.type === 'note' && node.data.target?.window === window);
@@ -318,7 +340,7 @@ export class Board {
     const left = node.position.x * zoom + x;
     const top = node.position.y * zoom + y;
     const right = left + (node.width ?? SIZE.width) * zoom;
-    const bottom = top + (node.height ?? 720) * zoom;
+    const bottom = top + (node.height ?? (node.type === 'note' ? NOTE.height : 720)) * zoom;
     let dx = 0;
     let dy = 0;
     if (right > pane.width - margin) dx = pane.width - margin - right;
