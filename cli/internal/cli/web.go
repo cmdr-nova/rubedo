@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,20 +19,24 @@ import (
 
 func newWeb(deps Dependencies) *cobra.Command {
 	var port int
-	var noOpen, save bool
+	var noOpen, save, local bool
 	var allow []string
-	command := &cobra.Command{Use: "web", Short: "open the canvas client in a browser", Long: `Serve the browser client on 127.0.0.1 and open it. The daemon is found or
-started as for the terminal client. The page reaches the daemon through this
-command, which keeps the daemon's token; it signs the browser in with the link
-it prints, so keep that link to yourself. Stop it with Ctrl-C.
+	command := &cobra.Command{Use: "web", Short: "open the canvas client in a browser", Long: `Serve the browser client and open it. The daemon is found or started as for
+the terminal client. The page reaches the daemon through this command, which
+keeps the daemon's token; it signs the browser in with the link it prints, so
+keep that link to yourself. Stop it with Ctrl-C.
 
---allow opens it to devices on a network as well: it listens on this
-machine's addresses inside that network and prints a link for each, and only
-devices on an allowed network may connect. A network is CIDR (10.0.0.0/8) or
-an address whose trailing zeros stand for any (10.0.0.0, 100.64.0.0). Repeat
-it for several. --save remembers the networks given, in the daemon's settings,
-for every later albedo web; --save alone forgets them. Anyone holding a link
-controls the daemon, so only open it to your own devices.
+On a machine signed in to Tailscale it also serves your tailnet (100.64.0.0/10)
+and answers to the machine's tailnet name, printing a link for it; other
+devices on the tailnet open that link. --local serves this machine only.
+
+--allow opens it to devices on a network as well, instead of the tailnet: it
+listens on this machine's addresses inside that network and prints a link for
+each, and only devices on an allowed network may connect. A network is CIDR
+(10.0.0.0/8) or an address whose trailing zeros stand for any (10.0.0.0).
+Repeat it for several. --save remembers the networks given, in
+the daemon's settings, for every later albedo web; --save alone forgets them.
+Anyone holding a link controls the daemon, so only open it to your own devices.
 
 The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		dist := os.Getenv("ALBEDO_WEB_DIST")
@@ -54,10 +59,10 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, allow); err != nil {
 				return fmt.Errorf("cannot save the allowed networks: %w", err)
 			}
-		} else if len(allow) == 0 {
+		} else if len(allow) == 0 && !local {
 			allow = settings.UI.WebAllow
 		}
-		networks := make([]*net.IPNet, 0, len(allow))
+		var networks []*net.IPNet
 		for _, text := range allow {
 			network, err := webui.ParseNetwork(text)
 			if err != nil {
@@ -65,17 +70,33 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			}
 			networks = append(networks, network)
 		}
+		var tailnet webui.Tailnet
+		onTailnet := false
+		if !local {
+			tailnet, onTailnet = webui.CurrentTailnet(cmd.Context())
+		}
+		implicit := len(networks) == 0 && onTailnet
+		if implicit {
+			networks = []*net.IPNet{webui.TailscaleNetwork}
+		}
 		bind := "127.0.0.1"
-		var addresses []string
+		var addresses, names []string
 		if len(networks) > 0 {
-			local, err := webui.NetworkAddresses()
+			machine, err := webui.NetworkAddresses()
 			if err != nil {
 				return fmt.Errorf("cannot list this machine's network addresses: %w", err)
 			}
-			if addresses = server.Share(networks, local); len(addresses) == 0 {
+			addresses = server.Share(networks, machine)
+			if len(addresses) == 0 && !implicit {
 				return fmt.Errorf("this machine has no address in %s", strings.Join(allow, ", "))
 			}
-			bind = "0.0.0.0"
+			if len(addresses) > 0 {
+				bind = "0.0.0.0"
+			}
+			if onTailnet && slices.ContainsFunc(addresses, func(a string) bool { return webui.TailscaleNetwork.Contains(net.ParseIP(a)) }) {
+				server.Answer(tailnet.Names...)
+				names = tailnet.Names
+			}
 		}
 		listener, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(port)))
 		if err != nil {
@@ -105,6 +126,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			listener.Close()
 			return err
 		}
+		if len(names) > 0 {
+			fmt.Fprintf(out, "  on your tailnet: %s\n", server.LaunchURL(net.JoinHostPort(names[0], bound)))
+		}
 		for _, address := range addresses {
 			fmt.Fprintf(out, "  on the network: %s\n", server.LaunchURL(net.JoinHostPort(address, bound)))
 		}
@@ -123,7 +147,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	}}
 	command.Flags().IntVar(&port, "port", 4317, "port to serve on; 0 picks a free one")
 	command.Flags().BoolVar(&noOpen, "no-open", false, "print the link without opening a browser")
-	command.Flags().StringArrayVar(&allow, "allow", nil, "also serve devices on this network (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
+	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network instead of the tailnet (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
+	command.Flags().BoolVar(&local, "local", false, "serve this machine only, even on a tailnet")
+	command.MarkFlagsMutuallyExclusive("local", "allow")
 	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks for later runs (alone, forget them)")
 	return command
 }

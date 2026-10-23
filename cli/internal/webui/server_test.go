@@ -406,3 +406,29 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 		t.Fatalf("tunnel echoed %x, want %x", echo, frame)
 	}
 }
+
+func TestTailnetNamesAreAnsweredAndServedOnlyWhenRunning(t *testing.T) {
+	status := `{"BackendState":"Running","Self":{"DNSName":"Caladon.lan.klbr.net."}}`
+	tailnet, ok := parseTailnet([]byte(status))
+	if !ok || len(tailnet.Names) != 2 || tailnet.Names[0] != "caladon.lan.klbr.net" || tailnet.Names[1] != "caladon" {
+		t.Fatalf("parsed %v, %v", tailnet, ok)
+	}
+	for _, down := range []string{`{"BackendState":"Stopped","Self":{"DNSName":"a.b."}}`, `{"BackendState":"Running","Self":{}}`, `nope`} {
+		if _, ok := parseTailnet([]byte(down)); ok {
+			t.Errorf("%s was taken as a tailnet", down)
+		}
+	}
+
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	server.Share([]*net.IPNet{TailscaleNetwork}, []string{"100.64.0.8"})
+	server.Answer(tailnet.Names...)
+	for host, status := range map[string]int{"Caladon:4317": http.StatusOK, "caladon.lan.klbr.net:4317": http.StatusOK, "evil.example:4317": http.StatusMisdirectedRequest} {
+		call := request(http.MethodGet, "/api/sessions", server.key)
+		call.Host, call.RemoteAddr = host, "100.64.0.3:5000"
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, call)
+		if response.Code != status {
+			t.Errorf("%s: status %d, want %d", host, response.Code, status)
+		}
+	}
+}

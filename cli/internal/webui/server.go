@@ -81,6 +81,14 @@ func (s *Server) Share(networks []*net.IPNet, addresses []string) []string {
 	return shared
 }
 
+// Answer also accepts these names as the `Host` of a request, for the names
+// this machine is reached by on a network it shares to (Tailscale's MagicDNS).
+func (s *Server) Answer(names ...string) {
+	for _, name := range names {
+		s.hosts[strings.ToLower(name)] = true
+	}
+}
+
 // LaunchURL is the address that signs a browser in; it works once per
 // browser, which keeps the cookie after that.
 func (s *Server) LaunchURL(addr string) string {
@@ -247,7 +255,7 @@ func (s *Server) allowed(hostport string) bool {
 	if err != nil {
 		host = hostport
 	}
-	return s.hosts[strings.Trim(host, "[]")]
+	return s.hosts[strings.ToLower(strings.Trim(host, "[]"))]
 }
 
 // client lets this machine in, and devices on the shared networks. Unshared,
@@ -283,7 +291,7 @@ func ParseNetwork(text string) (*net.IPNet, error) {
 	}
 	ip := net.ParseIP(text).To4()
 	if ip == nil {
-		return nil, fmt.Errorf("%q is not an IPv4 address or a CIDR network", text)
+		return nil, fmt.Errorf("%q is not an IPv4 address or a CIDR network (on a tailnet albedo web already serves it; no --allow needed)", text)
 	}
 	bits := 32
 	for octet := 3; octet >= 0 && ip[octet] == 0; octet-- {
