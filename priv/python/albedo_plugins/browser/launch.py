@@ -15,6 +15,8 @@ import sys
 import tempfile
 from typing import BinaryIO, TYPE_CHECKING, TypeVar
 
+import albedo_proc
+
 from . import hooks
 from .errors import LaunchError
 from .transport import positive
@@ -192,6 +194,9 @@ class OwnedChrome:
         self.process: subprocess.Popen[bytes] | None = None
         self.log: BinaryIO | None = None
         self._lock_fd: int | None = None
+        # The watchdog, and the write end of its pipe (watchdog.py).
+        self._watchdog: subprocess.Popen[bytes] | None = None
+        self._watchdog_fd: int | None = None
         self._released = False
         try:
             # The profile's lock and marker are the browser's bookkeeping, not the
@@ -261,6 +266,53 @@ class OwnedChrome:
             start_new_session=(os.name == "posix"),
         )
         _LIVE.add(self)
+        if os.name == "posix":
+            self._watch()
+
+    def _watch(self) -> None:
+        """Starts the watchdog that ends Chrome if this kernel dies without
+        closing it. Without one, Chrome is still closed on a normal exit."""
+        assert self.process is not None
+        reading, writing = os.pipe()
+        try:
+            self._watchdog = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("watchdog.py")),
+                    str(self.process.pid),
+                    albedo_proc.leader_token(self.process.pid) or "",
+                    str(self.profile),
+                    str(self.profile / _LOCK),
+                    "temporary" if self.temporary else "kept",
+                ],
+                stdin=reading,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            os.close(writing)
+        else:
+            self._watchdog_fd = writing
+        finally:
+            os.close(reading)
+
+    def _unwatch(self) -> None:
+        """Tells the watchdog the kernel closed Chrome itself, and reaps it."""
+        if self._watchdog_fd is not None:
+            try:
+                os.write(self._watchdog_fd, b"x")
+            except OSError:
+                pass
+            os.close(self._watchdog_fd)
+            self._watchdog_fd = None
+        if self._watchdog is not None:
+            try:
+                self._watchdog.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self._watchdog.kill()
+                self._watchdog.wait()
+            self._watchdog = None
 
     async def endpoint(self) -> str:
         assert self.process is not None
@@ -329,6 +381,7 @@ class OwnedChrome:
                 pid=self.process.pid,
                 profile=str(self.profile),
             )
+        self._unwatch()
         if self.log is not None:
             self.log.close()
         if self._lock_fd is not None:

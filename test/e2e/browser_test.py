@@ -2,8 +2,12 @@
 
 import unittest
 import http.server
+import json
+import os
+import signal
 import threading
 import shutil
+import time
 from pathlib import Path
 
 from harness import Albedo, Provider, exclusive, python, text
@@ -87,18 +91,68 @@ Path({str(app.workspace / "passed")!r}).write_text('passed')
             self.assertTrue((app.workspace / "passed").exists(), app.history(session))
 
 
+def require_chrome(test):
+    if not (
+        shutil.which("chromium")
+        or shutil.which("google-chrome")
+        or shutil.which("chrome-headless-shell")
+        or Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").exists()
+        or Path("/Applications/Chromium.app/Contents/MacOS/Chromium").exists()
+    ):
+        test.skipTest("No Chrome or Chromium installed on this system")
+
+
+class BrowserLifetimeTests(unittest.TestCase):
+    def test_a_kernel_killed_outright_takes_its_browser_with_it(self):
+        require_chrome(self)
+        found = None
+
+        def reply(request):
+            if request["messages"][-1].get("role") == "user":
+                return python(
+                    f"""
+import json
+from albedo_plugins.browser import launch
+b = await browser.spawn()
+owner = next(iter(launch._LIVE))
+Path({str(found)!r}).write_text(json.dumps(
+    {{'kernel': os.getpid(), 'chrome': owner.process.pid, 'profile': str(owner.profile)}}
+))
+"""
+                )
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            found = app.workspace / "browser.json"
+            session = app.session()
+            app.prompt(session, "start a browser").close()
+            app.idle(session)
+            spawned = json.loads(found.read_text())
+            # SIGKILL skips the kernel's own cleanup; only the watchdog is left.
+            os.kill(spawned["kernel"], signal.SIGKILL)
+            deadline = time.monotonic() + 15
+            # The watchdog removes the profile once Chrome's group has ended.
+            while time.monotonic() < deadline and (
+                running(spawned["chrome"]) or Path(spawned["profile"]).exists()
+            ):
+                time.sleep(0.1)
+            self.assertFalse(running(spawned["chrome"]), "Chrome outlived its kernel")
+            self.assertFalse(Path(spawned["profile"]).exists())
+
+
+def running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class BrowserGestureTests(unittest.TestCase):
     def test_gestures_and_statement_bodies_in_a_real_browser(self):
-        if not (
-            shutil.which("chromium")
-            or shutil.which("google-chrome")
-            or shutil.which("chrome-headless-shell")
-            or Path(
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-            ).exists()
-            or Path("/Applications/Chromium.app/Contents/MacOS/Chromium").exists()
-        ):
-            self.skipTest("No Chrome or Chromium installed on this system")
+        require_chrome(self)
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):

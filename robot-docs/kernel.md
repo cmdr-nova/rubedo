@@ -74,6 +74,14 @@ processes. `browser.spawn()` uses a temporary profile and headless mode by defau
 `await b.close()` stops the owned process and removes that profile. Connecting to
 an external browser never takes ownership of its process.
 
+A spawned Chrome never outlives its kernel. A normal exit closes it from
+`atexit`; for a kernel that dies any other way (SIGKILL, a crash) each spawn
+starts `browser/watchdog.py` in its own session, reading a pipe only the
+kernel holds. `close()` writes a byte to it first and it exits; end of input
+without that byte ends Chrome's process group (`albedo_proc.terminate`) and
+removes its lock and temporary profile. It also exits once Chrome ends on its
+own.
+
 Automatic headless launches prefer `chrome-headless-shell` on PATH,
 then `$ALBEDO_HOME/browsers/chrome-headless-shell` (`~/.albedo` by default), before
 regular Chrome/Chromium. The Nix dev shell and packaged daemon put the shell on
