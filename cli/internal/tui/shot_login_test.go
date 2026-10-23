@@ -30,6 +30,18 @@ func init() {
 			m.nextLoginField()
 		})},
 		shotState{"account-profile", loginShot(func(m *LoginModel) { m.chooseAccount(m.Accounts[0]) })},
+		shotState{"new-profile-name", loginShot(nil, PickerSelectMsg{ID: "signin:claude"})},
+		shotState{"new-profile-name-taken", loginShot(func(m *LoginModel) { m.askProfileName("claude") }, append(typedKeys("work"), tea.KeyPressMsg{Code: tea.KeyEnter})...)},
+		shotState{"account-new-profile-name", loginShot(func(m *LoginModel) {
+			m.chooseAccount(m.Accounts[0])
+			*m, _ = m.Update(PickerSelectMsg{ID: newProfileRow})
+		})},
+		shotState{"credential-chooser", loginShot(func(m *LoginModel) { m.askProfileName("claude") }, tea.KeyPressMsg{Code: tea.KeyEnter})},
+		shotState{"credential-edit", loginShot(func(m *LoginModel) { focusLoginRow(m, "use:claude-team") }, tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})},
+		shotState{"profile-hints", loginShot(func(m *LoginModel) { focusLoginRow(m, "use:claude") })},
+		shotState{"rename", loginShot(func(m *LoginModel) { focusLoginRow(m, "use:claude") }, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
+		shotState{"rename-taken", loginShot(func(m *LoginModel) { m.askRename("claude"); m.TextInput.SetValue("work") }, tea.KeyPressMsg{Code: tea.KeyEnter})},
+		shotState{"new-profile-row", loginShot(func(m *LoginModel) { focusLoginRow(m, "signin:antigravity") })},
 		shotState{"account-service", loginShot(func(m *LoginModel) {
 			m.Accounts = append(m.Accounts, daemon.Account{Provider: "colab", ID: "acc-colab", Label: "ana@valefar", Kind: "service"})
 			m.buildChoosePicker()

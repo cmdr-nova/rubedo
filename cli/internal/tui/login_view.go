@@ -98,8 +98,11 @@ func (m LoginModel) body(width int) []string {
 	switch m.Step {
 	case StepSaving:
 		state := "saving provider…"
-		if m.Removing.Kind != "" {
+		switch {
+		case m.Removing.Kind != "":
 			state = "removing " + m.Removing.Kind + "…"
+		case m.Editing:
+			state = "saving " + m.Name + "…"
 		}
 		return []string{DefaultStyles.Faint.Render(state)}
 	case StepOAuth:
@@ -126,6 +129,14 @@ func (m LoginModel) body(width int) []string {
 // question is the label a text step asks for, and what it says beside it.
 func (m LoginModel) question() (string, []string) {
 	switch m.Step {
+	case StepProfileName:
+		notes := []string{"a name for this " + m.Provider + " profile; blank takes " + m.TextInput.Placeholder}
+		if m.SelectedAccount != nil {
+			notes = append(notes, "it signs in as "+m.SelectedAccount.Label)
+		}
+		return "profile name", append(notes, "naming a "+m.Provider+" profile you have updates it")
+	case StepRename:
+		return "new name", []string{"renames " + m.Name + "; the default and the sessions using it follow"}
 	case StepName:
 		notes := []string{"a name for this provider profile"}
 		if names := m.signInNames(); len(names) > 0 {
@@ -167,6 +178,12 @@ func (m LoginModel) hints() []hint {
 			hints = append(hints, hint{"enter", verb})
 		}
 		if item, ok := m.ChoosePicker.Highlighted(); ok && m.Step == StepChoose {
+			if name, ok := m.highlightedProfile(); ok {
+				if m.editable(name) {
+					hints = append(hints, hint{"ctrl+e", "edit"})
+				}
+				hints = append(hints, hint{"ctrl+r", "rename"})
+			}
 			if _, removable := m.removalFor(item.ID); removable {
 				hints = append(hints, hint{"ctrl+d", "remove"})
 			}
@@ -176,6 +193,10 @@ func (m LoginModel) hints() []hint {
 		return []hint{{"enter", "submit code"}, {"esc", "cancel"}}
 	case m.Step == StepAPIKey && m.Draft.APIKey != "":
 		return []hint{{"enter", "keeps the saved key"}, {"esc", "cancel"}}
+	case m.Step == StepRename:
+		return []hint{{"enter", "rename"}, {"esc", "back"}}
+	case m.Step == StepProfileName:
+		return []hint{{"enter", "continue"}, {"esc", "back"}}
 	}
 	return []hint{{"enter", "continue"}, {"esc", "cancel"}}
 }
@@ -183,13 +204,22 @@ func (m LoginModel) hints() []hint {
 // enterVerb says what enter does on the list the step shows, naming the
 // highlighted row's own action where the rows differ.
 func (m LoginModel) enterVerb() string {
-	if item, ok := m.pickerFor().Highlighted(); ok {
+	item, highlighted := m.pickerFor().Highlighted()
+	if highlighted {
 		if verb, known := m.rowVerb(item); known {
 			return verb
 		}
 	}
 	switch m.Step {
 	case StepAccountProfile:
+		if highlighted && item.ID == newProfileRow {
+			return "create"
+		}
+		return "use"
+	case StepCredential:
+		if highlighted && item.ID == anotherAccount {
+			return "sign in"
+		}
 		return "use"
 	case StepOAuthFlow:
 		return "sign in"
@@ -207,7 +237,10 @@ func (m LoginModel) rowVerb(item loginItem) (string, bool) {
 	case strings.HasPrefix(item.ID, "use:"):
 		return "use", true
 	case strings.HasPrefix(item.ID, "signin:"):
-		return "sign in", true
+		if login, ok := m.signInFor(strings.TrimPrefix(item.ID, "signin:")); ok && login.Kind == "service" {
+			return "sign in", true
+		}
+		return "set up", true
 	case strings.HasPrefix(item.ID, "account:"):
 		if account, ok := m.accountAt(item.ID); ok && account.Kind == "service" {
 			return "", true

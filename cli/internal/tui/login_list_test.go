@@ -70,13 +70,13 @@ func TestLoginDetailShowsWithoutEnter(t *testing.T) {
 	}
 }
 
-// The accounts picker lists four kinds of row under rules of their own, so a
+// The accounts picker lists each kind of row under a rule of its own, so a
 // person can see what a row is before pressing enter, and no row is cut off
 // before the word that names it.
 func TestChoosePickerGroupsEveryKindUnderItsOwnRule(t *testing.T) {
 	m := loginModel(120, 30)
 	view := ansi.Strip(m.View())
-	for _, rule := range []string{"providers 3", "accounts 1", "sign in 2", fmt.Sprintf("add a provider %d", len(customProviders))} {
+	for _, rule := range []string{"providers 3", "accounts 1", fmt.Sprintf("new profile %d", 2+len(customProviders))} {
 		if !strings.Contains(view, rule) {
 			t.Fatalf("the list is missing the %q rule:\n%s", rule, view)
 		}
@@ -96,8 +96,8 @@ func TestChoosePickerGroupsEveryKindUnderItsOwnRule(t *testing.T) {
 	for id, want := range map[string]string{
 		"use:work":      sectionProviders,
 		"account:0":     sectionAccounts,
-		"signin:claude": sectionSignIn,
-		"add-alibaba":   sectionAdd,
+		"signin:claude": sectionNew,
+		"add-alibaba":   sectionNew,
 	} {
 		if sections[id] != want {
 			t.Fatalf("%s sits under %q, want %q", id, sections[id], want)
@@ -133,7 +133,7 @@ func TestEnterVerbFollowsTheRow(t *testing.T) {
 		"use:work":      "use",
 		"account:0":     "use",
 		"account:1":     "",
-		"signin:claude": "sign in",
+		"signin:claude": "set up",
 		"add-alibaba":   "set up",
 	} {
 		focusLoginRow(&m, id)

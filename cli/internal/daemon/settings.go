@@ -153,6 +153,13 @@ func saveProvider(ctx context.Context, conn *Connection, name string, profile co
 	err := patchSettingsGroup(ctx, conn, "providers", etag, body, &change)
 	return err
 }
+
+// RenameProvider renames a saved profile. The default profile, its saved key
+// and every session on it follow the new name.
+func RenameProvider(ctx context.Context, conn *Connection, from, to, etag string) error {
+	var change protocol.ProviderSettingsChange
+	return patchSettingsGroup(ctx, conn, "providers", etag, map[string]any{"renames": map[string]string{from: to}}, &change)
+}
 func DeleteProvider(ctx context.Context, conn *Connection, name string, profiles config.Profiles) error {
 	body := map[string]any{"profiles": map[string]any{name: nil}}
 	if profiles.Active == name {

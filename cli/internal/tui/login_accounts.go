@@ -52,14 +52,14 @@ func (m LoginModel) accountAt(id string) (daemon.Account, bool) {
 const (
 	sectionProviders = "providers"
 	sectionAccounts  = "accounts"
+	sectionNew       = "new profile"
 	sectionSignIn    = "sign in"
-	sectionAdd       = "add a provider"
 )
 
 // buildChoosePicker lists everything /login can do: the profiles new sessions
-// can use, the accounts the daemon holds, the providers it can sign in to, and
-// the ones a profile can be set up for by hand. The rules say which is which,
-// so enter can mean one thing per section.
+// can use, the accounts the daemon holds, the kinds of profile it can make,
+// whether they sign in or take a key, and the service sign-ins tools use. The
+// rules say which is which, so enter can mean one thing per section.
 func (m *LoginModel) buildChoosePicker() {
 	var items []loginItem
 	for _, name := range slices.Sorted(maps.Keys(m.Profiles.Providers)) {
@@ -94,30 +94,41 @@ func (m *LoginModel) buildChoosePicker() {
 			note:    note,
 		})
 	}
+	var services []loginItem
 	for _, login := range m.SignIns {
 		accounts := m.accountsFor(login.Provider)
-		detail := login.Detail
-		if len(accounts) > 0 {
-			detail = joinDetail(detail, "signed in")
-		}
-		note := "enter signs in through the daemon; its tokens stay in creds.json"
 		if login.Kind == "service" {
-			note = "service sign-in for tools; its tokens stay in creds.json"
+			detail := login.Detail
+			if len(accounts) > 0 {
+				detail = joinDetail(detail, "signed in")
+			}
+			services = append(services, loginItem{
+				ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionSignIn,
+				facts: signInFacts(login, accounts),
+				note:  "service sign-in for tools; its tokens stay in creds.json",
+			})
+			continue
+		}
+		detail := "sign in"
+		if login.Detail != "" {
+			detail += " · " + login.Detail
 		}
 		items = append(items, loginItem{
-			ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionSignIn,
-			facts: signInFacts(login, accounts),
-			note:  note,
+			ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionNew,
+			lead:  DefaultStyles.Muted.Render("+"),
+			facts: append(signInFacts(login, accounts), loginFact{"auth", "one signed-in account, or a rotation of them"}),
+			note:  "enter names a new profile, then picks the account it signs in with",
 		})
 	}
 	for _, p := range customProviders {
 		items = append(items, loginItem{
-			ID: p.ID, Label: p.Label, Detail: p.Detail, section: sectionAdd,
+			ID: p.ID, Label: p.Label, Detail: p.Detail, section: sectionNew,
 			lead:  DefaultStyles.Muted.Render("+"),
 			facts: p.facts(),
-			note:  "enter creates this provider profile, or updates the one you have",
+			note:  "enter names a new profile, or updates the one you name",
 		})
 	}
+	items = append(items, services...)
 	m.ChoosePicker = newLoginPick("", items, "use:"+m.Profiles.Active, m.Width, m.Height)
 }
 
@@ -140,8 +151,12 @@ func (m LoginModel) profileFacts(settings config.Settings, extension string) []l
 	// The model and the extension are the pane's subtitle, so the facts start
 	// below them.
 	facts := []loginFact{{"protocol", cmp.Or(settings.Protocol, "not set")}}
-	if settings.AccountID != nil {
+	_, signIn := m.signInFor(extension)
+	switch {
+	case settings.AccountID != nil:
 		facts = append(facts, loginFact{"account", m.accountLabel(*settings.AccountID)})
+	case signIn && !hasKey(settings):
+		facts = append(facts, loginFact{"account", "rotates between signed-in accounts"})
 	}
 	if settings.Project != nil {
 		facts = append(facts, loginFact{"project", *settings.Project})
@@ -152,7 +167,7 @@ func (m LoginModel) profileFacts(settings config.Settings, extension string) []l
 	if settings.BaseURL != "" {
 		facts = append(facts, loginFact{"endpoint", settings.BaseURL})
 	}
-	switch _, signIn := m.signInFor(extension); {
+	switch {
 	case hasKey(settings):
 		facts = append(facts, loginFact{"key", "held by the daemon"})
 	case !signIn:
@@ -299,48 +314,51 @@ func (m LoginModel) selectAccountCmd(account daemon.Account) tea.Cmd {
 	})
 }
 
+// chooseAccount asks which profile an account signs in for: one of its
+// provider's profiles, or a new one. With none to choose from it goes
+// straight to naming the new one.
 func (m *LoginModel) chooseAccount(account daemon.Account) tea.Cmd {
 	if account.Kind == "service" {
 		m.Status = fmt.Sprintf("%s is ready for use with tools; ctrl+d removes it", account.Label)
 		return nil
 	}
-	var names []string
-	for name, profile := range m.Profiles.Providers {
-		if profile.Extension == account.Provider {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	if len(names) == 0 {
-		m.Name = account.Provider
-		m.Draft = config.Settings{Extension: account.Provider, Protocol: providerProtocol(account.Provider), AccountID: &account.ID}
-		m.Step = StepOAuthModels
-		return m.fetchCatalogCmd(account.Provider, "", m.Generation)
-	}
-	if len(names) == 1 {
-		m.Name = names[0]
-		m.Step = StepSaving
-		return m.selectAccountCmd(account)
-	}
 	m.SelectedAccount = &account
+	names := m.profilesOf(account.Provider)
+	if len(names) == 0 {
+		return m.askProfileName(account.Provider)
+	}
 	m.Step = StepAccountProfile
-	items := make([]loginItem, 0, len(names))
+	items := make([]loginItem, 0, len(names)+1)
+	initial := newProfileRow
 	for _, name := range names {
 		settings := m.Profiles.Providers[name]
-		extension := cmp.Or(settings.Extension, "openai")
 		item := loginItem{
-			ID:     name,
+			ID:     "profile:" + name,
 			Label:  name,
-			Detail: m.profileDetail(settings, extension),
-			facts:  m.profileFacts(settings, extension),
+			Detail: m.profileDetail(settings, account.Provider),
+			facts:  m.profileFacts(settings, account.Provider),
 			note:   "enter signs " + account.Label + " in for this profile",
 		}
-		if name == m.Profiles.Active {
+		switch {
+		case settings.AccountID != nil && *settings.AccountID == account.ID:
+			item.tag = DefaultStyles.Muted.Render("uses it")
+		case name == m.Profiles.Active:
 			item.tag = DefaultStyles.Muted.Render("active")
+		}
+		if initial == newProfileRow {
+			initial = item.ID
 		}
 		items = append(items, item)
 	}
-	m.ChoosePicker = newLoginPick("Choose the profile for this account", items, m.Profiles.Active, m.Width, m.Height)
+	items = append(items, loginItem{
+		ID:     newProfileRow,
+		Label:  "new profile",
+		Detail: "a new " + account.Provider + " profile",
+		lead:   DefaultStyles.Muted.Render("+"),
+		facts:  []loginFact{{"account", account.Label}},
+		note:   "enter names a new profile that signs in as " + account.Label,
+	})
+	m.ChoosePicker = newLoginPick("profile for "+account.Label, items, initial, m.Width, m.Height)
 	return m.ChoosePicker.Init()
 }
 
@@ -353,6 +371,8 @@ func providerProtocol(provider string) string {
 
 func (m *LoginModel) backToChoose() tea.Cmd {
 	m.Step = StepChoose
+	m.Editing = false
+	m.SelectedAccount = nil
 	m.buildChoosePicker()
 	return m.ChoosePicker.Init()
 }
@@ -377,14 +397,10 @@ func flowNote(flow string) string {
 }
 
 // startSignIn hands the provider to the daemon, which owns the PKCE pair, the
-// callback listener, and the token exchange.
+// callback listener, and the token exchange. The account it brings back goes
+// to the profile Name, drafted in Draft.
 func (m *LoginModel) startSignIn(login daemon.SignIn) tea.Cmd {
 	m.Provider = login.Provider
-	m.Name = login.Provider
-	m.Draft = config.Settings{Extension: login.Provider, Protocol: providerProtocol(login.Provider)}
-	if saved, ok := m.Profiles.Providers[login.Provider]; ok {
-		m.Draft = saved
-	}
 	m.Generation = nextPageGeneration()
 	m.LoginFields = slices.Clone(login.Fields)
 	m.LoginValues = map[string]json.RawMessage{}
