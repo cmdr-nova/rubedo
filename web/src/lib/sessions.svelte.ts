@@ -1,5 +1,6 @@
 import { ApiError, listSessions, type Session } from './api';
 import { followSessions, type StreamEvent } from './stream';
+import { notifications } from './notifications.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
 
@@ -8,8 +9,8 @@ export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
 // the list is polled.
 const POLL_MS = { streaming: 60_000, polling: 4000 };
 
-// One shared view of the daemon's root sessions. It stops while the tab is
-// hidden, so a backgrounded tab costs nothing.
+// One shared root-list follow stays live for background notifications.
+// Chat streams and regular list polling still pause while hidden.
 class Sessions {
   list = $state.raw<Session[]>([]);
   link = $state<Link>('connecting');
@@ -24,6 +25,7 @@ class Sessions {
 
   start() {
     document.addEventListener('visibilitychange', () => (document.hidden ? this.#pause() : this.#resume()));
+    notifications.start();
     this.#resume();
   }
 
@@ -32,14 +34,21 @@ class Sessions {
     this.#inflight?.abort();
     const controller = (this.#inflight = new AbortController());
     try {
-      this.list = await listSessions(controller.signal);
+      const next = await listSessions(controller.signal);
+      const previous = this.byId;
+      for (const session of next) notifications.changed(previous.get(session.id), session);
+      this.list = next;
+      notifications.prune(next);
       this.link = 'online';
       this.loaded = true;
     } catch (error) {
       if (controller.signal.aborted) return;
       this.link = error instanceof ApiError && error.status === 401 ? 'unauthorized' : 'offline';
     }
-    if (!document.hidden) this.#timer = setTimeout(() => this.refresh(), this.streaming ? POLL_MS.streaming : POLL_MS.polling);
+    if (!document.hidden || !this.streaming) {
+      const delay = document.hidden ? 30_000 : this.streaming ? POLL_MS.streaming : POLL_MS.polling;
+      this.#timer = setTimeout(() => this.refresh(), delay);
+    }
   }
 
   #resume() {
@@ -49,6 +58,7 @@ class Sessions {
         this.streaming = connected;
         if (!connected) this.#later(0);
       },
+      true,
     );
     this.refresh();
   }
@@ -57,9 +67,7 @@ class Sessions {
     clearTimeout(this.#timer);
     clearTimeout(this.#soon);
     this.#inflight?.abort();
-    this.#stopStream?.();
-    this.#stopStream = null;
-    this.streaming = false;
+    if (!this.streaming) this.#later(30_000);
   }
 
   /** Reads the list again shortly, once for a burst of changes. */
@@ -80,8 +88,10 @@ class Sessions {
         }
         const current = patched[at];
         const next: Session = { ...current, status: status ?? current.status, activity: activity ?? current.activity, activity_at: activity?.observed_at ?? current.activity_at };
+        notifications.changed(current, next);
         patched = patched.map((session, index) => (index === at ? next : session));
-      } else if (event.type === 'reset' || event.type === 'overflow' || event.type === 'invalidate') this.#later();
+      } else if (event.type === 'mail') notifications.mail(event.data, patched);
+      else if (event.type === 'reset' || event.type === 'overflow' || event.type === 'invalidate') this.#later();
     }
     if (patched !== this.list) this.list = patched;
   }

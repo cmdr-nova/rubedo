@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyText } from './api';
+  import { notifications } from './notifications.svelte';
   import { ACCENTS, DEFAULTS, FONT_FALLBACK, fontStack, prefs, readPalette, SEASONS, type Mode, type Palette, type Theme } from './prefs.svelte';
 
   // A pane at the top right, beside the button that opens it. It is not
@@ -109,6 +110,23 @@
 
 <section class="pane" bind:this={pane} aria-label="Settings">
   <h2>settings</h2>
+
+  <div class="group">
+    <label class="toggle">
+      <span>
+        <span class="label">notify me when work finishes</span>
+        <span class="note" id="notification-help">system notifications while this tab is hidden, for sessions on open boards or pinned. agent mail alerts its recipient.</span>
+      </span>
+      <input type="checkbox" role="switch" aria-label="notify me when work finishes" aria-describedby="notification-help notification-status" checked={notifications.enabled && notifications.permission === 'granted'} disabled={!notifications.supported || notifications.requesting} onchange={() => notifications.toggle()} />
+    </label>
+    <p class="note" id="notification-status" role="status">
+      {#if !notifications.supported}system notifications are unavailable in this browser. tab counts still work.
+      {:else if notifications.error}{notifications.error}
+      {:else if notifications.requesting}waiting for the browser’s permission…
+      {:else if notifications.permission === 'denied'}notifications are blocked. allow them in this site’s browser settings, then turn this on.
+      {:else}tab counts are always on, and clear when you return.{/if}
+    </p>
+  </div>
 
   <div class="group">
     <h3 id="theme-label">theme</h3>
@@ -561,6 +579,9 @@
   .toggle .note {
     margin-top: 2px;
   }
+  #notification-status {
+    min-height: 4.2em;
+  }
   /* The switch is the native checkbox, drawn as a track and a knob. */
   input[role='switch'] {
     flex: none;
@@ -573,7 +594,7 @@
     box-shadow: inset 0 0 0 1px var(--hover);
     cursor: pointer;
     appearance: none;
-    transition: background-color 160ms ease;
+    transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   input[role='switch']::after {
     content: '';
@@ -593,8 +614,18 @@
   input[role='switch']:checked::after {
     transform: translateX(14px);
   }
+  input[role='switch']:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
   input[role='switch']:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    input[role='switch'],
+    input[role='switch']::after {
+      transition: none;
+    }
   }
 </style>

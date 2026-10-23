@@ -267,3 +267,48 @@ test('an initial WebSocket failure falls back once per follow and SSE pauses and
     await new Promise(setImmediate);
   }
 });
+
+
+test('background list keeps the socket alive while chat follows stop and resume with their cursors', async (t) => {
+  const { api, sockets, visibility } = await browser(t);
+  const chat = follow(api, 'chat');
+  const events = [];
+  const stop = api.followSessions((batch) => events.push(...batch), () => {}, true);
+  const ws = sockets[0];
+  ws.open();
+  const [session, list] = ws.sent;
+  ws.message({ key: session.key, batch: batch(12) });
+  visibility(true);
+  assert.equal(ws.closes, 0);
+  assert.deepEqual(ws.sent.at(-1), { key: session.key, type: 'stop' });
+  ws.message({ key: list.key, batch: { events: [{ type: 'mail', data: { mail_id: 'reply' } }] } });
+  assert.equal(events[0].data.mail_id, 'reply');
+  visibility(false);
+  assert.deepEqual(ws.sent.at(-1), { ...session, after_generation: 'saved-generation', after_seq: '12' });
+  chat.stop();
+  stop();
+  assert.equal(ws.closes, 1);
+});
+
+test('a background list can connect and reconnect while hidden, including SSE fallback', async (t) => {
+  const { api, sockets, requests, visibility, fireTimeout } = await browser(t);
+  visibility(true);
+  const stop = api.followSessions(() => {}, () => {}, true);
+  const ws = sockets[0];
+  ws.open();
+  assert.equal(ws.sent[0].type, 'sessions');
+  ws.close();
+  fireTimeout(500);
+  assert.equal(sockets.length, 2);
+  sockets[1].close();
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, '/api/sessions?scope=roots');
+  assert.equal(requests[0].signal.aborted, false);
+  visibility(false);
+  visibility(true);
+  assert.equal(requests[0].signal.aborted, false);
+  stop();
+  assert.equal(requests[0].signal.aborted, true);
+  await new Promise(setImmediate);
+});

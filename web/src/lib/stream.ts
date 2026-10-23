@@ -18,6 +18,7 @@ const RETRY = { first: 500, most: 5000 };
 type Follow = {
   key: string;
   kind: 'session' | 'list';
+  background: boolean;
   sessionId?: string;
   onBatch: (batch: any) => void;
   onState: (connected: boolean) => void;
@@ -51,21 +52,38 @@ function closeSocket() {
   for (const follow of follows.values()) disconnected(follow);
 }
 
+function active(follow: Follow) {
+  return !document.hidden || follow.background;
+}
+
+function hasActive() {
+  return [...follows.values()].some(active);
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) closeSocket();
-  else ensureSocket();
+  if (!hasActive()) closeSocket();
+  else {
+    for (const follow of follows.values()) {
+      if (!active(follow) && follow.subscribed) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ key: follow.key, type: 'stop' }));
+        disconnected(follow);
+      }
+    }
+    ensureSocket();
+    for (const follow of follows.values()) if (active(follow)) sendFollow(follow);
+  }
 });
 
 function startFallback(follow: Follow) {
   if (follow.fallback) return;
   const path = follow.kind === 'list' ? '/sessions?scope=roots' : `/sessions/${follow.sessionId}?tail=0`;
-  follow.fallback = sseSubscribe(path, () => follow.after, (batch: any) => consume(follow, batch), follow.onState, follow.after);
+  follow.fallback = sseSubscribe(path, () => follow.after, (batch: any) => consume(follow, batch), follow.onState, follow.after, follow.background);
 }
 
 function ensureSocket() {
-  if (document.hidden || !follows.size) return;
+  if (!hasActive()) return;
   if (websocketUnavailable) {
-    for (const follow of follows.values()) startFallback(follow);
+    for (const follow of follows.values()) if (active(follow)) startFallback(follow);
     return;
   }
   if (socket) return;
@@ -81,7 +99,7 @@ function ensureSocket() {
 
   ws.onopen = () => {
     clearTimeout(timeout);
-    if (socket !== ws || document.hidden || !follows.size) { ws.close(); return; }
+    if (socket !== ws || !hasActive()) { ws.close(); return; }
     opened = true;
     socketDelay = RETRY.first;
     heartbeat = setInterval(() => {
@@ -106,7 +124,7 @@ function ensureSocket() {
     if (!opened) {
       websocketUnavailable = true;
       ensureSocket();
-    } else if (!document.hidden && follows.size) {
+    } else if (hasActive()) {
       const wait = socketDelay;
       socketDelay = Math.min(RETRY.most, socketDelay * 2);
       reconnect = setTimeout(ensureSocket, wait);
@@ -115,7 +133,7 @@ function ensureSocket() {
 }
 
 function sendFollow(follow: Follow) {
-  if (follow.subscribed || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (!active(follow) || follow.subscribed || !socket || socket.readyState !== WebSocket.OPEN) return;
   clearTimeout(follow.retry);
   follow.retry = undefined;
   const value = follow.kind === 'list'
@@ -144,25 +162,25 @@ function receive(raw: string) {
     consume(follow, value.batch);
   } else if (value.end || value.failure) {
     disconnected(follow);
-    if (document.hidden) return;
+    if (!active(follow)) return;
     const wait = follow.delay;
     follow.delay = Math.min(RETRY.most, follow.delay * 2);
     follow.retry = setTimeout(() => {
       follow.retry = undefined;
-      if (!follows.has(follow.key) || document.hidden) return;
+      if (!follows.has(follow.key) || !active(follow)) return;
       ensureSocket();
       sendFollow(follow);
     }, wait);
   }
 }
 
-function subscribe(kind: Follow['kind'], sessionId: string | undefined, onBatch: (batch: any) => void, onState: (connected: boolean) => void): () => void {
+function subscribe(kind: Follow['kind'], sessionId: string | undefined, onBatch: (batch: any) => void, onState: (connected: boolean) => void, background = false): () => void {
   const key = `tab-${++nextKey}`;
-  const follow: Follow = { key, kind, sessionId, onBatch, onState, after: {}, subscribed: false, delay: RETRY.first };
+  const follow: Follow = { key, kind, background, sessionId, onBatch, onState, after: {}, subscribed: false, delay: RETRY.first };
   follows.set(key, follow);
   ensureSocket();
   // onopen handles pending follows; an already-open socket needs this one now.
-  if (!document.hidden) sendFollow(follow);
+  sendFollow(follow);
   return () => {
     follows.delete(key);
     clearTimeout(follow.retry);
@@ -170,7 +188,7 @@ function subscribe(kind: Follow['kind'], sessionId: string | undefined, onBatch:
     if (follow.subscribed && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ key, type: 'stop' }));
     }
-    if (!follows.size) closeSocket();
+    if (!hasActive()) closeSocket();
   };
 }
 
@@ -178,8 +196,8 @@ export function follow(sessionId: string, onBatch: (batch: Batch) => void, onSta
   return subscribe('session', sessionId, onBatch, onState);
 }
 
-export function followSessions(onEvents: (events: StreamEvent[]) => void, onState: (connected: boolean) => void): () => void {
-  return subscribe('list', undefined, (batch) => onEvents(batch.events), onState);
+export function followSessions(onEvents: (events: StreamEvent[]) => void, onState: (connected: boolean) => void, background = false): () => void {
+  return subscribe('list', undefined, (batch) => onEvents(batch.events), onState, background);
 }
 
 /**
@@ -226,18 +244,17 @@ function release() {
  * names the query that continues after a handled batch. Returns the stop
  * function.
  *
- * A stream lets go of its connection while its tab is hidden and resumes
- * when it shows, so a tab left open in the background never starves the
- * one being looked at.
+ * Chat streams pause while hidden. The root-list follow can stay live
+ * for background completion alerts.
  */
-function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, string> | null, onBatch: (batch: T) => void, onState: (connected: boolean) => void, initial: Record<string, string> = {}): () => void {
+function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, string> | null, onBatch: (batch: T) => void, onState: (connected: boolean) => void, initial: Record<string, string> = {}, background = false): () => void {
   const controller = new AbortController();
   let after: Record<string, string> | null = initial;
   let delay = RETRY.first;
 
   const run = async () => {
     while (!controller.signal.aborted) {
-      if (document.hidden) {
+      if (document.hidden && !background) {
         await shown(controller.signal);
         continue;
       }
@@ -246,7 +263,7 @@ function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, stri
       for (const [key, value] of Object.entries(after ?? {})) query.set(key, value);
       if (!(await take(controller.signal))) return;
       const pause = new AbortController();
-      const hide = () => document.hidden && pause.abort();
+      const hide = () => document.hidden && !background && pause.abort();
       document.addEventListener('visibilitychange', hide);
       try {
         const response = await fetch(`/api${base}?${query}`, { headers: { accept: 'text/event-stream' }, signal: AbortSignal.any([controller.signal, pause.signal]) });
@@ -267,7 +284,7 @@ function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, stri
       onState(false);
       // Hidden, it waits for the tab to show; an ordinary end is a restart
       // or a deletion, and either way it asks again.
-      if (document.hidden) continue;
+      if (document.hidden && !background) continue;
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay = Math.min(RETRY.most, delay * 2);
     }

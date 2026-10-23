@@ -121,6 +121,21 @@ class Boards {
     this.entries = rest;
   }
 
+  #sessionBoard(id: string) {
+    return this.tabs.find((tab) => this.#get(tab.id).nodes.some((node) => node.type === 'session' && node.data.sessionId === id));
+  }
+
+  hasSession(id: string) {
+    return !!this.#sessionBoard(id);
+  }
+
+  /** Reuses an open board's chat before opening a new window. */
+  revealSession(session: Session) {
+    const tab = this.#sessionBoard(session.id);
+    if (tab) this.show(tab.id);
+    this.openSession(session);
+  }
+
   /** Opens a session: a window on the canvas, or the whole screen on a phone. */
   openSession(session: Session) {
     if (layout.phone) layout.open(session.id);
