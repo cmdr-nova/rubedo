@@ -9,11 +9,14 @@ from harness import Albedo, Provider, Reply, python, text
 class PythonToolsTests(unittest.TestCase):
     def setUp(self):
         self.arguments = None
+        self.tool = "python"
 
         def script(request):
             if request["messages"][-1].get("role") == "user":
                 if self.arguments is not None:
-                    return Reply("python", tool_arguments=self.arguments)
+                    return Reply(
+                        "python", tool_name=self.tool, tool_arguments=self.arguments
+                    )
                 return python(self.code)
             return text("done")
 
@@ -482,19 +485,28 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "[1, 2, 3]")
 
-    def call(self, arguments, session):
-        """The result of one python call made with exactly these arguments."""
-        self.arguments = arguments
+    def call(self, arguments, session, tool="python"):
+        """The result of one call to `tool` made with exactly these arguments."""
+        self.arguments, self.tool = arguments, tool
         self.app.prompt(session, "call the Python tool").close()
         self.app.idle(session)
-        self.arguments = None
+        self.arguments, self.tool = None, "python"
         return [
             json.loads(part["value"])
             for entry in self.app.history(session)["items"]
-            if entry["kind"] == "tool_result" and entry["tool"]["name"] == "python"
+            if entry["kind"] == "tool_result" and entry["tool"]["name"] == tool
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ][-1]
+
+    def test_a_call_naming_a_binding_runs_as_its_cell(self):
+        session = self.app.session()
+        (self.app.workspace / "note.txt").write_text("from the binding\n")
+        read = self.call({"path": "note.txt"}, session, tool="files.read")
+        self.assertEqual(read["status"], "ok", read)
+        self.assertIn("from the binding", read["value"])
+        missing = self.call({}, session, tool="nothing.here")
+        self.assertIn("NameError", missing["output"], missing)
 
     def test_timeout_is_optional(self):
         result = self.call({"code": "print('no timeout')"}, self.app.session())

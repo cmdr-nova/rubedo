@@ -902,13 +902,14 @@ class ExtensionTests(unittest.TestCase):
         after = self.snapshot()["kernel"]["instance_id"]
         self.assertEqual(after, before)
 
-    def test_calling_a_kernel_binding_by_tool_name_points_at_the_kernel(self):
-        """A capability that is a Python binding is not a callable tool."""
+    def test_calling_a_kernel_binding_by_tool_name_runs_it_in_the_kernel(self):
+        """A Python binding is no tool, but a call naming it runs as its cell."""
         requests = self.turn("call display as a tool", expected=2)
         tool_names = {tool["name"] for tool in requests[0]["tools"]}
         self.assertNotIn("display", tool_names)
-        refused = json.dumps(requests[1]["input"])
-        self.assertIn("python kernel", refused)
+        # The fixture passes {"code": ...}, which display itself rejects.
+        ran = json.dumps(requests[1]["input"])
+        self.assertIn("display() got an unexpected keyword argument", ran)
 
     # exclusive: restarts the daemon
     @exclusive
