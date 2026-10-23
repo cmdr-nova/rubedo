@@ -144,10 +144,13 @@
       }
       paths = next;
       if (highlights) paint(ranges);
+      // Under the end of the selection, kept on the canvas, so it shows
+      // wherever the window sits.
       const chosen = !tying.note && !pressed && selectionLines();
       const last = chosen && chosen.at(-1);
-      const beside = last && document.querySelector(`.svelte-flow__node[data-id="${CSS.escape(selection.current!.target.window)}"]`)?.getBoundingClientRect();
-      offer = last && beside ? local({ x: beside.right, y: last.top + last.height / 2 }) : null;
+      offer = last
+        ? { x: Math.max(8, Math.min(last.right - origin.left - 24, origin.width - 72)), y: Math.max(8, Math.min(last.bottom - origin.top + 6, origin.height - 32)) }
+        : null;
       if (tying.note && !board.nodes.some((node) => node.id === tying.note)) tying.note = null;
       if (tying.note) {
         const start = noteEnd(tying.note, tying.x);
@@ -239,7 +242,7 @@
   :global(::highlight(albedo-note-sent)) {
     background-color: color-mix(in oklab, var(--accent) 7%, transparent);
   }
-  /* In the margin beside the window, level with the end of the selection, where the note will go. */
+  /* Under the end of the selection; the note itself goes beside the window. */
   .selection-note {
     position: absolute;
     z-index: 5;
@@ -257,7 +260,6 @@
     border-radius: 999px;
     box-shadow: var(--shadow-raised);
     cursor: pointer;
-    transform: translate(8px, -50%);
   }
   .selection-note path {
     stroke: currentColor;
