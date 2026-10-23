@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/qr"
 	"albedo/cli/internal/webui"
 	"github.com/spf13/cobra"
 )
@@ -25,6 +26,9 @@ func newWeb(deps Dependencies) *cobra.Command {
 the terminal client. The page reaches the daemon through this command, which
 keeps the daemon's token; it signs the browser in with the link it prints, so
 keep that link to yourself. Stop it with Ctrl-C.
+
+In a terminal it also draws a QR code of the link another device can reach (the
+tailnet name, else the first network address) so a phone can scan it.
 
 On a machine signed in to Tailscale it also serves your tailnet (100.64.0.0/10)
 and answers to the machine's tailnet name, printing a link for it; other
@@ -137,11 +141,23 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			listener.Close()
 			return err
 		}
+		var phone string
 		if len(names) > 0 {
-			fmt.Fprintf(out, "  on your tailnet: %s\n", server.LaunchURL(net.JoinHostPort(names[0], bound)))
+			phone = server.LaunchURL(net.JoinHostPort(names[0], bound))
+			fmt.Fprintf(out, "  on your tailnet: %s\n", phone)
 		}
 		for _, address := range addresses {
-			fmt.Fprintf(out, "  on the network: %s\n", server.LaunchURL(net.JoinHostPort(address, bound)))
+			shared := server.LaunchURL(net.JoinHostPort(address, bound))
+			fmt.Fprintf(out, "  on the network: %s\n", shared)
+			if phone == "" {
+				phone = shared
+			}
+		}
+		// Only a link another device can reach is worth scanning.
+		if phone != "" && deps.Terminal != nil && deps.Terminal.Capable {
+			if code, err := qr.Encode(phone); err == nil {
+				fmt.Fprintf(out, "\n%s", code.Render())
+			}
 		}
 		if !noOpen && deps.Terminal != nil && deps.Terminal.OpenBrowser != nil {
 			deps.Terminal.OpenBrowser(link)
