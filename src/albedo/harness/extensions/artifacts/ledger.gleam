@@ -694,20 +694,36 @@ pub fn version(
   |> result.try(fn(rows) { list.first(rows) |> result.replace_error(NotFound) })
 }
 
-/// The version a frame names, when its key is the artifact's.
+/// The version a frame names (`None` for the latest), when its key is the
+/// artifact's.
 pub fn framed(
   store: Store,
   id: String,
   key: String,
-  number: Int,
+  number: Option(Int),
 ) -> Result(#(Artifact, Version), Error) {
   use artifact <- result.try(get(store, id))
   use <- bool.guard(
     !crypto.secure_compare(<<artifact.key:utf8>>, <<key:utf8>>),
     Error(NotFound),
   )
-  use found <- result.try(version(store, id, Some(number)))
+  use found <- result.try(version(store, id, number))
   Ok(#(artifact, found))
+}
+
+/// The artifact's latest version number, one row read, for a tab that waits
+/// on it.
+pub fn latest(store: Store, id: String) -> Result(Int, Error) {
+  storage.snapshot(store, fn(db) {
+    storage.rows(
+      db,
+      "SELECT version FROM artifacts WHERE id=?",
+      [sqlight.text(id)],
+      decode.field(0, decode.int, decode.success),
+    )
+  })
+  |> storage_error
+  |> result.try(fn(rows) { list.first(rows) |> result.replace_error(NotFound) })
 }
 
 /// The stored bytes of one file.

@@ -279,3 +279,8 @@ export function frameUrl(artifact: Pick<Artifact, 'id' | 'key'>, version: number
   const path = entry.split('/').map(encodeURIComponent).join('/');
   return `/frame/${artifact.id}.${artifact.key}/${version}/${path}`;
 }
+
+/** The page's address that follows the newest version, reloading as it moves. */
+export function latestFrameUrl(artifact: Pick<Artifact, 'id' | 'key'>): string {
+  return `/frame/${artifact.id}.${artifact.key}/latest/`;
+}

@@ -261,6 +261,33 @@ func TestArtifactFrameBoundary(t *testing.T) {
 	}
 }
 
+func TestALatestTabForwardsItsChecksUncached(t *testing.T) {
+	var asked []string
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RequestURI())
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/extensions/artifacts/frame/id.key/latest" {
+			w.Header().Set("Location", "latest/")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":2}`))
+	})
+	for _, target := range []string{"/frame/id.key/latest", "/frame/id.key/1/.albedo/version?after=1"} {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request(http.MethodGet, target, ""))
+		if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Content-Security-Policy") != frameHeaders["Content-Security-Policy"] {
+			t.Errorf("%s answered %d with %v", target, response.Code, response.Header())
+		}
+		if target == "/frame/id.key/latest" && (response.Code != http.StatusFound || response.Header().Get("Location") != "latest/") {
+			t.Errorf("the bare latest address redirected %d to %q", response.Code, response.Header().Get("Location"))
+		}
+	}
+	if want := []string{"/extensions/artifacts/frame/id.key/latest", "/extensions/artifacts/frame/id.key/1/.albedo/version?after=1"}; strings.Join(asked, " ") != strings.Join(want, " ") {
+		t.Fatalf("forwarded %v", asked)
+	}
+}
+
 func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 	var inputs []map[string]string
 	var paths []string

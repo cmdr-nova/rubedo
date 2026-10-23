@@ -3608,6 +3608,12 @@ type AnswerLoginParams struct {
 	IfMatch IfMatch `json:"If-Match"`
 }
 
+// GetArtifactLatestVersionParams defines parameters for GetArtifactLatestVersion.
+type GetArtifactLatestVersionParams struct {
+	// After The version the page shows; the answer waits for one past it.
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+}
+
 // ListArtifactsParams defines parameters for ListArtifacts.
 type ListArtifactsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -4231,35 +4237,42 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
-	ReportArtifactErrorWithBody(ctx context.Context, frame string, version int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ReportArtifactErrorWithBody(ctx context.Context, frame string, version string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReportArtifactErrorWithTextBody Record a failure in the page
 	//
 	// Takes a body of the `text/plain` content type.
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
-	ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version int64, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SaveArtifactStateWithBody Save the page's localStorage
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/state (the `SaveArtifactState` operationId).
-	SaveArtifactStateWithBody(ctx context.Context, frame string, version int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SaveArtifactStateWithBody(ctx context.Context, frame string, version string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SaveArtifactStateWithTextBody Save the page's localStorage
 	//
 	// Takes a body of the `text/plain` content type.
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/state (the `SaveArtifactState` operationId).
-	SaveArtifactStateWithTextBody(ctx context.Context, frame string, version int64, body SaveArtifactStateTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SaveArtifactStateWithTextBody(ctx context.Context, frame string, version string, body SaveArtifactStateTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetArtifactLatestVersion Wait for a newer version of an artifact
+	//
+	// What a page open on `latest/` in a tab of its own asks to know when to reload. With `after`, the daemon holds the answer until the latest version passes it or about 25 seconds pass; without, it answers at once. The version in the path only has to exist.
+	//
+	// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/version (the `GetArtifactLatestVersion` operationId).
+	GetArtifactLatestVersion(ctx context.Context, frame string, version string, params *GetArtifactLatestVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetArtifactFile Serve one file of one artifact version
 	//
-	// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html.
+	// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
 	//
 	// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/{path} (the `GetArtifactFile` operationId).
-	GetArtifactFile(ctx context.Context, frame string, version int64, path string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetArtifactFile(ctx context.Context, frame string, version string, path string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListArtifacts List artifacts, newest change first
 	//
@@ -5342,7 +5355,7 @@ func (c *Client) GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
-func (c *Client) ReportArtifactErrorWithBody(ctx context.Context, frame string, version int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ReportArtifactErrorWithBody(ctx context.Context, frame string, version string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportArtifactErrorRequestWithBody(c.Server, frame, version, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5359,7 +5372,7 @@ func (c *Client) ReportArtifactErrorWithBody(ctx context.Context, frame string, 
 // Takes a body of the `text/plain` content type.
 //
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
-func (c *Client) ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version int64, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportArtifactErrorRequestWithTextBody(c.Server, frame, version, body)
 	if err != nil {
 		return nil, err
@@ -5376,7 +5389,7 @@ func (c *Client) ReportArtifactErrorWithTextBody(ctx context.Context, frame stri
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/state (the `SaveArtifactState` operationId).
-func (c *Client) SaveArtifactStateWithBody(ctx context.Context, frame string, version int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) SaveArtifactStateWithBody(ctx context.Context, frame string, version string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSaveArtifactStateRequestWithBody(c.Server, frame, version, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5393,8 +5406,25 @@ func (c *Client) SaveArtifactStateWithBody(ctx context.Context, frame string, ve
 // Takes a body of the `text/plain` content type.
 //
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/state (the `SaveArtifactState` operationId).
-func (c *Client) SaveArtifactStateWithTextBody(ctx context.Context, frame string, version int64, body SaveArtifactStateTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) SaveArtifactStateWithTextBody(ctx context.Context, frame string, version string, body SaveArtifactStateTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSaveArtifactStateRequestWithTextBody(c.Server, frame, version, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetArtifactLatestVersion Wait for a newer version of an artifact
+//
+// What a page open on `latest/` in a tab of its own asks to know when to reload. With `after`, the daemon holds the answer until the latest version passes it or about 25 seconds pass; without, it answers at once. The version in the path only has to exist.
+//
+// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/version (the `GetArtifactLatestVersion` operationId).
+func (c *Client) GetArtifactLatestVersion(ctx context.Context, frame string, version string, params *GetArtifactLatestVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetArtifactLatestVersionRequest(c.Server, frame, version, params)
 	if err != nil {
 		return nil, err
 	}
@@ -5407,10 +5437,10 @@ func (c *Client) SaveArtifactStateWithTextBody(ctx context.Context, frame string
 
 // GetArtifactFile Serve one file of one artifact version
 //
-// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html.
+// `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
 //
 // Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/{path} (the `GetArtifactFile` operationId).
-func (c *Client) GetArtifactFile(ctx context.Context, frame string, version int64, path string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) GetArtifactFile(ctx context.Context, frame string, version string, path string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetArtifactFileRequest(c.Server, frame, version, path)
 	if err != nil {
 		return nil, err
@@ -7722,7 +7752,7 @@ func NewGetEventsRequest(server string) (*http.Request, error) {
 }
 
 // NewReportArtifactErrorRequestWithTextBody calls the generic ReportArtifactError builder with text/plain body
-func NewReportArtifactErrorRequestWithTextBody(server string, frame string, version int64, body ReportArtifactErrorTextRequestBody) (*http.Request, error) {
+func NewReportArtifactErrorRequestWithTextBody(server string, frame string, version string, body ReportArtifactErrorTextRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	if stringer, ok := interface{}(body).(fmt.Stringer); ok {
 		bodyReader = strings.NewReader(stringer.String())
@@ -7733,7 +7763,7 @@ func NewReportArtifactErrorRequestWithTextBody(server string, frame string, vers
 }
 
 // NewReportArtifactErrorRequestWithBody constructs an http.Request for the ReportArtifactError method, with any body, and a specified content type
-func NewReportArtifactErrorRequestWithBody(server string, frame string, version int64, contentType string, body io.Reader) (*http.Request, error) {
+func NewReportArtifactErrorRequestWithBody(server string, frame string, version string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -7745,7 +7775,7 @@ func NewReportArtifactErrorRequestWithBody(server string, frame string, version 
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -7776,7 +7806,7 @@ func NewReportArtifactErrorRequestWithBody(server string, frame string, version 
 }
 
 // NewSaveArtifactStateRequestWithTextBody calls the generic SaveArtifactState builder with text/plain body
-func NewSaveArtifactStateRequestWithTextBody(server string, frame string, version int64, body SaveArtifactStateTextRequestBody) (*http.Request, error) {
+func NewSaveArtifactStateRequestWithTextBody(server string, frame string, version string, body SaveArtifactStateTextRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	if stringer, ok := interface{}(body).(fmt.Stringer); ok {
 		bodyReader = strings.NewReader(stringer.String())
@@ -7787,7 +7817,7 @@ func NewSaveArtifactStateRequestWithTextBody(server string, frame string, versio
 }
 
 // NewSaveArtifactStateRequestWithBody constructs an http.Request for the SaveArtifactState method, with any body, and a specified content type
-func NewSaveArtifactStateRequestWithBody(server string, frame string, version int64, contentType string, body io.Reader) (*http.Request, error) {
+func NewSaveArtifactStateRequestWithBody(server string, frame string, version string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -7799,7 +7829,7 @@ func NewSaveArtifactStateRequestWithBody(server string, frame string, version in
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -7829,8 +7859,8 @@ func NewSaveArtifactStateRequestWithBody(server string, frame string, version in
 	return req, nil
 }
 
-// NewGetArtifactFileRequest constructs an http.Request for the GetArtifactFile method
-func NewGetArtifactFileRequest(server string, frame string, version int64, path string) (*http.Request, error) {
+// NewGetArtifactLatestVersionRequest constructs an http.Request for the GetArtifactLatestVersion method
+func NewGetArtifactLatestVersionRequest(server string, frame string, version string, params *GetArtifactLatestVersionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -7842,7 +7872,75 @@ func NewGetArtifactFileRequest(server string, frame string, version int64, path 
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/artifacts/frame/%s/%s/.albedo/version", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetArtifactFileRequest constructs an http.Request for the GetArtifactFile method
+func NewGetArtifactFileRequest(server string, frame string, version string, path string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "frame", frame, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}

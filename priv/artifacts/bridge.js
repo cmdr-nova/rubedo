@@ -12,7 +12,7 @@
 
   function post(path, body, keepalive) {
     try {
-      fetch(base + '.albedo/' + path, {
+      return fetch(base + '.albedo/' + path, {
         method: 'POST',
         mode: 'no-cors',
         body: body,
@@ -20,7 +20,9 @@
         keepalive: !!keepalive && body.length < 60000,
         credentials: 'omit'
       }).catch(function () {});
-    } catch (_) {}
+    } catch (_) {
+      return Promise.resolve();
+    }
   }
 
   // Storage. localStorage is kept per artifact, across reloads and versions;
@@ -90,11 +92,11 @@
   var pending = null;
   var timer = 0;
   function flush(closing) {
-    if (pending === null) return;
+    if (pending === null) return Promise.resolve();
     var body = pending;
     pending = null;
     clearTimeout(timer);
-    post('state', body, closing);
+    return post('state', body, closing);
   }
   var local = memory(saved, function (items) {
     pending = JSON.stringify(items);
@@ -422,6 +424,43 @@
         }
       );
     });
+  }
+
+  // A tab of its own on `latest/` reloads when the agent updates the page.
+  // The daemon holds each check open until there is a newer version or 25 s
+  // pass; a hidden tab stops asking until it is shown again.
+  if (boot.follow && !embedded) {
+    var checking = false;
+    var check = function () {
+      if (checking || document.hidden) return;
+      checking = true;
+      fetch(base + '.albedo/version?after=' + boot.version, { cache: 'no-store', credentials: 'omit' })
+        .then(function (response) {
+          // Deleted: nothing will come.
+          if (response.status === 404) return null;
+          if (!response.ok) throw new Error('no answer');
+          return response.json();
+        })
+        .then(function (answer) {
+          if (!answer) return;
+          if (answer.version > boot.version) {
+            // The saved storage lands before the next version reads it.
+            flush(false).then(function () {
+              location.reload();
+            });
+            return;
+          }
+          checking = false;
+          check();
+        }, function () {
+          setTimeout(function () {
+            checking = false;
+            check();
+          }, 5000);
+        });
+    };
+    document.addEventListener('visibilitychange', check);
+    check();
   }
 
   window.albedo = Object.freeze({

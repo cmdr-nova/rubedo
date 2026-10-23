@@ -77,6 +77,7 @@ pub fn inject(
   bridge: String,
   artifact: ledger.Artifact,
   version: Int,
+  follow: Bool,
   state: String,
 ) -> BitArray {
   let boot =
@@ -84,6 +85,8 @@ pub fn inject(
       #("id", json.string(artifact.id)),
       #("version", json.int(version)),
       #("latest", json.int(artifact.version)),
+      // Served from `latest/`, so a tab of its own reloads when it moves.
+      #("follow", json.bool(follow)),
       #("title", json.string(artifact.title)),
       #(
         "base",

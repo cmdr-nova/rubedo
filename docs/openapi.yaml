@@ -2848,6 +2848,16 @@ paths:
               schema:
                 type: string
                 format: binary
+        '302':
+          description: The bare version path goes to its folder (`latest` to `latest/`), and an empty path to an
+            entry inside a folder goes to that entry, so the page's relative paths resolve inside the version.
+          headers:
+            Location:
+              description: Relative to the request.
+              schema:
+                type: string
+        '304':
+          description: The file named by `If-None-Match` is still the one served.
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -2863,7 +2873,9 @@ paths:
         '404':
           $ref: '#/components/responses/Problem404'
       description: '`albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers
-        404. `path` may contain `/`; one ending in `/` serves its index.html.'
+        404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of
+        that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered
+        version are immutable.'
       parameters:
       - name: frame
         in: path
@@ -2875,9 +2887,10 @@ paths:
       - name: version
         in: path
         required: true
+        description: A version number, or `latest` for the newest.
         schema:
-          type: integer
-          minimum: 1
+          type: string
+          pattern: ^([1-9][0-9]*|latest)$
       - name: path
         in: path
         required: true
@@ -2920,9 +2933,10 @@ paths:
       - name: version
         in: path
         required: true
+        description: A version number, or `latest` for the newest.
         schema:
-          type: integer
-          minimum: 1
+          type: string
+          pattern: ^([1-9][0-9]*|latest)$
       requestBody:
         required: true
         content:
@@ -2966,9 +2980,10 @@ paths:
       - name: version
         in: path
         required: true
+        description: A version number, or `latest` for the newest.
         schema:
-          type: integer
-          minimum: 1
+          type: string
+          pattern: ^([1-9][0-9]*|latest)$
       requestBody:
         required: true
         content:
@@ -2976,6 +2991,70 @@ paths:
             schema:
               $ref: '#/components/schemas/ArtifactError'
         description: JSON sent as text/plain, so a sandboxed page can send it without a preflight.
+  /extensions/artifacts/frame/{frame}/{version}/.albedo/version:
+    get:
+      operationId: getArtifactLatestVersion
+      summary: Wait for a newer version of an artifact
+      tags:
+      - artifacts
+      description: What a page open on `latest/` in a tab of its own asks to know when to reload. With `after`,
+        the daemon holds the answer until the latest version passes it or about 25 seconds pass; without, it
+        answers at once. The version in the path only has to exist.
+      responses:
+        '200':
+          description: The artifact's latest version.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - version
+                properties:
+                  version:
+                    type: integer
+                    minimum: 1
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      parameters:
+      - name: frame
+        in: path
+        required: true
+        description: The artifact's id and capability key, joined by a dot.
+        schema:
+          type: string
+          maxLength: 128
+      - name: version
+        in: path
+        required: true
+        description: A version number, or `latest` for the newest.
+        schema:
+          type: string
+          pattern: ^([1-9][0-9]*|latest)$
+      - name: after
+        in: query
+        required: false
+        description: The version the page shows; the answer waits for one past it.
+        schema:
+          type: integer
+          minimum: 0
   /extensions/paperclips/items:
     get:
       operationId: listPaperclips

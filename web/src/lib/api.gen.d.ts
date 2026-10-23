@@ -770,7 +770,7 @@ export interface paths {
         };
         /**
          * Serve one file of one artifact version
-         * @description `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html.
+         * @description `albedo web` forwards `/frame/...` here; see robot-docs/artifacts.md. A wrong key answers 404. `path` may contain `/`; one ending in `/` serves its index.html, and an empty one the entry of that version. Under `latest` files are `no-cache` and the bridge is told to follow; the files of a numbered version are immutable.
          */
         get: operations["getArtifactFile"];
         put?: never;
@@ -809,6 +809,26 @@ export interface paths {
         put?: never;
         /** Record a failure in the page */
         post: operations["reportArtifactError"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/artifacts/frame/{frame}/{version}/.albedo/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wait for a newer version of an artifact
+         * @description What a page open on `latest/` in a tab of its own asks to know when to reload. With `after`, the daemon holds the answer until the latest version passes it or about 25 seconds pass; without, it answers at once. The version in the path only has to exist.
+         */
+        get: operations["getArtifactLatestVersion"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6722,7 +6742,8 @@ export interface operations {
             path: {
                 /** @description The artifact's id and capability key, joined by a dot. */
                 frame: string;
-                version: number;
+                /** @description A version number, or `latest` for the newest. */
+                version: string;
                 path: string;
             };
             cookie?: never;
@@ -6737,6 +6758,22 @@ export interface operations {
                 content: {
                     "*/*": string;
                 };
+            };
+            /** @description The bare version path goes to its folder (`latest` to `latest/`), and an empty path to an entry inside a folder goes to that entry, so the page's relative paths resolve inside the version. */
+            302: {
+                headers: {
+                    /** @description Relative to the request. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The file named by `If-None-Match` is still the one served. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
@@ -6754,7 +6791,8 @@ export interface operations {
             path: {
                 /** @description The artifact's id and capability key, joined by a dot. */
                 frame: string;
-                version: number;
+                /** @description A version number, or `latest` for the newest. */
+                version: string;
             };
             cookie?: never;
         };
@@ -6789,7 +6827,8 @@ export interface operations {
             path: {
                 /** @description The artifact's id and capability key, joined by a dot. */
                 frame: string;
-                version: number;
+                /** @description A version number, or `latest` for the newest. */
+                version: string;
             };
             cookie?: never;
         };
@@ -6814,6 +6853,44 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getArtifactLatestVersion: {
+        parameters: {
+            query?: {
+                /** @description The version the page shows; the answer waits for one past it. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The artifact's id and capability key, joined by a dot. */
+                frame: string;
+                /** @description A version number, or `latest` for the newest. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artifact's latest version. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        version: number;
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
         };
     };

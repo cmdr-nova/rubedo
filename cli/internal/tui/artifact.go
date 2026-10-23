@@ -36,6 +36,9 @@ func artifactRow(activity daemon.ToolActivity, width int) string {
 	return fit(rowAction{verb: verbArtifact, key: key}.mark()+DefaultStyles.Busy.Render(label), "", width)
 }
 
+// openArtifactAction opens the version a row names. The first version's row
+// names none, so it opens the address that follows the newest, and the tab
+// reloads itself as the agent revises the page.
 func (m ChatModel) openArtifactAction(key string) tea.Cmd {
 	id, versionText, ok := strings.Cut(key, ".")
 	version, err := strconv.ParseInt(versionText, 10, 64)
@@ -65,11 +68,11 @@ func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id strin
 		if err != nil {
 			return artifactOpenResult{Err: err}
 		}
-		entry := artifact.Entry
-		if entry == "" {
-			return artifactOpenResult{Err: errors.New("artifact has no entry page")}
+		shown := "latest"
+		if version > 1 {
+			shown = strconv.FormatInt(version, 10)
 		}
-		target := strings.TrimRight(base, "/") + "/frame/" + id + "." + key + "/" + strconv.FormatInt(version, 10) + "/" + entry
+		target := strings.TrimRight(base, "/") + "/frame/" + id + "." + key + "/" + shown + "/"
 		if openBrowser != nil {
 			openBrowser(target)
 		}

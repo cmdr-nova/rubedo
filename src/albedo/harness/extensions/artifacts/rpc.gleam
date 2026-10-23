@@ -2,6 +2,7 @@
 //// hash, saving versions, and reading back what the agent and the page made.
 
 import albedo/harness/extensions/artifacts/ledger
+import albedo/harness/extensions/artifacts/waiting
 import albedo/harness/rpc
 import gleam/bit_array
 import gleam/dynamic
@@ -133,6 +134,7 @@ fn dispatch(
         None -> Ok(Nil)
       })
       use #(artifact, created) <- result.try(ledger.save(store, save))
+      waiting.changed(artifact.id)
       Ok(
         json.object([
           #("artifact", summary(artifact)),
@@ -244,23 +246,13 @@ fn dispatch(
       use id <- result.try(known(id))
       use artifact <- result.try(ledger.get(store, id))
       use found <- result.try(ledger.version(store, id, version))
-      Ok(
-        json.object([
-          #(
-            "path",
-            json.string(
-              "/frame/"
-              <> artifact.id
-              <> "."
-              <> artifact.key
-              <> "/"
-              <> int_text(found.version)
-              <> "/"
-              <> found.entry,
-            ),
-          ),
-        ]),
-      )
+      let capability = "/frame/" <> artifact.id <> "." <> artifact.key <> "/"
+      // Without a version, the address that follows the newest.
+      let path = case version {
+        None -> capability <> "latest/"
+        Some(_) -> capability <> int_text(found.version) <> "/" <> found.entry
+      }
+      Ok(json.object([#("path", json.string(path))]))
     }
     _ -> Error(ledger.Invalid("unknown host operation"))
   }

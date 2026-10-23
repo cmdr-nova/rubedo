@@ -6,8 +6,10 @@ import albedo/daemon/http_api as api
 import albedo/harness/extension
 import albedo/harness/extensions/artifacts/frame
 import albedo/harness/extensions/artifacts/ledger
+import albedo/harness/extensions/artifacts/waiting
 import albedo/text_scalars
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -98,6 +100,7 @@ fn dispatch(
       use _ <- result.try(
         ledger.delete(daemon.ledger, id) |> result.map_error(failure),
       )
+      waiting.changed(id)
       Ok(no_content())
     }
     Post, ["frame", capability, version, ".albedo", "state"] -> {
@@ -136,8 +139,29 @@ fn dispatch(
       )
       Ok(no_content())
     }
+    Get, ["frame", capability, version, ".albedo", "version"] -> {
+      use #(artifact, _) <- result.try(framed(daemon, capability, version))
+      use query <- result.try(api.parameters(req, ["after"]))
+      use after <- result.try(api.integer_parameter(
+        query,
+        "after",
+        0,
+        1_000_000_000,
+      ))
+      use newest <- result.try(newer(
+        daemon,
+        artifact.id,
+        artifact.version,
+        after,
+      ))
+      Ok(
+        api.reply(200, json.object([#("version", json.int(newest))]))
+        |> response.set_header("cache-control", "no-store"),
+      )
+    }
     Get, ["frame", capability, version, ..rest] -> {
       use #(artifact, found) <- result.try(framed(daemon, capability, version))
+      let following = version == "latest"
       // A page asks for `my%20photo.png`; the manifest names `my photo.png`.
       let path =
         rest
@@ -145,6 +169,30 @@ fn dispatch(
           uri.percent_decode(segment) |> result.unwrap(segment)
         })
         |> string.join("/")
+      // A page's relative paths resolve against the folder in its address:
+      // a bare version would put them outside it, and an entry in a folder
+      // needs that folder.
+      use <- bool.lazy_guard(
+        path == "" && !string.ends_with(req.path, "/"),
+        fn() { Ok(redirect(version <> "/")) },
+      )
+      use <- bool.lazy_guard(
+        path == "" && string.contains(found.entry, "/"),
+        fn() {
+          Ok(redirect(
+            found.entry
+            |> string.split("/")
+            |> list.map(uri.percent_encode)
+            |> string.join("/"),
+          ))
+        },
+      )
+      let path = case path, string.ends_with(req.path, "/") {
+        "", _ -> found.entry
+        // Segments drop the trailing slash that asks for a folder's index.
+        _, True -> path <> "/"
+        _, False -> path
+      }
       use file <- result.try(
         frame.resolve(found.files, path)
         |> result.replace_error(api.Failure(
@@ -153,26 +201,42 @@ fn dispatch(
           "this artifact has no " <> text_scalars.take(path, 200),
         )),
       )
-      use data <- result.try(
-        ledger.data(daemon.ledger, file.hash) |> result.map_error(failure),
-      )
+      let etag = "\"" <> file.hash <> "\""
       case frame.is_html(file.path) {
-        False ->
+        False -> {
+          let cache = case following {
+            // `latest/` names another version's file after the next update.
+            True -> "no-cache"
+            // A version's files never change, so they keep for good.
+            False -> "private, max-age=31536000, immutable"
+          }
+          let fresh = request.get_header(req, "if-none-match") == Ok(etag)
+          use <- bool.lazy_guard(fresh, fn() {
+            Ok(
+              response.new(304)
+              |> response.set_header("cache-control", cache)
+              |> response.set_header("etag", etag)
+              |> response.set_body(mist.Bytes(bytes_tree.new())),
+            )
+          })
+          use data <- result.try(
+            ledger.data(daemon.ledger, file.hash) |> result.map_error(failure),
+          )
           Ok(
             response.new(200)
             |> response.set_header(
               "content-type",
               frame.content_type(file.path),
             )
-            // A version's files never change, so they keep for good.
-            |> response.set_header(
-              "cache-control",
-              "private, max-age=31536000, immutable",
-            )
-            |> response.set_header("etag", "\"" <> file.hash <> "\"")
+            |> response.set_header("cache-control", cache)
+            |> response.set_header("etag", etag)
             |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(data))),
           )
+        }
         True -> {
+          use data <- result.try(
+            ledger.data(daemon.ledger, file.hash) |> result.map_error(failure),
+          )
           use source <- result.try(
             bridge() |> result.map_error(api.Failure(503, "bridge_missing", _)),
           )
@@ -180,7 +244,15 @@ fn dispatch(
             ledger.state(daemon.ledger, artifact.id)
             |> result.map_error(failure),
           )
-          let page = frame.inject(data, source, artifact, found.version, state)
+          let page =
+            frame.inject(
+              data,
+              source,
+              artifact,
+              found.version,
+              following,
+              state,
+            )
           Ok(
             response.new(200)
             |> response.set_header(
@@ -201,6 +273,39 @@ fn dispatch(
 
 fn method_not_allowed() -> api.Failure {
   api.Failure(405, "method_not_allowed", "method not allowed")
+}
+
+// Relative to the request, so it holds behind `albedo web`'s `/frame/` too.
+fn redirect(location: String) -> response.Response(mist.ResponseData) {
+  response.new(302)
+  |> response.set_header("location", location)
+  |> response.set_header("cache-control", "no-store")
+  |> response.set_body(mist.Bytes(bytes_tree.new()))
+}
+
+// The latest version once it passes `after`: a tab open on `latest/` holds
+// this open until the agent updates the page, or 25 s pass.
+fn newer(
+  daemon: extension.Daemon,
+  id: String,
+  latest: Int,
+  after: Int,
+) -> Result(Int, api.Failure) {
+  use <- bool.guard(latest > after, Ok(latest))
+  let read = fn() {
+    ledger.latest(daemon.ledger, id) |> result.map_error(failure)
+  }
+  let listening = waiting.listen(id)
+  case read() {
+    Ok(latest) if latest <= after -> {
+      waiting.wait(id, listening, 25_000)
+      read()
+    }
+    settled -> {
+      waiting.wait(id, listening, 0)
+      settled
+    }
+  }
 }
 
 fn no_content() -> response.Response(mist.ResponseData) {
@@ -229,14 +334,18 @@ fn text(req: request.Request(BitArray)) -> Result(String, api.Failure) {
   |> result.replace_error(api.invalid("the body is not UTF-8"))
 }
 
-// `{id}.{key}` and a version number; anything wrong is the same 404, so a
-// frame path says nothing about artifacts it cannot open.
+// `{id}.{key}` and a version number or `latest`; anything wrong is the same
+// 404, so a frame path says nothing about artifacts it cannot open.
 fn framed(
   daemon: extension.Daemon,
   capability: String,
   version: String,
 ) -> Result(#(ledger.Artifact, ledger.Version), api.Failure) {
-  case string.split_once(capability, "."), int.parse(version) {
+  let number = case version {
+    "latest" -> Ok(None)
+    _ -> int.parse(version) |> result.map(Some)
+  }
+  case string.split_once(capability, "."), number {
     Ok(#(id, key)), Ok(version) ->
       case ledger.valid_id(id) {
         True ->

@@ -4,6 +4,9 @@ routes with the bridge, the page's storage and failures reach the agent, and
 the artifact outlives its session. See robot-docs/artifacts.md."""
 
 import json
+import re
+import threading
+import time
 import unittest
 import urllib.error
 
@@ -21,6 +24,8 @@ CELLS = {
     "revise script": "a = await artifacts.update(ID, files={'app.js': 'console.log(2)', 'img/dot.bin': None})\nprint(json.dumps(a))",
     "revise page": "a = await artifacts.update(ID, '<p>second page</p>', title='release timeline, revised')\nprint(json.dumps({**a, 'page': await artifacts.read(ID), 'first': (await artifacts.get(ID, 1)).files}))",
     "read back": "print(json.dumps({'state': await artifacts.state(ID), 'errors': await artifacts.errors(ID), 'mine': [a.id for a in await artifacts.list(session='current')]}))",
+    "make plain": "a = await artifacts.create('counter', files={'index.html': '<p>one</p>', 'app.js': '1'})\nprint(json.dumps(a))",
+    "update plain": "a = await artifacts.update(ID, files={'index.html': '<p>two</p>', 'app.js': '2'})\nprint(json.dumps(a))",
     "refused": """for make in (
     lambda: artifacts.create('built', files={'index.html': '<script src="/assets/app.js"></script>'}),
     lambda: artifacts.create('x' * 201, '<p>hi</p>'),
@@ -235,6 +240,77 @@ class ArtifactsTest(unittest.TestCase):
             self.refused(f"/extensions/artifacts/items/{self.artifact}"), 404
         )
         self.assertEqual(self.refused(frame + "/1/app.js"), 404)
+
+    def boot(self, page):
+        found = re.search(rb"window.__albedo=(.*?);\n", page)
+        assert found is not None, page[:200]
+        return json.loads(found[1])
+
+    def test_a_latest_address_follows_the_newest_version(self):
+        session = self.app.session()
+        output, _ = self.run_cell(session, "make plain")
+        self.artifact = json.loads(output)["id"]
+        key = json.loads(self.get(f"/extensions/artifacts/items/{self.artifact}")[2])[
+            "key"
+        ]
+        frame = f"/extensions/artifacts/frame/{self.artifact}.{key}"
+
+        # `latest/` serves the newest version's entry, told it is following;
+        # its files are revalidated, not kept for good.
+        status, headers, page = self.get(frame + "/latest/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"<p>one</p>", page)
+        boot = self.boot(page)
+        self.assertEqual((boot["version"], boot["follow"]), (1, True))
+        self.assertEqual(boot["base"], f"/frame/{self.artifact}.{key}/1/")
+        self.assertEqual(headers["cache-control"], "no-store")
+        status, headers, script = self.get(frame + "/latest/app.js")
+        self.assertEqual((script, headers["cache-control"]), (b"1", "no-cache"))
+        status, _, _ = self.get(
+            frame + "/latest/app.js", headers={"If-None-Match": headers["etag"]}
+        )
+        self.assertEqual(status, 304)
+        self.assertFalse(self.boot(self.get(frame + "/1/")[2])["follow"])
+        # Without the slash, relative paths would resolve outside the version.
+        status, headers, _ = self.get(frame + "/latest")
+        self.assertEqual((status, headers["location"]), (302, "latest/"))
+
+        # A tab asking past the version it shows waits until there is a newer one.
+        version = f"{frame}/1/.albedo/version"
+        self.assertEqual(json.loads(self.get(version)[2]), {"version": 1})
+        waited = {}
+
+        def wait():
+            started = time.monotonic()
+            status, headers, body = self.get(version + "?after=1")
+            waited.update(
+                status=status,
+                cache=headers["cache-control"],
+                answer=json.loads(body),
+                seconds=time.monotonic() - started,
+            )
+
+        waiter = threading.Thread(target=wait)
+        waiter.start()
+        time.sleep(1)
+        self.assertTrue(waiter.is_alive())
+        output, _ = self.run_cell(session, "update plain")
+        self.assertEqual(json.loads(output)["version"], 2)
+        waiter.join(timeout=30)
+        self.assertEqual(
+            (waited["status"], waited["cache"], waited["answer"]),
+            (200, "no-store", {"version": 2}),
+        )
+        self.assertLess(waited["seconds"], 20)
+
+        page = self.get(frame + "/latest/")[2]
+        self.assertIn(b"<p>two</p>", page)
+        self.assertEqual(self.boot(page)["version"], 2)
+        self.assertEqual(self.get(frame + "/latest/app.js")[2], b"2")
+        # Already newer, the answer comes at once.
+        started = time.monotonic()
+        self.assertEqual(json.loads(self.get(version + "?after=1")[2]), {"version": 2})
+        self.assertLess(time.monotonic() - started, 2)
 
 
 if __name__ == "__main__":

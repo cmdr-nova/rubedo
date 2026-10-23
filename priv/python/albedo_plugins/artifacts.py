@@ -273,7 +273,10 @@ class Artifacts:
         ]
 
     async def url(self, id: str, version: int | None = None) -> str:
-        """The page's address on the running albedo web, for the browser plugin."""
+        """The page's address on the running albedo web, for the browser plugin.
+
+        Without a version it is the `latest/` address, which follows updates.
+        """
         reply = cast(
             dict, await host("artifacts.frame", {"id": id, "version": version})
         )
