@@ -4,19 +4,14 @@
   import { windowName } from '../notes';
 
   // The notes that go with the chat's next message, as a pending review
-  // gathers its comments: one chip each, naming what it is on. A click shows
-  // the note on the canvas; × holds it back from the send without losing it,
-  // and + puts it back.
+  // gathers its comments: one chip each, naming what it is on (the send
+  // button counts them). A click shows the note on the canvas; × holds it
+  // back from the send without losing it, and + puts it back.
   let { board, notes, windowId }: { board: Board; notes: NoteWindow[]; windowId: string } = $props();
-  const going = $derived(notes.filter((note) => !note.data.held).length);
-  const held = $derived(notes.length - going);
   const name = (window: string) => (window === windowId ? 'this chat' : windowName(board, window));
 </script>
 
 <section class="tray" aria-label="notes">
-  <p>
-    {#if going}{going} {going === 1 ? 'note goes' : 'notes go'} with your next message{:else}no notes go with your next message{/if}{#if held}<span class="faint">{` · ${held} held back`}</span>{/if}
-  </p>
   <ul>
     {#each notes as note (note.id)}
       <li class:held={note.data.held}>
@@ -41,18 +36,7 @@
 
 <style>
   .tray {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
     margin: 0 0 6px;
-  }
-  p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 11.5px;
-  }
-  .faint {
-    color: var(--faint);
   }
   ul {
     display: flex;

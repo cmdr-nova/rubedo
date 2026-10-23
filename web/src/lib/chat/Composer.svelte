@@ -72,6 +72,7 @@
     field?.focus();
   }
   const ready = $derived(text.trim().length > 0 || marked.length > 0 || attached > 0);
+  const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
   function send() {
     if (!ready) return;
@@ -241,7 +242,8 @@
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor" /></svg>
       </button>
     {/if}
-    <button type="submit" class="send" disabled={!ready} aria-label="Send" title="Send (Enter)">
+    <button type="submit" class="send" class:notes={attached > 0} disabled={!ready} aria-label={attached ? `Send with ${notes}` : 'Send'} title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}>
+      {#if attached}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span>{attached}</span>{/if}
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
     </button>
   </div>
@@ -493,6 +495,18 @@
   .stop:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  /* Notes going with the message widen the button to say how many. */
+  .send.notes {
+    display: flex;
+    gap: 4px;
+    width: auto;
+    padding: 0 9px 0 8px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    border-radius: 999px;
   }
   .send:active:not(:disabled) {
     transform: scale(0.94);

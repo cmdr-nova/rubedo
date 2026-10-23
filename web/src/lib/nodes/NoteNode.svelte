@@ -111,10 +111,8 @@
   {:else if data.target}
     <footer>
       {#if problem}<span class="problem" title={problem}>not sent</span>
-      {:else if ready}
-        <button class="state nodrag" title={data.held ? 'put it back with your next message' : 'keep it out of your next message'} onclick={() => board?.updateNote(id, { held: !data.held })}>
-          {data.held ? 'held back' : 'goes with your next message'}
-        </button>
+      {:else if ready && data.held}
+        <button class="state nodrag" title="put it back with your next message" onclick={() => board?.updateNote(id, { held: false })}>held back</button>
       {/if}
       <span class="spacer"></span>
       <button class="send nodrag" disabled={!ready || sending} onclick={send} title="send it to albedo now, on its own (⌘↵)">send</button>
