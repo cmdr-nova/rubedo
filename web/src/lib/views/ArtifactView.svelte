@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { frameUrl } from '../api';
   import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
   import { boards } from '../boards.svelte';
@@ -34,6 +35,10 @@
   } = $props();
 
   const READABLE = 0.6;
+  /** How far, as a share, the page's zoom may lag the canvas's mid-zoom. */
+  const DRIFT = 0.1;
+  /** How long the canvas holds still before the page takes its zoom exactly. */
+  const SETTLE = 40;
 
   let frame = $state<HTMLIFrameElement>();
   let loaded = $state(false);
@@ -115,15 +120,17 @@
   // canvas's zoom as CSS zoom, which draws the page at that resolution, and
   // undoes the canvas's scale, so no scaled picture of it reaches the
   // screen. Chrome draws a scaled frame from another process blurry while
-  // it scrolls. Each zoom change draws the page again, so the zoom follows
-  // the canvas once it holds still and the page is scaled until then.
+  // it scrolls. Each zoom change draws the page again, so mid-zoom the
+  // frame catches up only once it is a tenth off, and settles on the
+  // canvas's zoom once that holds still; until then the page is scaled.
   const zoom = $derived(boards.board?.viewport.zoom ?? 1);
   let drawn = $state(boards.board?.viewport.zoom ?? 1);
   let across = $state(0);
   let down = $state(0);
   $effect(() => {
     const next = zoom;
-    const timer = setTimeout(() => (drawn = next), 150);
+    if (Math.abs(next / untrack(() => drawn) - 1) > DRIFT) drawn = next;
+    const timer = setTimeout(() => (drawn = next), SETTLE);
     return () => clearTimeout(timer);
   });
 </script>
