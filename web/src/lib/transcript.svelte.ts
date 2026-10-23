@@ -1,6 +1,7 @@
 import { readEntryContent, readHistory, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
+import type { Usage } from './context';
 import { follow, type Batch } from './stream';
 import { formatGap, outcome, type Mood } from './moods';
 
@@ -172,6 +173,9 @@ export class Transcript {
    */
   made = $state.raw<Made[]>([]);
 
+  /** The newest request's usage, from the stream's snapshot and its usage events; null before the first. */
+  usage = $state.raw<Usage | null>(null);
+
   blocks = $derived(this.#blocks());
   groups = $derived(group(this.blocks));
   /** Your newest message, until a reply follows it, so the chat can say whether the model has it. */
@@ -262,6 +266,7 @@ export class Transcript {
         case 'reset': {
           const snapshot = batch.snapshot ?? {};
           this.phase = snapshot.status?.phase ?? null;
+          if (snapshot.usage) this.usage = snapshot.usage.observed_at ? snapshot.usage : null;
           this.live = (snapshot.active_output ?? []).flatMap((output: any) =>
             output.kind === 'text' || output.kind === 'thinking' ? [{ id: output.message_id, kind: output.kind, text: output.text ?? '…' }] : [],
           );
@@ -272,6 +277,9 @@ export class Transcript {
         case 'status':
           this.phase = data.phase ?? null;
           if (this.phase === 'idle') this.#commit(null);
+          break;
+        case 'usage':
+          this.usage = data;
           break;
         case 'text':
         case 'thinking': {

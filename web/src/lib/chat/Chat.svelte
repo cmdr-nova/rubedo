@@ -19,6 +19,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
+  import ContextMeter from './ContextMeter.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { catalogue, invoke, type Command } from '../commands';
 
@@ -255,7 +256,7 @@
   }
 </script>
 
-{#snippet modelChip()}<ModelPicker session={session!} />{/snippet}
+{#snippet modelChip()}<ModelPicker session={session!} /><ContextMeter session={session!} {transcript} />{/snippet}
 
 <div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
   <div class="scroller nowheel" bind:this={scroller} onscroll={scrolled}>

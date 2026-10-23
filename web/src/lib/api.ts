@@ -82,6 +82,13 @@ export function getSession(sessionId: string, signal?: AbortSignal): Promise<Ses
   return get(`/sessions/${sessionId}?tail=0`, signal);
 }
 
+export type ContextWindow = components['schemas']['ContextWindow'];
+
+/** The window the session compacts against, which the context meter measures its share by. */
+export function getContextWindow(sessionId: string, signal?: AbortSignal): Promise<ContextWindow> {
+  return get(`/sessions/${sessionId}/context-window`, signal);
+}
+
 /** The sessions a session started: its child agents, with their own status. */
 export function listChildren(sessionId: string, signal?: AbortSignal): Promise<Session[]> {
   return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);
