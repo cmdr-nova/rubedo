@@ -192,7 +192,7 @@
         ./web/src
       ];
     };
-    npmDepsHash = "sha256-hF0cfyTp8lE80kJufFRf7io2VEqSGXXjQ2bka64TQKw=";
+    npmDepsHash = "sha256-eurmLkvwpdJz98qKHkeUyLAc5eqNEMNosmgVoxNWjq8=";
     installPhase = ''
       runHook preInstall
       cp -R dist $out
