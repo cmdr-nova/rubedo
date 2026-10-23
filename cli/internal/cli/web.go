@@ -98,6 +98,17 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 				names = tailnet.Names
 			}
 		}
+		// A wildcard listener binds beside one already on loopback (Go sets
+		// SO_REUSEADDR), and the loopback one keeps answering 127.0.0.1, so
+		// an older albedo web would silently shadow this one: claim loopback
+		// first to find out.
+		if bind != "127.0.0.1" && port != 0 {
+			probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			if err != nil {
+				return fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port to pick another): %w", port, err)
+			}
+			probe.Close()
+		}
 		listener, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(port)))
 		if err != nil {
 			return fmt.Errorf("cannot listen on %s:%d (use --port to pick another): %w", bind, port, err)
