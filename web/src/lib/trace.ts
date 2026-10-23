@@ -1,4 +1,4 @@
-import { listChildren, listJobs, readContentBatch, readHistory, readRequests, type HistoryEntry, type Job, type RequestRecord, type Session } from './api';
+import { ApiError, listChildren, listJobs, readContentBatch, readHistory, readRequests, type HistoryEntry, type Job, type RequestRecord, type Session } from './api';
 import type { Trace as CallTrace } from './burst';
 import { scaleLinear } from 'd3-scale';
 import { busy } from './live.svelte';
@@ -222,7 +222,7 @@ const PROBES = 8;
  * finds where the window starts by probing single rows, several at once,
  * rather than reading every page before it.
  */
-async function requestsStart(sessionId: string, start: number, signal?: AbortSignal): Promise<Found> {
+async function probeRequestsStart(sessionId: string, start: number, signal?: AbortSignal): Promise<Found> {
   const first = await readRequests(sessionId, 0, PAGE, signal);
   const last = first.items.at(-1);
   if (!last || !first.next || ended(last) >= start) return { rows: first.items, next: first.next && last ? last.sequence : null };
@@ -249,18 +249,27 @@ async function requestsStart(sessionId: string, start: number, signal?: AbortSig
   return { rows: [], next: low };
 }
 
-/** A session's model calls that overlap a window, read on from where `requestsStart` found it begins. */
-async function requestsBetween(from: Promise<Found>, sessionId: string, start: number, end: number, signal?: AbortSignal): Promise<RequestRecord[]> {
-  const found = await from;
-  const rows = [...found.rows];
-  let next = found.rows.length && at(found.rows.at(-1)!.started_at) > end ? null : found.next;
-  while (next !== null) {
-    const page = await readRequests(sessionId, next, PAGE, signal);
-    rows.push(...page.items);
-    const tail = page.items.at(-1);
-    next = page.next && tail && at(tail.started_at) <= end ? tail.sequence : null;
+// Capability detection is shared by all lanes, including simultaneous first reads.
+let sinceSupported: boolean | undefined;
+let checkingSince: Promise<void> | undefined;
+
+async function requestsStart(sessionId: string, start: number, signal?: AbortSignal): Promise<Found> {
+  if (checkingSince) await checkingSince;
+  if (sinceSupported === false) return probeRequestsStart(sessionId, start, signal);
+  const read = readRequests(sessionId, 0, PAGE, signal, Math.max(0, Math.floor(start)));
+  if (sinceSupported === undefined) checkingSince = read.then(() => { sinceSupported = true; }, (error) => {
+    if (error instanceof ApiError && error.status === 400) sinceSupported = false;
+  });
+  try {
+    const page = await read;
+    return { rows: page.items, next: page.next ? page.items.at(-1)!.sequence : null };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 400) throw error;
+    sinceSupported = false;
+    return probeRequestsStart(sessionId, start, signal);
+  } finally {
+    checkingSince = undefined;
   }
-  return rows.filter((row) => row.kind !== 'background' && at(row.started_at) <= end && ended(row) >= start);
 }
 
 /** A provider's failure as a sentence: the message inside a JSON error body, or the text as it came. */
@@ -381,39 +390,130 @@ function jobsBetween(jobs: Job[], start: number, end: number, now: number): JobS
     .sort((a, b) => a.start - b.start);
 }
 
+interface LaneCursor {
+  entries: HistoryEntry[];
+  rows: RequestRecord[];
+  sequence: number;
+  children?: Session[];
+  activity?: string | null;
+  running?: boolean;
+  jobs?: Job[];
+  tools?: Step[];
+  processed?: number;
+}
+
+/** Cursors belong to one trace window and are dropped after a failed read. */
+export class TraceCursor {
+  key = '';
+  lanes = new Map<string, LaneCursor>();
+
+  reset() {
+    this.key = '';
+    this.lanes.clear();
+  }
+}
+
+function mergedTools(id: string, lane: LaneCursor, entries: HistoryEntry[], now: number): Step[] {
+  const fresh = entries.filter((entry) => entry.position > (lane.processed ?? -1));
+  const pending = new Set(lane.tools?.filter((step) => step.open).map((step) => step.call));
+  const calls = entries.filter((entry) => pending.has(entry.id));
+  const updated = toolSteps(id, [...calls, ...fresh], now);
+  const known = new Map(lane.tools?.map((step) => [step.id, step]));
+  const starts = new Map<string, number>();
+  for (const entry of entries) if (entry.turn_id && !starts.has(entry.turn_id)) starts.set(entry.turn_id, entry.position);
+  for (const step of updated) {
+    if (step.turn) step.turn.from = starts.get(step.turn.id)!;
+    known.set(step.id, step);
+  }
+  lane.processed = entries.at(-1)?.position;
+  lane.tools = [...known.values()];
+  return lane.tools;
+}
+
+function cursorFor(cursor: TraceCursor, id: string): LaneCursor {
+  let lane = cursor.lanes.get(id);
+  if (!lane) {
+    lane = { entries: [], rows: [], sequence: -1 };
+    cursor.lanes.set(id, lane);
+  }
+  return lane;
+}
+
+async function appendHistory(id: string, lane: LaneCursor, signal?: AbortSignal): Promise<HistoryEntry[]> {
+  const fresh = await readTask(id, (lane.entries.at(-1)?.position ?? 0) + 1, null, signal);
+  lane.entries = [...lane.entries, ...fresh.entries];
+  return lane.entries;
+}
+
+function nextRequests(id: string, lane: LaneCursor, start: number, signal?: AbortSignal): Promise<Found> {
+  if (lane.sequence < 0) return requestsStart(id, start, signal);
+  return readRequests(id, lane.sequence, PAGE, signal).then((page) => ({ rows: page.items, next: page.next ? page.items.at(-1)!.sequence : null }));
+}
+
+async function appendRequests(id: string, lane: LaneCursor, start: number, end: number, signal?: AbortSignal, first = nextRequests(id, lane, start, signal)): Promise<RequestRecord[]> {
+  const found = await first;
+  let sequence = Math.max(0, lane.sequence);
+  const track = (rows: RequestRecord[]) => {
+    for (const row of rows) sequence = Math.max(sequence, row.sequence);
+    return rows;
+  };
+  track(found.rows);
+  // Keep background calls out of the lane, but advance past them too.
+  const rows = [...found.rows];
+  let next = found.rows.length && at(found.rows.at(-1)!.started_at) > end ? null : found.next;
+  while (next !== null) {
+    const page = await readRequests(id, next, PAGE, signal);
+    rows.push(...track(page.items));
+    const tail = page.items.at(-1);
+    next = page.next && tail && at(tail.started_at) <= end ? tail.sequence : null;
+  }
+  lane.sequence = sequence;
+  lane.rows = [...lane.rows, ...rows.filter((row) => row.kind !== 'background' && ended(row) >= start)];
+  return lane.rows.filter((row) => at(row.started_at) <= end);
+}
+
 /**
  * Reads the trace of `turns` turns from `from` in a session. One that
  * reaches the newest turn follows the session (`follows` undefined asks
  * which it is); one that ends on an older turn stays as it is. `onroot`
  * gets the session's own lane as soon as it is read, before its agents.
  */
-export async function readTrace(
+async function readTraceFrom(
   session: Session,
   from: number,
   turns: number,
   follows: boolean | undefined,
   signal?: AbortSignal,
   onroot?: (trace: Trace) => void,
+  cursor = new TraceCursor(),
 ): Promise<Trace> {
+  const key = `${session.id}:${from}:${turns}`;
+  if (cursor.key !== key || follows === false) cursor.reset();
+  cursor.key = key;
+  const saved = cursorFor(cursor, session.id);
   const now = Date.now();
   // What does not wait on the task's history starts with it: the agents,
   // the jobs, and the search for where its model calls begin, once the
   // first page says when the task opened.
-  const children = listChildren(session.id, signal);
+  const children = listChildren(session.id, signal).then((children) => { saved.children = children; return children; });
   const jobs = listJobs(session.id, signal).catch((): Job[] => []);
   let started = (_time: number) => {};
-  const begun = new Promise<number>((resolve) => (started = resolve)).then((time) => requestsStart(session.id, time - 1000, signal));
+  const begun = new Promise<number>((resolve) => (started = resolve)).then((time) => nextRequests(session.id, saved, time - 1000, signal));
   // Read as a task, the newest turns already hold everything after `from`.
-  const { entries, newest } = await readTask(session.id, from, follows ? null : turns, signal, started);
+  const incremental = saved.entries.length > 0 && follows === true;
+  const { entries, newest } = incremental
+    ? { entries: await appendHistory(session.id, saved, signal), newest: true }
+    : await readTask(session.id, from, follows ? null : turns, signal, started);
+  saved.entries = entries;
   const following = follows ?? newest;
   const opened = at(entries[0]?.created_at);
   started(opened || now);
   // A followed session that works is still going; otherwise the task ends with its last entry.
   const closed = entries.reduce((latest, entry) => Math.max(latest, at(entry.created_at) || 0), opened);
   const going = following && busy(session);
-  const window = { start: opened, end: going ? now : closed };
-  const rows = await requestsBetween(begun, session.id, window.start - 1000, window.end + 1000, signal);
-  const steps = [...rows.map((row) => modelStep(session.id, row, now)), ...toolSteps(session.id, entries, now)];
+  const window = { start: opened, end: going ? now : closed, follows: following };
+  const rows = await appendRequests(session.id, saved, window.start - 1000, window.end + 1000, signal, begun);
+  const steps = [...rows.map((row) => modelStep(session.id, row, now)), ...mergedTools(session.id, saved, entries, now)];
   const root = { ...laneOf(session, null, 0, steps, jobsBetween(await jobs, window.start, window.end, now)), busy: going };
   window.end = Math.max(window.end, root.end);
 
@@ -433,7 +533,7 @@ export async function readTrace(
   const lanes: Lane[] = [root];
   const links: Link[] = [];
   const mail = entries.filter((entry) => entry.mail?.sender_session_id);
-  await agentsOf(root, children, window, now, lanes, links, signal);
+  await agentsOf(root, children, window, now, lanes, links, cursor, signal);
   for (const lane of lanes) {
     if (lane === root) continue;
     // A reply: the agent's mail landing, and the parent's next step.
@@ -450,8 +550,26 @@ export async function readTrace(
   return assemble(lanes, links);
 }
 
+/** Reads new rows from a window's cursors; a failed read discards them. */
+export async function readTrace(
+  session: Session,
+  from: number,
+  turns: number,
+  follows: boolean | undefined,
+  signal?: AbortSignal,
+  onroot?: (trace: Trace) => void,
+  cursor = new TraceCursor(),
+): Promise<Trace> {
+  try {
+    return await readTraceFrom(session, from, turns, follows, signal, onroot, cursor);
+  } catch (error) {
+    cursor.reset();
+    throw error;
+  }
+}
+
 /** Adds the agents a lane started inside the window, depth first, with their spawn links. */
-async function agentsOf(parent: Lane, listed: Promise<Session[]>, window: { start: number; end: number }, now: number, lanes: Lane[], links: Link[], signal?: AbortSignal) {
+async function agentsOf(parent: Lane, listed: Promise<Session[]>, window: { start: number; end: number; follows: boolean }, now: number, lanes: Lane[], links: Link[], cursor: TraceCursor, signal?: AbortSignal) {
   if (parent.depth >= DEPTH) return;
   const children = (await listed).filter((child) => {
     const born = at(child.created_at);
@@ -459,15 +577,30 @@ async function agentsOf(parent: Lane, listed: Promise<Session[]>, window: { star
   });
   const read = await Promise.all(
     children.map(async (child) => {
-      const span = { start: Math.max(window.start, at(child.created_at)), end: window.end };
+      const end = window.follows ? Math.max(window.end, at(child.activity_at) || 0, busy(child) ? now : 0) : window.end;
+      const span = { start: Math.max(window.start, at(child.created_at)), end };
       // Its own agents are listed while it is read.
-      const below = parent.depth + 1 < DEPTH ? listChildren(child.id, signal) : Promise.resolve([]);
+      const saved = cursorFor(cursor, child.id);
+      const activity = child.activity_at ?? child.created_at;
+      const changed = saved.activity !== activity || busy(child) || saved.running || !!saved.tools?.some((step) => step.open);
+      const discover = changed || !saved.children || saved.children.some(busy);
+      const below = parent.depth + 1 < DEPTH && discover
+        ? listChildren(child.id, signal)
+        : Promise.resolve(saved.children ?? []);
+      let history = Promise.resolve(saved.entries);
+      if (!saved.entries.length) history = readWindow(child.id, span.start, span.end, signal);
+      else if (changed) history = appendHistory(child.id, saved, signal);
       const [entries, rows, jobs] = await Promise.all([
-        readWindow(child.id, span.start, span.end, signal),
-        requestsBetween(requestsStart(child.id, span.start, signal), child.id, span.start, span.end, signal),
-        listJobs(child.id, signal).catch((): Job[] => []),
+        history,
+        changed ? appendRequests(child.id, saved, span.start, span.end, signal) : Promise.resolve(saved.rows),
+        changed || saved.jobs?.some((job) => job.state === 'running') ? listJobs(child.id, signal) : Promise.resolve(saved.jobs ?? []),
       ]);
-      return { child, below, jobs: jobsBetween(jobs, span.start, span.end, now), steps: [...rows.map((row) => modelStep(child.id, row, now)), ...toolSteps(child.id, entries, now)] };
+      saved.entries = entries;
+      saved.children = await below;
+      saved.activity = activity;
+      saved.running = busy(child);
+      saved.jobs = jobs;
+      return { child, below, jobs: jobsBetween(jobs, span.start, span.end, now), steps: [...rows.map((row) => modelStep(child.id, row, now)), ...mergedTools(child.id, saved, entries.filter((entry) => at(entry.created_at) <= span.end), now)] };
     }),
   );
   for (const { child, below, steps, jobs } of read.sort((a, b) => at(a.child.created_at) - at(b.child.created_at))) {
@@ -478,7 +611,7 @@ async function agentsOf(parent: Lane, listed: Promise<Session[]>, window: { star
     const born = at(child.created_at);
     const spawner = parent.steps.find((step) => step.kind === 'tool' && step.start <= born && step.end >= born - 500);
     if (spawner) links.push({ id: `spawn:${lane.id}`, from: spawner.id, to: lane.steps[0].id, kind: 'spawn' });
-    await agentsOf(lane, below, window, now, lanes, links, signal);
+    await agentsOf(lane, below, window, now, lanes, links, cursor, signal);
   }
 }
 
@@ -492,11 +625,11 @@ export interface Details {
  * The parts of tool calls the history pages only referenced, by step id:
  * read after the trace shows, in one walk per agent.
  */
-export async function details(trace: Trace, signal?: AbortSignal): Promise<Map<string, Details>> {
+export async function details(trace: Trace, signal?: AbortSignal, known?: ReadonlyMap<string, Details>): Promise<Map<string, Details>> {
   const found = new Map<string, Details>();
   await Promise.all(
     trace.lanes.map(async (lane) => {
-      const wanted = lane.steps.filter((step) => step.entry || step.traced);
+      const wanted = lane.steps.filter((step) => (step.entry && !known?.get(step.id)?.input) || (step.traced && !known?.get(step.id)?.did));
       for (let index = 0; index < wanted.length; index += 100) {
         const batch = wanted.slice(index, index + 100);
         const ids = batch.flatMap((step) => [step.entry, step.traced].filter((id): id is string => !!id));
@@ -504,7 +637,7 @@ export async function details(trace: Trace, signal?: AbortSignal): Promise<Map<s
         for (const step of batch) {
           const input = parsed(step.entry && fields.get(step.entry)?.arguments);
           const did = parsed(step.traced && fields.get(step.traced)?.trace);
-          found.set(step.id, { input: inputOf(input) ?? undefined, did: did && typeof did === 'object' ? (did as CallTrace) : undefined });
+          found.set(step.id, { input: inputOf(input) ?? known?.get(step.id)?.input, did: did && typeof did === 'object' ? (did as CallTrace) : known?.get(step.id)?.did });
         }
       }
     }),

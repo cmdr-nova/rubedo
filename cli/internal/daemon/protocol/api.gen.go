@@ -3893,8 +3893,11 @@ type GetContextParams struct {
 	SectionID  *ID      `form:"section_id,omitempty" json:"section_id,omitempty"`
 	Page       *Counter `form:"page,omitempty" json:"page,omitempty"`
 	After      *Counter `form:"after,omitempty" json:"after,omitempty"`
-	Limit      *Limit   `form:"limit,omitempty" json:"limit,omitempty"`
-	Next       *Next    `form:"next,omitempty" json:"next,omitempty"`
+
+	// SinceMs Requests only. Include attempts finished at or after this Unix timestamp in milliseconds.
+	SinceMs *Counter `form:"since_ms,omitempty" json:"since_ms,omitempty"`
+	Limit   *Limit   `form:"limit,omitempty" json:"limit,omitempty"`
+	Next    *Next    `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // GetSessionFileParams defines parameters for GetSessionFile.
@@ -4932,7 +4935,7 @@ type ClientInterface interface {
 
 	// GetContext Inspect prepared context or request records
 	//
-	// Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
+	// Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/since_ms/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
 	//
 	// Corresponds with GET /sessions/{session_id}/context (the `GetContext` operationId).
 	GetContext(ctx context.Context, sessionID ID, params *GetContextParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6963,7 +6966,7 @@ func (c *Client) CompactSession(ctx context.Context, sessionID ID, body CompactS
 
 // GetContext Inspect prepared context or request records
 //
-// Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
+// Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/since_ms/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
 //
 // Corresponds with GET /sessions/{session_id}/context (the `GetContext` operationId).
 func (c *Client) GetContext(ctx context.Context, sessionID ID, params *GetContextParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11820,6 +11823,18 @@ func NewGetContextRequest(server string, sessionID ID, params *GetContextParams)
 		if params.After != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.SinceMs != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "since_ms", *params.SinceMs, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

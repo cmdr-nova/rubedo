@@ -462,11 +462,13 @@ pub type Row {
   )
 }
 
-/// Rows after `after`, oldest first, at most `limit`; the id to continue from.
+/// Rows after `after` finished at or after `since_ms`, oldest first;
+/// at most `limit` rows and the id to continue from.
 pub fn page(
   database: store.Store,
   session: String,
   after: Int,
+  since_ms: Int,
   limit: Int,
 ) -> Result(#(List(Row), Int), String) {
   store.snapshot(database, fn(db) {
@@ -474,8 +476,13 @@ pub fn page(
       db,
       "SELECT "
         <> columns
-        <> " FROM provider_requests WHERE session=? AND id>? ORDER BY id LIMIT ?",
-      [sqlight.text(session), sqlight.int(after), sqlight.int(limit)],
+        <> " FROM provider_requests WHERE session=? AND id>? AND finished_ms>=? ORDER BY id LIMIT ?",
+      [
+        sqlight.text(session),
+        sqlight.int(after),
+        sqlight.int(since_ms),
+        sqlight.int(limit),
+      ],
       row_decoder(),
     ))
     let next =

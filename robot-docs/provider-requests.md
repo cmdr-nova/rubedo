@@ -57,8 +57,12 @@ Within one projection the request is append-only, so equal head hash plus equal 
 ## Local API
 
 `GET /sessions/{session_id}/context?view=requests` reads paged provider
-request records from the store. `after` is a durable request-record ID;
-opaque `next` continues the same query. The route requires the daemon token.
+request records from the store. `after` is a durable request-record ID.
+Optional `since_ms` is a nonnegative Unix timestamp in milliseconds: only
+attempts finished at or after it are returned. Records remain oldest ID first.
+Opaque `next` continues the same query; repeat its filters, including `since_ms`,
+and limit unchanged. Prepared context views reject `since_ms`. The route
+requires the daemon token.
 These records and the server's quota observations use the same stored facts.
 See the [HTTP contract](../docs/http-api-design.md#prepared-context-and-request-records)
 for fields and bounds.

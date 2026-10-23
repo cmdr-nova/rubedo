@@ -8,7 +8,7 @@
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
   import { commandName, oneLine } from '../burst';
-  import { clockOf, count, details, readTrace, span, spent, totals, turnBefore, type Details, type Lane, type Spent, type Step, type Trace } from '../trace';
+  import { clockOf, count, details, readTrace, TraceCursor, span, spent, totals, turnBefore, type Details, type Lane, type Spent, type Step, type Trace } from '../trace';
   import { traceLink } from '../tracelink.svelte';
 
   // A task as albedo ran it (robot-docs/web.md): one lane per agent, its
@@ -97,6 +97,7 @@
 
   /** Where each turn shown begins: `from`, then the turns before it, newest first. */
   let starts: number[] = [];
+  const cursor = new TraceCursor();
   /** No turn comes before the earliest shown. */
   let oldest = $state(false);
 
@@ -117,7 +118,7 @@
       const first = !trace;
       const next = await readTrace(await sessionOf(sessionId, signal), start, Math.min(earlier, starts.length - 1) + 1, follows, signal, (root) => {
         if (first && !signal.aborted) trace = root;
-      });
+      }, cursor);
       if (signal.aborted) return;
       const known = new Set(steps.map((step) => step.id));
       const fresh = next.lanes.flatMap((lane) => lane.steps.map((step) => step.id)).filter((id) => !known.has(id));
@@ -125,7 +126,7 @@
       trace = next;
       failure = '';
       if (next.lanes.some((lane) => lane.steps.some((step) => (step.entry || step.traced) && !fetched.has(step.id))))
-        details(next, signal).then((found) => found.forEach((detail, id) => fetched.set(id, detail)), () => {});
+        details(next, signal, fetched).then((found) => found.forEach((detail, id) => fetched.set(id, detail)), () => {});
       if (!reduced && fresh.length) setTimeout(() => fresh.forEach((id) => entering.delete(id)), 1100);
     } catch (error) {
       if (!signal.aborted) failure = String((error as Error).message ?? error);

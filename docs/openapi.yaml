@@ -1620,7 +1620,7 @@ paths:
         '410':
           $ref: '#/components/responses/Problem410'
       description: 'Summary never prepares a request. Section requires snapshot_id, section_id, page and
-        forbids request-pagination fields. Requests accepts after/limit/next. Stale snapshot is 410 context_changed,
+        forbids request-pagination fields. Requests accepts after/since_ms/limit/next. Stale snapshot is 410 context_changed,
         never another section. Requires capability `context: 1`.'
       parameters:
       - name: session_id
@@ -1653,6 +1653,12 @@ paths:
       - name: after
         in: query
         required: false
+        schema:
+          $ref: '#/components/schemas/Counter'
+      - name: since_ms
+        in: query
+        required: false
+        description: Requests only. Include attempts finished at or after this Unix timestamp in milliseconds.
         schema:
           $ref: '#/components/schemas/Counter'
       - $ref: '#/components/parameters/Limit'

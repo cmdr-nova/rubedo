@@ -10,7 +10,9 @@ of this is observable from events or history alone.
 
 import json
 import unittest
+import urllib.error
 from datetime import datetime
+from urllib.parse import urlencode
 
 from harness import Albedo, Provider, Reply, text
 
@@ -272,6 +274,58 @@ class ProviderRequestsTest(unittest.TestCase):
                     [row["sequence"] for row in rows[1:3]],
                 )
                 self.assertIsNotNone(second["next"])
+        finally:
+            provider.close()
+
+    def test_since_ms_filters_finished_attempts_and_binds_pagination(self):
+        provider = Provider(reply)
+        try:
+            with Albedo(provider, protocol="responses") as app:
+                session = app.session()
+                for prompt in ("first", "third", "hit the limit"):
+                    app.prompt(session, prompt).close()
+                    app.idle(session)
+                rows = self.rows(app, session)["items"]
+                self.assertEqual(len(rows), 3)
+                since_ms = round(instant(rows[1]["ended_at"]).timestamp() * 1000)
+                self.assertLess(
+                    instant(rows[0]["ended_at"]), instant(rows[1]["ended_at"])
+                )
+                query = f"&since_ms={since_ms}&limit=1"
+                page = self.rows(app, session, query)
+                self.assertEqual(page["items"], [rows[1]])
+                self.assertIsNotNone(page["next"])
+                continuation = "&" + urlencode({"next": page["next"]})
+                following = self.rows(app, session, query + continuation)
+                self.assertEqual(following["items"], [rows[2]])
+                self.assertIsNone(following["next"])
+                self.assertEqual(rows[2]["outcome"], "failed")
+                after = self.rows(app, session, query + f"&after={rows[1]['sequence']}")
+                self.assertEqual(after["items"], [rows[2]])
+                ended_ms = round(instant(rows[2]["ended_at"]).timestamp() * 1000)
+                self.assertEqual(
+                    self.rows(app, session, f"&since_ms={ended_ms + 1}")["items"], []
+                )
+                for invalid in (
+                    f"&since_ms={since_ms + 1}&limit=1" + continuation,
+                    "&limit=1" + continuation,
+                    "&since_ms=-1",
+                    "&since_ms=1.5",
+                    "&since_ms=9007199254740992",
+                ):
+                    with self.subTest(query=invalid):
+                        with self.assertRaises(urllib.error.HTTPError) as rejected:
+                            self.rows(app, session, invalid)
+                        self.assertEqual(rejected.exception.code, 400)
+                        rejected.exception.close()
+                for view in ("summary", "section"):
+                    with self.subTest(view=view):
+                        with self.assertRaises(urllib.error.HTTPError) as rejected:
+                            app.api(
+                                f"/sessions/{session}/context?view={view}&since_ms=0"
+                            ).close()
+                        self.assertEqual(rejected.exception.code, 400)
+                        rejected.exception.close()
         finally:
             provider.close()
 

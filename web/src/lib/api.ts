@@ -71,8 +71,9 @@ export type RequestRecord = components['schemas']['ProviderRequestRecord'];
  * A page of a session's provider requests, oldest first: every model call
  * with its timing and tokens. `after` is a request's sequence.
  */
-export function readRequests(sessionId: string, after = 0, limit = 200, signal?: AbortSignal): Promise<{ items: RequestRecord[]; next: string | null }> {
+export function readRequests(sessionId: string, after = 0, limit = 200, signal?: AbortSignal, since?: number): Promise<{ items: RequestRecord[]; next: string | null }> {
   const query = new URLSearchParams({ view: 'requests', after: String(after), limit: String(limit) });
+  if (since !== undefined) query.set('since_ms', String(since));
   return get(`/sessions/${sessionId}/context?${query}`, signal);
 }
 

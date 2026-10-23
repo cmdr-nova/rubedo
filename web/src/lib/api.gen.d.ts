@@ -371,7 +371,7 @@ export interface paths {
         };
         /**
          * Inspect prepared context or request records
-         * @description Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
+         * @description Summary never prepares a request. Section requires snapshot_id, section_id, page and forbids request-pagination fields. Requests accepts after/since_ms/limit/next. Stale snapshot is 410 context_changed, never another section. Requires capability `context: 1`.
          */
         get: operations["getContext"];
         put?: never;
@@ -5791,6 +5791,8 @@ export interface operations {
                 section_id?: components["schemas"]["ID"];
                 page?: components["schemas"]["Counter"];
                 after?: components["schemas"]["Counter"];
+                /** @description Requests only. Include attempts finished at or after this Unix timestamp in milliseconds. */
+                since_ms?: components["schemas"]["Counter"];
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];
             };

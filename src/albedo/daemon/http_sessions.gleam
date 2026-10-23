@@ -957,6 +957,7 @@ pub fn context(
         "section_id",
         "page",
         "after",
+        "since_ms",
         "limit",
         "next",
       ]),
@@ -1001,6 +1002,12 @@ pub fn context(
           0,
           9_007_199_254_740_991,
         ))
+        use since_ms <- result.try(http_api.integer_parameter(
+          parameters,
+          "since_ms",
+          0,
+          9_007_199_254_740_991,
+        ))
         use after <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -1009,7 +1016,7 @@ pub fn context(
           after,
         ))
         use page <- result.try(
-          requests.page(runtime.ledger(host), id, after, limit + 1)
+          requests.page(runtime.ledger(host), id, after, since_ms, limit + 1)
           |> result.map_error(http_api.failure),
         )
         let shown = list.take(page.0, limit)
@@ -1030,7 +1037,7 @@ pub fn context(
         use _ <- result.try(
           case
             list.any(parameters, fn(pair) {
-              list.contains(["after", "limit", "next"], pair.0)
+              list.contains(["after", "since_ms", "limit", "next"], pair.0)
             })
           {
             True ->
