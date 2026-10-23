@@ -110,24 +110,46 @@
   // it (the tie asks the page what it is over instead).
   const resting = $derived(((boards.board?.viewport.zoom ?? 1) < READABLE && !inline) || !!tying.note);
   const height = $derived(inline && host.height ? Math.min(Math.max(host.height, 160), window.innerHeight * 0.7) : null);
+
+  // On the canvas the page is zoomed, not scaled: the frame takes the
+  // canvas's zoom as CSS zoom, which draws the page at that resolution, and
+  // undoes the canvas's scale, so no scaled picture of it reaches the
+  // screen. Chrome draws a scaled frame from another process blurry while
+  // it scrolls. Each zoom change draws the page again, so the zoom follows
+  // the canvas once it holds still and the page is scaled until then.
+  const zoom = $derived(boards.board?.viewport.zoom ?? 1);
+  let drawn = $state(boards.board?.viewport.zoom ?? 1);
+  let across = $state(0);
+  let down = $state(0);
+  $effect(() => {
+    const next = zoom;
+    const timer = setTimeout(() => (drawn = next), 150);
+    return () => clearTimeout(timer);
+  });
 </script>
 
 <div class="artifact" class:inline>
   {#if url}
-    {#key `${url}#${reloads}`}
-      <iframe
-        bind:this={frame}
-        src={url}
-        title={detail?.title}
-        sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"
-        allow="fullscreen; clipboard-write"
-        referrerpolicy="no-referrer"
-        class:resting
-        class:loaded
-        style:height={height ? `${height}px` : null}
-        onload={started}
-      ></iframe>
-    {/key}
+    <div class="page" bind:clientWidth={across} bind:clientHeight={down}>
+      {#key `${url}#${reloads}`}
+        <iframe
+          bind:this={frame}
+          src={url}
+          title={detail?.title}
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"
+          allow="fullscreen; clipboard-write"
+          referrerpolicy="no-referrer"
+          class:resting
+          class:loaded
+          class:zoomed={!inline}
+          style:width={inline ? null : `${across}px`}
+          style:height={inline ? (height ? `${height}px` : null) : `${down}px`}
+          style:zoom={inline ? null : drawn}
+          style:transform={inline ? null : `scale(${1 / drawn})`}
+          onload={started}
+        ></iframe>
+      {/key}
+    </div>
     {#if !loaded}<p class="state">(・ω・)ﾉ opening the page…</p>{/if}
   {:else if problem}
     <p class="state">(・_・;) {problem}</p>
@@ -176,9 +198,26 @@
   iframe.loaded {
     opacity: 1;
   }
+  .page {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .inline .page {
+    flex: none;
+  }
   .inline iframe {
     flex: none;
     height: 320px;
+  }
+  iframe.zoomed {
+    position: absolute;
+    top: 0;
+    left: 0;
+    flex: none;
+    transform-origin: 0 0;
   }
   iframe.resting,
   :global(.canvas:is(.hand, .panning, .carrying, .alt)) iframe,

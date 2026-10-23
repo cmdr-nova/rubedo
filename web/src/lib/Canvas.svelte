@@ -63,39 +63,9 @@
   // A pinch moves a few pixels at a time, a mouse wheel's notch a hundred or
   // so (or a few lines), so a notch is one fixed step rather than a jump.
   const NOTCH = 1.1;
-  function wheelPixels(event: WheelEvent) {
-    return event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 40;
-  }
-  function notch(pixels: number) {
-    return Math.abs(pixels) >= 50;
-  }
   function zoomFactor(event: WheelEvent) {
-    const pixels = wheelPixels(event);
-    return notch(pixels) ? NOTCH ** -Math.sign(pixels) : Math.exp(-pixels * 0.01);
-  }
-
-  // Chrome keeps drawing an artifact's page (a frame in a process of its
-  // own) at the scale a trackpad pinch began at, even after the pinch ends,
-  // until the canvas takes a scale the pinch never set; returning to one it
-  // did set shows the stale drawing again. So once a pinch goes quiet, and
-  // again when the pointer next moves (the fingers may only have rested), the
-  // zoom settles on a tenth of a percent, a step off when it is near one already.
-  let pinched: { x: number; y: number } | null = null;
-  let quiet: ReturnType<typeof setTimeout> | undefined;
-
-  function pinching(point: { x: number; y: number }) {
-    pinched = point;
-    clearTimeout(quiet);
-    quiet = setTimeout(settle, 200);
-  }
-
-  function settle() {
-    clearTimeout(quiet);
-    if (!pinched) return;
-    const zoom = board.viewport.zoom;
-    let next = Math.round(zoom * 1000) / 1000;
-    if (Math.abs(next - zoom) < 0.0005) next += next < ZOOM.max ? 0.001 : -0.001;
-    board.zoomAt(next / zoom, pinched);
+    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 40;
+    return Math.abs(pixels) >= 50 ? NOTCH ** -Math.sign(pixels) : Math.exp(-pixels * 0.01);
   }
 
   let hand = $state(false);
@@ -137,10 +107,6 @@
   }
 
   function drag(event: PointerEvent) {
-    if (pinched) {
-      settle();
-      pinched = null;
-    }
     if (carrying) {
       const { pointer, from } = carrying;
       const zoom = board.viewport.zoom;
@@ -176,9 +142,7 @@
         // A readable window that zooms itself (a trace's timeline) takes the pinch.
         if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
         event.preventDefault();
-        const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-        board.zoomAt(zoomFactor(event), point);
-        if (!notch(wheelPixels(event))) pinching(point);
+        board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
@@ -191,7 +155,6 @@
     element.addEventListener('wheel', wheel, { passive: false, capture: true });
     element.addEventListener('pointerdown', grab, { capture: true });
     return () => {
-      clearTimeout(quiet);
       element?.removeEventListener('wheel', wheel, { capture: true });
       element?.removeEventListener('pointerdown', grab, { capture: true });
     };
