@@ -13,6 +13,17 @@ import urllib.error
 from discord_fake_support import FakeDiscord
 from harness import Albedo, Provider, exclusive, python, text, wait_until
 
+
+def local_zone():
+    """This machine's UTC offset as the daemon writes it: UTC-4, UTC+5:30, UTC."""
+    minutes = time.localtime().tm_gmtoff // 60
+    if minutes == 0:
+        return "UTC"
+    hours, rest = divmod(abs(minutes), 60)
+    sign = "-" if minutes < 0 else "+"
+    return f"UTC{sign}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 OWNER = "100000000000000010"
 STRANGER = "100000000000000020"
 OTHER_BOT = "100000000000000030"
@@ -243,9 +254,12 @@ class DiscordTests(unittest.TestCase):
         owner_dm = self.fake.dm_channel(OWNER)
         ping = self.post(owner_dm, OWNER_PING)
         self.wait_seen(OWNER_PING)
-        self.assertIn(
-            "[discord dm · c1] @ana (Ana) · message 1",
+        # Stamped when Discord says it was sent, in this machine's local time.
+        self.assertRegex(
             visible(self.requests()[self.first_seen(OWNER_PING)]),
+            re.escape("[discord dm · c1] @ana (Ana) · message 1 · ")
+            + r"\d{1,2}:\d\d[ap]m "
+            + re.escape(local_zone()),
         )
         sent = self.fake.wait_for_sent(1, timeout=40)
         self.assertEqual(sent[0]["content"], "pong")

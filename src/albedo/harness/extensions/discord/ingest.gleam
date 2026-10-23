@@ -3,6 +3,7 @@
 //// turn, configured channels follow their row's delivery, and the rest is
 //// ignored or recorded as a DM request.
 
+import albedo/clock
 import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/daemon/usage
@@ -552,7 +553,15 @@ fn reaction_body(
   <> " "
   <> int.to_string(target.number)
   <> quoted
+  <> " · "
+  <> local_stamp(None, clock.system_ms())
 }
+
+/// When a message was sent, in the daemon machine's local time with its
+/// offset ("10:37am UTC-4"), dated when it was not today; `now_ms` stands in
+/// for a missing timestamp.
+@external(erlang, "albedo_discord", "local_stamp")
+fn local_stamp(sent: Option(String), now_ms: Int) -> String
 
 /// The leading `[discord …]` of an event: where it happened, and the
 /// channel's handle for answering there.
@@ -676,6 +685,8 @@ pub fn body(
     <> " · message "
     <> int.to_string(number)
     <> reply
+    <> " · "
+    <> local_stamp(message.timestamp, clock.system_ms())
   let content = case message.content {
     "" -> "(no text)"
     text ->

@@ -39,12 +39,12 @@ For every message the bot process reports, in one store transaction:
 The letter body, which mail wraps as `<event id="…" from="discord">`:
 
 ```
-[discord #<channel> in <server> · c<N>] @<username> (<nick or global name>, bot) · message <number>[ · reply to <number>]
+[discord #<channel> in <server> · c<N>] @<username> (<nick or global name>, bot) · message <number>[ · reply to <number>] · <time>
 <content, or "(no text)">
 attachment: <filename> <url>
 ```
 
-DMs start with `[discord dm · c<N>] @<username> (<global name>)`. The parenthesis is left out when there is no display name and says `bot` only for bots. A channel whose name is not known is `a channel`. Content past 16,384 characters is cut. Attachment URLs are the CDN links; no jump link or snowflake appears anywhere in the body.
+DMs start with `[discord dm · c<N>] @<username> (<global name>)`. The parenthesis is left out when there is no display name and says `bot` only for bots. A channel whose name is not known is `a channel`. Content past 16,384 characters is cut. Attachment URLs are the CDN links; no jump link or snowflake appears anywhere in the body. `<time>` is when Discord says the message was sent, in the daemon machine's local time with its UTC offset (`10:37am UTC-4`, `UTC+5:30`, `UTC`), with the date in front (`Oct 22 9:05pm UTC-4`) when that was not today there (`albedo_discord:local_stamp`); a reaction is stamped when it arrived.
 
 ## Handles and numbers
 
@@ -57,7 +57,7 @@ Wherever the binding takes a channel it accepts the handle (`c3`), the name (`ge
 Reaction additions arrive as inbox events naming who reacted, the emoji, and the message:
 
 ```
-[discord reaction #<channel> in <server> · c<N>] @<username> (<nick or global name>) reacted <emoji> to your message <number>: "<start of its text>"
+[discord reaction #<channel> in <server> · c<N>] @<username> (<nick or global name>) reacted <emoji> to your message <number>: "<start of its text>" · <time>
 ```
 
 `your message` is a message the bot wrote; for another author it is `<name>'s message`, and when the daemon never recorded the author it is `message`. The quoted text is what the daemon recorded when it met the message (delivered, sent or read through `history`); a message it never met has no quote. DMs are `[discord dm reaction · c<N>]`. The bot's own reactions are ignored. In DMs, only the owner and allowed users reach the session; refused reactions do not create DM requests. Configured channels and their threads use the same delivery setting as messages. In a mentions-only channel, a reaction reaches the session only when its target was written by the bot or was already delivered to this session.
