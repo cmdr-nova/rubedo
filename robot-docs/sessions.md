@@ -65,6 +65,14 @@ session. The table lasts for the daemon lifetime; it retains no idle or deleted
 session IDs after owner cleanup. Changes to this cache require a fresh daemon
 lifetime rather than hot-loading code.
 
+## Multiplexed browser streams
+
+`GET /events` upgrades to a WebSocket through the ordinary bearer-token and origin admission path. One socket process owns up to 64 follows; it never spawns an SSE writer per follow. The browser proxy supplies the bearer token.
+
+Client frames select a key: `{key,type:"session",session_id,tail:0}` with optional `after_generation` and `after_seq`, `{key,type:"sessions",scope:"roots"}`, or `{key,type:"stop"}`. Subscribing an existing key replaces it. Keys contain 1 to 128 UTF-8 bytes; commands are at most 4096 bytes. Session replay parameters use the SSE validator. The response `{key,batch:...}` embeds the same SSE batch, including resets, snapshots and failures. `{key,end:true}` ends one follow, including an explicit stop, deleted session, failure or collection overflow. Invalid commands and the follow cap return `{key,failure:{code,detail}}`. A malformed command without a usable key has an empty key. `{type:"ping"}` receives `{type:"pong"}`; the socket also sends a pong every 15 seconds.
+
+`http_session_stream` owns replay reads, batch encoding and keyed watch/ack/close helpers for both transports. `http_session_collection.Follow` owns the collection filter, bounded bus drain, batch encoding and rearming for both. The socket sends only from its own process and acknowledges a cursor only after a successful frame. Each frame is at most the HTTP response limit, with envelope room reserved in the shared encoders. Producer wakes remain coalesced; stale wakes from replaced keys cannot rearm the new follow. Keyed session watches allow several follows of the same session on one socket. Unsubscribe removes watches and monitors; socket closure closes every follow, and producer monitors also clean up a dead owner.
+
 ## Stream failures and recovery
 
 Internal checkpoint and provider-started signals are suppressed before stream

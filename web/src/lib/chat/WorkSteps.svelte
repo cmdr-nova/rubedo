@@ -4,6 +4,7 @@
   import { jsonField, madeIn, type Block, type Made, type Transcript } from '../transcript.svelte';
   import Markdown from './Markdown.svelte';
   import ToolStep from './ToolStep.svelte';
+  import { traceLink } from '../tracelink.svelte';
 
   // A turn's thinking and tool use between two messages, read as one line of
   // what it did, the way the terminal writes it. The run still going stays
@@ -64,6 +65,24 @@
     return [...newest.values()];
   });
 
+  // A call picked in a trace opens this stretch and is brought into the chat's view.
+  $effect(() => {
+    const entry = traceLink.reveal;
+    if (!entry || !tools.some((tool) => tool.id === entry)) return;
+    chosen = true;
+    traceLink.reveal = null;
+    requestAnimationFrame(() => {
+      const step = element?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry)}"]`);
+      const scroller = step?.closest<HTMLElement>('.scroller');
+      if (!step || !scroller) return;
+      const view = scroller.getBoundingClientRect();
+      // The canvas scales the window, and scrolling counts unscaled pixels.
+      const scale = view.height / scroller.offsetHeight || 1;
+      const top = scroller.scrollTop + (step.getBoundingClientRect().top - view.top) / scale - scroller.clientHeight / 3;
+      scroller.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+  });
+
   // Thoughts show their first lines; a click shows the rest.
   let whole = $state(new Set<string>());
   function toggle(key: string) {
@@ -74,7 +93,7 @@
 
 </script>
 
-<div class="work" bind:this={element}>
+<div class="work" bind:this={element} data-tools={tools.map((tool) => tool.id).join(' ')}>
   <div class="head">
   <button class="summary" onclick={() => (chosen = !open)} aria-expanded={open} title={summary.text}>
     <svg class="chevron" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>

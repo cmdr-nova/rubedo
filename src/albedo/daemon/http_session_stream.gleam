@@ -26,7 +26,6 @@ type State {
     secret: String,
     ledger: store.Store,
     worker: session.Session,
-    owner: process.Pid,
     subject: Subject(StreamMessage),
     cursor: session.Cursor,
     initial: Option(String),
@@ -82,7 +81,51 @@ fn session_batch(
       )
     }
   }
-  result.map(batch, json.to_string)
+  use batch <- result.try(result.map(batch, json.to_string))
+  case string.byte_size(batch) <= http_api.response_limit - 1024 {
+    True -> Ok(batch)
+    False ->
+      Error(http_api.Failure(
+        503,
+        "snapshot_too_large",
+        "captured session exceeds the response budget",
+      ))
+  }
+}
+
+/// Read a replay batch; a stopped session has no next batch.
+pub fn read_batch(
+  secret: String,
+  ledger: store.Store,
+  worker: session.Session,
+  after: Option(session.Cursor),
+  tail: Int,
+) -> Result(Option(#(session.Page, String)), http_api.Failure) {
+  case protect.attempt(fn() { session.read(worker, after) }) {
+    Error(_) -> Ok(None)
+    Ok(read) -> {
+      use page <- result.try(result.map_error(read, http_api.failure))
+      use batch <- result.try(session_batch(secret, ledger, page, after, tail))
+      Ok(Some(#(page, batch)))
+    }
+  }
+}
+
+pub fn watch(worker: session.Session, key: String, notify: fn() -> Nil) -> Nil {
+  session.watch(worker, process.self(), key, notify)
+}
+
+pub fn acknowledge(
+  worker: session.Session,
+  key: String,
+  cursor: session.Cursor,
+  wake: Bool,
+) -> Nil {
+  session.consumed(worker, process.self(), key, cursor, wake)
+}
+
+pub fn close(worker: session.Session, key: String) -> Nil {
+  session.unwatch(worker, process.self(), key)
 }
 
 pub fn attach(
@@ -94,38 +137,25 @@ pub fn attach(
   req: request.Request(mist.Connection),
 ) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
   use _ <- result.try(http_stream.configure(req.body))
-  use first <- result.try(
-    session.read(worker, after)
-    |> result.map_error(http_api.failure),
-  )
-  use initial <- result.try(session_batch(secret, ledger, first, after, tail))
-  use _ <- result.try(
-    case string.byte_size(initial) <= http_api.response_limit {
-      True -> Ok(Nil)
-      False ->
-        Error(http_api.Failure(
-          503,
-          "snapshot_too_large",
-          "captured session exceeds the response budget",
-        ))
-    },
-  )
+  use first <- result.try(read_batch(secret, ledger, worker, after, tail))
+  use #(page, initial) <- result.try(option.to_result(
+    first,
+    http_api.failure("session stopped"),
+  ))
   let coded = http_stream.coded(req)
   Ok(mist.chunked(
     req,
     http_stream.response(req, coded),
     fn(subject) {
-      let owner = process.self()
-      session.watch(worker, owner, fn() { process.send(subject, StreamWake) })
+      watch(worker, "", fn() { process.send(subject, StreamWake) })
       process.send(subject, StreamWake)
       let _ = process.send_after(subject, 5000, StreamTick)
       State(
         secret,
         ledger,
         worker,
-        owner,
         subject,
-        first.cursor,
+        page.cursor,
         Some(initial),
         tail,
         http_stream.writer(req, coded),
@@ -135,32 +165,35 @@ pub fn attach(
   ))
 }
 
+pub fn failure_batch(
+  cursor: session.Cursor,
+  failure: http_api.Failure,
+) -> String {
+  json.object([
+    #("generation", json.string(cursor.generation)),
+    #("cursor", json.int(cursor.sequence)),
+    #(
+      "events",
+      json.array(
+        [
+          json.object([
+            #("type", json.string("failure")),
+            #("data", http_api.reason(failure.code, failure.detail)),
+          ]),
+        ],
+        fn(value) { value },
+      ),
+    ),
+  ])
+  |> json.to_string
+}
+
 fn stream_failure(
   writer: http_stream.Writer,
   cursor: session.Cursor,
   failure: http_api.Failure,
 ) -> mist.ChunkNext(a) {
-  let _ =
-    http_stream.send(
-      writer,
-      json.object([
-        #("generation", json.string(cursor.generation)),
-        #("cursor", json.int(cursor.sequence)),
-        #(
-          "events",
-          json.array(
-            [
-              json.object([
-                #("type", json.string("failure")),
-                #("data", http_api.reason(failure.code, failure.detail)),
-              ]),
-            ],
-            fn(value) { value },
-          ),
-        ),
-      ])
-        |> json.to_string,
-    )
+  let _ = http_stream.send(writer, failure_batch(cursor, failure))
   http_stream.close(writer)
   mist.ChunkStop
 }
@@ -175,51 +208,31 @@ fn session_stream_loop(
       case http_stream.send(state.writer, batch) {
         Error(_) -> mist.ChunkStop
         Ok(_) -> {
-          session.consumed(
-            state.worker,
-            state.owner,
-            state.cursor,
-            message == StreamWake,
-          )
+          acknowledge(state.worker, "", state.cursor, message == StreamWake)
           process.send(state.subject, StreamWake)
           mist.ChunkContinue(State(..state, initial: None))
         }
       }
-    None ->
-      case
-        protect.attempt(fn() { session.read(state.worker, Some(state.cursor)) })
-      {
-        // The session stopped (the daemon is shutting down, or the session
-        // was closed or deleted) or did not answer. That is not the stream
-        // failing: end it, so the client reconnects and learns which.
-        Error(_) -> {
-          http_stream.close(state.writer)
-          mist.ChunkStop
-        }
-        Ok(read) -> next_batch(state, message, read)
-      }
+    None -> next_batch(state, message)
   }
 }
 
-fn next_batch(
-  state: State,
-  message: StreamMessage,
-  read: Result(session.Page, String),
-) -> mist.ChunkNext(State) {
-  let outcome = {
-    use page <- result.try(read |> result.map_error(http_api.failure))
-    use batch <- result.try(session_batch(
+fn next_batch(state: State, message: StreamMessage) -> mist.ChunkNext(State) {
+  case
+    read_batch(
       state.secret,
       state.ledger,
-      page,
+      state.worker,
       Some(state.cursor),
       state.tail,
-    ))
-    Ok(#(page, batch))
-  }
-  case outcome {
+    )
+  {
     Error(failure) -> stream_failure(state.writer, state.cursor, failure)
-    Ok(#(page, batch)) -> {
+    Ok(None) -> {
+      http_stream.close(state.writer)
+      mist.ChunkStop
+    }
+    Ok(Some(#(page, batch))) -> {
       let sent = case
         page.snapshot == None
         && list.is_empty(page.events)
@@ -231,12 +244,7 @@ fn next_batch(
       case sent {
         Error(_) -> mist.ChunkStop
         Ok(_) -> {
-          session.consumed(
-            state.worker,
-            state.owner,
-            page.cursor,
-            message == StreamWake,
-          )
+          acknowledge(state.worker, "", page.cursor, message == StreamWake)
           case message {
             StreamTick -> {
               let _ = process.send_after(state.subject, 5000, StreamTick)

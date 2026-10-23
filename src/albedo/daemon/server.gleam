@@ -4,6 +4,7 @@ import albedo/daemon/http_active_output
 import albedo/daemon/http_api
 import albedo/daemon/http_auth
 import albedo/daemon/http_coding
+import albedo/daemon/http_events
 import albedo/daemon/http_resources
 import albedo/daemon/http_session_collection
 import albedo/daemon/http_sessions
@@ -613,6 +614,7 @@ fn daemon_route(
     Get, ["workspaces"] -> http_resources.workspaces(config, registry, req)
     Get, ["hosts"] -> http_resources.hosts(config, registry, req)
     Post, ["hosts", target, "probe"] -> http_resources.probe(target, req)
+    Get, ["events"] -> http_events.attach(config, registry, live)
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
@@ -811,7 +813,8 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["workspaces"]
     | ["hosts"]
     | ["auth"]
-    | ["sessions"] -> Some("GET")
+    | ["sessions"]
+    | ["events"] -> Some("GET")
     ["settings"] -> Some("GET, PATCH")
     ["sessions", _] -> Some("GET, PUT, PATCH, DELETE")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")

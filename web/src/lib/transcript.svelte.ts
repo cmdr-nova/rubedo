@@ -185,7 +185,7 @@ export class Transcript {
   async load() {
     try {
       const page = await readHistory(this.sessionId);
-      this.entries = await this.#hydrateText(page.items);
+      this.#merge(await this.#hydrateText(page.items));
       this.more = page.older !== null;
       this.error = null;
     } catch (error) {
@@ -200,8 +200,21 @@ export class Transcript {
     if (!first || !this.more) return;
     const page = await readHistory(this.sessionId, { before: first.position });
     const known = new Set(this.entries.map((entry) => entry.id));
-    this.entries = [...(await this.#hydrateText(page.items.filter((entry) => !known.has(entry.id)))), ...this.entries];
+    this.#merge(await this.#hydrateText(page.items.filter((entry) => !known.has(entry.id))));
     this.more = page.older !== null;
+  }
+
+  /**
+   * Adds the entries the chat does not have yet, in history order, and
+   * returns them. Reads overlap (a poll racing the first load, or a load
+   * after a reconnect), so an entry may arrive twice; a duplicate key would
+   * stop the whole chat from updating.
+   */
+  #merge(arrived: HistoryEntry[]): HistoryEntry[] {
+    const known = new Set(this.entries.map((entry) => entry.id));
+    const added = arrived.filter((entry) => !known.has(entry.id));
+    if (added.length) this.entries = [...this.entries, ...added].sort((a, b) => a.position - b.position);
+    return added;
   }
 
   /** Reads everything after the newest entry. One poll runs at a time. */
@@ -218,8 +231,7 @@ export class Transcript {
         const known = new Set(this.entries.map((entry) => entry.id));
         const fresh = page.items.filter((entry) => !known.has(entry.id));
         if (fresh.length) {
-          const arrived = await this.#hydrateText(fresh);
-          this.entries = [...this.entries, ...arrived];
+          const arrived = this.#merge(await this.#hydrateText(fresh));
           const made = opened ? (await Promise.all(arrived.map(madeBy))).flat() : [];
           if (made.length) this.made = [...this.made, ...made];
           const answered = new Set(arrived.map((entry) => entry.input_id));

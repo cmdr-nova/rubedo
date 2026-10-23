@@ -1,8 +1,10 @@
 package webui
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"albedo/cli/internal/daemon"
 )
@@ -320,5 +323,86 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 		if held.Header().Get(header) == "" {
 			t.Errorf("a refused message lacks %s", header)
 		}
+	}
+}
+
+func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
+	forwarded := make(chan *http.Request, 1)
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		forwarded <- r.Clone(context.Background())
+		connection, buffered, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer connection.Close()
+		if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = buffered.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
+		if err := buffered.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		// Echo bytes after the upgrade to exercise both halves of the tunnel.
+		_, _ = io.Copy(connection, buffered)
+	})
+	proxy := httptest.NewServer(server)
+	defer proxy.Close()
+	connection, err := net.Dial("tcp", proxy.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	call, err := http.NewRequest(http.MethodGet, proxy.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key})
+	call.Header.Set("Origin", proxy.URL)
+	call.Header.Set("Authorization", "Bearer browser-supplied")
+	call.Header.Set("Referer", proxy.URL+"/")
+	call.Header.Set("Connection", "Upgrade")
+	call.Header.Set("Upgrade", "websocket")
+	call.Header.Set("Sec-WebSocket-Version", "13")
+	call.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	if err := call.Write(connection); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(connection)
+	response, err := http.ReadResponse(reader, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusSwitchingProtocols || response.Header.Get("Upgrade") != "websocket" {
+		t.Fatalf("upgrade answered %s with %v", response.Status, response.Header)
+	}
+	got := <-forwarded
+	if got.URL.Path != "/events" || got.Header.Get("Authorization") != "Bearer secret" {
+		t.Fatalf("upgrade forwarded %s with authorization %q", got.URL, got.Header.Get("Authorization"))
+	}
+	for _, header := range []string{"Origin", "Cookie", "Referer"} {
+		if got.Header.Get(header) != "" {
+			t.Errorf("forwarded browser %s: %q", header, got.Header.Get(header))
+		}
+	}
+	if strings.Contains(response.Header.Get("Authorization"), "secret") || strings.Contains(response.Header.Get("Set-Cookie"), "secret") {
+		t.Fatal("daemon token reached browser")
+	}
+	frame := []byte{0x81, 0x82, 1, 2, 3, 4, 'o' ^ 1, 'k' ^ 2}
+	if _, err := connection.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	echo := make([]byte, len(frame))
+	if _, err := io.ReadFull(reader, echo); err != nil {
+		t.Fatal(err)
+	}
+	if string(echo) != string(frame) {
+		t.Fatalf("tunnel echoed %x, want %x", echo, frame)
 	}
 }

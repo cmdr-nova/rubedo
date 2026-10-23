@@ -330,6 +330,9 @@
                 {#if group.changed.added || group.changed.removed}<span class="added">+{group.changed.added}</span> <span class="removed">−{group.changed.removed}</span>{/if}
               </button>
             {/if}
+            {#if group.turnId && group.tools && !inline}
+              <button class="copy" title="this turn and its agents on a timeline" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>trace</button>
+            {/if}
             {#if group.text}
               <button class="copy" onclick={() => copy(group.key, group.text)}>{copied === group.key ? 'copied' : 'copy'}</button>
             {/if}

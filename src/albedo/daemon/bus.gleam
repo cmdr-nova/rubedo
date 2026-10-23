@@ -142,6 +142,10 @@ pub fn subscribe_filtered(
   session_ids: List(String),
 ) -> Subscription
 
+/// Remove the queue and stop its owner monitor before the owner exits.
+@external(erlang, "albedo_bus", "unsubscribe")
+pub fn unsubscribe(subscription: Subscription) -> Nil
+
 @external(erlang, "albedo_bus", "set_filter")
 pub fn set_filter(subscription: Subscription, session_ids: List(String)) -> Nil
 

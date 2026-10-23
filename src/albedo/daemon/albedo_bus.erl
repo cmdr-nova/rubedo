@@ -1,7 +1,7 @@
 %% Bounded subscriber queues. Publishers admit directly into ETS; subscriber
 %% mailboxes carry only a coalesced wake, never event payloads.
 -module(albedo_bus).
--export([subscribe_filtered/3, set_filter/2, drain/1, rearm/2, publish/1, publish_activity/2, publish_mail/3, has_subscribers/0,
+-export([subscribe_filtered/3, unsubscribe/1, set_filter/2, drain/1, rearm/2, publish/1, publish_activity/2, publish_mail/3, has_subscribers/0,
          mark_running/2, running/1, forget/2, register_progress/3, progress/2]).
 
 -define(TABLE, albedo_bus).
@@ -14,16 +14,30 @@ subscribe_filtered(Owner, Notify, Sessions) ->
     Filter = maps:from_keys(Sessions, true),
     Ref = make_ref(),
     Control = atomics:new(2, [{signed, false}]),
-    albedo_registry:register(?QUEUES, Ref, {queue:new(), 0, 0, false}),
-    albedo_registry:register(?TABLE, Ref, {Owner, Notify, Control, Filter}),
-    spawn(fun() ->
+    Caller = self(),
+    {Watcher, Started} = spawn_monitor(fun() ->
         Monitor = erlang:monitor(process, Owner),
-        receive {'DOWN', Monitor, process, Owner, _} ->
-            ets:delete(?TABLE, Ref),
-            ets:delete(?QUEUES, Ref)
+        albedo_registry:register(?QUEUES, Ref, {queue:new(), 0, 0, false}),
+        albedo_registry:register(?TABLE, Ref, {Owner, Notify, Control, Filter}),
+        Caller ! {Ref, ready},
+        receive
+            {'DOWN', Monitor, process, Owner, _} ->
+                ets:delete(?TABLE, Ref),
+                ets:delete(?QUEUES, Ref);
+            stop -> erlang:demonitor(Monitor, [flush])
         end
     end),
-    Ref.
+    receive
+        {Ref, ready} -> erlang:demonitor(Started, [flush]);
+        {'DOWN', Started, process, Watcher, Reason} -> error({subscription_failed, Reason})
+    end,
+    {Ref, Watcher}.
+
+unsubscribe({Ref, Watcher}) ->
+    ets:delete(?TABLE, Ref),
+    ets:delete(?QUEUES, Ref),
+    Watcher ! stop,
+    nil.
 
 has_subscribers() ->
     case ets:info(?TABLE, size) of
@@ -44,7 +58,7 @@ publish(Event) ->
     end.
 
 %% Selection changes cannot recreate a dead or overflowed queue.
-set_filter(Ref, Sessions) ->
+set_filter({Ref, _Watcher}, Sessions) ->
     case ets:whereis(?TABLE) of
         undefined -> nil;
         _ ->
@@ -133,7 +147,7 @@ replace_queue(Ref, Previous, Next) ->
         {{Ref, '$1'}, [{'=:=', '$1', {const, Previous}}], [{const, {Ref, Next}}]}
     ]) == 1.
 
-drain(Ref) ->
+drain({Ref, _Watcher}) ->
     case ets:lookup(?TABLE, Ref) of
         [{Ref, {_Owner, Notify, Control, _Filter}}] -> drain(Ref, Notify, Control, ?CAS_ATTEMPTS);
         [] -> {batch, [], false}
@@ -160,7 +174,7 @@ drain(Ref, Notify, Control, Attempts) ->
 
 %% A periodic flush can overtake the wake already in the stream mailbox.
 %% Only consuming that wake permits rearming; otherwise its gate stays set.
-rearm(Ref, WakeConsumed) ->
+rearm({Ref, _Watcher}, WakeConsumed) ->
     case ets:lookup(?TABLE, Ref) of
         [{Ref, {_Owner, Notify, Control, _Filter}}] ->
             case WakeConsumed of

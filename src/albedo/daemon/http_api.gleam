@@ -408,7 +408,16 @@ pub fn body(
         "a JSON content type is required",
       ))
   })
-  use value <- result.try(strict_json(req.body) |> result.map_error(invalid))
+  decode_json(req.body, allowed, decoder)
+}
+
+/// Decode a request object, rejecting duplicate and unknown fields.
+pub fn decode_json(
+  bytes: BitArray,
+  allowed: List(String),
+  decoder: decode.Decoder(value),
+) -> Result(value, Failure) {
+  use value <- result.try(strict_json(bytes) |> result.map_error(invalid))
   use _ <- result.try(object_fields(value, allowed))
   decode.run(value, decoder)
   |> result.replace_error(invalid("request fields have invalid values"))

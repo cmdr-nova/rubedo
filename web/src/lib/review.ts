@@ -15,8 +15,12 @@ export interface FileChanges {
   removed: number;
 }
 
-/** The turn's entries: from its first position until the next turn begins. */
-export async function readTurn(sessionId: string, turnId: string, from: number): Promise<HistoryEntry[]> {
+/**
+ * The turn's entries: from its first position until the next turn begins.
+ * With `seek`, entries of other turns before it are skipped; without, the
+ * first one ends the read, which is how a review asks what came since.
+ */
+export async function readTurn(sessionId: string, turnId: string, from: number, seek = true): Promise<HistoryEntry[]> {
   const turn: HistoryEntry[] = [];
   let after = from - 1;
   for (;;) {
@@ -24,7 +28,7 @@ export async function readTurn(sessionId: string, turnId: string, from: number):
     for (const entry of page.items) {
       if (entry.position <= after) continue;
       if (entry.turn_id !== turnId) {
-        if (turn.length) return turn;
+        if (turn.length || !seek) return turn;
         continue;
       }
       turn.push(entry);
@@ -34,9 +38,21 @@ export async function readTurn(sessionId: string, turnId: string, from: number):
   }
 }
 
-/** Every change the turn's tool calls recorded, grouped by file. */
-export async function turnChanges(entries: HistoryEntry[]): Promise<FileChanges[]> {
-  const results = await Promise.all(entries.filter((entry) => entry.kind === 'tool_result').map(hydrate));
+/**
+ * Every change the turn's tool calls recorded, grouped by file. `read` keeps
+ * results already filled in, so a review that follows a running turn fetches
+ * only the new ones.
+ */
+export async function turnChanges(entries: HistoryEntry[], read = new Map<string, HistoryEntry>()): Promise<FileChanges[]> {
+  const results = await Promise.all(
+    entries
+      .filter((entry) => entry.kind === 'tool_result')
+      .map(async (entry) => {
+        const full = read.get(entry.id) ?? (await hydrate(entry));
+        read.set(entry.id, full);
+        return full;
+      }),
+  );
   const files = new Map<string, FileChanges>();
   for (const entry of results) {
     for (const part of entry.content) {

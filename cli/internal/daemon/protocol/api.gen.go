@@ -4195,6 +4195,31 @@ type ClientInterface interface {
 	// Corresponds with PUT /auth/logins/{login_id} (the `CreateLogin` operationId).
 	CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetEvents Upgrade to multiplexed live session events
+	//
+	// WebSocket upgrade endpoint, authenticated by the same bearer token and origin
+	// policy as other daemon routes. A socket owns at most 64 keyed follows.
+	// Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
+	// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+	// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
+	// Session replay and tail validation match GET /sessions/{session_id} SSE.
+	// Subscribing an existing key replaces that follow. after_seq accepts an
+	// integer or its decimal string; tail defaults to 100 and is at most 200.
+	// Server text frames are {key,batch:<unchanged SSE batch>}: session batches
+	// carry generation,cursor,events and optional snapshot; collection batches
+	// carry events. A successful send acknowledges its session cursor. A follow
+	// ending (including stop, deletion, failure or overflow) sends {key,end:true}.
+	// Invalid commands and admission refusals send {key,failure:{code,detail}};
+	// malformed commands without a usable key use an empty key. Session failures
+	// and collection overflow retain their SSE batch before the end frame.
+	// Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
+	// most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
+	// socket closure release watches. Clients reconnect a follow with its last
+	// fully consumed cursor. Existing SSE routes remain available.
+	//
+	// Corresponds with GET /events (the `GetEvents` operationId).
+	GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ReportArtifactErrorWithBody Record a failure in the page
 	//
 	// Takes any type of body and a specified content type.
@@ -5261,6 +5286,41 @@ func (c *Client) CreateLoginWithBody(ctx context.Context, loginID UUIDv7, conten
 // Corresponds with PUT /auth/logins/{login_id} (the `CreateLogin` operationId).
 func (c *Client) CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateLoginRequest(c.Server, loginID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetEvents Upgrade to multiplexed live session events
+//
+// WebSocket upgrade endpoint, authenticated by the same bearer token and origin
+// policy as other daemon routes. A socket owns at most 64 keyed follows.
+// Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
+// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
+// Session replay and tail validation match GET /sessions/{session_id} SSE.
+// Subscribing an existing key replaces that follow. after_seq accepts an
+// integer or its decimal string; tail defaults to 100 and is at most 200.
+// Server text frames are {key,batch:<unchanged SSE batch>}: session batches
+// carry generation,cursor,events and optional snapshot; collection batches
+// carry events. A successful send acknowledges its session cursor. A follow
+// ending (including stop, deletion, failure or overflow) sends {key,end:true}.
+// Invalid commands and admission refusals send {key,failure:{code,detail}};
+// malformed commands without a usable key use an empty key. Session failures
+// and collection overflow retain their SSE batch before the end frame.
+// Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
+// most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
+// socket closure release watches. Clients reconnect a follow with its last
+// fully consumed cursor. Existing SSE routes remain available.
+//
+// Corresponds with GET /events (the `GetEvents` operationId).
+func (c *Client) GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetEventsRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -7624,6 +7684,33 @@ func NewCreateLoginRequestWithBody(server string, loginID UUIDv7, contentType st
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetEventsRequest constructs an http.Request for the GetEvents method
+func NewGetEventsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/events")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }

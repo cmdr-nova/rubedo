@@ -18,6 +18,11 @@ export type ReviewWindow = Node<{ sessionId: string; turnId: string; from: numbe
 /** A background job's output, following the job; `job` is its id in the session's kernel. */
 export type TerminalWindow = Node<{ sessionId: string; job: string; parent?: string }, 'terminal'>;
 /**
+ * A task's trace: the turn at `from` and the turns after it until the person
+ * types again, with `earlier` of the turns before it.
+ */
+export type TraceWindow = Node<{ sessionId: string; from: number; earlier?: number; parent?: string }, 'trace'>;
+/**
  * A page the agent made, beside the chat it came from. `version` pins one
  * version, or is null to follow the newest; `latest` is the newest version
  * this board has heard of, so a window learns of the next one without asking.
@@ -34,10 +39,11 @@ export type Target =
   | { kind: 'element'; window: string; selector: string; version: number; quote: string };
 /** A note on the canvas: free, or tied to a window, a message or step in a chat, lines in a diff, or a part of an artifact's page. */
 export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean }, 'note'>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | ArtifactWindow | NoteWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | ArtifactWindow | NoteWindow;
 
 export const NOTE = { width: 260 };
 const ARTIFACT = { width: 720 };
+const TRACE = { width: 940 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
 const READABLE = 0.6;
 /** Notes float over windows, whichever window was picked last. */
@@ -162,6 +168,16 @@ export class Board {
   /** Opens a background job's output beside the window of the session that started it. */
   openTerminal(sessionId: string, job: string, parent?: string) {
     this.#open({ id: `terminal:${sessionId}:${job}`, type: 'terminal', data: { sessionId, job, parent } }, 640);
+  }
+
+  /** Opens the trace of the task starting at `from`, beside the chat it came from. */
+  openTrace(sessionId: string, from: number, parent?: string) {
+    this.#open({ id: `trace:${sessionId}:${from}`, type: 'trace', data: { sessionId, from, parent } }, TRACE.width);
+  }
+
+  /** Shows `earlier` turns before the one a trace was opened on. */
+  traceEarlier(id: string, earlier: number) {
+    this.nodes = this.nodes.map((node) => (node.id === id && node.type === 'trace' ? { ...node, data: { ...node.data, earlier } } : node));
   }
 
   /** Opens an artifact, beside the window it was asked from when there is one. */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { HistoryEntry } from '../api';
   import { jsonField, type Transcript } from '../transcript.svelte';
+  import { traceLink } from '../tracelink.svelte';
 
   // One tool call in a turn's steps: a line naming what ran, opening to the
   // code and what came back. Full content is fetched on opening.
@@ -47,7 +48,16 @@
   }
 </script>
 
-<div class="tool" class:open class:failed={result?.failed} data-entry={entry.id}>
+<div
+  class="tool"
+  class:open
+  class:failed={result?.failed}
+  class:lit={traceLink.entry === entry.id}
+  data-entry={entry.id}
+  role="presentation"
+  onpointerenter={() => (traceLink.entry = entry.id)}
+  onpointerleave={() => traceLink.entry === entry.id && (traceLink.entry = null)}
+>
   <button class="line" onclick={toggle} aria-expanded={open}>
     {#if !done}<span class="spinner" aria-label="running"></span>{/if}
     <span class="name">{name}</span>
@@ -91,7 +101,8 @@
     cursor: pointer;
     transition: background-color 100ms ease, color 100ms ease;
   }
-  .line:hover {
+  .line:hover,
+  .lit .line {
     color: var(--text);
     background: var(--hover);
   }

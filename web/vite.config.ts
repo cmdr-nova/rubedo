@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { ClientRequest } from 'node:http';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -13,13 +14,24 @@ function daemonProxy(rewrite: (path: string) => string, answer?: Record<string, 
   const { port, token } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
   return {
     target: `http://127.0.0.1:${port}`,
+    ws: true,
     headers: { authorization: `Bearer ${token}` },
     rewrite,
     configure(proxy) {
-      proxy.on('proxyReq', (req) => {
+      const stripBrowserHeaders = (req: ClientRequest) => {
         req.removeHeader('origin');
         req.removeHeader('cookie');
         req.removeHeader('referer');
+      };
+      proxy.on('proxyReq', stripBrowserHeaders);
+      proxy.on('proxyReqWs', (outgoing, incoming, socket) => {
+        const origin = incoming.headers.origin;
+        if (origin && origin !== `http://${incoming.headers.host}`) {
+          outgoing.destroy();
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        stripBrowserHeaders(outgoing);
       });
       if (answer) proxy.on('proxyRes', (res) => Object.assign(res.headers, answer));
     },

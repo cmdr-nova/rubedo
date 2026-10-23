@@ -27,6 +27,7 @@ native/render/install.sh
 go -C cli/tools/apigen run . -check
 test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
 npm --prefix web run generate:check
+npm --prefix web test
 go -C cli vet ./...
 # the Python e2e suite drives the CLI through this binary
 go -C cli build -o bin/albedo ./cmd/albedo

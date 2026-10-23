@@ -250,8 +250,9 @@ pub type Message {
     Option(Cursor),
     Subject(Result(#(Cursor, List(json.Json), Option(Unobserved)), String)),
   )
-  Watch(process.Pid, fn() -> Nil)
-  Consumed(process.Pid, Cursor, Bool)
+  Watch(process.Pid, String, fn() -> Nil)
+  Unwatch(process.Pid, String)
+  Consumed(process.Pid, String, Cursor, Bool)
   Publish(String, view.Event, Subject(Bool))
   AgentProgress(String)
   ToolProgressDelta(String, Int, Int, Int, String, String, Subject(Bool))
@@ -587,10 +588,20 @@ pub fn change_configuration(
   |> result.try(fn(observe) { observe() })
 }
 
-/// Register a wake callback for one streaming client. The callback runs in the
-/// session process and must only notify; dead watchers are dropped.
-pub fn watch(session: Session, owner: process.Pid, notify: fn() -> Nil) -> Nil {
-  process.send(session, Watch(owner, notify))
+/// Register one keyed follow for a streaming client. The callback runs in the
+/// session process and must only notify; dead owners are dropped.
+pub fn watch(
+  session: Session,
+  owner: process.Pid,
+  key: String,
+  notify: fn() -> Nil,
+) -> Nil {
+  process.send(session, Watch(owner, key, notify))
+}
+
+/// Stop one keyed follow and its monitor.
+pub fn unwatch(session: Session, owner: process.Pid, key: String) -> Nil {
+  process.send(session, Unwatch(owner, key))
 }
 
 /// A successful frame consumed this cursor. Timers can overtake a queued wake,
@@ -598,10 +609,11 @@ pub fn watch(session: Session, owner: process.Pid, notify: fn() -> Nil) -> Nil {
 pub fn consumed(
   session: Session,
   owner: process.Pid,
+  key: String,
   cursor: Cursor,
   wake_consumed: Bool,
 ) -> Nil {
-  process.send(session, Consumed(owner, cursor, wake_consumed))
+  process.send(session, Consumed(owner, key, cursor, wake_consumed))
 }
 
 /// Events after the fully consumed actor cursor. A reset returns a captured
@@ -1525,21 +1537,41 @@ fn handle(
         None ->
           answer(state, reply, Error("no kernel attached to this session"))
       }
-    Watch(owner, notify) -> {
+    Watch(owner, key, notify) -> {
       let watchers = case
-        list.any(state.watchers, fn(watcher) { watcher.owner == owner })
+        list.any(state.watchers, fn(watcher) {
+          watcher.owner == owner && watcher.key == key
+        })
       {
         True -> state.watchers
         False -> {
-          let _ = process.monitor(owner)
-          [session_state.Watcher(owner, notify, False), ..state.watchers]
+          let monitor = process.monitor(owner)
+          [
+            session_state.Watcher(owner, key, monitor, notify, False),
+            ..state.watchers
+          ]
         }
       }
       actor.continue(session_state.watch_glances(
         session_state.State(..state, watchers: watchers),
       ))
     }
-    Consumed(owner, cursor, wake_consumed) -> {
+    Unwatch(owner, key) -> {
+      let watchers =
+        list.filter(state.watchers, fn(watcher) {
+          case watcher.owner == owner && watcher.key == key {
+            True -> {
+              process.demonitor_process(watcher.monitor)
+              False
+            }
+            False -> True
+          }
+        })
+      actor.continue(session_state.watch_glances(
+        session_state.State(..state, watchers: watchers),
+      ))
+    }
+    Consumed(owner, key, cursor, wake_consumed) -> {
       let watchers = case
         cursor.generation == state.generation
         && cursor.sequence >= 0
@@ -1548,7 +1580,7 @@ fn handle(
         False -> state.watchers
         True ->
           list.map(state.watchers, fn(watcher) {
-            case watcher.owner == owner {
+            case watcher.owner == owner && watcher.key == key {
               False -> watcher
               True -> {
                 let notified = watcher.notified && !wake_consumed

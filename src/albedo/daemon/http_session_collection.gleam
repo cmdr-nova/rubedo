@@ -157,20 +157,14 @@ pub fn read(
           live,
           http_stream.response(live, coded),
           fn(subject) {
-            let subscription =
-              bus.subscribe_filtered(
-                process.self(),
-                fn() { process.send(subject, StreamWake) },
-                [],
-              )
+            let follow =
+              open(config, host, parameters, fn() {
+                process.send(subject, StreamWake)
+              })
             process.send(subject, StreamWake)
             let _ = process.send_after(subject, 5000, StreamTick)
             CollectionStream(
-              config,
-              host,
-              parameters,
-              filter,
-              subscription,
+              follow,
               subject,
               http_stream.writer(live, coded),
               True,
@@ -281,11 +275,7 @@ type StreamMessage {
 
 type CollectionStream {
   CollectionStream(
-    config: Config,
-    host: runtime.Runtime,
-    parameters: List(#(String, String)),
-    filter: session_collection.Filter,
-    subscription: bus.Subscription,
+    follow: Result(Follow, http_api.Failure),
     subject: Subject(StreamMessage),
     writer: http_stream.Writer,
     initial: Bool,
@@ -309,43 +299,129 @@ fn collection_ids(
   }
 }
 
+pub fn overflow_batch() -> String {
+  json.object([
+    #(
+      "events",
+      json.array(
+        [
+          json.object([
+            #("type", json.string("overflow")),
+            #("data", json.object([])),
+          ]),
+        ],
+        fn(value) { value },
+      ),
+    ),
+  ])
+  |> json.to_string
+}
+
 fn collection_overflow(writer: http_stream.Writer) -> mist.ChunkNext(a) {
-  let _ =
-    http_stream.send(
-      writer,
-      json.object([
-        #(
-          "events",
-          json.array(
-            [
-              json.object([
-                #("type", json.string("overflow")),
-                #("data", json.object([])),
-              ]),
-            ],
-            fn(value) { value },
-          ),
-        ),
-      ])
-        |> json.to_string,
-    )
+  let _ = http_stream.send(writer, overflow_batch())
   http_stream.close(writer)
   mist.ChunkStop
 }
 
-fn collection_refresh(
-  state: CollectionStream,
-) -> Result(CollectionStream, http_api.Failure) {
+/// A collection subscription owned by the process that opens it.
+pub opaque type Follow {
+  Follow(
+    config: Config,
+    host: runtime.Runtime,
+    parameters: List(#(String, String)),
+    subscription: bus.Subscription,
+  )
+}
+
+pub fn open(
+  config: Config,
+  host: runtime.Runtime,
+  parameters: List(#(String, String)),
+  notify: fn() -> Nil,
+) -> Result(Follow, http_api.Failure) {
+  let subscription = bus.subscribe_filtered(process.self(), notify, [])
+  let follow = Follow(config, host, parameters, subscription)
+  case refresh(follow) {
+    Ok(_) -> Ok(follow)
+    Error(reason) -> {
+      close(follow)
+      Error(reason)
+    }
+  }
+}
+
+fn refresh(follow: Follow) -> Result(Nil, http_api.Failure) {
   use filter <- result.try(collection_filter(
-    state.config,
-    state.host,
-    state.parameters,
+    follow.config,
+    follow.host,
+    follow.parameters,
   ))
   use ids <- result.try(
-    collection_ids(runtime.ledger(state.host), filter, None, []),
+    collection_ids(runtime.ledger(follow.host), filter, None, []),
   )
-  bus.set_filter(state.subscription, ids)
-  Ok(CollectionStream(..state, filter: filter))
+  bus.set_filter(follow.subscription, ids)
+  Ok(Nil)
+}
+
+/// Return the initial batch or queued events; an empty drain returns None.
+pub fn next(
+  follow: Follow,
+  initial: Bool,
+) -> Result(Option(String), http_api.Failure) {
+  let batch = case initial {
+    True ->
+      Ok(Some(
+        json.object([
+          #(
+            "events",
+            json.array(
+              [
+                json.object([
+                  #("type", json.string("ready")),
+                  #("data", json.object([])),
+                ]),
+                json.object([
+                  #("type", json.string("reset")),
+                  #("data", json.object([#("reason", json.string("initial"))])),
+                ]),
+              ],
+              fn(value) { value },
+            ),
+          ),
+        ])
+        |> json.to_string,
+      ))
+    False ->
+      case bus.drain(follow.subscription) {
+        bus.Overflow -> Error(http_api.failure("collection_overflow"))
+        bus.Batch(encoded, invalidated) -> {
+          use _ <- result.try(case invalidated {
+            True -> refresh(follow)
+            False -> Ok(Nil)
+          })
+          // Bus events are already encoded; the batch only joins them.
+          Ok(case encoded {
+            [] -> None
+            _ -> Some("{\"events\":[" <> string.join(encoded, ",") <> "]}")
+          })
+        }
+      }
+  }
+  use batch <- result.try(batch)
+  case
+    string.byte_size(option.unwrap(batch, "")) <= http_api.response_limit - 1024
+  {
+    True -> Ok(batch)
+    False -> Error(http_api.failure("collection_overflow"))
+  }
+}
+
+pub fn ack(follow: Follow, wake_consumed: Bool) -> Nil {
+  bus.rearm(follow.subscription, wake_consumed)
+}
+
+pub fn close(follow: Follow) -> Nil {
+  bus.unsubscribe(follow.subscription)
 }
 
 fn collection_stream_loop(
@@ -353,85 +429,43 @@ fn collection_stream_loop(
   message: StreamMessage,
   _connection: mist.Connection,
 ) -> mist.ChunkNext(CollectionStream) {
-  case state.initial {
-    True ->
-      case collection_refresh(state) {
-        Error(_) -> collection_overflow(state.writer)
-        Ok(state) -> {
-          let sent =
-            http_stream.send(
-              state.writer,
-              json.object([
-                #(
-                  "events",
-                  json.array(
-                    [
-                      json.object([
-                        #("type", json.string("ready")),
-                        #("data", json.object([])),
-                      ]),
-                      json.object([
-                        #("type", json.string("reset")),
-                        #(
-                          "data",
-                          json.object([#("reason", json.string("initial"))]),
-                        ),
-                      ]),
-                    ],
-                    fn(value) { value },
-                  ),
-                ),
-              ])
-                |> json.to_string,
-            )
-          case sent {
-            Error(_) -> mist.ChunkStop
-            Ok(_) -> {
-              process.send(state.subject, StreamWake)
-              mist.ChunkContinue(CollectionStream(..state, initial: False))
-            }
-          }
-        }
+  let batch = {
+    use follow <- result.try(state.follow)
+    next(follow, state.initial)
+  }
+  case batch {
+    Error(_) -> {
+      let _ = result.map(state.follow, close)
+      collection_overflow(state.writer)
+    }
+    Ok(batch) -> {
+      let sent = case batch, message {
+        Some(encoded), _ -> http_stream.send(state.writer, encoded)
+        None, StreamWake -> Ok(Nil)
+        None, StreamTick -> http_stream.keepalive(state.writer)
       }
-    False ->
-      case bus.drain(state.subscription) {
-        bus.Overflow -> collection_overflow(state.writer)
-        bus.Batch(encoded, invalidated) -> {
-          let refreshed = case invalidated {
-            True -> collection_refresh(state)
-            False -> Ok(state)
-          }
-          case refreshed {
-            Error(_) -> collection_overflow(state.writer)
-            Ok(state) -> {
-              // Bus events are already encoded; the batch only joins them.
-              let sent = case encoded, message {
-                [], StreamWake -> Ok(Nil)
-                [], StreamTick -> http_stream.keepalive(state.writer)
-                _, _ ->
-                  http_stream.send(
-                    state.writer,
-                    "{\"events\":[" <> string.join(encoded, ",") <> "]}",
-                  )
-              }
-              case sent {
-                Error(_) -> mist.ChunkStop
-                Ok(_) -> {
-                  bus.rearm(state.subscription, message == StreamWake)
-                  case message {
-                    StreamWake -> Nil
-                    StreamTick -> {
-                      let _ =
-                        process.send_after(state.subject, 5000, StreamTick)
-                      Nil
-                    }
-                  }
-                  mist.ChunkContinue(state)
+      case sent {
+        Error(_) -> {
+          let _ = result.map(state.follow, close)
+          mist.ChunkStop
+        }
+        Ok(_) -> {
+          case state.initial {
+            True -> process.send(state.subject, StreamWake)
+            False -> {
+              let _ = result.map(state.follow, ack(_, message == StreamWake))
+              case message {
+                StreamWake -> Nil
+                StreamTick -> {
+                  let _ = process.send_after(state.subject, 5000, StreamTick)
+                  Nil
                 }
               }
             }
           }
+          mist.ChunkContinue(CollectionStream(..state, initial: False))
         }
       }
+    }
   }
 }

@@ -4,6 +4,44 @@
  */
 
 export interface paths {
+    "/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to multiplexed live session events
+         * @description WebSocket upgrade endpoint, authenticated by the same bearer token and origin
+         *     policy as other daemon routes. A socket owns at most 64 keyed follows.
+         *     Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
+         *     after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+         *     {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
+         *     Session replay and tail validation match GET /sessions/{session_id} SSE.
+         *     Subscribing an existing key replaces that follow. after_seq accepts an
+         *     integer or its decimal string; tail defaults to 100 and is at most 200.
+         *     Server text frames are {key,batch:<unchanged SSE batch>}: session batches
+         *     carry generation,cursor,events and optional snapshot; collection batches
+         *     carry events. A successful send acknowledges its session cursor. A follow
+         *     ending (including stop, deletion, failure or overflow) sends {key,end:true}.
+         *     Invalid commands and admission refusals send {key,failure:{code,detail}};
+         *     malformed commands without a usable key use an empty key. Session failures
+         *     and collection overflow retain their SSE batch before the end frame.
+         *     Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
+         *     most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
+         *     socket closure release watches. Clients reconnect a follow with its last
+         *     fully consumed cursor. Existing SSE routes remain available.
+         */
+        get: operations["getEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/server": {
         parameters: {
             query?: never;
@@ -4982,6 +5020,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket connection established. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid WebSocket handshake; empty response body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     getServer: {
         parameters: {
             query?: {

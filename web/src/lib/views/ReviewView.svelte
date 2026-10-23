@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
+  import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import type { HistoryEntry } from '../api';
   import { namer } from '../burst';
+  import { busy } from '../live.svelte';
   import { readTurn, turnChanges, type FileChanges } from '../review';
+  import { sessions } from '../sessions.svelte';
 
   // The highlighter is large; it loads with the first review.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);
@@ -45,14 +50,60 @@
   let error = $state<string | null>(null);
   let element = $state<HTMLElement>();
 
-  $effect(() => {
-    readTurn(sessionId, turnId, from)
-      .then(turnChanges)
-      .then((found) => {
+  // While the session works the turn may still be editing, so the review
+  // reads what came after the entries it has every few seconds, and once
+  // more when the session stops. A file that changed glows for a moment.
+  const POLL_MS = 2500;
+  const working = $derived(busy(sessions.byId.get(sessionId)));
+  const changed = new SvelteSet<string>();
+  let entries: HistoryEntry[] = [];
+  const read = new Map<string, HistoryEntry>();
+  let reading: Promise<void> | null = null;
+
+  function refresh() {
+    reading ??= (async () => {
+      try {
+        const after = entries.at(-1)?.position;
+        const arrived = await (after === undefined ? readTurn(sessionId, turnId, from) : readTurn(sessionId, turnId, after + 1, false));
+        if (entries.length && !arrived.length) return;
+        entries = [...entries, ...arrived];
+        const found = await turnChanges(entries, read);
+        const before = new Map(files?.map((file) => [file.path, file.changes.length]) ?? []);
+        if (files) for (const file of found) if (before.get(file.path) !== file.changes.length) glow(file.path);
         files = found;
         onfiles?.(found);
-      })
-      .catch((failure) => (error = String(failure?.message ?? failure)));
+      } catch (failure) {
+        error = String((failure as Error)?.message ?? failure);
+      } finally {
+        reading = null;
+      }
+    })();
+    return reading;
+  }
+
+  function glow(path: string) {
+    changed.add(path);
+    setTimeout(() => changed.delete(path), 1600);
+  }
+
+  $effect(() => {
+    sessionId;
+    turnId;
+    from;
+    untrack(() => {
+      entries = [];
+      read.clear();
+      refresh();
+    });
+  });
+
+  $effect(() => {
+    if (!working) {
+      untrack(refresh);
+      return;
+    }
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
   });
 
   function show(index: number) {
@@ -79,7 +130,7 @@
   {:else}
     <nav class="index" aria-label="Files">
       {#each files as file, index (file.path)}
-        <button onclick={() => show(index)} title={file.path}>
+        <button class:changed={changed.has(file.path)} onclick={() => show(index)} title={file.path}>
           <span class="path">{short(file.path)}</span>
           {#if count(file.path)}<span class="said" title="notes">{count(file.path)} ✎</span>{/if}
           <span class="counts"><span class="added">+{file.added}</span> <span class="removed">−{file.removed}</span></span>
@@ -150,6 +201,19 @@
   }
   .index button:hover {
     background: var(--hover);
+  }
+  .index button.changed {
+    animation: glow 1600ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @keyframes glow {
+    from {
+      background: color-mix(in oklab, var(--added) 22%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .index button.changed {
+      animation: none;
+    }
   }
   .path {
     flex: 0 1 auto;

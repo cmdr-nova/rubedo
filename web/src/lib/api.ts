@@ -58,11 +58,32 @@ export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type HistoryPage = components['schemas']['HistoryPage'];
 
 /** A page of a session's transcript, oldest first: the newest page, or the one before or after a position. */
-export function readHistory(sessionId: string, at: { before?: number; after?: number } = {}, signal?: AbortSignal): Promise<HistoryPage> {
-  const query = new URLSearchParams({ limit: '100' });
+export function readHistory(sessionId: string, at: { before?: number; after?: number; limit?: number } = {}, signal?: AbortSignal): Promise<HistoryPage> {
+  const query = new URLSearchParams({ limit: String(at.limit ?? 100) });
   if (at.before !== undefined) query.set('before', String(at.before));
   if (at.after !== undefined) query.set('after', String(at.after));
   return get(`/sessions/${sessionId}/history?${query}`, signal);
+}
+
+export type RequestRecord = components['schemas']['ProviderRequestRecord'];
+
+/**
+ * A page of a session's provider requests, oldest first: every model call
+ * with its timing and tokens. `after` is a request's sequence.
+ */
+export function readRequests(sessionId: string, after = 0, limit = 200, signal?: AbortSignal): Promise<{ items: RequestRecord[]; next: string | null }> {
+  const query = new URLSearchParams({ view: 'requests', after: String(after), limit: String(limit) });
+  return get(`/sessions/${sessionId}/context?${query}`, signal);
+}
+
+/** One session as the daemon has it now, without its history. */
+export function getSession(sessionId: string, signal?: AbortSignal): Promise<Session> {
+  return get(`/sessions/${sessionId}?tail=0`, signal);
+}
+
+/** The sessions a session started: its child agents, with their own status. */
+export function listChildren(sessionId: string, signal?: AbortSignal): Promise<Session[]> {
+  return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);
 }
 
 type ContentPage = components['schemas']['EntryContentPage'];
@@ -78,6 +99,27 @@ export async function readEntryContent(url: string): Promise<Record<string, stri
     const query: string = next ? `?next=${encodeURIComponent(next)}` : '';
     const page: ContentPage = await get(`${url}${query}`);
     for (const part of page.parts) fields[part.field] = (fields[part.field] ?? '') + part.text;
+    next = page.next;
+  } while (next);
+  return fields;
+}
+
+/**
+ * Several entries' stored fields in full, in one walk: one request per byte
+ * budget rather than per entry. `ids` are at most 200 entry ids.
+ */
+export async function readContentBatch(sessionId: string, ids: string[], signal?: AbortSignal): Promise<Map<string, Record<string, string>>> {
+  const fields = new Map<string, Record<string, string>>();
+  let next: string | null = null;
+  do {
+    const query = new URLSearchParams({ entries: ids.join(',') });
+    if (next) query.set('next', next);
+    const page: components['schemas']['EntryContentBatch'] = await get(`/sessions/${sessionId}/history/content?${query}`, signal);
+    for (const part of page.parts) {
+      const entry = fields.get(part.entry_id) ?? {};
+      entry[part.field] = (entry[part.field] ?? '') + part.text;
+      fields.set(part.entry_id, entry);
+    }
     next = page.next;
   } while (next);
   return fields;

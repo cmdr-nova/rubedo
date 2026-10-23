@@ -8,7 +8,9 @@
   import NoteNode from './nodes/NoteNode.svelte';
   import ReviewNode from './nodes/ReviewNode.svelte';
   import TerminalNode from './nodes/TerminalNode.svelte';
+  import TraceNode from './nodes/TraceNode.svelte';
   import Tethers from './Tethers.svelte';
+  import TraceTie from './TraceTie.svelte';
   import SessionNode from './nodes/SessionNode.svelte';
   import ArtifactNode from './nodes/ArtifactNode.svelte';
 
@@ -17,14 +19,15 @@
   //
   // The wheel is handled here rather than by Svelte Flow, because a window's
   // contents and the canvas share the trackpad: a pinch zooms the canvas
-  // anywhere, an up-down scroll over a readable window scrolls that window,
-  // a sideways one over something that scrolls sideways (a diff's code, a
-  // wide table) scrolls that, and every other scroll pans the canvas freely. Holding space, or the
+  // anywhere but over a readable timeline that zooms and pans itself (a trace), an
+  // up-down scroll over a readable window scrolls that window, a sideways one
+  // over something that scrolls sideways (a diff's code, a wide table)
+  // scrolls that, and every other scroll pans the canvas freely. Holding space, or the
   // middle button, drags the canvas from anywhere, over windows too; holding
   // alt (option) drags a window by any part of it, not only its title bar.
   let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
 
-  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, artifact: ArtifactNode, note: NoteNode };
+  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, artifact: ArtifactNode, note: NoteNode };
 
   // A double-click on empty canvas leaves a note there. Holding space, a
   // double-click anywhere, over windows too, takes the view there instead.
@@ -136,11 +139,14 @@
     const wheel = (event: WheelEvent) => {
       const rect = element!.getBoundingClientRect();
       if (event.ctrlKey || event.metaKey) {
+        // A readable window that zooms itself (a trace's timeline) takes the pinch.
+        if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
         event.preventDefault();
         board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+      if (!vertical && board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
       if (vertical ? scrollsItself(event.target, event.deltaY) : scrollsSideways(event)) return;
       event.preventDefault();
       const { x, y, zoom } = board.viewport;
@@ -199,6 +205,7 @@
     <FlowBinder {board} />
   </SvelteFlow>
   <Tethers {board} />
+  <TraceTie />
 
   {#if board.nodes.length === 0}
     <div class="empty">
