@@ -32,6 +32,7 @@ The default Nix package includes the client, compiled server, Python runtime, an
 ```sh
 nix build .#albedo
 nix run . -- --help
+nix-build -A default   # without flakes: the root default.nix goes through flake-compat
 # package checks, with a local mock provider (no model credentials):
 python3 test/manual/nix_package_smoke.py "$PWD/result/bin/albedo"
 ALBEDO_NO_BROWSER=1 ALBEDO_TEST_BINARY="$PWD/result/bin/albedo" python3 test/daemon/integration.py

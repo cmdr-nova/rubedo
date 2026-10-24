@@ -14,6 +14,8 @@ environment:
 steps:
   - name: evaluate every system
     command: nix flake check --all-systems --no-build
+  - name: evaluate default.nix
+    command: nix-instantiate default.nix -A default
   - name: run checks
     command: nix flake check -L
   - name: build albedo

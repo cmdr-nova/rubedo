@@ -1,0 +1,44 @@
+{
+  lib,
+  stdenv,
+  buildGoModule,
+  python311,
+  makeWrapper,
+  wl-clipboard,
+  xclip,
+  daemon,
+}: let
+  clipboardTools = lib.optionals stdenv.hostPlatform.isLinux [wl-clipboard xclip];
+  tuiSource = lib.fileset.toSource {
+    root = ../..;
+    fileset = lib.fileset.unions [
+      ../../cli/go.mod
+      ../../cli/go.sum
+      ../../cli/cmd
+      ../../cli/internal
+      ../../cli/third_party
+      ../../test/fixtures/build-digest
+    ];
+  };
+in
+  buildGoModule {
+    pname = "albedo-client";
+    version = "1.0.0";
+    src = tuiSource;
+    modRoot = "cli";
+    subPackages = ["cmd/albedo"];
+    vendorHash = "sha256-8uCvCPBeYmXR+Y7ABQY+NIh4niDWW9edqRjKTTyH4Tw=";
+    nativeBuildInputs = [python311 makeWrapper];
+    ALBEDO_NO_BROWSER = "1";
+    ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
+    postInstall = ''
+      wrapProgram $out/bin/albedo \
+        --prefix PATH : ${lib.makeBinPath clipboardTools}
+    '';
+    meta = {
+      description = "Charm terminal client for the albedo coding agent";
+      license = lib.licenses.mpl20;
+      mainProgram = "albedo";
+      platforms = lib.platforms.unix;
+    };
+  }

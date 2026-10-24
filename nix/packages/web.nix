@@ -1,0 +1,32 @@
+{
+  lib,
+  buildNpmPackage,
+}:
+# The browser client `albedo web` serves: a static Vite build of web/.
+buildNpmPackage {
+  pname = "albedo-web";
+  version = "1.0.0";
+  src = lib.fileset.toSource {
+    root = ../../web;
+    fileset = lib.fileset.unions [
+      ../../web/package.json
+      ../../web/package-lock.json
+      ../../web/index.html
+      ../../web/svelte.config.js
+      ../../web/tsconfig.json
+      ../../web/vite.config.ts
+      ../../web/src
+    ];
+  };
+  npmDepsHash = "sha256-eurmLkvwpdJz98qKHkeUyLAc5eqNEMNosmgVoxNWjq8=";
+  installPhase = ''
+    runHook preInstall
+    cp -R dist $out
+    runHook postInstall
+  '';
+  meta = {
+    description = "canvas web client for the albedo coding agent";
+    license = lib.licenses.mpl20;
+    platforms = lib.platforms.unix;
+  };
+}

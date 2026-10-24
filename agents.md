@@ -107,6 +107,6 @@ Read the page for a subsystem before you edit it, and name the module that owns 
 ### Other directories
 
 - **`test/`** — `e2e/` (default suite, shared harness), `harness/` (invariant and logic unit tests, Gleam and Python), `daemon/` (Gleam daemon suites), `openai_api/` (transport), `manual/` (opt-in)
-- **`flake/`**, **`default.nix`** — nix packaging and dev shell (`nix develop` ships gleam, go, cargo, python, and pre-commit); `nix build .#albedo` produces a self-contained package
+- **`nix/`**, **`default.nix`** — nix packaging and dev shell (`nix develop` ships gleam, go, cargo, python, and pre-commit); `nix/packages/` has one file per package (render, usage-core, daemon, web, tui, and `albedo`, the joined one) and `nix build .#albedo` produces a self-contained package; the root `default.nix` is only a flake-compat entry for tools without flakes (`nix-build -A default`)
 - **`.agents/skills/`** — repo-local agent skills (`writing-tests`, `charm-tui`, `gleam-design`, `tg`)
 - **`priv/skills/`** — skills shipped with albedo (`customize-albedo`, `research`, `orchestrating-agents`, `complexity-review`, `design-preflight`, `running-experiments`); a same-named skill in a project or home directory replaces one

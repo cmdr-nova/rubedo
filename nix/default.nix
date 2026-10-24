@@ -1,7 +1,7 @@
 {
   imports = [
     ./devShells.nix
-    ./packages.nix
+    ./packages
     ./treefmt.nix
   ];
 

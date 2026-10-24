@@ -31,7 +31,7 @@
       ];
 
       imports = [
-        ./flake
+        ./nix
         inputs.treefmt-nix.flakeModule
       ];
     };
