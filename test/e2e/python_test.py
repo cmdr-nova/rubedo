@@ -523,3 +523,65 @@ class PythonToolsTests(unittest.TestCase):
         self.assertFalse((self.app.workspace / "made.txt").exists())
         self.run_cell(f"await cells.run({rejected['cell_id']!r})", session)
         self.assertEqual((self.app.workspace / "made.txt").read_text(), "hi")
+
+    def test_cell_title_on_settled_entry_and_long_cell_progress(self):
+        session = self.app.session()
+        # Code longer than 512 codepoints so the title comment scrolls off the preview tail.
+        code = "# compute aggregate report\n" + "x = 1\n" * 150 + "print(x)\n"
+        self.code = code
+
+        before = self.app.stream_page(session)
+        self.app.prompt(session, "run the long python cell").close()
+        self.app.idle(session)
+
+        # 1. Verify progress events carried the title even when preview offset > 0
+        events = self.app.stream_page(session, before)["events"]
+        progress_events = [
+            e["data"]["progress"]
+            for e in events
+            if e.get("type") == "tool_progress" and e.get("data", {}).get("progress") is not None
+        ]
+        titled_events = [
+            p for p in progress_events if p.get("title") == "compute aggregate report"
+        ]
+        self.assertTrue(titled_events, "expected progress event with cell title")
+        # Ensure at least one event had dropped the title from preview text due to the 512 cap
+        long_previews = [
+            p
+            for p in titled_events
+            if p.get("preview", {}).get("offset_scalars", 0) > 0
+        ]
+        self.assertTrue(
+            long_previews, "expected tail preview where title was dropped from preview"
+        )
+        self.assertNotIn("compute aggregate report", long_previews[-1]["preview"]["text"])
+
+        # 2. Verify settled cell in cells.list() has the extracted title comment exactly without '#'
+        cell_info = self.run_cell(
+            "cells = await cells.list(limit=5)\n"
+            "matching = [c['first_line'] for c in cells if c['first_line'] == 'compute aggregate report']\n"
+            "assert len(matching) == 1, [c['first_line'] for c in cells]\n"
+            "print('EXACT MATCH')",
+            session,
+        )
+        self.assertEqual(cell_info["output"].strip(), "EXACT MATCH")
+
+        # 3. Verify shebang and empty-comment first lines fall back to first code line
+        for code_fixture in [
+            "#!/usr/bin/env python3\n# real title\nprint(1)\n",
+            "#\n# real title\nprint(1)\n",
+        ]:
+            self.code = code_fixture
+            before_fixture = self.app.stream_page(session)
+            self.app.prompt(session, "run fallback cell").close()
+            self.app.idle(session)
+            events = self.app.stream_page(session, before_fixture)["events"]
+            progress_events = [
+                e["data"]["progress"]
+                for e in events
+                if e.get("type") == "tool_progress"
+                and e.get("data", {}).get("progress") is not None
+            ]
+            self.assertTrue(progress_events)
+            self.assertEqual(progress_events[-1].get("title"), "print(1)")
+

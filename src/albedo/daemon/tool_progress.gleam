@@ -13,6 +13,7 @@ pub type Snapshot {
     tool_call_id: Option(String),
     name: String,
     phase: String,
+    title: Option(String),
     code: Option(#(Int, String)),
   )
 }
@@ -57,6 +58,9 @@ type Scanner {
     high_surrogate: Option(Int),
     code_total: Int,
     code_tail: Queue,
+    code_head: List(UtfCodepoint),
+    title: Option(String),
+    head_done: Bool,
     disabled: Bool,
   )
 }
@@ -324,18 +328,116 @@ pub fn progress_id(
 }
 
 fn snapshot(call: Call) -> Snapshot {
-  let tail = queue_values(call.scanner.code_tail)
-  let code = case call.scanner.disabled, call.name, tail {
+  let scanner = case call.scanner.title, call.scanner.code_head {
+    None, [_, ..] -> finish_head_line(call.scanner)
+    _, _ -> call.scanner
+  }
+  let tail = queue_values(scanner.code_tail)
+  let code = case scanner.disabled, call.name, tail {
     True, _, _ -> None
     False, "python", [] -> None
     False, "python", _ ->
       Some(#(
-        call.scanner.code_total - call.scanner.code_tail.size,
+        scanner.code_total - scanner.code_tail.size,
         string.from_utf_codepoints(tail),
       ))
     False, _, _ -> None
   }
-  Snapshot(call.progress_id, call.tool_call_id, call.name, call.phase, code)
+  Snapshot(
+    call.progress_id,
+    call.tool_call_id,
+    call.name,
+    call.phase,
+    scanner.title,
+    code,
+  )
+}
+
+fn add_head_codepoints(
+  scanner: Scanner,
+  codepoints: List(UtfCodepoint),
+) -> Scanner {
+  case scanner.head_done {
+    True -> scanner
+    False -> list.fold(codepoints, scanner, add_head_codepoint)
+  }
+}
+
+fn add_head_codepoint(scanner: Scanner, character: UtfCodepoint) -> Scanner {
+  case scanner.head_done {
+    True -> scanner
+    False -> {
+      case string.utf_codepoint_to_int(character) {
+        10 -> finish_head_line(scanner)
+        _ -> {
+          let head = [character, ..scanner.code_head]
+          case list.length(head) > 512 {
+            True -> finish_head_line(Scanner(..scanner, code_head: head))
+            False -> Scanner(..scanner, code_head: head)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn finish_head_line(scanner: Scanner) -> Scanner {
+  let line =
+    scanner.code_head
+    |> list.reverse
+    |> string.from_utf_codepoints
+    |> string.trim
+  case line {
+    "" -> Scanner(..scanner, code_head: [])
+    _ -> {
+      let is_comment = string.starts_with(line, "#")
+      case is_comment, comment_title(line) {
+        _, Ok(title) ->
+          Scanner(
+            ..scanner,
+            title: Some(text_scalars.take(title, 160)),
+            code_head: [],
+            head_done: True,
+          )
+        False, _ ->
+          Scanner(
+            ..scanner,
+            title: Some(text_scalars.take(line, 160)),
+            code_head: [],
+            head_done: True,
+          )
+        True, Error(_) ->
+          Scanner(..scanner, code_head: [], title: case scanner.title {
+            None -> Some(text_scalars.take(line, 160))
+            Some(_) -> scanner.title
+          })
+      }
+    }
+  }
+}
+
+fn comment_title(line: String) -> Result(String, Nil) {
+  case string.starts_with(line, "#") && !string.starts_with(line, "#!") {
+    False -> Error(Nil)
+    True -> {
+      let stripped = strip_hashes(line)
+      let title = case string.starts_with(stripped, " ") {
+        True -> string.drop_start(stripped, 1)
+        False -> stripped
+      }
+      case string.trim(title) {
+        "" -> Error(Nil)
+        cleaned -> Ok(cleaned)
+      }
+    }
+  }
+}
+
+fn strip_hashes(text: String) -> String {
+  case string.starts_with(text, "#") {
+    True -> strip_hashes(string.drop_start(text, 1))
+    False -> text
+  }
 }
 
 fn scanner() -> Scanner {
@@ -350,6 +452,9 @@ fn scanner() -> Scanner {
     high_surrogate: None,
     code_total: 0,
     code_tail: Queue([], [], 0),
+    code_head: [],
+    title: None,
+    head_done: False,
     disabled: False,
   )
 }
@@ -385,6 +490,7 @@ fn scan_codepoints(
               code_total: scanner.code_total + list.length(plain),
               code_tail: list.fold(plain, scanner.code_tail, queue_push),
             )
+            |> add_head_codepoints(plain)
           case remaining {
             [] -> scanner
             [cp, ..rest] -> scan_codepoints(scan_codepoint(scanner, cp), rest)
@@ -579,6 +685,7 @@ fn add_code(scanner: Scanner, character: UtfCodepoint) -> Scanner {
     code_total: scanner.code_total + 1,
     code_tail: queue_push(scanner.code_tail, character),
   )
+  |> add_head_codepoint(character)
 }
 
 fn disable_scanner(scanner: Scanner) -> Scanner {

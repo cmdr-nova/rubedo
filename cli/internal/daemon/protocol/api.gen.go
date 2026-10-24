@@ -3239,7 +3239,7 @@ type ToolActivity struct {
 	Target string `json:"target"`
 }
 
-// ToolProgress Examples: {"call_id":"progress-1","intent":"unknown","name":"python","phase":"generating","preview":{"offset_scalars":0,"text":"print(\"hello\")"},"tool_call_id":null}
+// ToolProgress Examples: {"call_id":"progress-1","intent":"unknown","name":"python","phase":"generating","preview":{"offset_scalars":0,"text":"print(\"hello\")"},"title":"find which go files label python cells","tool_call_id":null}
 type ToolProgress struct {
 	// CallID Opaque identity. Never infer a resource type or route from its contents.
 	CallID     ID               `json:"call_id"`
@@ -3247,6 +3247,7 @@ type ToolProgress struct {
 	Name       string           `json:"name"`
 	Phase      string           `json:"phase"`
 	Preview    *ProgressPreview `json:"preview,omitempty"`
+	Title      *string          `json:"title,omitempty" nullable:"true"`
 	ToolCallID *string          `json:"tool_call_id" nullable:"true"`
 }
 

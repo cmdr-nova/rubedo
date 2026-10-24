@@ -1,0 +1,101 @@
+package tui
+
+import (
+	"testing"
+
+	"albedo/cli/internal/daemon"
+)
+
+func init() {
+	registerShots("chat",
+		shotState{name: "generating-titled", view: func(w, h int) string {
+			return renderLiveChatShot(&daemon.ToolProgress{
+				CallID: "p1",
+				Name:   "python",
+				Phase:  "generating",
+				Title:  "find which go files label python cells",
+				Code:   &daemon.ToolCodePreview{Text: "# find which go files label python cells\nprint(1)"},
+			}, w, h)
+		}},
+		shotState{name: "generating-untitled", view: func(w, h int) string {
+			return renderLiveChatShot(&daemon.ToolProgress{
+				CallID: "p2",
+				Name:   "python",
+				Phase:  "generating",
+				Code:   &daemon.ToolCodePreview{Text: "import os\nprint(os.getcwd())"},
+			}, w, h)
+		}},
+		shotState{name: "running-titled", view: func(w, h int) string {
+			return renderLiveChatShot(&daemon.ToolProgress{
+				CallID: "p3",
+				Name:   "python",
+				Phase:  "running",
+				Title:  "find which go files label python cells",
+				Code:   &daemon.ToolCodePreview{Text: "print(1)"},
+			}, w, h)
+		}},
+		shotState{name: "running-cjk", view: func(w, h int) string {
+			return renderLiveChatShot(&daemon.ToolProgress{
+				CallID: "p4",
+				Name:   "python",
+				Phase:  "running",
+				Title:  "東京e\u0301界のファイルを検索する",
+			}, w, h)
+		}},
+		shotState{name: "settled-titled", view: func(w, h int) string {
+			return renderSettledChatShot("# find which go files label python cells\nprint(1)", w, h)
+		}},
+		shotState{name: "settled-no-title", view: func(w, h int) string {
+			return renderSettledChatShot("import os\nprint(os.getcwd())", w, h)
+		}},
+		shotState{name: "settled-long-title", view: func(w, h int) string {
+			return renderSettledChatShot("# examine and categorize all repository files across multiple nested directory structures to compute statistics\nx = 1", w, h)
+		}},
+		shotState{name: "settled-cjk-title", view: func(w, h int) string {
+			return renderSettledChatShot("# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
+		}},
+	)
+}
+
+func renderLiveChatShot(progress *daemon.ToolProgress, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	client := daemon.NewChatClient(conn, session.ID)
+	m := NewChatModel(session, client)
+	m.handleStreamEvent(daemon.StreamEvent{
+		Type:     daemon.EventToolProgress,
+		Progress: progress,
+	})
+	m.SetSize(width, height)
+	m.refreshViewportContent()
+	return m.View()
+}
+
+func renderSettledChatShot(code string, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	client := daemon.NewChatClient(conn, session.ID)
+	m := NewChatModel(session, client)
+	m.handleStreamEvent(daemon.StreamEvent{
+		Type:       daemon.EventTool,
+		ToolName:   "python",
+		ToolArgs:   map[string]any{"code": code},
+		ToolResult: `{"status":"ok","output":"done"}`,
+	})
+	m.SetSize(width, height)
+	m.refreshViewportContent()
+	return m.View()
+}
+
+func TestShotGalleryChat(t *testing.T) {
+	shotTerminal(t)
+	for _, state := range shotScreens["chat"] {
+		for _, size := range shotSizes {
+			view := state.view(size.width, size.height)
+			if view == "" {
+				t.Errorf("chat/%s drew nothing at %s", state.name, size.name)
+			}
+			shot(t, "chat--"+state.name+"--"+size.name, view)
+		}
+	}
+}

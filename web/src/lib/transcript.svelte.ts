@@ -17,7 +17,7 @@ export type Block =
   | { kind: 'note'; key: string; text: string }
   | { kind: 'compaction'; key: string; text: string }
   | { kind: 'end'; key: string; turnId: string | null; from: number; mood: Mood; seed: number; elapsedMs: number; tools: number; text: string; changed: { files: number; added: number; removed: number } }
-  | { kind: 'progress'; key: string; name: string; preview: string };
+  | { kind: 'progress'; key: string; name: string; title?: string | null; preview: string };
 
 /** An artifact a cell made or revised: its id, the version, and its title. */
 export interface Made {
@@ -46,6 +46,7 @@ interface Progress {
   /** The model's id for the call, which its tool_call entry carries too. */
   call: string;
   name: string;
+  title?: string | null;
   preview: string;
 }
 
@@ -118,7 +119,7 @@ function failedTool(entry: HistoryEntry): boolean {
 }
 
 function progressOf(progress: any): Progress {
-  return { id: progress?.call_id ?? '', call: progress?.tool_call_id ?? '', name: progress?.name ?? 'tool', preview: progress?.preview?.text ?? '' };
+  return { id: progress?.call_id ?? '', call: progress?.tool_call_id ?? '', name: progress?.name ?? 'tool', title: progress?.title ?? undefined, preview: progress?.preview?.text ?? '' };
 }
 
 const at = (entry: HistoryEntry) => (entry.created_at ? Date.parse(entry.created_at) : 0);
@@ -462,7 +463,7 @@ export class Transcript {
     // A call whose entry has committed already shows as that entry.
     const called = new Set(this.entries.flatMap((entry) => (entry.kind === 'tool_call' && entry.tool ? [entry.tool.tool_call_id] : [])));
     for (const item of this.progress) {
-      if (!called.has(item.call)) blocks.push({ kind: 'progress', key: `progress:${item.id}`, name: item.name, preview: item.preview });
+      if (!called.has(item.call)) blocks.push({ kind: 'progress', key: `progress:${item.id}`, name: item.name, title: item.title, preview: item.preview });
     }
     for (const send of this.pending) {
       const images = send.images.map((image) => ({ src: image.preview }));

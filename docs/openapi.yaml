@@ -6641,6 +6641,13 @@ components:
         intent:
           type: string
           enum: [read, search, list, run, unknown]
+        title:
+          anyOf:
+          - type: string
+            minLength: 1
+            x-max-utf8-bytes: 400
+            maxLength: 160
+          - type: 'null'
         preview:
           $ref: '#/components/schemas/ProgressPreview'
       x-max-encoded-bytes: 8192
@@ -6652,6 +6659,7 @@ components:
         name: python
         phase: generating
         intent: unknown
+        title: "find which go files label python cells"
         preview:
           offset_scalars: 0
           text: print("hello")

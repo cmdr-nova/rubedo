@@ -2056,6 +2056,7 @@ export interface components {
          *       "name": "python",
          *       "phase": "generating",
          *       "intent": "unknown",
+         *       "title": "find which go files label python cells",
          *       "preview": {
          *         "offset_scalars": 0,
          *         "text": "print(\"hello\")"
@@ -2070,6 +2071,7 @@ export interface components {
             phase: "generating" | "running";
             /** @enum {string} */
             intent: "read" | "search" | "list" | "run" | "unknown";
+            title?: string | null;
             preview?: components["schemas"]["ProgressPreview"];
         };
         AgentRequest: {

@@ -258,6 +258,7 @@ func readCurrentProgress(t *testing.T, connection *daemon.Connection, session st
 					ToolCallID *string `json:"tool_call_id"`
 					Name       string  `json:"name"`
 					Phase      string  `json:"phase"`
+					Title      *string `json:"title"`
 					Preview    *struct {
 						Text   string `json:"text"`
 						Offset int    `json:"offset_scalars"`
@@ -279,6 +280,9 @@ func readCurrentProgress(t *testing.T, connection *daemon.Connection, session st
 			progress := daemon.ToolProgress{CallID: item.CallID, Name: item.Name, Phase: item.Phase}
 			if item.ToolCallID != nil {
 				progress.ToolCallID = *item.ToolCallID
+			}
+			if item.Title != nil {
+				progress.Title = *item.Title
 			}
 			if item.Preview != nil {
 				progress.Code = &daemon.ToolCodePreview{Text: item.Preview.Text, Offset: item.Preview.Offset}

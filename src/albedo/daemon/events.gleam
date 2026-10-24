@@ -456,6 +456,7 @@ pub fn progress(value: progress.Snapshot) -> json.Json {
     #("name", json.string(value.name)),
     #("phase", json.string(value.phase)),
     #("intent", json.string("unknown")),
+    #("title", json.nullable(value.title, json.string)),
   ]
   json.object(case value.code {
     None -> fields

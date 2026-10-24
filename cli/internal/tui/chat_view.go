@@ -83,6 +83,9 @@ func actionLabel(progress *daemon.ToolProgress, result *HistoryEntry) string {
 	case progress.Phase == "generating":
 		return "generating " + progress.Name
 	case progress.Name == "python":
+		if progress.Title != "" {
+			return "running " + progress.Title
+		}
 		if line := pythonSourceLine(progress.Code); line != "" {
 			return "running " + line
 		}
@@ -95,13 +98,7 @@ func pythonSourceLine(preview *daemon.ToolCodePreview) string {
 	if preview == nil {
 		return ""
 	}
-	for line := range strings.SplitSeq(preview.Text, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "#") {
-			return line
-		}
-	}
-	return ""
+	return pythonCellTitle(preview.Text)
 }
 
 // renderProgress holds the last tool action in one row; a call still being
@@ -109,14 +106,17 @@ func pythonSourceLine(preview *daemon.ToolCodePreview) string {
 func (m ChatModel) renderProgress() string {
 	width := max(1, m.Renderer.BodyWidth-railWidth)
 	row := oneLine(m.toolLabel())
-	if progress := m.latestProgress(); progress != nil && progress.Phase == "generating" && progress.Code != nil {
-		code := progress.Code
-		if text := oneLine(code.Text); text != "" {
-			row += " · "
-			if room := width - ansi.StringWidth(row); room >= 12 && ansi.StringWidth(text) > room {
-				text = ansi.TruncateLeft(text, ansi.StringWidth(text)-room+1, "…")
+	if progress := m.latestProgress(); progress != nil && progress.Phase == "generating" {
+		if progress.Title != "" {
+			row += " · " + oneLine(progress.Title)
+		} else if progress.Code != nil {
+			if text := oneLine(progress.Code.Text); text != "" {
+				row += " · "
+				if room := width - ansi.StringWidth(row); room >= 12 && ansi.StringWidth(text) > room {
+					text = ansi.TruncateLeft(text, ansi.StringWidth(text)-room+1, "…")
+				}
+				row += text
 			}
-			row += text
 		}
 	}
 	return markChrome + DefaultStyles.Faint.Render(ansi.Truncate(row, width, "…"))

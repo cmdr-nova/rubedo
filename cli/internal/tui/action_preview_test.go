@@ -194,11 +194,11 @@ func TestProseTakesActionSlotWithoutForgettingOtherLiveCalls(t *testing.T) {
 }
 func TestPythonActionShowsCellSourceAndRunningJobCommand(t *testing.T) {
 	progress := &daemon.ToolProgress{CallID: "cell", Name: "python", Phase: "running", Code: &daemon.ToolCodePreview{Text: "# setup\n\nprint(\"hello\")"}}
-	if got := actionLabel(progress, nil); got != `running print("hello")` {
+	if got := actionLabel(progress, nil); got != "running setup" {
 		t.Fatalf("cell source was not summarized: %q", got)
 	}
-	if got := pythonSourceLine(&daemon.ToolCodePreview{Text: "# only comments\n  \n"}); got != "" {
-		t.Fatalf("comment-only cell should have no summary: %q", got)
+	if got := pythonSourceLine(&daemon.ToolCodePreview{Text: "# only comments\n  \n"}); got != "only comments" {
+		t.Fatalf("comment-only cell should show title: %q", got)
 	}
 }
 

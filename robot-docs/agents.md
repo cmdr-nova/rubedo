@@ -67,7 +67,7 @@ defines activity replacements, mail animation metadata, and invalidations.
 The Go adapter decodes known events before delivery. Malformed known events
 fail the stream; unknown event kinds are ignored. The daemon supplies bounded
 tool progress under `tool_progress: 1`. Clients render it without reconstructing
-arguments or guessing Python intent.
+arguments or guessing Python intent. For Python cells, progress carries a derived title (from the leading # title comment or first code line, up to 160 scalars) as soon as the first line completes, so long cells retain their label even after the streaming code preview scrolls past its 512-codepoint window.
 
 ## Stream overflow and refresh
 

@@ -105,6 +105,7 @@ type ToolProgress struct {
 	CallID     string           `json:"call_id"`
 	Name       string           `json:"name"`
 	Phase      string           `json:"phase"` // "generating" | "running"
+	Title      string           `json:"title,omitempty"`
 }
 
 const maxActiveToolProgress = 32
@@ -238,6 +239,9 @@ func validateToolProgress(wire protocol.ToolProgress) (*ToolProgress, error) {
 	if wire.CallID == "" || wire.Name == "" || len(wire.Name) > 100 || (wire.Phase != "generating" && wire.Phase != "running") {
 		return nil, fieldError("tool progress")
 	}
+	if wire.Title != nil && (utf8.RuneCountInString(*wire.Title) > 160 || len(*wire.Title) > 400) {
+		return nil, fieldError("tool progress title")
+	}
 	preview := value(wire.Preview)
 	if preview.OffsetScalars < 0 || utf8.RuneCountInString(preview.Text) > 512 || len(preview.Text) > 2048 {
 		return nil, fieldError("tool progress preview")
@@ -245,7 +249,7 @@ func validateToolProgress(wire protocol.ToolProgress) (*ToolProgress, error) {
 	return progressValue(wire), nil
 }
 func progressValue(wire protocol.ToolProgress) *ToolProgress {
-	progress := &ToolProgress{CallID: wire.CallID, ToolCallID: value(wire.ToolCallID), Name: wire.Name, Phase: wire.Phase}
+	progress := &ToolProgress{CallID: wire.CallID, ToolCallID: value(wire.ToolCallID), Name: wire.Name, Phase: wire.Phase, Title: value(wire.Title)}
 	preview := value(wire.Preview)
 	if preview.Text != "" || preview.OffsetScalars > 0 {
 		progress.Code = &ToolCodePreview{Text: preview.Text, Offset: int(preview.OffsetScalars)}

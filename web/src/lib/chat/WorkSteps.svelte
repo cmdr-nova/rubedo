@@ -91,6 +91,11 @@
     whole = next;
   }
 
+  function progressLabel(step: { name: string; title?: string | null; preview: string }): string {
+    if (step.title) return step.title;
+    if (step.name === 'python') return pythonCellTitle(step.preview);
+    return step.preview.split('\n').find((line) => line.trim())?.trim() ?? '';
+  }
 </script>
 
 <div class="work" bind:this={element} data-tools={tools.map((tool) => tool.id).join(' ')}>
@@ -120,7 +125,7 @@
         {:else if step.kind === 'tool'}
           <ToolStep entry={step.entry} name={step.name} done={step.done} {transcript} />
         {:else if step.kind === 'progress'}
-          <p class="running"><span class="spinner" aria-label="running"></span><span class="name">{step.name}</span><span class="preview">{step.name === 'python' ? pythonCellTitle(step.preview) : (step.preview.split('\n').find((line) => line.trim())?.trim() ?? '')}</span></p>
+          <p class="running"><span class="spinner" aria-label="running"></span><span class="name">{step.name}</span><span class="preview">{progressLabel(step)}</span></p>
         {/if}
       {/each}
     </div>
