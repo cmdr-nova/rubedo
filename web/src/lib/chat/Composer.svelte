@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
   import { parse, suggest, type Command } from '../commands';
   import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
+  import type { Draft } from './drafts';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
-  // sent. Images come by paste, drop or the picker; each leaves a marker in
-  // the text where it was attached.
+  // sent, in `draft`, which outlives this composer. Images come by paste,
+  // drop or the picker; each leaves a marker in the text where it was attached.
   let {
+    draft,
     onsend,
     onpopout,
     onstop,
@@ -17,9 +18,10 @@
     commands = [],
     oncommand,
     placeholder = 'message albedo…',
-    tray,
     attached = 0,
   }: {
+    /** What was typed and not sent, kept by the chat so another board does not lose it. */
+    draft: Draft;
     onsend: (text: string, images: Attached[]) => void;
     onpopout?: (text: string) => void;
     onstop?: () => Promise<void>;
@@ -32,9 +34,7 @@
     commands?: Command[];
     oncommand?: (command: Command, rest: string) => void;
     placeholder?: string;
-    /** What goes with the next message besides the draft, shown above the field: the chat's notes. */
-    tray?: Snippet;
-    /** How many things the tray sends; with any, an empty draft can be sent. */
+    /** How many notes go with the next message besides the draft; with any, an empty draft can be sent. */
     attached?: number;
   } = $props();
   let stopping = $state(false);
@@ -50,13 +50,17 @@
       stopping = false;
     }
   }
-  let text = $state('');
+  // svelte-ignore state_referenced_locally
+  let text = $state(draft.text);
+  $effect(() => {
+    draft.text = text;
+  });
   let field = $state<HTMLTextAreaElement>();
   let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
   let notice = $state('');
-  const images = new SvelteMap<number, Attached>();
-  let next = 0;
+  // svelte-ignore state_referenced_locally
+  const images = draft.images;
 
   const marked = $derived(referenced(text, images));
   // While the name is being typed, the commands it could be.
@@ -87,7 +91,7 @@
     onsend(message.text, message.images);
     text = '';
     images.clear();
-    next = 0;
+    draft.next = 0;
     notice = '';
     field?.focus();
   }
@@ -99,8 +103,8 @@
     notice = chosen.length > room ? `a message carries at most ${MAX_IMAGES} images` : '';
     for (const file of chosen.slice(0, Math.max(0, room))) {
       const image = await readImage(file);
-      images.set(++next, image);
-      insert(marker(next));
+      images.set(++draft.next, image);
+      insert(marker(draft.next));
     }
   }
 
@@ -204,7 +208,6 @@
       {/each}
     </ul>
   {/if}
-  {@render tray?.()}
   <textarea bind:this={field} bind:value={text} onkeydown={keydown} onpaste={paste} {placeholder} rows="1" spellcheck="true" aria-label="message"></textarea>
   <div class="bar">
     <button type="button" class="attach" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>

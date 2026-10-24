@@ -80,10 +80,10 @@ test('drafts gather every written, unsent note tied into the session: the chat f
     note('n-empty', { kind: 'window', window: 'session:s1' }, '   '),
     note('n-other', { kind: 'window', window: 'session:s2' }, 'elsewhere'),
     note('n-loose', undefined, 'loose'),
-    note('n-held', { kind: 'window', window: 'artifact:a' }, 'later', { held: true }),
+    note('n-alone', { kind: 'window', window: 'artifact:a' }, 'later', { alone: true }),
   ];
   const ids = notes.drafts(board(nodes), 's1').map((found) => found.id);
-  assert.deepEqual(ids, ['n-chat', 'n-review-high', 'n-review-low', 'n-artifact', 'n-held']);
+  assert.deepEqual(ids, ['n-chat', 'n-review-high', 'n-review-low', 'n-artifact', 'n-alone']);
 });
 
 test('one message: what was typed leads, then each note quoting only what it is on', () => {
@@ -97,14 +97,14 @@ test('one message: what was typed leads, then each note quoting only what it is 
   assert.equal(text, 'have a look\n\nOn this:\n> the  cat\n>  sat\n\nwhich cat?\n\nOn the artifact “counter” (v2), at `body > p`:\n> Total: 4\n\nshould be 5');
 });
 
-test('sending all notes sends one message per session and skips the held', async () => {
+test('sending all notes sends one message per session and skips the ones kept alone', async () => {
   const nodes = [
     { id: 'session:s1', type: 'session', position: { x: 0, y: 0 }, data: { sessionId: 's1' } },
     { id: 'session:s2', type: 'session', position: { x: 0, y: 0 }, data: { sessionId: 's2' } },
     note('a', { kind: 'window', window: 'session:s1' }, 'one'),
     note('b', { kind: 'window', window: 'session:s1' }, 'two', {}, 10),
     note('c', { kind: 'window', window: 'session:s2' }, 'three'),
-    note('d', { kind: 'window', window: 'session:s2' }, 'not yet', { held: true }),
+    note('d', { kind: 'window', window: 'session:s2' }, 'not yet', { alone: true }),
   ];
   globalThis.__notes.sent = [];
   await notes.sendAllNotes(board(nodes));

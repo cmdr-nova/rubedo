@@ -10,8 +10,9 @@
   // its corner onto a window, a message, a block or the selected text in a
   // chat, lines in a diff, or a part of a page to make it about that (drop
   // it on empty canvas to set it loose). A written, tied note goes with its
-  // chat's next message unless held back; ⌘↵ sends it alone. A sent note
-  // stays, faded, until it is dismissed.
+  // chat's next message unless it is kept on its own, which the footer
+  // toggles; ⌘↵ sends it alone. A sent note stays, faded, until it is
+  // dismissed.
   let { id, data, selected }: NodeProps<NoteWindow> = $props();
   const board = $derived(boards.board);
   let field = $state<HTMLTextAreaElement>();
@@ -111,8 +112,14 @@
   {:else if data.target}
     <footer>
       {#if problem}<span class="problem" title={problem}>not sent</span>
-      {:else if ready && data.held}
-        <button class="state nodrag" title="put it back with your next message" onclick={() => board?.updateNote(id, { held: false })}>held back</button>
+      {:else if ready}
+        <button
+          class="state nodrag"
+          title={data.alone ? 'only its own send button sends it; click to send it with your next message in the chat' : 'goes with your next message in the chat; click to send it only with its own button'}
+          onclick={() => board?.updateNote(id, { alone: !data.alone })}
+        >
+          {data.alone ? 'on its own' : 'with next message'}
+        </button>
       {/if}
       <span class="spacer"></span>
       <button class="send nodrag" disabled={!ready || sending} onclick={send} title="send it to albedo now, on its own (⌘↵)">send</button>

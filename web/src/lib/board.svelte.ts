@@ -44,9 +44,10 @@ export type Target =
 /**
  * A note on the canvas: free, or tied to a window, a message or step in a
  * chat, a passage of text, lines in a diff, or a part of an artifact's page.
- * An unsent note goes with its session's next message unless `held` back.
+ * An unsent note goes with its session's next message unless it is `alone`,
+ * sent only by its own button.
  */
-export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; held?: boolean }, 'note'>;
+export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
 export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | ArtifactWindow | NoteWindow;
 
 /** A note's width, and about how tall one just made stands. */
@@ -55,8 +56,6 @@ const ARTIFACT = { width: 720 };
 const TRACE = { width: 940 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
 const READABLE = 0.6;
-/** Notes float over windows, whichever window was picked last. */
-const NOTE_LAYER = 1000;
 const HANDLES = { note: '.note-handle' };
 
 type Flow = ReturnType<typeof useSvelteFlow>;
@@ -68,6 +67,11 @@ const GAP = 32;
 interface Saved {
   nodes: Window[];
   viewport: Viewport | null;
+}
+
+/** A note saved when `alone` was called `held`. */
+function aloneOnce({ held, ...data }: NoteWindow['data'] & { held?: boolean }): NoteWindow['data'] {
+  return held && data.alone === undefined ? { ...data, alone: true } : data;
 }
 
 function load(key: string): Saved {
@@ -105,7 +109,7 @@ export class Board {
     // A note takes the height of what it says; windows keep the height they were given.
     this.nodes = saved.nodes.map((node) =>
       node.type === 'note'
-        ? { ...node, height: undefined, zIndex: NOTE_LAYER, dragHandle: HANDLES.note, selected: false }
+        ? { ...node, height: undefined, data: aloneOnce(node.data), dragHandle: HANDLES.note, selected: false }
         : { ...node, height: node.height ?? 720, dragHandle: '.window-handle', selected: false },
     );
     this.viewport = saved.viewport ?? { x: 40, y: 72, zoom: 1 };
@@ -234,7 +238,7 @@ export class Board {
   /** Puts a note on the canvas at a point in canvas coordinates; returns its id. */
   addNote(position: { x: number; y: number }, target?: Target, text = ''): string {
     const id = `note:${uuidv7()}`;
-    const note: NoteWindow = { id, type: 'note', position, width: NOTE.width, zIndex: NOTE_LAYER, dragHandle: HANDLES.note, data: { text, target } };
+    const note: NoteWindow = { id, type: 'note', position, width: NOTE.width, dragHandle: HANDLES.note, data: { text, target } };
     this.nodes = [...this.nodes.map((node) => ({ ...node, selected: false })), { ...note, selected: true }];
     this.fresh.add(id);
     return id;

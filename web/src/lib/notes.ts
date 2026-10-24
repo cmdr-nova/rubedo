@@ -55,7 +55,7 @@ export function sendable(board: Board, note: NoteWindow): boolean {
 }
 
 /**
- * The notes waiting to go with a session's next message, held-back ones
+ * The notes waiting to go with a session's next message, ones kept `alone`
  * among them: unsent, written, tied into any of its windows. Notes on the
  * chat itself come first, then each other window's in board order, each
  * window's from the top.
@@ -84,12 +84,12 @@ export async function sendNotes(board: Board, notes: NoteWindow[], lead = ''): P
   }
   for (const [session, group] of bySession) {
     await sendMessage(session, uuidv7(), compose(board, group, lead));
-    for (const note of group) board.updateNote(note.id, { sent: true, held: false });
+    for (const note of group) board.updateNote(note.id, { sent: true, alone: false });
   }
 }
 
-/** Sends every note waiting on the board that is not held back, one message per session. */
+/** Sends every note waiting on the board that is not kept alone, one message per session. */
 export function sendAllNotes(board: Board): Promise<void> {
   const sessions = new Set(board.nodes.flatMap((node) => (node.type === 'note' && node.data.target ? (board.sessionOf(node.data.target.window) ?? []) : [])));
-  return sendNotes(board, [...sessions].flatMap((session) => drafts(board, session).filter((note) => !note.data.held)));
+  return sendNotes(board, [...sessions].flatMap((session) => drafts(board, session).filter((note) => !note.data.alone)));
 }

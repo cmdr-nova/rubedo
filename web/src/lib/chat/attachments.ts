@@ -53,6 +53,11 @@ export function resolve(text: string, images: Map<number, Attached>): { text: st
   };
 }
 
+/** The text with every image marker (and the space before it) taken out, for text kept without its images. */
+export function withoutMarkers(text: string): string {
+  return text.replaceAll(new RegExp(` ?${MARKER.source}`, 'g'), '');
+}
+
 /** The text without one image's markers. */
 export function unmark(text: string, n: number): string {
   return text.replaceAll(` ${marker(n)}`, '').replaceAll(marker(n), '');

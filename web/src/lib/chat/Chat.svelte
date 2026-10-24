@@ -6,13 +6,13 @@
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
   import { compose, drafts } from '../notes';
+  import { draftOf } from './drafts';
   import type { Attached } from './attachments';
   import LiveFace from '../LiveFace.svelte';
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
   import Markdown from './Markdown.svelte';
-  import NotesTray from './NotesTray.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
   import ReviewView from '../views/ReviewView.svelte';
@@ -68,6 +68,18 @@
     await copyText(text);
     copied = key;
     setTimeout(() => copied === key && (copied = null), 1400);
+  }
+  // The turn whose reply the pointer is over, by the key of its sign-off row,
+  // which shows its actions (trace, copy) for the whole reply and not just
+  // while the row itself is under the pointer. Found in the page when the
+  // pointer moves: a reply's sign-off is the next one after it, before the
+  // next message you sent.
+  let hot = $state<string | null>(null);
+
+  function hover(event: PointerEvent) {
+    let row = (event.target as Element).closest('.assistant, [data-end]');
+    while (row && !row.hasAttribute('data-end') && !row.classList.contains('user')) row = row.nextElementSibling;
+    hot = row?.getAttribute('data-end') ?? null;
   }
   const last = $derived(transcript.groups.at(-1));
   const activity = $derived(session?.activity?.lines.findLast((line) => line.text.trim())?.text.trim() ?? '');
@@ -202,10 +214,9 @@
     frame = requestAnimationFrame(step);
   }
 
-  // Notes tied to this chat or any window of its session wait in the
-  // composer and go with the next message, after what was typed.
-  const waiting = $derived(!inline && boards.board ? drafts(boards.board, sessionId) : []);
-  const going = $derived(waiting.filter((note) => !note.data.held));
+  // Notes tied to this chat or any window of its session go with the next
+  // message, after what was typed, unless they are kept alone.
+  const going = $derived(!inline && boards.board ? drafts(boards.board, sessionId).filter((note) => !note.data.alone) : []);
 
   /** Moves the draft into a note beside the window, for writing at length. */
   function popout(text: string) {
@@ -252,7 +263,6 @@
   }
 </script>
 
-{#snippet notesTray()}<NotesTray board={boards.board!} notes={waiting} {windowId} />{/snippet}
 {#snippet modelChip()}<ModelPicker session={session!} /><ContextMeter session={session!} {transcript} />{/snippet}
 
 <div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
@@ -269,7 +279,7 @@
         <span class="bar end"></span>
       </div>
     {/if}
-    <div class="thread" class:waiting={!settled}>
+    <div class="thread" class:waiting={!settled} onpointerover={hover} onpointerleave={() => (hot = null)} role="presentation">
       <div bind:this={top}></div>
       {#if transcript.loading}
         <span></span>
@@ -319,7 +329,7 @@
         {:else if group.kind === 'work'}
           <WorkSteps steps={group.steps} live={running && group === last} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
-          <p class="end">
+          <p class="end" class:hot={hot === group.key} data-end={group.key}>
             <span class="face kaomoji" title={group.mood}>{face(group.mood, group.seed)}</span>
             <span class="meta">{[group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '', group.tools ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}` : ''].filter(Boolean).join(' · ')}</span>
             {#if group.changed.files && group.turnId}
@@ -329,10 +339,18 @@
               </button>
             {/if}
             {#if group.turnId && group.tools && !inline}
-              <button class="copy" title="this turn and its agents on a timeline" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>trace</button>
+              <button class="act" title="trace this turn and its agents on a timeline" aria-label="trace" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h6M5 8h8M3 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+              </button>
             {/if}
             {#if group.text}
-              <button class="copy" onclick={() => copy(group.key, group.text)}>{copied === group.key ? 'copied' : 'copy'}</button>
+              <button class="act" title={copied === group.key ? 'copied' : 'copy this reply'} aria-label={copied === group.key ? 'copied' : 'copy'} onclick={() => copy(group.key, group.text)}>
+                {#if copied === group.key}
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                {:else}
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+                {/if}
+              </button>
             {/if}
           </p>
         {:else if group.kind === 'note'}
@@ -399,7 +417,7 @@
         <JobsButton {sessionId} up onopen={(job) => (terminal = { job, command: '' })} />
       </span>
     {/if}
-    <Composer onsend={send} busy={running} {commands} oncommand={command} compact={inline} extra={session && !inline ? modelChip : undefined} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} tray={waiting.length ? notesTray : undefined} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommand={command} compact={inline} extra={session && !inline ? modelChip : undefined} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 
@@ -606,23 +624,36 @@
   .review .removed {
     color: var(--danger);
   }
-  .copy {
-    padding: 0 4px;
+  .act {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    width: 22px;
+    height: 20px;
+    padding: 0;
     color: var(--muted);
-    font: inherit;
     background: none;
     border: 0;
-    border-radius: 4px;
+    border-radius: 5px;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 120ms ease, color 120ms ease;
+    transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
   }
-  .end:hover .copy,
-  .copy:focus-visible {
+  .end.hot .act,
+  .end:hover .act,
+  .end:focus-within .act,
+  .act:focus-visible {
     opacity: 1;
   }
-  .copy:hover {
+  .act:hover {
     color: var(--text);
+    background: var(--hover);
+  }
+  /* No pointer to hover with: the actions stay, quietly. */
+  @media (hover: none) {
+    .act {
+      opacity: 0.6;
+    }
   }
   .inline-review {
     margin: 4px 0 14px;
