@@ -35,6 +35,13 @@ Test placement (expanded rules in `.agents/skills/writing-tests/SKILL.md`): the 
 
 An experiment, eval or reproduction that needs a second daemon starts it with its own `ALBEDO_HOME` and an `ALBEDO_DAEMON` copy from `test/snapshot-daemon.sh`, and must not leave it running: the CLI starts the daemon detached, so it outlives the command. Set `ALBEDO_PARENT_PID` to the pid of the process that owns the run (the eval script, not the CLI, which exits at once) and the daemon stops when that process does; the e2e harnesses do this for their runners. End the run with `albedo daemon --stop` under the same environment, and check `ps` for daemons whose environment names your home before you report done.
 
+### Looking at UI changes
+
+Do not judge a UI change from its code or a text dump; render it and look at the picture before you call it done.
+
+- **TUI:** develop each screen against the shot gallery, the mock harness in `cli/internal/tui/shot_*_test.go`. Register a state for everything a person would see (the list, filter typed, empty, error, each confirm, a pending value), render it, and read the PNGs (`show_image`) at both sizes, wide and narrow. `ALBEDO_SHOT_DIR=/tmp/shots go -C cli test ./internal/tui -run TestShotGallery/<screen> -count=1`, then `python3 test/manual/tui_shot.py /tmp/shots`; the details are in `robot-docs/tui.md` under "seeing the screens". An artifact of the rendered states is the easiest way to show a design before wiring it up.
+- **Web client:** run it and look at it in a browser. Start a private daemon (below), build with `npm --prefix web run build`, run `albedo web --no-open` against that daemon's `ALBEDO_HOME`, open the link it prints with the `browser` binding, and take screenshots at a desktop width and at phone width (760 px or less, where the client is a plain chat app), in light and dark. See `robot-docs/web.md`. Close the browser and stop the server and daemon when you are done.
+
 ### Committing and pushing
 
 Other sessions and agents often work in this checkout at the same time. Stage only the paths you changed (`git add -- <paths>`), leave other files alone, and never stash someone else's changes.

@@ -75,3 +75,14 @@ Boards live in the browser's `localStorage`: the list under `albedo.boards.v1`, 
 Wire types live in `src/lib/api.gen.d.ts`, generated from `docs/openapi.yaml` with the exact `openapi-typescript` dev dependency. Run `npm run generate` in `web/` after changing the contract; `npm run generate:check` compares the output without writing or downloading dependencies. Version 7.13.0 accepts the canonical OpenAPI 3.2.1 document directly; no projection is needed. SSE item schemas and framing remain handwritten in `stream.ts`. `api.ts`, the command catalogue and tool traces use generated aliases; app-only projections (a profile's map key, normalized review changes) stay local. TypeScript 7 (the native compiler) is the `tsc` of this package (`@typescript/native` is an alias of `typescript@7`), and `npm run check` is `svelte-check --tsgo`, which type-checks `.ts` and `.svelte` with it. The package called `typescript` is Microsoft's `@typescript/typescript6` alias, because svelte-check's source mapping and openapi-typescript import the old JavaScript compiler API that 7.0 does not ship; an `overrides` entry lets openapi-typescript take it despite its `^5.x` peer range. Drop the alias when both tools support 7's API (TypeScript 7.1).
 
 Checks: `npm ci`, then `npm run generate:check`, `npm run check` and `npm run build` in `web/`; `go -C cli test ./internal/webui/` for the boundary. `test.sh` runs the offline generation check beside the Go API generation check, so install the web dependencies first. The dev shell supplies Node. The Svelte check and build are not in `test.sh`.
+
+## seeing the client
+
+A layout or styling change to the client is judged by looking at it, not by `npm run check` and not by the code. Start a private daemon (its own `ALBEDO_HOME` and an `ALBEDO_DAEMON` copy from `test/snapshot-daemon.sh`, as in AGENTS.md), `npm run build` in `web/`, run `albedo web --no-open --port 0` with that `ALBEDO_HOME` (`ALBEDO_WEB_DIST` points it at another build), open the link it prints with the `browser` binding, and screenshot the states you changed:
+
+- a desktop width, the canvas with the panels the change touches open;
+- phone width (760 px or less), which is a different layout (`Phone.svelte`), unless `canvasOnPhone` is set;
+- light and dark (settings, theme), since the colours are derived from seeds.
+
+`npm run dev` works too (it proxies `/api` from `$ALBEDO_HOME/daemon.json`). Close the browser, the server and the daemon when you are done, and check `ps` for ones naming your home.
+
