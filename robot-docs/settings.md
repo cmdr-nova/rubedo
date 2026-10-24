@@ -20,6 +20,8 @@ The global groups are `providers`, `mcp`, `extensions`, `extension_settings`, `c
 
 Global extension defaults are validated against installed dependencies and capabilities before publication. Enabling one compaction strategy clears competing earlier true overrides to inheritance; multiple strategy enables in one patch return `400 selection_conflict`. Explicit false and null entries retain their meanings.
 
+The `ui` group persists `web_enabled` (default false), `web_port` (0 to 65535, default 4317), `web_local` (default false), and `web_allow` (up to 64 IPv4 addresses or CIDR networks) in `picker.json`. A successful UI patch asks the daemon-owned web child to reconcile its saved configuration. Changing a listener setting restarts the child; disabling it stops it. Saving settings acknowledges publication, not listener readiness; `albedo web` waits for the matching `web.json` manifest.
+
 ## Provider and MCP values
 
 The providers group contains `default_profile` and `profiles`. A profile has `extension`, `endpoint`, `protocol`, `model`, nullable `effort`, nullable `image_edge`, nullable `account_id`, nullable `project` and `location` (cloud providers such as `vertex` keep their project and region here), and read-only `has_key`. Write-only `api_key` preserves the saved key when absent and removes it when null. `account_id` binds transport authentication to that saved account; null rotates across every account the profile's extension has signed in. The default profile must remain present or be replaced or cleared in the same patch.

@@ -74,7 +74,15 @@ pub fn settings(
             "choices",
           ]
           "models" -> ["raised_caps", "compact_at"]
-          _ -> ["thinking", "tools", "dismissed_notices", "web_allow"]
+          _ -> [
+            "thinking",
+            "tools",
+            "dismissed_notices",
+            "web_allow",
+            "web_enabled",
+            "web_port",
+            "web_local",
+          ]
         }
         use patch <- result.try(http_api.body(req, allowed, decode.dynamic))
         use host <- result.try(
@@ -138,6 +146,10 @@ pub fn settings(
           )
           |> result.map_error(http_api.native_failure),
         )
+        case group {
+          "ui" -> reconcile_web(config.home)
+          _ -> Nil
+        }
         use fields <- result.try(http_api.fields(changed))
         let warnings = case group {
           "providers" -> follow_renames(registry, host, patch)
@@ -471,3 +483,6 @@ fn resolve_global_capabilities(
     ),
   )
 }
+
+@external(erlang, "albedo_web", "reconcile")
+fn reconcile_web(home: String) -> Nil

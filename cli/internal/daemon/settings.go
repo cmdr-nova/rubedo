@@ -21,13 +21,15 @@ type UIPreferencesPatch struct {
 	ETag     string `json:"-"`
 }
 type UIPreferences struct {
-	DismissedNotices []string
-	WebAllow         []string
-	Opens            map[string]int
-	Pinned, Archived []string
-	Thinking, Tools  bool
-	ETag             string
-	SessionETags     map[string]string
+	DismissedNotices     []string
+	WebAllow             []string
+	Opens                map[string]int
+	Pinned, Archived     []string
+	ETag                 string
+	SessionETags         map[string]string
+	WebPort              int
+	Thinking, Tools      bool
+	WebEnabled, WebLocal bool
 }
 type Settings struct {
 	Credentials  Credentials
@@ -67,7 +69,12 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 			result.Capabilities.Global["mcp"][name] = preference
 		}
 	}
-	result.UI = UIPreferences{DismissedNotices: wire.UI.DismissedNotices, WebAllow: wire.UI.WebAllow, Thinking: wire.UI.Thinking, Tools: wire.UI.Tools, ETag: wire.GroupResources.UI.ETag}
+	result.UI = UIPreferences{
+		DismissedNotices: wire.UI.DismissedNotices, WebAllow: wire.UI.WebAllow,
+		WebEnabled: value(wire.UI.WebEnabled), WebLocal: value(wire.UI.WebLocal),
+		WebPort: int(value(wire.UI.WebPort)), Thinking: wire.UI.Thinking,
+		Tools: wire.UI.Tools, ETag: wire.GroupResources.UI.ETag,
+	}
 	for _, etag := range result.ETags {
 		if etag == "" {
 			return Settings{}, fieldError("settings group validator")
