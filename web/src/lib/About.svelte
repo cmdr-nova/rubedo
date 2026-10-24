@@ -45,7 +45,10 @@
 <div class="pane" bind:this={pane} role="dialog" aria-label="about albedo">
   <header>
     <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
-    <p class="lead">a coding agent that lives in a daemon, with a terminal and a canvas to work with it.</p>
+    <p class="lead">
+      a coding agent that lives in a daemon, with a terminal and a canvas to work with it. free software under the
+      <a href="https://mozilla.org/MPL/2.0/" target="_blank" rel="noopener noreferrer">Mozilla Public License 2.0</a>.
+    </p>
   </header>
 
   <section>

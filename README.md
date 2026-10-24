@@ -175,3 +175,7 @@ todo
 - [ish] webui: canvas on desktop, single chat on phones
 - [] connect to other albedos on tui/webui and manage sessions
 - [ish we have remote but model opts into it, not yet able to have the model natively act in a different machine] ability to offload tools like python/bash onto other machines/containers
+
+## license
+
+albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other contributors in its git history, under the [Mozilla Public License 2.0](LICENSE). See [AUTHORS.md](AUTHORS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

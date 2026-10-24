@@ -89,7 +89,7 @@
     cargoLock.lockFile = ./native/render/Cargo.lock;
     meta = {
       description = "renders a range of a source file as syntax-highlighted PNG pages";
-      license = lib.licenses.wtfpl;
+      license = lib.licenses.mpl20;
       mainProgram = "albedo-render";
       platforms = lib.platforms.unix;
     };
@@ -171,7 +171,7 @@
     '';
     meta = {
       description = "coding agent daemon with its runtime and native helpers";
-      license = lib.licenses.wtfpl;
+      license = lib.licenses.mpl20;
       mainProgram = "albedo-daemon";
       platforms = lib.platforms.unix;
     };
@@ -200,7 +200,7 @@
     '';
     meta = {
       description = "canvas web client for the albedo coding agent";
-      license = lib.licenses.wtfpl;
+      license = lib.licenses.mpl20;
       platforms = lib.platforms.unix;
     };
   };
@@ -220,7 +220,7 @@
     '';
     meta = {
       description = "Charm terminal client for the albedo coding agent";
-      license = lib.licenses.wtfpl;
+      license = lib.licenses.mpl20;
       mainProgram = "albedo";
       platforms = lib.platforms.unix;
     };
