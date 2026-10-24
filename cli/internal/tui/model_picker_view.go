@@ -271,7 +271,7 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 	if raisable(r.model) {
 		state := DefaultStyles.Faint.Render("default") + DefaultStyles.Decor.Render(" · ") +
 			DefaultStyles.Faint.Render("tab raises to "+compactTokens(r.model.MaxContext))
-		if m.raised(r) {
+		if r.model.Raised {
 			state = brandInk(1).Bold(true).Render("raised") + DefaultStyles.Decor.Render(" · ") +
 				DefaultStyles.Faint.Render("tab restores "+compactTokens(r.model.Context))
 		}
@@ -290,22 +290,16 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 }
 
 // compactFact is where a row's model compacts: the window field while it is
-// open, else the saved or chosen window.
+// open, else the saved window.
 func (m ModelPickerModel) compactFact(r modelRow) string {
 	faint, dot := DefaultStyles.Faint, DefaultStyles.Decor.Render(" · ")
-	if m.editing {
-		return m.edit.View()
-	}
-	tokens := m.compactAt(r)
 	switch {
-	case tokens != r.model.CompactAt && tokens == 0:
-		return faint.Render("model window") + dot + brandInk(1).Render("clears")
-	case tokens != r.model.CompactAt:
-		return brandInk(1).Bold(true).Render("at "+compactTokens(tokens)) + dot + faint.Render("saves on enter")
-	case tokens == 0:
+	case m.editing:
+		return m.edit.View()
+	case r.model.CompactAt == 0:
 		return faint.Render("model window")
 	}
-	return "at " + compactTokens(tokens) + dot + faint.Render("all sessions")
+	return "at " + compactTokens(r.model.CompactAt) + dot + faint.Render("all sessions")
 }
 
 // compactTokensOrEmpty seeds the window field: nothing for no window.
@@ -349,11 +343,11 @@ func (m ModelPickerModel) summary(r modelRow) string {
 	if r.model.Context > 0 {
 		parts = append(parts, compactTokens(m.window(r))+" context")
 	}
-	if raisable(r.model) && m.raised(r) {
+	if raisable(r.model) && r.model.Raised {
 		parts = append(parts, "cap raised")
 	}
-	if tokens := m.compactAt(r); tokens > 0 {
-		parts = append(parts, "compacts at "+compactTokens(tokens))
+	if r.model.CompactAt > 0 {
+		parts = append(parts, "compacts at "+compactTokens(r.model.CompactAt))
 	}
 	if r.model.Output > 0 {
 		parts = append(parts, compactTokens(r.model.Output)+" output")
@@ -433,7 +427,7 @@ func (m ModelPickerModel) footer(width int) string {
 	}
 	hints = append(hints, hint{"enter", "switch"}, hint{"esc", "back"})
 	if m.editing {
-		hints = []hint{{"enter", "keep"}, {"esc", "drop"}}
+		hints = []hint{{"enter", "save"}, {"esc", "drop"}}
 	}
 	left := " " + keyHints(hints...)
 	loading, models := 0, 0
@@ -447,6 +441,8 @@ func (m ModelPickerModel) footer(width int) string {
 	switch {
 	case m.Saving:
 		right = DefaultStyles.Busy.Render("switching…")
+	case m.saving != nil:
+		right = DefaultStyles.Busy.Render("saving…")
 	case m.Error != "":
 		right = DefaultStyles.Error.Render(m.Error)
 	case loading > 0:

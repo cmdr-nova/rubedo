@@ -64,12 +64,11 @@ func TestPartialDeletionKeepsUndeletedSessionAndOutcomeAfterRefresh(t *testing.T
 		t.Fatal("refresh erased the partial operation outcome")
 	}
 }
-func TestModelChangeCapturesProviderAndCapBeforeExecution(t *testing.T) {
-	for _, failure := range []string{"", "switch", "default", "cap"} {
+func TestModelChangeCapturesProviderBeforeExecution(t *testing.T) {
+	for _, failure := range []string{"", "switch", "default"} {
 		t.Run(failure, func(t *testing.T) {
 			var paths []string
 			var switchBody map[string]string
-			var capBody map[string]map[string]bool
 			conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, r.URL.String())
 				if r.URL.Path == "/sessions/original" {
@@ -88,22 +87,16 @@ func TestModelChangeCapturesProviderAndCapBeforeExecution(t *testing.T) {
 				if r.URL.Path != "/settings" {
 					t.Errorf("unexpected route %s", r.URL)
 				}
-				if failure == group || failure == "default" && group == "providers" || failure == "cap" && group == "models" {
+				if failure == "default" {
 					w.WriteHeader(400)
 					return
 				}
-				settings := testwire.Settings()
-				if group == "models" {
-					_ = json.NewDecoder(r.Body).Decode(&capBody)
-				}
-				_ = json.NewEncoder(w).Encode(testwire.SettingsChange(group, settings[group]))
+				_ = json.NewEncoder(w).Encode(testwire.SettingsChange(group, testwire.Settings()[group]))
 			})
 			session := &daemon.Session{ID: "original", Provider: "old", ETag: "\"session-a\""}
 			app := &AppModel{Conn: conn, ActiveSession: session, Profiles: config.Profiles{ETag: "\"providers-a\"", Providers: map[string]config.Settings{"new": {Protocol: "responses"}}}, SettingsETags: map[string]string{"models": "\"models-a\""}}
-			raised := true
-			cmd := app.changeModelCmd("chosen", "new", "high", capChange{CapKey: "provider/cap", Raise: &raised}, 7)
+			cmd := app.changeModelCmd("chosen", "new", "high", 7)
 			session.ID, session.Provider = "changed", "new"
-			raised = false
 			app.Conn, app.ActiveSession = nil, nil
 			msg := cmd().(modelChangedMsg)
 			if msg.SessionID != "original" || msg.Gen != 7 || (msg.Err != nil) != (failure != "") {
@@ -115,9 +108,6 @@ func TestModelChangeCapturesProviderAndCapBeforeExecution(t *testing.T) {
 			expected := 1
 			if failure != "switch" {
 				expected = 2
-				if failure != "default" {
-					expected = 3
-				}
 			}
 			if len(paths) != expected {
 				t.Fatalf("wrong partial workflow %v", paths)
@@ -128,9 +118,6 @@ func TestModelChangeCapturesProviderAndCapBeforeExecution(t *testing.T) {
 				}
 			} else if msg.Selection == nil || msg.Selection.Model != "resolved" {
 				t.Fatal("confirmed switch lost")
-			}
-			if failure == "" && !capBody["raised_caps"]["provider/cap"] {
-				t.Fatalf("cap input changed %v", capBody)
 			}
 		})
 	}

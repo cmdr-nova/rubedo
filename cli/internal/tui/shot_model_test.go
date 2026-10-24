@@ -1,10 +1,15 @@
 package tui
 
 import (
+	"errors"
+
 	"albedo/cli/internal/daemon"
 
 	tea "charm.land/bubbletea/v2"
 )
+
+// capsAnswer is the daemon's reply to the cap change the picker is waiting on.
+type capsAnswer struct{ err error }
 
 // The /model picker's screenshot states, centered on the compaction window a
 // model can be given for every session.
@@ -21,6 +26,8 @@ func init() {
 		}
 		return keys
 	}
+	saved, refused := capsAnswer{}, capsAnswer{errors.New("settings changed")}
+	tab := key(tea.KeyTab, 0)
 	registerShots("model",
 		shotState{"list", pickerShot()},
 		shotState{"compact-saved", pickerShot(down, down)},
@@ -28,10 +35,15 @@ func init() {
 		shotState{"compact-typed", pickerShot(edit, text("100k"))},
 		shotState{"compact-invalid", pickerShot(edit, text("2m"), enter)},
 		shotState{"compact-garbled", pickerShot(edit, text("lots"), enter)},
-		shotState{"compact-chosen", pickerShot(edit, text("100k"), enter)},
+		shotState{"compact-saving", pickerShot(edit, text("100k"), enter)},
+		shotState{"compact-chosen", pickerShot(edit, text("100k"), enter, saved)},
+		shotState{"compact-refused", pickerShot(edit, text("100k"), enter, refused)},
 		shotState{"compact-edit-saved", pickerShot(down, down, edit)},
-		shotState{"compact-cleared", pickerShot(append([]tea.Msg{down, down, edit}, append(backspaces(4), enter)...)...)},
+		shotState{"compact-cleared", pickerShot(append([]tea.Msg{down, down, edit}, append(backspaces(4), enter, saved)...)...)},
 		shotState{"compact-no-window", pickerShot(down, down, down)},
+		shotState{"cap-default", pickerShot(down, down, down, down)},
+		shotState{"cap-saving", pickerShot(down, down, down, down, tab)},
+		shotState{"cap-raised", pickerShot(down, down, down, down, tab, saved)},
 	)
 }
 
@@ -49,6 +61,10 @@ func pickerShot(keys ...tea.Msg) func(int, int) string {
 			{ID: "gpt-5-codex", CapKey: "codex/gpt-5-codex", Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
 		}})
 		for _, k := range keys {
+			if answer, ok := k.(capsAnswer); ok {
+				m, _ = m.Update(modelCapsSavedMsg{Generation: m.Generation, ETag: "saved", Err: answer.err})
+				continue
+			}
 			m, _ = m.Update(k)
 		}
 		return m.View()

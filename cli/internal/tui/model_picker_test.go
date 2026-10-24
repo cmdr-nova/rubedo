@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -59,6 +60,27 @@ func chosen(t *testing.T, m ModelPickerModel) ModelPickerSelectMsg {
 		t.Fatalf("enter sent %T", cmd())
 	}
 	return msg
+}
+
+// savedCaps presses a key that saves a cap change and returns the change it
+// asked for, with the picker waiting on the daemon.
+func savedCaps(t *testing.T, m ModelPickerModel, key tea.KeyPressMsg) (ModelPickerModel, daemon.ModelCapsRequest) {
+	t.Helper()
+	m, cmd := m.Update(key)
+	if cmd == nil {
+		t.Fatal("the key saved nothing")
+	}
+	ask, ok := cmd().(ModelPickerCapsMsg)
+	if !ok || m.saving == nil {
+		t.Fatalf("the key sent %T, saving %v", cmd(), m.saving)
+	}
+	return m, ask.Caps
+}
+
+// answered is the picker once the daemon has saved what it asked.
+func answered(m ModelPickerModel) ModelPickerModel {
+	m, _ = m.Update(modelCapsSavedMsg{Generation: m.Generation, ETag: "saved"})
+	return m
 }
 
 func rowIDs(m ModelPickerModel) []string {
@@ -147,97 +169,121 @@ func TestModelPickerViewFitsEveryWidth(t *testing.T) {
 	}
 }
 
-func TestModelPickerTabRaisesAModelsContextCap(t *testing.T) {
+func TestModelPickerTabSavesAModelsContextCap(t *testing.T) {
+	tab := tea.KeyPressMsg{Code: tea.KeyTab}
 	m := NewModelPickerModel(nil, pickerProfiles, "gpt-5-codex", "codex", "")
 	m.SetSize(140, 30)
 	m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "codex", Models: []daemon.Model{
-		{ID: "gpt-6-astra", Context: 272_000, MaxContext: 872_000, Efforts: reasoning},
+		{ID: "gpt-6-astra", CapKey: "codex/gpt-6-astra", Context: 272_000, MaxContext: 872_000, Efforts: reasoning},
 		{ID: "gpt-6-sol", CapKey: "codex/gpt-6-sol", Context: 272_000, MaxContext: 872_000, Raised: true},
-		{ID: "gpt-5.5", Context: 272_000},
+		{ID: "gpt-5.5", CapKey: "codex/gpt-5.5", Context: 272_000},
 	}})
 	m = pickerKey(m, typed("astra"))
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "tab raises to 872k") || !strings.Contains(view, "272k tokens") {
 		t.Fatalf("astra should offer to raise its cap:\n%s", view)
 	}
-	m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m, asked := savedCaps(t, m, tab)
+	if asked.CapKey != "codex/gpt-6-astra" || asked.Raise == nil || !*asked.Raise || asked.CompactAt != nil {
+		t.Fatalf("tab asked to save %+v, want astra's cap raised", asked)
+	}
+	// Nothing changes on screen, and no key lands, until the daemon answers.
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "tab raises to 872k") || !strings.Contains(view, "saving…") {
+		t.Fatalf("a cap waiting on the daemon should not show as saved:\n%s", view)
+	}
+	if _, cmd := m.Update(tab); cmd != nil {
+		t.Fatal("a second save started while the first was waiting")
+	}
+	m = answered(m)
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "872k tokens") || !strings.Contains(view, "tab restores 272k") {
 		t.Fatalf("a raised cap should show the larger window:\n%s", view)
 	}
-	if got := chosen(t, m).RaiseCap; got == nil || !*got {
-		t.Fatalf("enter should raise astra's cap, got %v", got)
-	}
-	// Flipping back leaves the saved cap alone.
-	m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := chosen(t, m).RaiseCap; got != nil {
-		t.Fatalf("an unchanged cap should send nothing, got %v", *got)
-	}
 
 	// A saved raise shows as raised, and tab restores the default.
-	sol := pickerKey(m, tea.KeyPressMsg{Code: tea.KeyBackspace}, tea.KeyPressMsg{Code: tea.KeyBackspace},
-		tea.KeyPressMsg{Code: tea.KeyBackspace}, tea.KeyPressMsg{Code: tea.KeyBackspace},
-		tea.KeyPressMsg{Code: tea.KeyBackspace}, typed("6-sol"))
+	clear := []tea.KeyPressMsg{{Code: tea.KeyBackspace}, {Code: tea.KeyBackspace}, {Code: tea.KeyBackspace}, {Code: tea.KeyBackspace}, {Code: tea.KeyBackspace}}
+	sol := pickerKey(m, append(clear, typed("6-sol"))...)
 	if view := ansi.Strip(sol.View()); !strings.Contains(view, "tab restores 272k") {
 		t.Fatalf("sol's saved raise should show:\n%s", view)
 	}
-	sol = pickerKey(sol, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := chosen(t, sol).RaiseCap; got == nil || *got {
-		t.Fatalf("tab should restore sol's default window, got %v", got)
+	sol, asked = savedCaps(t, sol, tab)
+	if asked.CapKey != "codex/gpt-6-sol" || asked.Raise == nil || *asked.Raise {
+		t.Fatalf("tab asked to save %+v, want sol's default window restored", asked)
 	}
 
 	// Nothing to raise, nothing to toggle.
-	older := pickerKey(sol, tea.KeyPressMsg{Code: tea.KeyBackspace}, tea.KeyPressMsg{Code: tea.KeyBackspace},
-		tea.KeyPressMsg{Code: tea.KeyBackspace}, tea.KeyPressMsg{Code: tea.KeyBackspace},
-		tea.KeyPressMsg{Code: tea.KeyBackspace}, typed("5.5"), tea.KeyPressMsg{Code: tea.KeyTab})
+	older := pickerKey(answered(sol), append(clear, typed("5.5"))...)
+	if _, cmd := older.Update(tab); cmd != nil {
+		t.Fatal("gpt-5.5 has no cap to raise, yet tab saved something")
+	}
 	if view := ansi.Strip(older.View()); strings.Contains(view, "tab raises") || strings.Contains(view, "tab cap") {
 		t.Fatalf("gpt-5.5 has no cap to raise:\n%s", view)
 	}
-	if got := chosen(t, older).RaiseCap; got != nil {
-		t.Fatalf("gpt-5.5 should send no cap, got %v", *got)
-	}
 }
 
-func TestModelPickerCompactAtSendsTheWindowOnEnter(t *testing.T) {
-	windowed := func() ModelPickerModel {
-		m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
-		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{
-			{ID: "gpt-5", CapKey: "work/gpt-5", Context: 400_000, CompactAt: 150_000},
-		}})
-		return m
-	}
+func windowedPicker() ModelPickerModel {
+	m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
+	m.SetSize(120, 30)
+	m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{
+		{ID: "gpt-5", CapKey: "work/gpt-5", Context: 400_000, CompactAt: 150_000},
+	}})
+	return m
+}
+
+func TestModelPickerCompactAtSavesTheWindowOnEnter(t *testing.T) {
 	ctrlE := tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 
-	m := windowed()
-	if got := chosen(t, m); got.CompactAt != nil {
-		t.Fatalf("untouched row sent compact at %d", *got.CompactAt)
-	}
-
-	// The field opens on the saved window; a new one replaces it.
-	m = pickerKey(m, ctrlE)
+	// The field opens on the saved window; a new one replaces it and saves.
+	m := pickerKey(windowedPicker(), ctrlE)
 	if m.edit.Value() != "150k" {
 		t.Fatalf("field opened on %q, want the saved 150k", m.edit.Value())
 	}
 	m.edit.SetValue("")
-	m = pickerKey(m, typed("100k"), enter)
-	if m.editing {
-		t.Fatalf("a valid window left the field open: %q", m.Error)
+	m, asked := savedCaps(t, pickerKey(m, typed("100k")), enter)
+	if m.editing || asked.CapKey != "work/gpt-5" || asked.CompactAt == nil || *asked.CompactAt != 100_000 || asked.Raise != nil {
+		t.Fatalf("enter asked to save %+v (editing=%v), want a 100000 window for work/gpt-5", asked, m.editing)
 	}
-	if got := chosen(t, m); got.CompactAt == nil || *got.CompactAt != 100_000 {
-		t.Fatalf("compact at %v, want 100000", got.CompactAt)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "saving…") || !strings.Contains(view, "at 150k") {
+		t.Fatalf("a window waiting on the daemon should not show as saved:\n%s", view)
+	}
+	m = answered(m)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "at 100k") || !strings.Contains(view, "all sessions") {
+		t.Fatalf("the saved window should show:\n%s", view)
 	}
 
 	// An empty field clears the saved window.
 	m = pickerKey(m, ctrlE)
 	m.edit.SetValue("")
-	m = pickerKey(m, enter)
-	if got := chosen(t, m); got.CompactAt == nil || *got.CompactAt != 0 {
-		t.Fatalf("compact at %v, want 0 to clear", got.CompactAt)
+	m, asked = savedCaps(t, m, enter)
+	if asked.CompactAt == nil || *asked.CompactAt != 0 {
+		t.Fatalf("compact at %v, want 0 to clear", asked.CompactAt)
+	}
+	if view := ansi.Strip(answered(m).View()); !strings.Contains(view, "model window") {
+		t.Fatalf("a cleared window should follow the model:\n%s", view)
 	}
 
-	// Choosing the saved value back is no change.
-	m = pickerKey(m, ctrlE, typed("150k"), enter)
-	if got := chosen(t, m); got.CompactAt != nil {
-		t.Fatalf("saved window sent again: %d", *got.CompactAt)
+	// Choosing the saved value back is no change, so nothing is saved.
+	m = pickerKey(windowedPicker(), ctrlE)
+	m, cmd := m.Update(enter)
+	if cmd != nil || m.editing || m.saving != nil {
+		t.Fatalf("the saved window was saved again (editing=%v)", m.editing)
+	}
+}
+
+func TestModelPickerFailedWindowSaveKeepsTheSavedWindow(t *testing.T) {
+	m := pickerKey(windowedPicker(), tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	m.edit.SetValue("100k")
+	m, _ = savedCaps(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	stale, _ := m.Update(modelCapsSavedMsg{Generation: m.Generation + 1, ETag: "other"})
+	if stale.saving == nil || stale.rows[stale.cursor].model.CompactAt != 150_000 {
+		t.Fatal("an answer for another picker settled this one")
+	}
+	failed, _ := m.Update(modelCapsSavedMsg{Generation: m.Generation, Err: errors.New("settings changed")})
+	if failed.saving != nil || failed.Error == "" || failed.rows[failed.cursor].model.CompactAt != 150_000 {
+		t.Fatalf("a refused save changed the row or lost the reason: saving=%v error=%q", failed.saving, failed.Error)
+	}
+	if _, cmd := failed.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
+		t.Fatal("the picker stayed locked after the refusal")
 	}
 }
 
@@ -246,17 +292,15 @@ func TestModelPickerCompactAtRefusesWhatItCannotCompactBelow(t *testing.T) {
 	// gpt-5 has no catalog cap key here, so the window is the model's 400k.
 	for _, text := range []string{"lots", "2m", "0"} {
 		m.edit.SetValue(text)
-		m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-		if !m.editing || m.Error == "" {
+		var cmd tea.Cmd
+		m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if !m.editing || m.Error == "" || cmd != nil || m.saving != nil {
 			t.Fatalf("%q was accepted (editing=%v)", text, m.editing)
 		}
 	}
 	m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.editing || m.Error != "" {
 		t.Fatalf("esc left the field open: editing=%v error=%q", m.editing, m.Error)
-	}
-	if got := chosen(t, m); got.CompactAt != nil {
-		t.Fatalf("a refused window was sent: %d", *got.CompactAt)
 	}
 }
 

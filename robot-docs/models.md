@@ -51,7 +51,7 @@ A persisted session without an effort selects the catalog default when its actor
 
 ## raised caps
 
-A provider can report a larger window than a session uses by default; Codex reports 272k by default and 872k at most for GPT-5.6 and GPT-6. Models degrade over long contexts, and published long-context results differ by model, so albedo uses the default until you raise the cap. `/raise-cap` or tab in the `/model` picker raises it for one model, saved in `$ALBEDO_HOME/extensions.json`:
+A provider can report a larger window than a session uses by default; Codex reports 272k by default and 872k at most for GPT-5.6 and GPT-6. Models degrade over long contexts, and published long-context results differ by model, so albedo uses the default until you raise the cap. `/raise-cap` or tab in the `/model` picker raises it for one model, saved in `$ALBEDO_HOME/extensions.json` as soon as you press tab, without switching to the model:
 
 ```json
 { "raisedCaps": { "gpt-6-astra": true } }
@@ -61,7 +61,7 @@ Compaction, `/context`, and every session on that model then use the maximum fro
 
 ## compact-at
 
-A model can have its own compaction window, saved for every session on it and always at or below the model's window (a larger saved value changes nothing). `ctrl+e` in the `/model` picker edits it for the highlighted model (an empty field clears it; `100k`, `1.5m` and `250000` all parse), saved when you switch models, like the cap. It is stored in the `compactAt` section of `$ALBEDO_HOME/extensions.json`, keyed like `raisedCaps`:
+A model can have its own compaction window, saved for every session on it and always at or below the model's window (a larger saved value changes nothing). `ctrl+e` in the `/model` picker edits it for the highlighted model (an empty field clears it; `100k`, `1.5m` and `250000` all parse), and enter in the field saves it at once, like tab for the cap: neither waits for a model switch. A save the daemon refuses leaves the row as it was and shows why. It is stored in the `compactAt` section of `$ALBEDO_HOME/extensions.json`, keyed like `raisedCaps`:
 
 ```json
 { "compactAt": { "gpt-5": 150000 } }

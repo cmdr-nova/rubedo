@@ -29,7 +29,7 @@ type CompactAtResult struct {
 	ContextWindow *int64
 	Message, ETag string
 }
-type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag, ModelsETag string }
+type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag string }
 type ModelSelectionRequest struct{ Model, Provider, Effort, ETag string }
 type ModelChangeRequest struct {
 	Model, Provider, Effort, ETag, DefaultETag string

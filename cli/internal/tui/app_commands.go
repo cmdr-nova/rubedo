@@ -40,12 +40,6 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 					m.Profiles.Providers[selected.Provider] = profile
 				}
 			}
-			if selected.ModelsETag != "" {
-				if m.SettingsETags == nil {
-					m.SettingsETags = map[string]string{}
-				}
-				m.SettingsETags["models"] = selected.ModelsETag
-			}
 			m.ModelPicker.Saving = false
 			if m.State == AppStateModelPicker {
 				m.State = AppStateChat
@@ -173,37 +167,25 @@ func (m *AppModel) loadCommandCatalogCmd(gen int) tea.Cmd {
 	}
 }
 
-// capChange is what the model picker changed about a model's context besides
-// the model itself, by the model's cap key. Nil fields were left alone.
-type capChange struct {
-	CapKey    string
-	Raise     *bool
-	CompactAt *int
+// saveCapsCmd saves a model's cap change against the models settings as this
+// app last read them.
+func (m *AppModel) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
+	conn, caps := m.Conn, msg.Caps
+	caps.ETag = m.SettingsETags["models"]
+	return func() tea.Msg {
+		etag, err := daemon.SetModelCaps(context.Background(), conn, caps)
+		return modelCapsSavedMsg{Generation: msg.Generation, ETag: etag, Err: err}
+	}
 }
 
-// captured is c with its choices copied, so the command keeps what was chosen
-// when it was made.
-func (c capChange) captured() capChange {
-	if c.Raise != nil {
-		c.Raise = new(*c.Raise)
-	}
-	if c.CompactAt != nil {
-		c.CompactAt = new(*c.CompactAt)
-	}
-	return c
-}
-
-func (m *AppModel) changeModelCmd(model, provider, effort string, caps capChange, gen int) tea.Cmd {
+func (m *AppModel) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID, currentProvider, etag string
 	if hasSession {
 		sessionID, currentProvider, etag = m.ActiveSession.ID, m.ActiveSession.Provider, m.ActiveSession.ETag
 	}
-	modelsETag := m.SettingsETags["models"]
 	providersETag := m.Profiles.ETag
 	profiles := maps.Clone(m.Profiles.Providers)
-	saveCaps := caps.Raise != nil || caps.CompactAt != nil
-	caps = caps.captured()
 	return func() tea.Msg {
 		if conn == nil || !hasSession {
 			return modelChangedMsg{Err: errors.New("no active session or connection"), SessionID: sessionID, Gen: gen}
@@ -223,21 +205,7 @@ func (m *AppModel) changeModelCmd(model, provider, effort string, caps capChange
 		if profile, ok := profiles[selection.Provider]; ok {
 			selection.Protocol = profile.Protocol
 		}
-		changed := modelChangedMsg{Selection: &selection, SessionID: sessionID, Gen: gen, Err: err}
-		if err != nil {
-			return changed
-		}
-		// Keep the confirmed switch if the following cap update fails.
-		if saveCaps {
-			updatedETag, err := daemon.SetModelCaps(context.Background(), conn, daemon.ModelCapsRequest{CapKey: caps.CapKey, ETag: modelsETag, Raise: caps.Raise, CompactAt: caps.CompactAt})
-			if err != nil {
-				changed.Err = fmt.Errorf("switched model; context cap update: %w", err)
-				return changed
-			}
-			selection.ModelsETag = updatedETag
-		}
-
-		return changed
+		return modelChangedMsg{Selection: &selection, SessionID: sessionID, Gen: gen, Err: err}
 	}
 }
 
@@ -402,7 +370,7 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 		case "/model":
 			if msg.Args != "" {
 				m.ModelGen++
-				return m.changeModelCmd(msg.Args, "", "", capChange{}, m.ModelGen), true
+				return m.changeModelCmd(msg.Args, "", "", m.ModelGen), true
 			}
 			return m.openModelPicker(), true
 		case "/work", "/paperclips":
