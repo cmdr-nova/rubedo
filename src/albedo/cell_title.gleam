@@ -16,7 +16,7 @@ pub fn clean_title(line: String) -> String {
 /// Recursively drops leading '#' characters.
 pub fn strip_hashes(text: String) -> String {
   case string.starts_with(text, "#") {
-    True -> strip_hashes(string.drop_start(text, 1))
+    True -> strip_hashes(text_scalars.drop(text, 1))
     False -> text
   }
 }
