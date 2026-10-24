@@ -67,6 +67,12 @@ statement bodies such as `localStorage.clear(); return 1`. It selects the syntax
 before running the source, so a runtime exception never causes a retry.
 Promises are awaited. This escape hatch still bypasses action locking.
 
+`await page.screenshot()` returns the PNG's path. Given `path=` it writes there,
+as the cell's own change. Without one it files a uniquely named PNG under
+`$ALBEDO_HOME/cache/browser-screenshots/` (`browser/paths.py`), never the working
+tree, outside the cell's file-change trace, and first removes PNGs there older than
+seven days.
+
 ## spawned browsers
 
 `priv/python/albedo_plugins/browser/launch.py` owns browser discovery and spawned

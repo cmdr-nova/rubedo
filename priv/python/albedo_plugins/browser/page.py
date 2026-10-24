@@ -19,7 +19,7 @@ from typing import Any, TYPE_CHECKING
 
 from albedo_plugins.hook import reported
 
-from . import hooks, javascript as js
+from . import hooks, javascript as js, paths
 from .capture import CaptureLimits, FrameSession, Reference, capture_frames
 from .errors import (
     ActionOutcomeUnknown,
@@ -1324,7 +1324,7 @@ class Page:
         destination = (
             Path(path)
             if path is not None
-            else Path(".browser-artifacts") / (uuid.uuid4().hex + ".png")
+            else paths.screenshots() / (uuid.uuid4().hex + ".png")
         )
         destination = destination.expanduser().resolve()
         if destination.suffix.lower() != ".png":
@@ -1338,10 +1338,12 @@ class Page:
 
         def write() -> None:
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if path is None:
+                paths.prune(destination.parent)
             destination.write_bytes(raw)
 
-        # A screenshot the cell asked for by path is its work; one filed
-        # under .browser-artifacts is the browser's, and stays out of the trace.
+        # A screenshot the cell asked for by path is its work; one filed in
+        # the cache is the browser's, and stays out of the trace.
         with contextlib.nullcontext() if path is not None else hooks.unobserved():
             await asyncio.to_thread(write)
         return destination

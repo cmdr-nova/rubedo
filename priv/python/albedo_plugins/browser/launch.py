@@ -17,7 +17,7 @@ from typing import BinaryIO, TYPE_CHECKING, TypeVar
 
 import albedo_proc
 
-from . import hooks
+from . import hooks, paths
 from .errors import LaunchError
 from .transport import positive
 
@@ -72,7 +72,7 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
             recovery='Pass executable="/path/to/chrome" or install Chrome/Chromium in the kernel environment.',
         )
     if headless:
-        home = Path(os.environ.get("ALBEDO_HOME") or "~/.albedo").expanduser()
+        home = paths.home()
         # Full Chrome's headless launches still leave macOS recent-app Dock tiles.
         for candidate in (
             "chrome-headless-shell",

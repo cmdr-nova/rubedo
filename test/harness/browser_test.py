@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 import contextlib
+import os
 import shutil
 import sys
+import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,7 +17,7 @@ sys.path.insert(0, str(ROOT / "priv" / "python"))
 
 from albedo_plugins.browser import spawn, render, one  # noqa: E402
 from albedo_plugins.browser.errors import NotActionable  # noqa: E402
-from albedo_plugins.browser import hooks  # noqa: E402
+from albedo_plugins.browser import hooks, paths  # noqa: E402
 from albedo_plugins.browser.launch import OwnedChrome, _command  # noqa: E402
 
 
@@ -96,6 +100,18 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 await page.select(picker, "Gamma")
             self.assertEqual(refused.exception.details["found"], False)
 
+            # A screenshot nobody gave a path goes to the cache, not the working tree
+            with (
+                tempfile.TemporaryDirectory() as home,
+                mock.patch.dict(os.environ, {"ALBEDO_HOME": home}),
+            ):
+                shot = await page.screenshot()
+                self.assertEqual(
+                    shot.parent,
+                    (Path(home) / "cache" / "browser-screenshots").resolve(),
+                )
+                self.assertTrue(shot.read_bytes().startswith(b"\x89PNG"))
+
             # Close page
             await page.close()
         finally:
@@ -130,6 +146,38 @@ class LaunchCommandTest(unittest.TestCase):
             "/opt/chrome", PROFILE, headless=True, sandbox=True, args=[]
         )
         self.assertIn("--headless=new", headless)
+
+
+class ScreenshotCacheTest(unittest.TestCase):
+    """Default screenshots live under the albedo home and are not kept forever."""
+
+    def test_they_go_to_the_cache_under_the_albedo_home(self):
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.dict(os.environ, {"ALBEDO_HOME": home}),
+        ):
+            self.assertEqual(
+                paths.screenshots(), Path(home) / "cache" / "browser-screenshots"
+            )
+
+    def test_only_old_screenshots_are_pruned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            old, fresh, other = (
+                folder / "old.png",
+                folder / "fresh.png",
+                folder / "n.txt",
+            )
+            for file in (old, fresh, other):
+                file.write_bytes(b"x")
+            week_ago = time.time() - paths.SCREENSHOT_TTL_SECONDS - 60
+            for file in (old, other):
+                os.utime(file, (week_ago, week_ago))
+            paths.prune(folder)
+            self.assertEqual(
+                sorted(p.name for p in folder.iterdir()), ["fresh.png", "n.txt"]
+            )
+            paths.prune(folder / "missing")
 
 
 class BookkeepingTest(unittest.TestCase):
