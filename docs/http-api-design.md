@@ -661,7 +661,10 @@ configuration `ETag`.
 The full session read embeds this same value and validator for an edit.
 `PATCH /sessions/{session_id}?view=configuration` accepts `name`, `provider_profile`,
 `model`, `effort`, `preferences`, and `selection`. An empty or null name restores
-the automatic title for a root, or the original family name for a child.
+the automatic title for a root, or the original family name for a child. A name
+the model chose with `/rename` is that automatic title, kept apart from
+configuration: it never changes the configuration validator, and the person's
+own `name` outranks it.
 Pin and archive changes are shared preferences. Model and
 composition changes require an idle session. Selection maps accept true,
 false, or null to clear the override and inherit the global default.

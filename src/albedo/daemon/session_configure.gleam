@@ -30,6 +30,8 @@ pub type Request {
   )
   SelectEffort(level: String)
   SelectContextWindow(tokens: option.Option(Int))
+  /// The person's own name for the session; None clears it.
+  SelectName(name: option.Option(String))
 }
 
 pub fn change(
@@ -72,7 +74,8 @@ pub fn change(
       },
     )
     let validate = case request {
-      Conditional(..) | SelectContextWindow(..) -> model_changed
+      Conditional(..) | SelectContextWindow(..) | SelectName(..) ->
+        model_changed
       SelectModel(..) | SelectEffort(..) -> True
     }
     use #(state, observed_provider, candidate) <- result.try(case validate {
@@ -226,6 +229,7 @@ fn request_patch(
         ),
       ))
     }
+    SelectName(name) -> Ok(#(expected, config.Patch(..empty, name: Some(name))))
     SelectContextWindow(tokens) -> {
       use _ <- result.try(case busy {
         True -> Error("changing the context window requires an idle session")

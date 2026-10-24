@@ -120,6 +120,12 @@ pub fn commands() -> List(client.Command) {
       ],
       [#("/effort", client.Form("/effort"))],
     ),
+    configuration_read("/rename"),
+    configuration_edit(
+      "/rename",
+      [field("name", "Name", True, [], "What to call this session.")],
+      [#("/name", client.Form("/name"))],
+    ),
     configuration_read("/compact-at"),
     configuration_edit(
       "/compact-at",

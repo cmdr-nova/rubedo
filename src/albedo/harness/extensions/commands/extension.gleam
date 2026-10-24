@@ -4,7 +4,8 @@ import albedo/harness/cache_ttl
 import albedo/harness/command.{
   type Command, type Context, Argument, Command, Compact, CompactAtGet,
   CompactAtSet, ContextPage, ContextSummary, Data, EffortGet, EffortSelect,
-  ModelCall, ModelGet, ModelSelect, Refresh, ReloadCatalogs, UserCall,
+  ModelCall, ModelGet, ModelSelect, NameGet, NameSelect, NameSuggest, Refresh,
+  ReloadCatalogs, UserCall,
 }
 import albedo/harness/context_limits
 import albedo/harness/extension
@@ -33,16 +34,47 @@ pub fn extension() -> extension.Extension {
         compact_at(),
         raise_cap(),
         effort(),
+        rename(),
       ]),
       extension.ClientPlugin(client.commands()),
-      extension.ToolPlugin("", [], ["commands"], []),
+      extension.ToolPlugin(naming_instructions, [], ["commands"], []),
     ],
     extension.no_initialise,
   )
 }
 
+const naming_instructions =
+  "Session name: the session list shows what this session is called, and unless someone names it, that is just the start of the user's latest message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`: a few words naming the work, not repeating the message. Rename it when the work turns out to be something else, but not for small shifts. If the user has named the session, rename refuses: leave their name alone. `await commands.rename()` says who named it."
+
 fn user_action(what: String, command: String) -> String {
   what <> " is a user action between turns; ask the user to run " <> command
+}
+
+fn rename() -> Command {
+  Command(
+    "/rename",
+    "Show what this session is called and who named it, or name it. The model names a session the user has not named, once it is clear what the session is for, and again when that changes; the user's own name always wins.",
+    [
+      Argument(
+        "name",
+        "what to call the session; omit to show its name",
+        False,
+        [],
+      ),
+    ],
+    True,
+    False,
+    False,
+    None,
+    fn(ctx: Context, caller, args) {
+      use value <- result.try(case caller, dict.get(args, "name") {
+        _, Error(_) -> ctx.state(NameGet)
+        ModelCall, Ok(name) -> ctx.state(NameSuggest(name))
+        UserCall, Ok(name) -> ctx.state(NameSelect(Some(name)))
+      })
+      Ok(Data(value))
+    },
+  )
 }
 
 fn effort() -> Command {

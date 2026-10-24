@@ -23,6 +23,7 @@ import albedo/daemon/session_extensions
 import albedo/daemon/session_history
 import albedo/daemon/session_last_call
 import albedo/daemon/session_namespace
+import albedo/daemon/session_naming
 import albedo/daemon/session_prompt
 import albedo/daemon/session_provider
 import albedo/daemon/session_run
@@ -241,6 +242,11 @@ pub type Message {
   ChangeEffort(String, Subject(Result(json.Json, String)))
   ReadCompactAt(Subject(Result(json.Json, String)))
   ChangeCompactAt(Option(Int), Subject(Result(json.Json, String)))
+  ReadName(Subject(Result(json.Json, String)))
+  /// The person's name for the session, or None to clear it.
+  ChangeName(Option(String), Subject(Result(json.Json, String)))
+  /// The model's name for the session.
+  SuggestName(String, Subject(Result(json.Json, String)))
   StopJob(String, Subject(Result(Nil, String)))
   /// Report on the kernel's staleness, or (True) force its swap now.
   UpgradeKernel(Subject(Result(runtime.KernelUpgrade, String)))
@@ -1536,6 +1542,39 @@ fn handle(
       )
     }
 
+    ReadName(reply) -> answer(state, reply, session_naming.read(state))
+    ChangeName(name, reply) -> {
+      let #(state, changed) =
+        session_configure.change(state, session_configure.SelectName(name))
+      answer(
+        state,
+        reply,
+        result.map(changed, fn(saved) {
+          json.object([
+            #("name", json.string(session_configuration.display_name(saved))),
+            #(
+              "source",
+              json.string(case saved.name {
+                Some(_) -> "user"
+                None -> "automatic"
+              }),
+            ),
+            #(
+              "message",
+              json.string(case saved.name {
+                Some(name) -> "session named \"" <> name <> "\""
+                None -> "the session's own name is cleared"
+              }),
+            ),
+          ])
+        }),
+      )
+    }
+    SuggestName(name, reply) -> {
+      let #(state, suggested) = session_naming.suggest(state, name)
+      answer(state, reply, suggested)
+    }
+
     ReloadData(reply) ->
       transition(
         reply,
@@ -2232,6 +2271,9 @@ fn command_op(
     command.EffortGet -> actor.call(session, 5000, ReadEffort)
     command.EffortSelect(level) ->
       actor.call(session, 5000, ChangeEffort(level, _))
+    command.NameGet -> actor.call(session, 5000, ReadName)
+    command.NameSelect(name) -> actor.call(session, 5000, ChangeName(name, _))
+    command.NameSuggest(name) -> actor.call(session, 5000, SuggestName(name, _))
     command.CompactAtGet -> read_compact_at(session)
     command.CompactAtSet(tokens) ->
       actor.call(session, 5000, ChangeCompactAt(tokens, _))

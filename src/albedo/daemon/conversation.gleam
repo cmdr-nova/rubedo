@@ -444,6 +444,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
           #("preview_truncated", "INTEGER NOT NULL DEFAULT 0"),
           #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
           #("transcript_count", "INTEGER"),
+          #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
         ]),
       )
       use _ <- result.try(
@@ -1233,6 +1234,33 @@ fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
 
 pub fn protocol(protocol: types.Protocol) -> String {
   types.protocol_name(protocol)
+}
+
+/// Whether the session's title is a name the model chose, which later
+/// messages leave alone.
+pub fn title_by_model_in(
+  db: sqlight.Connection,
+  id: String,
+) -> Result(Bool, String) {
+  store.one(
+    db,
+    "SELECT title_by_model FROM sessions WHERE id=?",
+    [sqlight.text(id)],
+    decode.field(0, sqlight.decode_bool(), decode.success),
+    "session not found",
+  )
+}
+
+/// Makes `name` the session's title, as the model's own choice.
+pub fn set_model_title_in(
+  db: sqlight.Connection,
+  id: String,
+  name: String,
+) -> Result(Nil, String) {
+  store.run(db, "UPDATE sessions SET title=?,title_by_model=1 WHERE id=?", [
+    sqlight.text(name),
+    sqlight.text(id),
+  ])
 }
 
 pub fn title(text: String) -> String {
@@ -2520,10 +2548,11 @@ fn commit_with_letters(
         turn_id,
       ))
       use _ <- result.try(settle_results_in(db, id, inputs))
-      // COALESCE keeps the old title when no new user message suggests one.
+      // COALESCE keeps the old title when no new user message suggests one,
+      // and a title the model chose is kept whatever the person says next.
       store.run(
         db,
-        "UPDATE sessions SET stage=?,title=COALESCE(?,title),activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
+        "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
         [
           sqlight.text(stage_name(stage)),
           sqlight.nullable(sqlight.text, option.map(latest_user(inputs), title)),
