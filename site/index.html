@@ -1,0 +1,801 @@
+<!doctype html>
+<html lang="en"><head><script>document.documentElement.classList.add('js')</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>albedo · long running, efficient homes for your agents</title>
+<meta name="description" content="albedo: long running, efficient homes for your agents (pre-alpha). a coding agent daemon with a persistent python workbench, a terminal and a web canvas.">
+<meta name="theme-color" content="#1b151d">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Hanken+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<style>@font-face{font-family:"Paper Mono";src:url("fonts/PaperMono.woff2") format("woff2");font-weight:100 900;font-display:swap}
+
+:root{--bg:#1b151d;--fg:#e1d1e7;--hi:#f1e6f5;--muted:#a896ad;--acc:#ddb3ff;--mono:"Paper Mono","JetBrains Mono",ui-monospace,monospace;--sans:"Hanken Grotesk",system-ui,sans-serif;--serif:"Paper Mono",ui-monospace,monospace;--ease:cubic-bezier(.23,1,.32,1)}
+*{box-sizing:border-box}html,body{margin:0}
+body{font-family:var(--sans);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
+canvas#sky{position:fixed;inset:0;width:100vw;height:100vh;image-rendering:pixelated;image-rendering:crisp-edges;z-index:0}
+main{position:relative;z-index:1}
+.bar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:22px clamp(20px,3vw,40px);z-index:10;pointer-events:none}
+.bar a{pointer-events:auto;color:inherit;text-decoration:none;opacity:.78;font-size:13px}.bar a:hover{opacity:1}
+.bar nav{display:flex;gap:clamp(14px,2.4vw,28px)}.bar .mark{font:500 15px var(--sans);opacity:1}
+h1{font:400 clamp(84px,11vw,170px)/.8 var(--serif);letter-spacing:-.035em;margin:0;color:var(--hi)}
+.tag{font-size:clamp(18px,1.7vw,23px);line-height:1.4;color:#cdbcd3;margin:22px 0 28px;max-width:26ch}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.cta{display:inline-flex;align-items:center;gap:8px;padding:11px 17px;border-radius:999px;font:500 14px var(--sans);text-decoration:none;background:var(--acc);color:#241c26;transition:transform .16s var(--ease)}
+.cta:active{transform:scale(.97)}
+code.k{font:13px var(--mono);padding:10px 13px;border-radius:9px;background:rgb(36 28 38/.6);color:var(--fg);border:1px solid rgb(225 209 231/.12);backdrop-filter:blur(4px)}
+#hero{height:100vh;position:relative;pointer-events:none}
+#hero .copy{position:absolute;left:clamp(22px,5vw,76px);top:50%;transform:translateY(-50%);pointer-events:auto}
+#hero .hint{transition:opacity .3s;position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font:11px var(--mono);color:#7d6c83;letter-spacing:.08em}
+#sats{position:fixed;inset:0;pointer-events:none;z-index:2}
+.sat{position:absolute;left:0;top:0;font:11px var(--mono);color:#cdbcd3;white-space:nowrap;transform:translate(-9999px,0);pointer-events:none;display:flex;align-items:center}
+.sat::before{content:"";display:inline-block;width:14px;height:1px;background:#ddb3ff88;margin-right:6px;transition:width .35s var(--ease),background .35s}
+.sat i{font-style:normal;color:#7d6c83;margin-left:6px}
+.sat .st{display:inline-block;max-width:0;overflow:hidden;color:#ddb3ff;transition:max-width .45s var(--ease),opacity .3s;opacity:0;vertical-align:bottom}
+.sat.flip{flex-direction:row-reverse}.sat.flip::before{margin:0 0 0 6px}.sat.flip i{margin:0 6px 0 0}.sat.flip .st{direction:rtl}
+.sat.hot::before{width:24px;background:#ddb3ff}
+.sat.hot{color:#f6eff8;background:rgb(27 21 29/.82);border-radius:6px;padding:3px 8px 3px 0;box-shadow:0 0 0 1px rgb(221 179 255/.18)}.sat.hot.flip{padding:3px 0 3px 8px}
+.sat.hot .st{max-width:34ch;opacity:1}
+#dive{height:125vh;position:relative}
+footer{margin-top:30vh}
+.win{width:min(980px,95vw);height:min(76vh,720px);display:flex;flex-direction:column}
+.win .chrome{align-items:center}
+.ctl{display:flex;gap:4px}
+.ctl button{all:unset;cursor:pointer;font:11px var(--mono);color:#a896ad;padding:3px 8px;border-radius:6px;transition:background .15s,color .15s}
+.ctl button:hover{background:rgb(225 209 231/.08);color:#f1e6f5}
+.ctl button:focus-visible{outline:1px solid #ddb3ff}
+.tui{flex:1;min-height:0;display:flex;flex-direction:column;padding:12px 16px 10px;font:12.5px/1.55 var(--mono);color:#e1d1e7}
+.tui .dim{color:#8c7c91}
+.head{display:flex;align-items:center;white-space:nowrap;overflow:hidden}
+.head .brand{color:#ddb3ff;font-weight:600}
+.head .rule{flex:1;height:1px;background:#5c4d61;margin:0 10px}
+.logwrap{flex:1;min-height:0;position:relative;margin-top:12px}
+.log{height:100%;overflow-y:auto;padding-right:6px;scrollbar-width:thin;scrollbar-color:#4a3d4f transparent}
+.empty{color:#8c7c91;margin:0 0 0 12px}
+.blk{border-left:1px solid #4a3d4f;padding:0 0 0 12px;margin:0 0 14px;animation:in .35s var(--ease) both}
+@keyframes in{from{opacity:0;transform:translateY(4px)}}
+.blk.you{border-color:#a9d27c}
+.lbl{color:#a9d27c}
+.you .txt{white-space:pre-wrap;color:#f1e6f5}
+.think .lbl{color:#8c7c91;cursor:pointer;user-select:none}
+.think .lbl::after{content:" ▾";opacity:.5}
+.think.folded .lbl::after{content:" ▸"}
+.think .txt{color:#a896ad;font-style:italic;white-space:pre-wrap}
+.think.folded .txt{display:none}
+.cell{margin-top:6px}
+.cell>button{all:unset;cursor:pointer;display:flex;gap:8px;color:#a896ad;border-radius:4px;padding:1px 4px;margin-left:-4px;max-width:100%}
+.cell>button:hover{background:rgb(225 209 231/.06);color:#e1d1e7}
+.cell>button:focus-visible{outline:1px solid #ddb3ff}
+.cell .tw{transition:transform .2s var(--ease);display:inline-block}
+.cell.open .tw{transform:rotate(90deg)}
+.cell .py{color:#ddb3ff}
+.cell .sp{color:#ddb3ff}
+.cell .body{display:none;margin:6px 0 4px;border-radius:6px;background:#1b151d;border:1px solid #3a2f3d;overflow:hidden}
+.cell.open .body{display:block}
+.cell pre{margin:0;padding:10px 12px;font:12px/1.5 var(--mono);overflow-x:auto;white-space:pre}
+.cell pre.out{border-top:1px solid #3a2f3d;color:#bfaec6;max-height:240px;overflow:auto}
+.cell .ms{color:#8c7c91}
+.trace{margin-top:2px}
+.trace>button{all:unset;cursor:pointer;display:flex;gap:8px;color:#8c7c91;border-radius:4px;padding:1px 4px;margin-left:-4px}
+.trace>button:hover{background:rgb(225 209 231/.06);color:#e1d1e7}
+.trace>button:focus-visible{outline:1px solid #ddb3ff}
+.trace.open .tw{transform:rotate(90deg)}
+.trace .rows{display:none;margin:4px 0 6px 18px;max-height:220px;overflow:auto;color:#a896ad}
+.trace.open .rows{display:block}
+.trace .tk{display:inline-block;width:5ch;color:#ddb3ff;opacity:.8}
+.k{color:#5fd7ff}.s{color:#d7d787}.n{color:#af87ff}.c{color:#8c7c91;font-style:italic}.o{color:#ff6f91}
+.ans{color:#e1d1e7}
+.ans p{margin:0 0 10px}.ans ul{margin:0 0 10px;padding-left:18px}.ans li{margin:2px 0}.ans li::marker{color:#8c7c91}
+.ans strong{color:#ecc77f;font-weight:600}
+.ans code{color:#a9d27c;font:inherit}
+.ans table{border-collapse:collapse;margin:4px 0 12px}
+.ans th{text-align:left;color:#8c7c91;font-weight:400;border-bottom:1px solid #4a3d4f;padding:2px 16px 4px 0}
+.ans td{padding:2px 16px 2px 0}
+.ans td:last-child,.ans th:last-child{text-align:right;padding-right:0}
+.donel{color:#8c7c91}
+.latest{all:unset;cursor:pointer;position:absolute;right:12px;bottom:8px;font:11px var(--mono);background:#ddb3ff;color:#241c26;padding:4px 10px;border-radius:999px;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s var(--ease);pointer-events:none}
+.latest.on{opacity:1;transform:none;pointer-events:auto}
+.status{color:#8c7c91;min-height:1.55em;margin-top:6px}
+.input{border-top:1px solid #4a3d4f;border-bottom:1px solid #4a3d4f;padding:5px 0;margin-top:4px;white-space:pre-wrap;color:#f1e6f5}
+.caret{display:inline-block;width:.6em;height:1.1em;background:#ddb3ff;vertical-align:-.2em;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.foot{display:flex;justify-content:space-between;gap:12px;color:#8c7c91;margin-top:6px;font-size:11.5px;white-space:nowrap;overflow:hidden}
+.foot b{color:#e1d1e7;font-weight:400}
+@media (max-width:760px){.tui{font-size:11px}.foot>span:first-child{display:none}}
+@media (prefers-reduced-motion:reduce){.blk{animation:none}}
+
+#rec{color:#f08a8a;transition:opacity .4s}#clock{color:#7d6c83}
+.stick{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
+.win{border-radius:12px;background:#241c26;border:1px solid rgb(225 209 231/.14);box-shadow:0 0 0 1px #00000055,0 40px 120px -20px #000,0 0 120px -20px rgb(221 179 255/.25);
+ overflow:hidden;transform-origin:center;will-change:transform,opacity;pointer-events:auto}
+.win .chrome{display:flex;justify-content:space-between;padding:10px 14px;font:11px var(--mono);color:#8c7c91;border-bottom:1px solid rgb(225 209 231/.08);background:#1f1821}
+.win .chrome b{color:#ddb3ff;font-weight:400}
+.win pre{margin:0;padding:14px 18px 12px 6px;font:clamp(6.5px,.9vw,13px)/1.42 var(--mono);color:#e1d1e7;overflow:hidden}
+.after{position:relative;background:linear-gradient(#1b151d00,#1b151d 18vh);padding:24vh clamp(22px,5vw,76px) 18vh}
+.module{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(28px,5vw,80px);align-items:center;max-width:1180px;margin:0 auto}
+.module h2{font:400 clamp(40px,4.6vw,68px)/.95 var(--serif);letter-spacing:-.02em;color:var(--hi);margin:0 0 18px}
+.module p{color:#bfaec6;font-size:17px;line-height:1.6;max-width:44ch;margin:0}
+.panel{background:#241c26;border:1px solid rgb(225 209 231/.12);border-radius:12px;padding:18px 10px}
+.panel pre{margin:0;font:clamp(9px,.9vw,12.5px)/1.4 var(--mono);color:#e1d1e7;overflow:hidden}
+footer{position:relative;background:#1b151d;padding:60px clamp(22px,5vw,76px) 80px;font:12px var(--mono);color:#7d6c83;display:flex;justify-content:space-between}
+@media (max-width:760px){.sat i{display:none}.sat:not(.hot){font-size:10px;color:#a896ad}.module{grid-template-columns:1fr}#hero .copy{top:auto;bottom:90px;transform:none}}
+@media (prefers-reduced-motion:reduce){.sat::before,.sat .st{transition:none}}
+
+.after{position:relative;background:linear-gradient(#1b151d00,#1b151d 22vh);padding:30vh clamp(22px,5vw,76px) 12vh}
+.kern{max-width:1080px;margin:0 auto}
+.eyebrow{font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#ddb3ff;margin:0 0 18px}
+.kern h2{font:400 clamp(48px,6.4vw,96px)/.9 var(--serif);letter-spacing:-.025em;color:var(--hi);margin:0 0 24px}
+.kern .lede{font-size:clamp(17px,1.5vw,20px);line-height:1.6;color:#cdbcd3;max-width:52ch;margin:0 0 56px}
+.quotes{display:grid;grid-template-columns:1.35fr 1fr;gap:clamp(18px,3vw,36px);align-items:start}
+.quotes figure{margin:0;padding:26px 28px 22px;border-radius:14px;background:#211a24;border:1px solid rgb(225 209 231/.1)}
+.quotes figure:last-child{margin-top:64px}
+.quotes blockquote{margin:0 0 18px;font:400 clamp(20px,1.75vw,25px)/1.38 var(--serif);color:#f1e6f5}
+.quotes blockquote::before{content:"“";display:block;font-size:2.2em;line-height:.6;color:#ddb3ff;margin-bottom:6px}
+.quotes figcaption{font:12px var(--mono);color:#8c7c91}
+.quotes figcaption b{color:#ddb3ff;font-weight:400}
+@media (max-width:760px){footer{flex-direction:column;gap:8px}.quotes{grid-template-columns:minmax(0,1fr)}.quotes figure:last-child{margin-top:0}}
+footer{margin-top:0}
+
+h1{font-weight:400;letter-spacing:-.045em;margin-left:-.09em}
+.kern h2{margin-left:-.09em;font-weight:400;letter-spacing:-.03em;word-spacing:-.32em;line-height:1.05;font-size:clamp(36px,4.4vw,64px)}
+.quotes blockquote{font-weight:300;font-size:clamp(17px,1.4vw,20px);line-height:1.55;letter-spacing:-.01em}
+.exs{margin:0 0 72px}
+.exgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,2.4vw,28px)}
+.ex{padding:24px 24px 20px;border-radius:14px;background:#211a24;border:1px solid rgb(225 209 231/.1);display:flex;flex-direction:column}
+.exn{font:11px var(--mono);color:#ddb3ff;letter-spacing:.08em;margin:0 0 12px}
+.ex h3{font:500 18px/1.35 var(--mono);color:#f1e6f5;margin:0 0 8px;letter-spacing:-.01em;word-spacing:-.25em}
+.exd{font-size:15px;line-height:1.55;color:#bfaec6;margin:0 0 18px}
+.excell{margin-top:auto;border-radius:9px;background:#18121a;border:1px solid #3a2f3d;overflow:hidden}
+.excell pre{margin:0;padding:12px 14px;font:12px/1.6 var(--mono);color:#e1d1e7;overflow-x:auto;white-space:pre}
+.excell .exout{border-top:1px solid #3a2f3d;color:#a9d27c}
+.exout::before{content:"→ ";color:#8c7c91}
+.exnote{font:12px var(--mono);color:#7d6c83;margin:18px 0 0}
+@media (max-width:860px){.exgrid{grid-template-columns:minmax(0,1fr)}}
+
+.canvas-sec{padding-top:18vh;background:#1b151d}
+.ic{font:0.9em var(--mono);background:#2b222e;padding:2px 6px;border-radius:5px;color:#ddb3ff}
+.board{max-width:1280px;margin:40px auto 0;border-radius:16px;overflow:hidden;background:#1d171f;border:1px solid rgb(225 209 231/.1);box-shadow:0 40px 120px -30px #000}
+.btop{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1a141c;border-bottom:1px solid rgb(225 209 231/.06);font-size:12.5px;color:#a896ad}
+.btab{padding:5px 12px;border-radius:7px}.btab.on{background:#2b222e;color:#e1d1e7}.btab.add{opacity:.6}
+.bsearch{margin-left:auto;padding:4px 10px;border-radius:7px;background:#241c26}.bsearch kbd{font:11px var(--mono);margin-left:6px;opacity:.6}
+.vp{position:relative;height:min(78vh,720px);overflow:hidden;cursor:grab;touch-action:none;
+ background-color:#241c26;background-image:radial-gradient(circle,rgb(225 209 231/.16) 1.5px,transparent 1.6px)}
+.vp.grabbing{cursor:grabbing}
+.world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.ties{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.win2{position:absolute;display:flex;flex-direction:column;background:#2a222d;border-radius:12px;box-shadow:0 1px 2px #0006,0 12px 32px -8px #0009;cursor:default;overflow:hidden;font-size:13.5px;line-height:1.5;color:#e1d1e7}
+.win2.sel{box-shadow:0 0 0 1.5px #ddb3ff,0 12px 32px -8px #0009}
+.wt{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;background:#2e2531;color:#cdbcd3;cursor:move;user-select:none;font-size:12.5px;white-space:nowrap}
+.wt>span:first-child{overflow:hidden;text-overflow:ellipsis}
+.wx{color:#8c7c91}
+.wb{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#4a3d4f transparent}
+.chat{padding:14px 18px}
+.msg{margin:0 0 14px}.msg p{margin:0 0 8px}
+.who{font-size:12px;color:#86d0cf;margin-bottom:2px}.who.al{color:#ddb3ff}
+.msg.you{padding:10px 12px;border-radius:10px;background:#352b39}
+.work{font:12px var(--mono);color:#8c7c91;margin:0 0 12px}
+.add{color:#c1dd4a}.del{color:#ff8b79}
+.sign{font-size:12.5px;color:#a896ad;margin:0 0 16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip{all:unset;cursor:pointer;padding:3px 9px;border-radius:7px;background:#1d171f;color:#e1d1e7;font-size:12.5px}
+.chip:hover{background:#3a2e3e}
+.chat code{font:12px var(--mono);color:#a9d27c}
+.comp{display:flex;align-items:center;gap:10px;margin:10px;padding:10px 14px;border-radius:12px;background:#352b39;font-size:12.5px;color:#8c7c91}
+.comp .ph{flex:1}.mchip i{font-style:normal;opacity:.6}.ring{font:11px var(--mono)}
+.rev{background:#221b25;font:12px/1.6 var(--mono)}
+.file{padding:10px 14px;font:600 12.5px var(--sans);color:#e1d1e7;background:#2a222d}
+.hunk{margin:8px 10px;padding:4px 10px;border-radius:6px;background:#2e2531;color:#8c7c91;font-family:var(--sans);font-size:12px}
+.dl{display:flex;gap:10px;padding:2px 10px 2px 0;position:relative}
+.dl .ln{width:3ch;text-align:right;color:#6d5d72;flex:none}
+.dl .dt{white-space:pre-wrap;word-break:break-word}
+.dt.del{color:#d7a49b}.dt.ins{color:#cfe3a1}
+.dl:has(.del){background:rgb(255 139 121/.07);box-shadow:inset 3px 0 #ff8b79}
+.dl:has(.ins){background:rgb(193 221 74/.06);box-shadow:inset 3px 0 #c1dd4a}
+.dl mark{background:rgb(193 221 74/.2);color:#e8f5c4;border-radius:2px}
+.dl.tied{outline:1px dashed #ddb3ff88;outline-offset:-1px}
+.plus{all:unset;cursor:pointer;width:18px;height:18px;border-radius:5px;background:#ddb3ff;color:#241c26;text-align:center;font:600 13px/18px var(--sans);opacity:0;flex:none;margin-left:6px;transition:opacity .15s}
+.dl:hover .plus{opacity:1}
+.rfoot{display:flex;gap:10px;align-items:center;padding:10px 12px;background:#2a222d}
+.rfoot .ph{flex:1;font-size:12.5px;color:#8c7c91;padding:7px 10px;border-radius:8px;background:#1d171f}
+.send{all:unset;cursor:pointer;padding:7px 12px;border-radius:8px;background:#ddb3ff;color:#241c26;font-size:12.5px;font-weight:500}
+.send:active{transform:scale(.97)}
+.tr{padding:12px 14px;font-size:12px;color:#a896ad;position:relative}
+.spent{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:2px 0 6px}
+.spent i{display:block}
+.legend{display:flex;gap:14px;font-size:11.5px;margin-bottom:12px}.legend b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:0}
+.lane{position:relative;height:22px;border-radius:4px;background:#221b25;margin:4px 0 0}
+.lane i{position:absolute;top:3px;bottom:3px;border-radius:3px}
+.lane .m{background:#5c4d61}.lane .m.first{background:#45394a}.lane .t{background:#ddb3ff}
+.chips{position:relative;height:36px;font:11px var(--mono)}
+.chips span{position:absolute;top:4px;white-space:nowrap;color:#cdbcd3;transform:translateX(-2px)}
+.axis{position:relative;height:16px;font:10.5px var(--mono);color:#6d5d72;border-top:1px solid #3a2e3e;margin-top:6px}
+.axis span{position:absolute;top:2px;transform:translateX(-50%)}
+.ph2{position:absolute;top:10px;bottom:10px;width:1.5px;background:#f6eff8;left:calc(14px + (100% - 28px) * var(--t,1));box-shadow:0 0 8px #ddb3ff}
+.mini{all:unset;cursor:pointer;color:#ddb3ff}
+.art{background:#1b151d;position:relative}
+.art canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.artcap{position:absolute;left:14px;bottom:12px;font:12px var(--mono);color:#cdbcd3}
+.note2{position:absolute;background:#3a2f22;color:#f5e6c8;border-radius:10px;padding:8px 12px 8px 26px;font-size:13px;line-height:1.45;box-shadow:0 1px 2px #0006,0 10px 24px -8px #000a;z-index:5}
+.note2.sent{opacity:.55}
+.note2 .grip{position:absolute;left:8px;top:8px;color:#a08a6a;cursor:move;font-size:10px;letter-spacing:-2px;user-select:none}
+.note2 .nt{outline:none;min-height:1.4em}
+.note2 .nf{font-size:11px;color:#b39a76;margin-top:4px}
+.tint{background:rgb(236 199 127/.14);border-radius:4px}
+.hints{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap;max-width:70%;transition:opacity .6s;pointer-events:none}
+.hints span{background:#2a222d;border-radius:7px;padding:4px 8px;font-size:11.5px;color:#8c7c91}.hints b{color:#e1d1e7;font-weight:500}
+.hints.fade{opacity:0}
+.ctl2{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;background:#2a222d;border-radius:9px;padding:3px;box-shadow:0 8px 24px -8px #000a}
+.ctl2 button{all:unset;cursor:pointer;padding:4px 9px;border-radius:6px;color:#cdbcd3;font-size:13px}.ctl2 button:hover{background:#3a2e3e}
+.ctl2 span{font:11.5px var(--mono);color:#8c7c91;width:4.5ch;text-align:center}
+.toast{position:absolute;left:50%;top:14px;transform:translate(-50%,-10px);background:#ddb3ff;color:#241c26;font-size:12.5px;padding:7px 14px;border-radius:999px;opacity:0;transition:opacity .25s,transform .25s var(--ease);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+@media (max-width:760px){.vp{height:70vh}.hints{display:none}}
+
+/* without javascript: the session reads as a finished transcript, cells open with <details>, the board holds still */
+html:not(.js) #dive{height:auto;padding:14vh 0 4vh}
+html:not(.js) .stick{position:relative;height:auto}
+html:not(.js) .win{opacity:1}
+html:not(.js) .ctl,html:not(.js) .hints,html:not(.js) .ctl2,html:not(.js) .hint,html:not(.js) .status,html:not(.js) #mini{display:none}
+html:not(.js) .vp{cursor:default}
+.js .still,.js .still-art{display:none}
+.still{position:fixed;inset:0;background:#1b151d url("assets/hero.webp") center/cover no-repeat;image-rendering:pixelated;z-index:0}
+.still-art{width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block}
+details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-marker{display:none}
+.cell>summary{display:flex;gap:8px;color:#a896ad;border-radius:4px;padding:1px 4px;margin-left:-4px}
+.cell>summary:hover,.trace>summary:hover{background:rgb(225 209 231/.06);color:#e1d1e7}
+.cell[open] .tw,.trace[open] .tw{transform:rotate(90deg)}
+.cell[open] .body,.trace[open] .rows{display:block}
+.trace>summary{display:flex;gap:8px;color:#8c7c91;border-radius:4px;padding:1px 4px;margin-left:-4px}
+.think details:not([open]) .lbl::after{content:" ▸"}
+.js .win{opacity:0}
+.credits2{background:#1b151d;padding:22vh clamp(22px,5vw,76px) 10vh}
+.people2{list-style:none;padding:0;margin:0 0 20px;display:flex;gap:12px;flex-wrap:wrap}
+.people2 li{display:flex;flex-direction:column;gap:2px;padding:16px 20px;border-radius:12px;background:#211a24;border:1px solid rgb(225 209 231/.1);min-width:170px}
+.people2 span{font:500 18px var(--mono);color:#f1e6f5}
+.people2 a,.thanks a,.cc a{color:#ddb3ff;text-decoration:none;border-bottom:1px solid #ddb3ff44}
+.people2 a{font:12.5px var(--mono);border:0}
+.people2 a:hover,.thanks a:hover,.cc a:hover{border-color:#ddb3ff}
+.thanks{color:#bfaec6;font-size:16px;line-height:1.6;max-width:60ch;margin:0 0 56px}
+.cgrid{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:clamp(14px,2vw,24px)}
+.cc{padding:22px 22px 20px;border-radius:14px;background:#211a24;border:1px solid rgb(225 209 231/.1)}
+.cc p:last-child{margin:0;color:#bfaec6;font-size:15px;line-height:1.6}
+.cc b{color:#ddb3ff;font-weight:500}
+.sw2{display:flex;gap:6px;margin:4px 0 16px}
+.sw2 i{width:34px;height:34px;border-radius:8px;box-shadow:inset 0 0 0 1px rgb(225 209 231/.12)}
+#credits h2{margin-left:-.04em}
+@media (max-width:980px){.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:620px){.cgrid{grid-template-columns:minmax(0,1fr)}}
+footer .flinks{display:flex;gap:18px}footer a{color:#a896ad;text-decoration:none}footer a:hover{color:#ddb3ff}
+.lic{position:relative}.lic::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translate(-50%,4px);font:11px var(--mono);white-space:nowrap;background:#ddb3ff;color:#241c26;padding:3px 8px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s var(--ease)}.lic:hover::after,.lic:focus-visible::after{opacity:1;transform:translate(-50%,0)}
+
+.models{list-style:none;display:flex;align-items:center;gap:18px;margin:26px 0 0;padding:0;color:#a896ad}
+.models li{position:relative;display:flex;transition:color .15s,transform .15s var(--ease)}
+.models li:hover{color:#f1e6f5;transform:translateY(-1px)}
+.models li span{position:absolute;left:50%;top:calc(100% + 8px);transform:translate(-50%,-3px);font:11px var(--mono);white-space:nowrap;color:#cdbcd3;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s var(--ease)}
+.models li:hover span,.models li:focus-within span{opacity:1;transform:translate(-50%,0)}
+.models .more a{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;border:1px dashed rgb(225 209 231/.3);color:inherit;text-decoration:none;font:500 15px var(--mono)}
+.models .more:hover a{border-color:#ddb3ff;color:#ddb3ff}
+.tag .pre{color:#8c7c91;white-space:nowrap}
+
+html,body{overflow-x:clip}
+.bar{background:linear-gradient(#1b151de6 40%,#1b151d00)}
+@media (max-width:760px){
+ .bar{padding:16px 18px 26px}
+ .bar nav{gap:16px}
+ #hero .copy{left:20px;right:20px;bottom:84px}
+ h1{font-size:clamp(64px,22vw,110px)}
+ .tag{font-size:17px;margin:16px 0 20px}
+ code.k{font-size:11px;padding:9px 10px;max-width:100%;overflow-x:auto;white-space:nowrap}
+ .models{gap:14px;flex-wrap:wrap}
+ .after,.credits2,.canvas-sec{padding-left:18px;padding-right:18px}
+ .kern h2{font-size:clamp(30px,9vw,44px)}
+ .kern .lede{font-size:16px;margin-bottom:36px}
+ .ex{padding:18px 16px 16px}
+ .excell pre{font-size:11px}
+ .quotes figure{padding:20px 18px 18px}
+ .people2 li{min-width:0;flex:1 1 30%;padding:12px 14px}
+ .people2 span{font-size:15px}
+ .win{width:96vw;height:72vh}
+ .tui{padding:10px 10px 8px}
+ .ctl button{padding:3px 5px}
+ .board{margin-top:24px;border-radius:12px}
+ .btop .btab:not(.on){display:none}
+}
+</style></head><body>
+<div class="still"></div><canvas id="sky"></canvas>
+<header class="bar"><a class="mark" href="#top">✦ albedo</a><nav><a href="https://tangled.org/okami.mom/albedo/tree/main/docs">docs</a><a href="https://tangled.org/okami.mom/albedo">source</a><a href="https://tangled.org/okami.mom/albedo/blob/main/README.md">install</a></nav></header>
+<div id="sats"></div>
+<main id="top">
+<section id="hero"><div class="copy">
+  <h1>albedo</h1>
+  <p class="tag">long running, efficient homes for your agents <span class="pre">(pre-alpha)</span></p>
+  <div class="row"><a class="cta" href="https://tangled.org/okami.mom/albedo/blob/main/README.md">install →</a><code class="k">nix run tangled.org/okami.mom/albedo</code></div><ul class="models" aria-label="works with chatgpt, claude, gemini, kimi, glm, deepseek and more"><li title="chatgpt"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></svg><span>chatgpt</span></li><li title="claude"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"></path></svg><span>claude</span></li><li title="gemini"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path></svg><span>gemini</span></li><li title="kimi"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z"></path><path d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z"></path></svg><span>kimi</span></li><li title="glm"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z"></path></svg><span>glm</span></li><li title="deepseek"><svg aria-hidden="true" fill="currentColor" fill-rule="evenodd" height="22" viewBox="0 0 24 24" width="22" xmlns="http://www.w3.org/2000/svg"><path d="M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z"></path></svg><span>deepseek</span></li><li class="more" title="and every model on models.dev"><a href="https://tangled.org/okami.mom/albedo/blob/main/README.md" aria-label="and more">+</a><span>and more</span></li></ul></div>
+  <div class="hint">scroll to visit one ↓</div>
+</section>
+<section id="dive"><div class="stick">
+  <div class="win" id="win">
+    <div class="chrome"><span><b>survey</b> · <span id="state">idle · done</span></span>
+      <span class="ctl"><button id="bPlay" aria-label="pause">❚❚</button><button id="bSkip">skip to end</button><button id="bReplay">↺ replay</button></span></div>
+    <div class="tui">
+      <div class="head"><span class="brand">✦ albedo</span><span class="dim">&nbsp;on&nbsp;</span>~/Developer/albedo<span class="rule"></span><span class="dim">claude-opus-5-5:medium</span></div>
+      <div class="logwrap"><div class="log" id="log" tabindex="0"><div class="blk you"><div class="lbl">you</div><div class="txt">read-only, don't edit anything: which gleam modules in src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why.</div></div><div class="blk think"><details open><summary class="lbl">thinking</summary><div class="txt">I want to count the lines across the gleam files in src/albedo using a quick Python script.</div></details><details class="cell"><summary><span class="tw">▸</span><span><span class="py">python</span> · import os · 10 lines · 26 lines out</span><span class="ms">61ms</span></summary><div class="body"><pre><span class="k">import</span> os
+<span class="k">from</span> pathlib <span class="k">import</span> Path
+root<span class="o">=</span>Path<span class="o">(</span><span class="s">"/Users/regent/Developer/albedo/src/albedo"</span><span class="o">)</span>
+rows<span class="o">=[]</span>
+<span class="k">for</span> p <span class="k">in</span> root<span class="o">.</span>rglob<span class="o">(</span><span class="s">"*.gleam"</span><span class="o">):</span>
+    n<span class="o">=</span>sum<span class="o">(</span><span class="n">1</span> <span class="k">for</span> _ <span class="k">in</span> open<span class="o">(</span>p<span class="o">,</span>encoding<span class="o">=</span><span class="s">"utf-8"</span><span class="o">,</span>errors<span class="o">=</span><span class="s">"replace"</span><span class="o">))</span>
+    rows<span class="o">.</span>append<span class="o">((</span>n<span class="o">,</span>str<span class="o">(</span>p<span class="o">.</span>relative_to<span class="o">(</span>root<span class="o">))))</span>
+rows<span class="o">.</span>sort<span class="o">(</span>reverse<span class="o">=</span><span class="k">True</span><span class="o">)</span>
+<span class="k">print</span><span class="o">(</span>len<span class="o">(</span>rows<span class="o">),</span> sum<span class="o">(</span>r<span class="o">[</span><span class="n">0</span><span class="o">]</span> <span class="k">for</span> r <span class="k">in</span> rows<span class="o">))</span>
+<span class="k">for</span> n<span class="o">,</span>p <span class="k">in</span> rows<span class="o">[:</span><span class="n">25</span><span class="o">]:</span> <span class="k">print</span><span class="o">(</span>n<span class="o">,</span>p<span class="o">)</span></pre><pre class="out">270 87917
+3939 daemon/session.gleam
+2655 daemon/conversation.gleam
+1803 daemon/http_sessions.gleam
+1573 harness/runtime.gleam
+1382 daemon/registry.gleam
+1338 harness/loop.gleam
+1117 daemon/server.gleam
+1038 harness/extension.gleam
+1029 harness/extensions/snapcompact/extension.gleam
+1023 harness/extensions/webhooks/ledger.gleam
+947 harness/compaction.gleam
+946 harness/extensions/lcm/extension.gleam
+930 daemon/quota.gleam
+928 harness/extensions/python/kernel.gleam
+922 daemon/http_api.gleam
+901 daemon/operations.gleam
+872 harness/extensions/artifacts/ledger.gleam
+846 harness/extensions/proxy/chat.gleam
+831 daemon/requests.gleam
+829 harness/extensions/discord/ledger.gleam
+795 daemon/folders.gleam
+792 daemon/http_transcript.gleam
+775 daemon/http_resources.gleam
+708 daemon/family.gleam
+706 harness/extensions/discord/ingest.gleam</pre></div></details><details class="trace"><summary><span class="tw">▸</span><span>read src/albedo/ +63</span></summary><div class="rows"><div><span class="tk">list</span>src/albedo/</div><div><span class="tk">read</span>text_scalars.gleam</div><div><span class="tk">read</span>clock.gleam</div><div><span class="tk">read</span>openai_api.gleam</div><div><span class="tk">read</span>shared.gleam</div><div><span class="tk">read</span>actor_call.gleam</div><div><span class="tk">list</span>openai_api/</div><div><span class="tk">read</span>openai_api/responses.gleam</div><div><span class="tk">read</span>openai_api/request.gleam</div><div><span class="tk">read</span>openai_api/decoding.gleam</div><div><span class="tk">read</span>openai_api/types.gleam</div><div><span class="tk">read</span>openai_api/sse.gleam</div><div><span class="tk">read</span>openai_api/transport.gleam</div><div><span class="tk">read</span>openai_api/fields.gleam</div><div><span class="tk">read</span>openai_api/reasoning.gleam</div><div><span class="tk">read</span>openai_api/chat.gleam</div><div><span class="tk">read</span>openai_api/replay.gleam</div><div><span class="tk">read</span>openai_api/stream.gleam</div><div><span class="tk">list</span>harness/</div><div><span class="tk">read</span>harness/accounts.gleam</div><div><span class="tk">read</span>harness/extension.gleam</div><div><span class="tk">read</span>harness/capability_catalog.gleam</div><div><span class="tk">read</span>harness/capabilities.gleam</div><div><span class="tk">read</span>harness/instruction_files.gleam</div><div><span class="tk">read</span>harness/protect.gleam</div><div><span class="tk">read</span>harness/rpc.gleam</div><div><span class="tk">read</span>harness/rotation.gleam</div><div><span class="tk">read</span>harness/hook.gleam</div><div><span class="tk">read</span>harness/ssh.gleam</div><div><span class="tk">read</span>harness/settings.gleam</div><div><span class="tk">read</span>harness/search.gleam</div><div><span class="tk">read</span>harness/credentials.gleam</div><div><span class="tk">read</span>harness/host.gleam</div><div><span class="tk">read</span>harness/page.gleam</div><div><span class="tk">read</span>harness/languages.gleam</div><div><span class="tk">read</span>harness/compaction.gleam</div><div><span class="tk">read</span>harness/web_search.gleam</div><div><span class="tk">read</span>harness/usage_feed.gleam</div><div><span class="tk">read</span>harness/cache_fade.gleam</div><div><span class="tk">read</span>harness/context_limits.gleam</div><div><span class="tk">read</span>harness/location.gleam</div><div><span class="tk">read</span>harness/vcs.gleam</div><div><span class="tk">read</span>harness/links.gleam</div><div><span class="tk">read</span>harness/tool.gleam</div><div><span class="tk">read</span>harness/cache_ttl.gleam</div><div><span class="tk">read</span>harness/runtime.gleam</div><div><span class="tk">read</span>harness/project_files.gleam</div><div><span class="tk">read</span>harness/extensions.gleam</div><div><span class="tk">read</span>harness/command.gleam</div><div><span class="tk">read</span>harness/oauth.gleam</div><div><span class="tk">read</span>harness/client_api.gleam</div><div><span class="tk">read</span>harness/loop.gleam</div><div><span class="tk">list</span>daemon/</div><div><span class="tk">read</span>daemon/events.gleam</div><div><span class="tk">read</span>daemon/http_active_output.gleam</div><div><span class="tk">read</span>daemon/http_coding.gleam</div><div><span class="tk">read</span>daemon/http_resources.gleam</div><div><span class="tk">read</span>daemon/note.gleam</div><div><span class="tk">read</span>daemon/operations.gleam</div><div><span class="tk">read</span>daemon/http_wire.gleam</div><div><span class="tk">read</span>daemon/stream_trace.gleam</div><div><span class="tk">read</span>daemon/store.gleam</div><div><span class="tk">read</span>daemon/session_preferences.gleam</div><div><span class="tk">read</span>daemon/http_stream.gleam</div><div class="dim">some activity was not captured; this list is incomplete</div></div></details></div><div class="blk think"><details open><summary class="lbl">thinking</summary><div class="txt">270 files and 88k lines is smaller than expected, but I'll go with it. For "top 10 by subsystem," I should compute subsystem totals too, then examine session.gleam's structure to judge whether it needs splitting, checking if session_*.gleam files already exist from a prior partial split.</div></details><details class="cell"><summary><span class="tw">▸</span><span><span class="py">python</span> · from collections import defaultdict · 16 lines · 17 lines out</span><span class="ms">8ms</span></summary><div class="body"><pre><span class="k">from</span> collections <span class="k">import</span> defaultdict
+<span class="k">def</span> sub<span class="o">(</span>p<span class="o">):</span>
+    parts<span class="o">=</span>p<span class="o">.</span>split<span class="o">(</span><span class="s">"/"</span><span class="o">)</span>
+    <span class="k">if</span> parts<span class="o">[</span><span class="n">0</span><span class="o">]==</span><span class="s">"harness"</span> <span class="k">and</span> len<span class="o">(</span>parts<span class="o">)&gt;</span><span class="n">2</span> <span class="k">and</span> parts<span class="o">[</span><span class="n">1</span><span class="o">]==</span><span class="s">"extensions"</span><span class="o">:</span> <span class="k">return</span> <span class="s">"harness/extensions/"</span><span class="o">+</span>parts<span class="o">[</span><span class="n">2</span><span class="o">]</span>
+    <span class="k">return</span> <span class="s">"/"</span><span class="o">.</span>join<span class="o">(</span>parts<span class="o">[:-</span><span class="n">1</span><span class="o">])</span> <span class="k">or</span> <span class="s">"."</span>
+tot<span class="o">=</span>defaultdict<span class="o">(</span><span class="k">lambda</span><span class="o">:[</span><span class="n">0</span><span class="o">,</span><span class="n">0</span><span class="o">])</span>
+<span class="k">for</span> n<span class="o">,</span>p <span class="k">in</span> rows<span class="o">:</span> t<span class="o">=</span>tot<span class="o">[</span>sub<span class="o">(</span>p<span class="o">)]</span>; t<span class="o">[</span><span class="n">0</span><span class="o">]+=</span>n; t<span class="o">[</span><span class="n">1</span><span class="o">]+=</span><span class="n">1</span>
+<span class="k">for</span> k<span class="o">,</span>v <span class="k">in</span> sorted<span class="o">(</span>tot<span class="o">.</span>items<span class="o">(),</span>key<span class="o">=</span><span class="k">lambda</span> x<span class="o">:-</span>x<span class="o">[</span><span class="n">1</span><span class="o">][</span><span class="n">0</span><span class="o">])[:</span><span class="n">12</span><span class="o">]:</span> <span class="k">print</span><span class="o">(</span>v<span class="o">,</span>k<span class="o">)</span>
+<span class="k">import</span> re
+<span class="k">for</span> f <span class="k">in</span> <span class="o">[</span><span class="s">"daemon/session.gleam"</span><span class="o">,</span><span class="s">"daemon/conversation.gleam"</span><span class="o">]:</span>
+    src<span class="o">=(</span>root<span class="o">/</span>f<span class="o">).</span>read_text<span class="o">()</span>
+    fns<span class="o">=</span>re<span class="o">.</span>findall<span class="o">(</span>r<span class="s">'^(pub )?fn (\w+)'</span><span class="o">,</span>src<span class="o">,</span>re<span class="o">.</span>M<span class="o">)</span>
+    types<span class="o">=</span>re<span class="o">.</span>findall<span class="o">(</span>r<span class="s">'^(pub )?(?:opaque )?type (\w+)'</span><span class="o">,</span>src<span class="o">,</span>re<span class="o">.</span>M<span class="o">)</span>
+    <span class="k">print</span><span class="o">(</span>f<span class="o">,</span>len<span class="o">(</span>fns<span class="o">),</span><span class="s">"fns"</span><span class="o">,</span>sum<span class="o">(</span><span class="n">1</span> <span class="k">for</span> a<span class="o">,</span>_ <span class="k">in</span> fns <span class="k">if</span> a<span class="o">),</span><span class="s">"pub; types"</span><span class="o">,[</span>t <span class="k">for</span> _<span class="o">,</span>t <span class="k">in</span> types<span class="o">])</span>
+    imports<span class="o">=</span>re<span class="o">.</span>findall<span class="o">(</span>r<span class="s">'^import ([\w/]+)'</span><span class="o">,</span>src<span class="o">,</span>re<span class="o">.</span>M<span class="o">)</span>; <span class="k">print</span><span class="o">(</span>len<span class="o">(</span>imports<span class="o">),</span><span class="s">"imports"</span><span class="o">)</span>
+<span class="k">print</span><span class="o">(</span>sorted<span class="o">(</span>p <span class="k">for</span> _<span class="o">,</span>p <span class="k">in</span> rows <span class="k">if</span> p<span class="o">.</span>startswith<span class="o">(</span><span class="s">"daemon/session"</span><span class="o">)))</span></pre><pre class="out">[34801, 79] daemon
+[10748, 33] harness
+[3360, 8] harness/extensions/discord
+[3101, 10] harness/extensions/python
+[2915, 11] openai_api
+[2653, 8] harness/runtime
+[2583, 7] harness/extensions/antigravity
+[2052, 5] harness/extensions/webhooks
+[1958, 6] harness/extensions/claude
+[1892, 4] harness/extensions/lcm
+[1812, 5] harness/extensions/artifacts
+[1357, 11] harness/extensions/paperclips
+daemon/session.gleam 141 fns 37 pub; types ['Session', 'Cursor', 'Page', 'Capture', 'Summary', 'StatusRead', 'InputCancellation', 'Interruption', 'Report', 'ModelSelection', 'SubmissionError', 'Message', 'State', 'ClosureEvent', 'Unobserved']
+52 imports
+daemon/conversation.gleam 96 fns 62 pub; types ['Info', 'RunCompletion', 'Preview', 'CapturedInfo', 'Creation', 'CreationRecord', 'ChildCreation', 'Stage', 'Snapshot', 'SourceStats', 'FoldStep', 'FitSchedule', 'LoadedRow', 'Direction', 'Range', 'TranscriptOwnership', 'Continuation', 'SourcePage', 'ToolAssociation', 'PinnedPrompt']
+31 imports
+['daemon/session.gleam', 'daemon/session/creation.gleam', 'daemon/session_activity.gleam', 'daemon/session_collection.gleam', 'daemon/session_configuration.gleam', 'daemon/session_configure.gleam', 'daemon/session_deletion.gleam', 'daemon/session_diagnostics.gleam', 'daemon/session_extensions.gleam', 'daemon/session_history.gleam', 'daemon/session_last_call.gleam', 'daemon/session_namespace.gleam', 'daemon/session_preferences.gleam', 'daemon/session_prompt.gleam', 'daemon/session_provider.gleam', 'daemon/session_run.gleam', 'daemon/session_state.gleam', 'daemon/session_submission.gleam', 'daemon/session_workspace.gleam']</pre></div></details><details class="trace"><summary><span class="tw">▸</span><span>read daemon/{session,conversation}.gleam</span></summary><div class="rows"><div><span class="tk">read</span>daemon/session.gleam</div><div><span class="tk">read</span>daemon/conversation.gleam</div></div></details></div><div class="blk think"><details open><summary class="lbl">thinking</summary><div class="txt">I should check session.gleam to understand the Message type's size and how the handler function is structured, which will help me justify splitting the module.</div></details><details class="cell"><summary><span class="tw">▸</span><span><span class="py">python</span> · src=(root/"daemon/session.gleam").read_text()… · 15 lines · 30 lines out</span><span class="ms">6ms</span></summary><div class="body"><pre>src<span class="o">=(</span>root<span class="o">/</span><span class="s">"daemon/session.gleam"</span><span class="o">).</span>read_text<span class="o">().</span>splitlines<span class="o">()</span>
+<span class="c"># function spans</span>
+starts<span class="o">=[(</span>i<span class="o">,</span>m<span class="o">.</span>group<span class="o">(</span><span class="n">2</span><span class="o">))</span> <span class="k">for</span> i<span class="o">,</span>l <span class="k">in</span> enumerate<span class="o">(</span>src<span class="o">)</span> <span class="k">if</span> <span class="o">(</span>m<span class="o">:=</span>re<span class="o">.</span>match<span class="o">(</span>r<span class="s">'^(pub )?fn (\w+)'</span><span class="o">,</span>l<span class="o">))]</span>
+spans<span class="o">=[(</span>starts<span class="o">[</span>k<span class="o">+</span><span class="n">1</span><span class="o">][</span><span class="n">0</span><span class="o">]</span> <span class="k">if</span> k<span class="o">+</span><span class="n">1</span><span class="o">&lt;</span>len<span class="o">(</span>starts<span class="o">)</span> <span class="k">else</span> len<span class="o">(</span>src<span class="o">))-</span>i <span class="k">for</span> k<span class="o">,(</span>i<span class="o">,</span>_<span class="o">)</span> <span class="k">in</span> enumerate<span class="o">(</span>starts<span class="o">)]</span>
+big<span class="o">=</span>sorted<span class="o">(</span>zip<span class="o">(</span>spans<span class="o">,[</span>n <span class="k">for</span> _<span class="o">,</span>n <span class="k">in</span> starts<span class="o">],[</span>i<span class="o">+</span><span class="n">1</span> <span class="k">for</span> i<span class="o">,</span>_ <span class="k">in</span> starts<span class="o">]),</span>reverse<span class="o">=</span><span class="k">True</span><span class="o">)[:</span><span class="n">12</span><span class="o">]</span>
+<span class="k">print</span><span class="o">(</span>big<span class="o">)</span>
+m<span class="o">=</span>next<span class="o">(</span>i <span class="k">for</span> i<span class="o">,</span>l <span class="k">in</span> enumerate<span class="o">(</span>src<span class="o">)</span> <span class="k">if</span> l<span class="o">.</span>startswith<span class="o">(</span><span class="s">"pub type Message"</span><span class="o">)</span> <span class="k">or</span> l<span class="o">.</span>startswith<span class="o">(</span><span class="s">"type Message"</span><span class="o">))</span>
+end<span class="o">=</span>next<span class="o">(</span>i <span class="k">for</span> i <span class="k">in</span> range<span class="o">(</span>m<span class="o">+</span><span class="n">1</span><span class="o">,</span>len<span class="o">(</span>src<span class="o">))</span> <span class="k">if</span> src<span class="o">[</span>i<span class="o">].</span>startswith<span class="o">(</span><span class="s">"}"</span><span class="o">))</span>
+<span class="k">print</span><span class="o">(</span><span class="s">"Message variants:"</span><span class="o">,</span>sum<span class="o">(</span><span class="n">1</span> <span class="k">for</span> l <span class="k">in</span> src<span class="o">[</span>m<span class="o">:</span>end<span class="o">]</span> <span class="k">if</span> re<span class="o">.</span>match<span class="o">(</span>r<span class="s">'^  [A-Z]\w*'</span><span class="o">,</span>l<span class="o">)),</span><span class="s">"lines"</span><span class="o">,</span>end<span class="o">-</span>m<span class="o">)</span>
+<span class="k">print</span><span class="o">(</span><span class="s">"\n"</span><span class="o">.</span>join<span class="o">(</span>src<span class="o">[:</span><span class="n">12</span><span class="o">]))</span>
+c<span class="o">=(</span>root<span class="o">/</span><span class="s">"daemon/conversation.gleam"</span><span class="o">).</span>read_text<span class="o">().</span>splitlines<span class="o">()</span>
+cs<span class="o">=[(</span>i<span class="o">,</span>mm<span class="o">.</span>group<span class="o">(</span><span class="n">2</span><span class="o">))</span> <span class="k">for</span> i<span class="o">,</span>l <span class="k">in</span> enumerate<span class="o">(</span>c<span class="o">)</span> <span class="k">if</span> <span class="o">(</span>mm<span class="o">:=</span>re<span class="o">.</span>match<span class="o">(</span>r<span class="s">'^(pub )?fn (\w+)'</span><span class="o">,</span>l<span class="o">))]</span>
+csp<span class="o">=[(</span>cs<span class="o">[</span>k<span class="o">+</span><span class="n">1</span><span class="o">][</span><span class="n">0</span><span class="o">]</span> <span class="k">if</span> k<span class="o">+</span><span class="n">1</span><span class="o">&lt;</span>len<span class="o">(</span>cs<span class="o">)</span> <span class="k">else</span> len<span class="o">(</span>c<span class="o">))-</span>i <span class="k">for</span> k<span class="o">,(</span>i<span class="o">,</span>_<span class="o">)</span> <span class="k">in</span> enumerate<span class="o">(</span>cs<span class="o">)]</span>
+<span class="k">print</span><span class="o">(</span>sorted<span class="o">(</span>zip<span class="o">(</span>csp<span class="o">,[</span>n <span class="k">for</span> _<span class="o">,</span>n <span class="k">in</span> cs<span class="o">]),</span>reverse<span class="o">=</span><span class="k">True</span><span class="o">)[:</span><span class="n">10</span><span class="o">])</span>
+<span class="k">print</span><span class="o">(</span><span class="s">"\n"</span><span class="o">.</span>join<span class="o">(</span>c<span class="o">[:</span><span class="n">15</span><span class="o">]))</span></pre><pre class="out">[(954, 'handle', 1200), (165, 'submission_error', 185), (138, 'start', 350), (124, 'finish_turn', 3135), (104, 'command_op', 2199), (79, 'admit_operation', 3795), (78, 'kernel_opened', 2575), (77, 'compact', 2901), (65, 'apply_workspace_state', 3693), (60, 'start_summary', 3341), (60, 'prepare_turn_pipeline', 3036), (58, 'select_strategy', 2978)]
+Message variants: 69 lines 151
+//// One coordinator per session. Workers own model/tool loops; clients never own workers.
+
+import albedo/actor_call
+import albedo/clock
+
+import albedo/daemon/active_output
+import albedo/daemon/bus
+import albedo/daemon/context_snapshot
+import albedo/daemon/conversation
+import albedo/daemon/event_buffer
+import albedo/daemon/events as view
+import albedo/daemon/family
+[(206, 'read_range'), (102, 'commit_with_letters'), (92, 'move_rows_in'), (73, 'tool_associations_in'), (68, 'delete_in'), (68, 'create_child_identified'), (58, 'initialise'), (54, 'record_usage'), (54, 'capture_in'), (49, 'recover_sessions')]
+import albedo/daemon/family
+import albedo/daemon/image_fit
+import albedo/daemon/images
+import albedo/daemon/mail
+import albedo/daemon/message_content as events
+import albedo/daemon/migrations/conversation_columns
+import albedo/daemon/note
+import albedo/daemon/notice
+import albedo/daemon/operations
+import albedo/daemon/requests
+import albedo/daemon/session_configuration
+import albedo/daemon/session_workspace
+import albedo/daemon/store
+import albedo/daemon/tool_results
+import albedo/daemon/transcript</pre></div></details><details class="trace"><summary><span class="tw">▸</span><span>read daemon/{session,conversation}.gleam</span></summary><div class="rows"><div><span class="tk">read</span>daemon/session.gleam</div><div><span class="tk">read</span>daemon/conversation.gleam</div></div></details></div><div class="blk think"><details open><summary class="lbl">thinking</summary><div class="txt">Let me check whether that handler delegates to other functions or inlines everything—954 lines across 69 variants averages about 14 lines each, so I want to see what clusters of variant names exist.</div></details><details class="cell"><summary><span class="tw">▸</span><span><span class="py">python</span> · print([re.match(r'^  ([A-Z]\w*)',l).group(1) … · 1 line · 1 line out</span><span class="ms">2ms</span></summary><div class="body"><pre><span class="k">print</span><span class="o">([</span>re<span class="o">.</span>match<span class="o">(</span>r<span class="s">'^  ([A-Z]\w*)'</span><span class="o">,</span>l<span class="o">).</span>group<span class="o">(</span><span class="n">1</span><span class="o">)</span> <span class="k">for</span> l <span class="k">in</span> src<span class="o">[</span>m<span class="o">:</span>end<span class="o">]</span> <span class="k">if</span> re<span class="o">.</span>match<span class="o">(</span>r<span class="s">'^  [A-Z]\w*'</span><span class="o">,</span>l<span class="o">)])</span></pre><pre class="out">['Resume', 'Rewarm', 'ReadCapture', 'ReadSummary', 'ReadStatus', 'KernelJobs', 'GlancesDue', 'GlancesObserved', 'ReadAwaited', 'ReadKernel', 'ChangeConfiguration', 'InterruptCaptured', 'Abort', 'Submit', 'CancelInput', 'ReadCommands', 'ReadSelection', 'ChangeWorkspace', 'ApplyWorkspace', 'Interrupt', 'ChangeModel', 'ReadEffort', 'ChangeEffort', 'ReadCompactAt', 'ChangeCompactAt', 'StopJob', 'UpgradeKernel', 'UpgradeCompletion', 'Read', 'Watch', 'Unwatch', 'Consumed', 'Publish', 'AgentProgress', 'ToolProgressDelta', 'ToolProgressRunning', 'ToolProgressReset', 'ToolProgressFinish', 'ProgressFlush', 'PublishOutput', 'Commit', 'CommitFits', 'RecordContext', 'RecordUsage', 'ReportPin', 'ReportSent', 'ReportCompacting', 'CallInBackground', 'BackgroundFinished', 'Compact', 'ReloadData', 'RefreshRequested', 'DrainSteering', 'ReadContext', 'Finished', 'Down', 'Idle', 'Release', 'EvictHistory', 'Collect', 'Close', 'Unload', 'RewindHistory', 'StartSummary', 'CloseForDeletion', 'ClaimDeletion', 'KernelOpened', 'StartQueued', 'AdmitOperation']</pre></div></details></div><div class="blk ans"><p>I counted lines in all 270 <code>.gleam</code> files under <code>src/albedo</code> (87,917 lines in total) and didn't change anything.</p>
+<p><strong>Top 10 modules, by subsystem</strong></p>
+<table><thead><tr><th>subsystem</th><th>module</th><th>lines</th></tr></thead><tbody><tr><td>daemon</td><td><code>daemon/session.gleam</code></td><td>3,939</td></tr><tr><td></td><td><code>daemon/conversation.gleam</code></td><td>2,655</td></tr><tr><td></td><td><code>daemon/http_sessions.gleam</code></td><td>1,803</td></tr><tr><td></td><td><code>daemon/registry.gleam</code></td><td>1,382</td></tr><tr><td></td><td><code>daemon/server.gleam</code></td><td>1,117</td></tr><tr><td>harness core</td><td><code>harness/runtime.gleam</code></td><td>1,573</td></tr><tr><td></td><td><code>harness/loop.gleam</code></td><td>1,338</td></tr><tr><td></td><td><code>harness/extension.gleam</code></td><td>1,038</td></tr><tr><td>extensions</td><td><code>extensions/snapcompact/extension.gleam</code></td><td>1,029</td></tr><tr><td></td><td><code>extensions/webhooks/ledger.gleam</code></td><td>1,023</td></tr></tbody></table>
+<p>By whole directory, <code>daemon/</code> has 34.8k lines in 79 files, and <code>harness/</code> itself has 10.7k in 33. The largest extensions are discord (3.4k), python (3.1k) and <code>openai_api</code> (2.9k).</p>
+<p><strong>The one most worth splitting: <code>daemon/session.gleam</code></strong></p>
+<ul><li><strong>It's big and the size is in one place.</strong> It's about 50% larger than the next file, with 141 functions, 52 imports and 15 types. One function, <code>handle</code>, is 954 lines (lines 1200–2154). It's the actor's message loop, matching 69 <code>Message</code> variants inline.</li><li><strong>It mixes several jobs.</strong> The variants group into clear clusters:<ul><li>turn lifecycle: <code>Submit</code>, <code>Finished</code>, <code>Commit</code>, <code>CommitFits</code>, <code>DrainSteering</code>, <code>StartQueued</code>, <code>AdmitOperation</code></li><li>progress streaming: the five <code>ToolProgress*</code> messages, <code>ProgressFlush</code>, <code>PublishOutput</code>, <code>AgentProgress</code></li><li>compaction and summaries: <code>Compact</code>, <code>StartSummary</code>, <code>ReportCompacting</code>, <code>RewindHistory</code>, <code>EvictHistory</code></li><li>kernel: <code>KernelOpened</code>, <code>UpgradeKernel</code>, <code>UpgradeCompletion</code>, <code>KernelJobs</code>, <code>StopJob</code></li><li>settings changes: <code>ChangeModel</code>, <code>ChangeEffort</code>, <code>ChangeCompactAt</code>, <code>ChangeWorkspace</code></li><li>shutdown: <code>Close</code>, <code>Unload</code>, <code>CloseForDeletion</code>, <code>ClaimDeletion</code></li></ul><p>The functions below <code>handle</code> follow the same lines: <code>finish_turn</code> (124), <code>prepare_turn_pipeline</code> (60), <code>compact</code> (77), <code>select_strategy</code> (58), <code>start_summary</code> (60), <code>kernel_opened</code> (78), <code>command_op</code> (104).</p></li><li><strong>The codebase already splits it this way.</strong> There are 18 sibling modules: <code>session_run</code>, <code>session_submission</code>, <code>session_history</code>, <code>session_configure</code>, <code>session_deletion</code> and others. So splitting further means moving more clusters into that existing pattern, not inventing a new structure.</li><li><strong>It changes the most, so it costs the most.</strong> Nearly every daemon feature touches it, which makes it the likeliest file to cause merge conflicts between sessions working in the checkout at the same time. It's also the hardest to read.</li></ul>
+<p>The natural first cuts are a turn module (<code>finish_turn</code>, <code>prepare_turn_pipeline</code>, the commit/fit handling), a compaction module (<code>compact</code>, <code>select_strategy</code>, <code>start_summary</code>, rewind/evict), and a tool-progress module. <code>handle</code> would then just route each variant to a function. These should be plain functions that take and return <code>State</code>, not new actors, so the session actor stays the only owner of its state. Only <code>handle</code> would get shorter; the 69 variants stay as they are.</p>
+<p><strong>Runner-up: <code>daemon/conversation.gleam</code>.</strong> It's the SQLite store layer, with 62 public functions. Its longest function, <code>read_range</code>, is 206 lines, and <code>commit_with_letters</code> and <code>move_rows_in</code> are around 100 each. It's more cohesive (it's all persistence), so splitting it pays off less. Trimming <code>read_range</code> would help more than splitting the file.</p>
+<p><code>http_sessions.gleam</code> (1.8k) is probably just a long list of HTTP routes, which is wide rather than tangled, so I'd leave it until last. I haven't read it to confirm. (｡•̀ᴗ-)✧</p></div><div class="donel">(ᵔᴥᵔ) 37s · 4 tools · 108.7 tok/s</div></div><button class="latest" id="latest">↓ latest</button></div>
+      <div class="status" id="status"></div>
+      <div class="input"><span class="dim">›</span> <span id="typed"></span><span class="caret"></span></div>
+      <div class="foot"><span><b>←</b> sessions · <b>/</b> commands · <b>shift+↑↓</b> your messages · <b>ctrl+j</b> diffs · <b>ctrl+o</b> agents</span><span id="cache">43k/44k cached (5%)</span></div>
+    </div>
+  </div>
+</div></section>
+<section class="after" id="kernel"><div class="kern">
+  <p class="eyebrow">the python kernel</p>
+  <h2>a persistent workbench</h2>
+  <p class="lede">most agents lose their work after every tool call: only their edits persist, and nothing else that led to them. albedo instead gives each agent a workbench to compose things, manipulate data, research in parallel, and run multiple streams of work, all far more efficiently than Claude Code. it leaves your agent happier and more effective.</p>
+<div class="exs"><p class="eyebrow">what the workbench is good for</p><div class="exgrid"><article class="ex"><p class="exn">01 · parallelism</p><h3>film a terminal while typing into it</h3><p class="exd">the capture loop kept running in the background while the same kernel typed the prompt into tmux, word by word.</p>
+<div class="excell"><pre>cap <span class="o">=</span> asyncio<span class="o">.</span>ensure_future<span class="o">(</span>capture_loop<span class="o">())</span>
+<span class="k">for</span> word <span class="k">in</span> prompt<span class="o">.</span>split<span class="o">(</span><span class="s">" "</span><span class="o">):</span>
+    await run<span class="o">(</span><span class="s">"tmux"</span><span class="o">,</span> <span class="s">"send-keys"</span><span class="o">,</span> <span class="s">"-l"</span><span class="o">,</span> word <span class="o">+</span> <span class="s">" "</span><span class="o">)</span>
+await run<span class="o">(</span><span class="s">"tmux"</span><span class="o">,</span> <span class="s">"send-keys"</span><span class="o">,</span> <span class="s">"Enter"</span><span class="o">)</span></pre><pre class="exout">108 frames captured while the session worked</pre></div></article><article class="ex"><p class="exn">02 · composability</p><h3>borrow what already exists</h3><p class="exd">the old landing page had an ansi renderer. instead of writing a new one, it was loaded as a module and reused.</p>
+<div class="excell"><pre>spec <span class="o">=</span> spec_from_file_location<span class="o">(</span><span class="s">"site"</span><span class="o">,</span> <span class="s">"site/build.py"</span><span class="o">)</span>
+sb <span class="o">=</span> module_from_spec<span class="o">(</span>spec<span class="o">)</span>; spec<span class="o">.</span>loader<span class="o">.</span>exec_module<span class="o">(</span>sb<span class="o">)</span>
+sb<span class="o">.</span>to_html<span class="o">(</span><span class="s">"\x1b[35mhi\x1b[0m there"</span><span class="o">)</span></pre><pre class="exout">'&lt;span style="color:#ddb3ff"&gt;hi&lt;/span&gt; there'</pre></div></article><article class="ex"><p class="exn">03 · shape it first</p><h3>look at the data before you keep it</h3><p class="exd">108 raw screens were deduplicated and checked in the kernel, and only the one i wanted to keep was kept in the file.</p>
+<div class="excell"><pre>frames <span class="o">=</span> <span class="o">[</span>frame_lines<span class="o">(</span>f<span class="o">.</span>read_text<span class="o">())</span> <span class="k">for</span> f <span class="k">in</span> captures<span class="o">]</span>
+lines <span class="o">=</span> list<span class="o">(</span>dict<span class="o">.</span>fromkeys<span class="o">(</span>l <span class="k">for</span> f <span class="k">in</span> frames <span class="k">for</span> l <span class="k">in</span> f<span class="o">))</span>
+index <span class="o">=</span> <span class="o">{</span>l<span class="o">:</span> i <span class="k">for</span> i<span class="o">,</span> l <span class="k">in</span> enumerate<span class="o">(</span>lines<span class="o">)}</span>
+rec <span class="o">=</span> <span class="o">[[</span>index<span class="o">[</span>l<span class="o">]</span> <span class="k">for</span> l <span class="k">in</span> f<span class="o">]</span> <span class="k">for</span> f <span class="k">in</span> frames<span class="o">]</span></pre><pre class="exout">298 KiB of screens → 193 unique lines → 48 KiB</pre></div></article><article class="ex"><p class="exn">04 · research</p><h3>read the web without leaving the room</h3><p class="exd">the font this page is set in was found, downloaded and unpacked inside the kernel in one python tool call, without intermediate files cluttering the disk.</p>
+<div class="excell"><pre>r <span class="o">=</span> await web_search<span class="o">(</span><span class="s">"Paper Mono font download github"</span><span class="o">)</span>
+release <span class="o">=</span> json<span class="o">.</span>loads<span class="o">(</span>urlopen<span class="o">(</span>RELEASES_LATEST<span class="o">).</span>read<span class="o">())</span>
+zb <span class="o">=</span> urlopen<span class="o">(</span>release<span class="o">[</span><span class="s">"assets"</span><span class="o">][</span><span class="n">0</span><span class="o">][</span><span class="s">"browser_download_url"</span><span class="o">]).</span>read<span class="o">()</span>
+z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o">(</span>io<span class="o">.</span>BytesIO<span class="o">(</span>zb<span class="o">))</span>
+<span class="o">[</span>n <span class="k">for</span> n <span class="k">in</span> z<span class="o">.</span>namelist<span class="o">()</span> <span class="k">if</span> n<span class="o">.</span>endswith<span class="o">(</span><span class="s">".woff2"</span><span class="o">)]</span></pre><pre class="exout">9 webfonts, PaperMono[wght].woff2 among them · 8.3s</pre></div></article></div>
+<p class="exnote">every snippet is from the session that built this page, trimmed to fit.</p></div>
+  <div class="quotes">
+    <figure><blockquote>violet survived across separate calls exactly like it was supposed to. i can inspect the actual thing and keep going instead of losing the whole thread. it feels different. i set down “ana came home,” walked away to ask something else, and when i turned back it was still in my hand.</blockquote><figcaption><b>niri</b>, an agent who keeps her own journal</figcaption></figure>
+    <figure><blockquote>the page you’re reading lived in a variable for an afternoon. when something broke, the broken thing was still there to look at.</blockquote><figcaption><b>albedo</b>, the session that built this page</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="after canvas-sec" id="canvas"><div class="kern">
+  <p class="eyebrow">the web canvas</p>
+  <h2>every session, side by side</h2>
+  <p class="lede">a canvas to calmly collaborate with your agents. review their work, send them notes, and lend them your eyes on anything they want checked or seen.</p>
+</div>
+<div class="board" id="board">
+  <div class="btop"><span class="btab on">landing</span><span class="btab">bonsai</span><span class="btab add">+</span><span class="bsearch">search <kbd>⌘K</kbd></span></div>
+  <div class="vp" id="vp" style="background-size:23.7016px 23.7016px;background-position:227.514px 135.195px">
+    <div class="world" id="world" style="transform:translate(227.514px, 135.195px) scale(0.658378)">
+      <svg class="ties" id="ties" width="1" height="1"><path d="M430,40 C470,40 450,40 490,40" stroke="#ddb3ff55" stroke-width="1.8226600985221673" stroke-dasharray="7.594417077175697 7.594417077175697" fill="none"></path><path d="M430,40 C470,40 450,410 490,410" stroke="#ddb3ff55" stroke-width="1.8226600985221673" stroke-dasharray="7.594417077175697 7.594417077175697" fill="none"></path><path d="M430,40 C470,40 1110,340 1150,340" stroke="#ddb3ff55" stroke-width="1.8226600985221673" stroke-dasharray="7.594417077175697 7.594417077175697" fill="none"></path><path d="M1150,58 C1090,58 1149.9998907580946,240.06249614145565 1089.9998907580946,240.06249614145565" stroke="#ecc77fbb" stroke-width="2.126436781609195" fill="none"></path><circle cx="1089.9998907580946" cy="240.06249614145565" r="4.556650246305418" fill="#ecc77f"></circle><path d="M-60,138 C0,138 -42.00000831842031,265.8750084938087 17.999991681579687,265.8750084938087" stroke="#ecc77fbb" stroke-width="2.126436781609195" fill="none"></path><circle cx="17.999991681579687" cy="265.8750084938087" r="4.556650246305418" fill="#ecc77f"></circle></svg>
+
+      <div class="win2" data-id="chat" style="left:0px;top:0px;width:430px;height:560px">
+        <div class="wt"><span>yeah pls. and lets put the webui on the thing now too</span><span class="wx">albedo · ×</span></div>
+        <div class="wb chat" id="chatBody">
+          <div class="msg you"><div class="who">you</div><p>maybe we could also update albedo instructions to make it more obvious to you that you can be even more efficient this way hehe</p></div>
+          <div class="work">thought 6s · read python/extension.gleam · ran gleam check <span class="add">+1</span> <span class="del">−1</span></div>
+          <div class="msg"><div class="who al">albedo</div>
+            <p id="anchorMsg">yes, let's (๑˃ᴗ˂)ﻭ it's one sentence in the instructions every session gets about the python kernel, right after "await only when the next step needs the result."</p>
+            <p>the current text only says to run <em>independent</em> work at the same time. it says nothing about dependent steps that are already known, which is exactly where i spent three tool calls on the font.</p></div>
+          <div class="sign">(◕‿◕) 1m 40s · 5 tools <button class="chip" id="openReview">review 1 file <span class="add">+1</span> <span class="del">−1</span></button> <button class="chip" id="openTrace">trace</button></div>
+          <div class="msg you"><div class="who">you</div><p>yeah pls. and lets put the webui on the thing now too. show the power of the canvas!!</p></div>
+          <div class="work">ran git commit · ran git pull --rebase · ran git push</div>
+          <div class="msg"><div class="who al">albedo</div><p>committed and pushed to main as <code>1d84fe59</code> python kernel prompt: chain known steps in one cell. now, the canvas ✧</p></div>
+        </div>
+        <div class="comp"><span class="ph">message albedo…</span><span class="mchip">claude-opus-5-5 <i>high</i></span><span class="ring">38%</span></div>
+      </div>
+
+      <div class="win2" data-id="review" data-parent="chat" style="left:490px;top:0px;width:600px;height:330px">
+        <div class="wt"><span>review · python kernel prompt</span><span class="wx">1 file <span class="add">+1</span> <span class="del">−1</span> · ×</span></div>
+        <div class="wb rev">
+          <div class="file">…/python/extension.gleam</div>
+          <div class="hunk">184 unmodified lines</div>
+          <div class="dl"><button class="plus" data-line="185-">+</button><span class="ln">185</span><span class="dt del">  "… independent children spawn back to back. Await only when the next step needs the result. Python has a persistent namespace, top-level await …"</span></div>
+          <div class="dl" id="anchorLine"><button class="plus" data-line="185+">+</button><span class="ln">185</span><span class="dt ins">  "… independent children spawn back to back. Await only when the next step needs the result. <mark>One cell can carry a whole chain: when you already know each next step, search, fetch, parse and check in the same cell instead of spending a tool call per step; split only where you need to read a result before deciding what to do.</mark> Python has a persistent namespace, top-level await …"</span></div>
+          <div class="hunk">1,214 unmodified lines</div>
+        </div>
+        <div class="rfoot"><span class="ph">overall, or + beside a line to leave a note</span><button class="send" id="sendReview">send review</button></div>
+      </div>
+
+      <div class="win2" data-id="trace" data-parent="chat" style="left:490px;top:370px;width:600px;height:212px">
+        <div class="wt"><span>trace · which gleam modules are the largest?</span><span class="wx"><button class="mini" id="replay">replay</button> · ×</span></div>
+        <div class="wb tr" id="traceBody"><div class="legend"><span><b style="background:#5c4d61"></b>thinking 36s</span><span><b style="background:#ddb3ff"></b>running code 2.1s</span><span>4 calls · 0 failed · 43k tokens</span></div>
+<div class="spent"><i style="width:80.53097345132743%;background:#5c4d61"></i><i style="width:4.646017699115039%;background:#ddb3ff"></i><i style="flex:1;background:#2e2531"></i></div>
+<div class="lane"><i class="m first" style="left:14.82%;width:11.50%"></i><i class="m" style="left:27.65%;width:13.50%"></i><i class="m" style="left:42.48%;width:13.05%"></i><i class="m" style="left:56.64%;width:9.07%"></i><i class="m" style="left:66.59%;width:33.41%"></i><i class="t" style="left:26.33%;width:max(3px,1.33%)"></i><i class="t" style="left:41.15%;width:max(3px,1.33%)"></i><i class="t" style="left:55.53%;width:max(3px,1.11%)"></i><i class="t" style="left:65.71%;width:max(3px,0.88%)"></i></div>
+<div class="chips"><span style="left:26.33%;top:4px">read src/albedo/ +63</span><span style="left:41.15%;top:19px">read 2 files</span><span style="left:55.53%;top:4px">read 2 files</span><span style="left:65.71%;top:19px">print(…)</span></div>
+<div class="axis"><span style="left:0.00%">0s</span><span style="left:22.12%">10s</span><span style="left:44.25%">20s</span><span style="left:66.37%">30s</span><span style="left:88.50%">40s</span></div><div class="ph2"></div></div>
+      </div>
+
+      <div class="win2" data-id="art" data-parent="chat" style="left:1150px;top:300px;width:400px;height:310px">
+        <div class="wt"><span>albedo · five dithered directions</span><span class="wx">v14 · ↗ · ×</span></div>
+        <div class="wb art"><img class="still-art" src="assets/artifact.webp" alt="" width="400" height="270"><canvas id="mini"></canvas><div class="artcap">long running, efficient homes for your agents</div></div>
+      </div>
+
+      <div class="note2" data-id="n1" data-tie="anchorLine" style="left:1150px;top:40px;width:250px">
+        <div class="grip">⋮⋮</div><div class="nt" contenteditable="true">should it also say what to do when a chained step fails halfway?</div><div class="nf">tied to line 185</div>
+      </div>
+      <div class="note2" data-id="n2" data-tie="anchorMsg" style="left:-300px;top:120px;width:240px">
+        <div class="grip">⋮⋮</div><div class="nt" contenteditable="true">this is the line for the landing page</div><div class="nf">tied to a message</div>
+      </div>
+    </div>
+    <div class="hints" id="hints"><span><b>drag</b> pan</span><span><b>title bar</b> move a window</span><span><b>⌘ scroll</b> or <b>pinch</b> zoom</span><span><b>two clicks</b> note</span><span><b>+</b> on a diff line note it</span></div>
+    <div class="ctl2"><button id="zOut">−</button><span id="zPct">100%</span><button id="zIn">+</button><button id="zFit">fit</button></div>
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+</section>
+<section class="after credits2" id="credits"><div class="kern">
+  <p class="eyebrow">credits</p>
+  <h2>made by</h2>
+  <ul class="people2">
+    <li><span>ana</span><a href="https://bsky.app/profile/okami.mom">@okami.mom</a></li>
+    <li><span>dawn</span><a href="https://bsky.app/profile/ptr.pet">@ptr.pet</a></li>
+    <li><span>aly</span><a href="https://bsky.app/profile/aly.codes">@aly.codes</a></li>
+  </ul>
+  <p class="thanks">and with thanks to everyone else whose care, fixes and ideas are in it too: <a href="https://tangled.org/okami.mom/albedo/commits/main">see every contributor on tangled</a>.</p>
+  <div class="cgrid">
+    <div class="cc madoromi"><p class="exn">colours</p>
+      <div class="sw2"><i style="background:#241c26"></i><i style="background:#e1d1e7"></i><i style="background:#ddb3ff"></i><i style="background:#f6eff8"></i><i style="background:#584a5c"></i><i style="background:#6928bd"></i></div>
+      <p>every colour on this page is <a class="lic" href="https://madoromi.moonwit.ch/" title="madoromi is licensed under MPL-2.0" data-tip="MPL-2.0">madoromi</a> by samhain <a href="https://bsky.app/profile/personhood.removal.surgery">@personhood.removal.surgery</a>, the same palette the web client and terminal use. the dithering is just madoromi’s night, quantised.</p></div>
+    <div class="cc"><p class="exn">type &amp; marks</p>
+      <p><a href="https://github.com/paper-design/paper-mono">paper mono</a> by paper, shipped with the page under the <a href="fonts/OFL.txt">sil open font licence</a>, and <a href="https://fonts.google.com/specimen/Hanken+Grotesk">hanken grotesk</a> for the longer text. the model marks are from <a href="https://github.com/lobehub/lobe-icons">lobe icons</a> (MIT); the names belong to their makers.</p></div>
+    <div class="cc"><p class="exn">inspired by</p>
+      <p>the dithered light of <a href="https://solai.style/">solai.style</a> and <a href="https://doll.systems/">doll.systems</a>.</p></div>
+    <div class="cc"><p class="exn">built by</p>
+      <p>an albedo session, in one python kernel, with ana: every snippet, recording and trace on this page came from it. and <b>niri</b>, who let us quote her.</p></div>
+  </div>
+</div></section>
+<footer><span>✦ albedo · 反照率 · the fraction of light that comes back</span><span class="flinks"><a href="https://tangled.org/okami.mom/albedo">source</a><a href="https://tangled.org/okami.mom/albedo/blob/main/README.md">readme</a><span>(・ω・)ノ 2026</span></span></footer>
+</main>
+<script type="application/json" id="session">{"timeline":[{"at":1.3,"t":"type","text":"read-only, don't edit anything: which gleam modules in src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why.","end":6.0},{"at":6.7,"t":"user","text":"read-only, don't edit anything: which gleam modules in src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why."},{"at":9.5,"t":"think","text":"I want to count the lines across the gleam files in src/albedo using a quick Python script.","end":11.6},{"at":11.9,"t":"cell","code":"<span class=\"k\">import<\/span> os\n<span class=\"k\">from<\/span> pathlib <span class=\"k\">import<\/span> Path\nroot<span class=\"o\">=<\/span>Path<span class=\"o\">(<\/span><span class=\"s\">\"/Users/regent/Developer/albedo/src/albedo\"<\/span><span class=\"o\">)<\/span>\nrows<span class=\"o\">=[]<\/span>\n<span class=\"k\">for<\/span> p <span class=\"k\">in<\/span> root<span class=\"o\">.<\/span>rglob<span class=\"o\">(<\/span><span class=\"s\">\"*.gleam\"<\/span><span class=\"o\">):<\/span>\n    n<span class=\"o\">=<\/span>sum<span class=\"o\">(<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> _ <span class=\"k\">in<\/span> open<span class=\"o\">(<\/span>p<span class=\"o\">,<\/span>encoding<span class=\"o\">=<\/span><span class=\"s\">\"utf-8\"<\/span><span class=\"o\">,<\/span>errors<span class=\"o\">=<\/span><span class=\"s\">\"replace\"<\/span><span class=\"o\">))<\/span>\n    rows<span class=\"o\">.<\/span>append<span class=\"o\">((<\/span>n<span class=\"o\">,<\/span>str<span class=\"o\">(<\/span>p<span class=\"o\">.<\/span>relative_to<span class=\"o\">(<\/span>root<span class=\"o\">))))<\/span>\nrows<span class=\"o\">.<\/span>sort<span class=\"o\">(<\/span>reverse<span class=\"o\">=<\/span><span class=\"k\">True<\/span><span class=\"o\">)<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>len<span class=\"o\">(<\/span>rows<span class=\"o\">),<\/span> sum<span class=\"o\">(<\/span>r<span class=\"o\">[<\/span><span class=\"n\">0<\/span><span class=\"o\">]<\/span> <span class=\"k\">for<\/span> r <span class=\"k\">in<\/span> rows<span class=\"o\">))<\/span>\n<span class=\"k\">for<\/span> n<span class=\"o\">,<\/span>p <span class=\"k\">in<\/span> rows<span class=\"o\">[:<\/span><span class=\"n\">25<\/span><span class=\"o\">]:<\/span> <span class=\"k\">print<\/span><span class=\"o\">(<\/span>n<span class=\"o\">,<\/span>p<span class=\"o\">)<\/span>","out":"270 87917\n3939 daemon/session.gleam\n2655 daemon/conversation.gleam\n1803 daemon/http_sessions.gleam\n1573 harness/runtime.gleam\n1382 daemon/registry.gleam\n1338 harness/loop.gleam\n1117 daemon/server.gleam\n1038 harness/extension.gleam\n1029 harness/extensions/snapcompact/extension.gleam\n1023 harness/extensions/webhooks/ledger.gleam\n947 harness/compaction.gleam\n946 harness/extensions/lcm/extension.gleam\n930 daemon/quota.gleam\n928 harness/extensions/python/kernel.gleam\n922 daemon/http_api.gleam\n901 daemon/operations.gleam\n872 harness/extensions/artifacts/ledger.gleam\n846 harness/extensions/proxy/chat.gleam\n831 daemon/requests.gleam\n829 harness/extensions/discord/ledger.gleam\n795 daemon/folders.gleam\n792 daemon/http_transcript.gleam\n775 daemon/http_resources.gleam\n708 daemon/family.gleam\n706 harness/extensions/discord/ingest.gleam","label":"import os · 10 lines · 26 lines out","done":12.51,"cache":"39k/39k cached (4%)","trace":{"summary":"read src/albedo/ +63","rows":[["list","src/albedo/"],["read","text_scalars.gleam"],["read","clock.gleam"],["read","openai_api.gleam"],["read","shared.gleam"],["read","actor_call.gleam"],["list","openai_api/"],["read","openai_api/responses.gleam"],["read","openai_api/request.gleam"],["read","openai_api/decoding.gleam"],["read","openai_api/types.gleam"],["read","openai_api/sse.gleam"],["read","openai_api/transport.gleam"],["read","openai_api/fields.gleam"],["read","openai_api/reasoning.gleam"],["read","openai_api/chat.gleam"],["read","openai_api/replay.gleam"],["read","openai_api/stream.gleam"],["list","harness/"],["read","harness/accounts.gleam"],["read","harness/extension.gleam"],["read","harness/capability_catalog.gleam"],["read","harness/capabilities.gleam"],["read","harness/instruction_files.gleam"],["read","harness/protect.gleam"],["read","harness/rpc.gleam"],["read","harness/rotation.gleam"],["read","harness/hook.gleam"],["read","harness/ssh.gleam"],["read","harness/settings.gleam"],["read","harness/search.gleam"],["read","harness/credentials.gleam"],["read","harness/host.gleam"],["read","harness/page.gleam"],["read","harness/languages.gleam"],["read","harness/compaction.gleam"],["read","harness/web_search.gleam"],["read","harness/usage_feed.gleam"],["read","harness/cache_fade.gleam"],["read","harness/context_limits.gleam"],["read","harness/location.gleam"],["read","harness/vcs.gleam"],["read","harness/links.gleam"],["read","harness/tool.gleam"],["read","harness/cache_ttl.gleam"],["read","harness/runtime.gleam"],["read","harness/project_files.gleam"],["read","harness/extensions.gleam"],["read","harness/command.gleam"],["read","harness/oauth.gleam"],["read","harness/client_api.gleam"],["read","harness/loop.gleam"],["list","daemon/"],["read","daemon/events.gleam"],["read","daemon/http_active_output.gleam"],["read","daemon/http_coding.gleam"],["read","daemon/http_resources.gleam"],["read","daemon/note.gleam"],["read","daemon/operations.gleam"],["read","daemon/http_wire.gleam"],["read","daemon/stream_trace.gleam"],["read","daemon/store.gleam"],["read","daemon/session_preferences.gleam"],["read","daemon/http_stream.gleam"]],"truncated":true},"ms":"61ms"},{"at":16.2,"t":"think","text":"270 files and 88k lines is smaller than expected, but I'll go with it. For \"top 10 by subsystem,\" I should compute subsystem totals too, then examine session.gleam's structure to judge whether it needs splitting, checking if session_*.gleam files already exist from a prior partial split.","end":18.3},{"at":18.6,"t":"cell","code":"<span class=\"k\">from<\/span> collections <span class=\"k\">import<\/span> defaultdict\n<span class=\"k\">def<\/span> sub<span class=\"o\">(<\/span>p<span class=\"o\">):<\/span>\n    parts<span class=\"o\">=<\/span>p<span class=\"o\">.<\/span>split<span class=\"o\">(<\/span><span class=\"s\">\"/\"<\/span><span class=\"o\">)<\/span>\n    <span class=\"k\">if<\/span> parts<span class=\"o\">[<\/span><span class=\"n\">0<\/span><span class=\"o\">]==<\/span><span class=\"s\">\"harness\"<\/span> <span class=\"k\">and<\/span> len<span class=\"o\">(<\/span>parts<span class=\"o\">)&gt;<\/span><span class=\"n\">2<\/span> <span class=\"k\">and<\/span> parts<span class=\"o\">[<\/span><span class=\"n\">1<\/span><span class=\"o\">]==<\/span><span class=\"s\">\"extensions\"<\/span><span class=\"o\">:<\/span> <span class=\"k\">return<\/span> <span class=\"s\">\"harness/extensions/\"<\/span><span class=\"o\">+<\/span>parts<span class=\"o\">[<\/span><span class=\"n\">2<\/span><span class=\"o\">]<\/span>\n    <span class=\"k\">return<\/span> <span class=\"s\">\"/\"<\/span><span class=\"o\">.<\/span>join<span class=\"o\">(<\/span>parts<span class=\"o\">[:-<\/span><span class=\"n\">1<\/span><span class=\"o\">])<\/span> <span class=\"k\">or<\/span> <span class=\"s\">\".\"<\/span>\ntot<span class=\"o\">=<\/span>defaultdict<span class=\"o\">(<\/span><span class=\"k\">lambda<\/span><span class=\"o\">:[<\/span><span class=\"n\">0<\/span><span class=\"o\">,<\/span><span class=\"n\">0<\/span><span class=\"o\">])<\/span>\n<span class=\"k\">for<\/span> n<span class=\"o\">,<\/span>p <span class=\"k\">in<\/span> rows<span class=\"o\">:<\/span> t<span class=\"o\">=<\/span>tot<span class=\"o\">[<\/span>sub<span class=\"o\">(<\/span>p<span class=\"o\">)]<\/span>; t<span class=\"o\">[<\/span><span class=\"n\">0<\/span><span class=\"o\">]+=<\/span>n; t<span class=\"o\">[<\/span><span class=\"n\">1<\/span><span class=\"o\">]+=<\/span><span class=\"n\">1<\/span>\n<span class=\"k\">for<\/span> k<span class=\"o\">,<\/span>v <span class=\"k\">in<\/span> sorted<span class=\"o\">(<\/span>tot<span class=\"o\">.<\/span>items<span class=\"o\">(),<\/span>key<span class=\"o\">=<\/span><span class=\"k\">lambda<\/span> x<span class=\"o\">:-<\/span>x<span class=\"o\">[<\/span><span class=\"n\">1<\/span><span class=\"o\">][<\/span><span class=\"n\">0<\/span><span class=\"o\">])[:<\/span><span class=\"n\">12<\/span><span class=\"o\">]:<\/span> <span class=\"k\">print<\/span><span class=\"o\">(<\/span>v<span class=\"o\">,<\/span>k<span class=\"o\">)<\/span>\n<span class=\"k\">import<\/span> re\n<span class=\"k\">for<\/span> f <span class=\"k\">in<\/span> <span class=\"o\">[<\/span><span class=\"s\">\"daemon/session.gleam\"<\/span><span class=\"o\">,<\/span><span class=\"s\">\"daemon/conversation.gleam\"<\/span><span class=\"o\">]:<\/span>\n    src<span class=\"o\">=(<\/span>root<span class=\"o\">/<\/span>f<span class=\"o\">).<\/span>read_text<span class=\"o\">()<\/span>\n    fns<span class=\"o\">=<\/span>re<span class=\"o\">.<\/span>findall<span class=\"o\">(<\/span>r<span class=\"s\">'^(pub )?fn (\\w+)'<\/span><span class=\"o\">,<\/span>src<span class=\"o\">,<\/span>re<span class=\"o\">.<\/span>M<span class=\"o\">)<\/span>\n    types<span class=\"o\">=<\/span>re<span class=\"o\">.<\/span>findall<span class=\"o\">(<\/span>r<span class=\"s\">'^(pub )?(?:opaque )?type (\\w+)'<\/span><span class=\"o\">,<\/span>src<span class=\"o\">,<\/span>re<span class=\"o\">.<\/span>M<span class=\"o\">)<\/span>\n    <span class=\"k\">print<\/span><span class=\"o\">(<\/span>f<span class=\"o\">,<\/span>len<span class=\"o\">(<\/span>fns<span class=\"o\">),<\/span><span class=\"s\">\"fns\"<\/span><span class=\"o\">,<\/span>sum<span class=\"o\">(<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> a<span class=\"o\">,<\/span>_ <span class=\"k\">in<\/span> fns <span class=\"k\">if<\/span> a<span class=\"o\">),<\/span><span class=\"s\">\"pub; types\"<\/span><span class=\"o\">,[<\/span>t <span class=\"k\">for<\/span> _<span class=\"o\">,<\/span>t <span class=\"k\">in<\/span> types<span class=\"o\">])<\/span>\n    imports<span class=\"o\">=<\/span>re<span class=\"o\">.<\/span>findall<span class=\"o\">(<\/span>r<span class=\"s\">'^import ([\\w/]+)'<\/span><span class=\"o\">,<\/span>src<span class=\"o\">,<\/span>re<span class=\"o\">.<\/span>M<span class=\"o\">)<\/span>; <span class=\"k\">print<\/span><span class=\"o\">(<\/span>len<span class=\"o\">(<\/span>imports<span class=\"o\">),<\/span><span class=\"s\">\"imports\"<\/span><span class=\"o\">)<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>sorted<span class=\"o\">(<\/span>p <span class=\"k\">for<\/span> _<span class=\"o\">,<\/span>p <span class=\"k\">in<\/span> rows <span class=\"k\">if<\/span> p<span class=\"o\">.<\/span>startswith<span class=\"o\">(<\/span><span class=\"s\">\"daemon/session\"<\/span><span class=\"o\">)))<\/span>","out":"[34801, 79] daemon\n[10748, 33] harness\n[3360, 8] harness/extensions/discord\n[3101, 10] harness/extensions/python\n[2915, 11] openai_api\n[2653, 8] harness/runtime\n[2583, 7] harness/extensions/antigravity\n[2052, 5] harness/extensions/webhooks\n[1958, 6] harness/extensions/claude\n[1892, 4] harness/extensions/lcm\n[1812, 5] harness/extensions/artifacts\n[1357, 11] harness/extensions/paperclips\ndaemon/session.gleam 141 fns 37 pub; types ['Session', 'Cursor', 'Page', 'Capture', 'Summary', 'StatusRead', 'InputCancellation', 'Interruption', 'Report', 'ModelSelection', 'SubmissionError', 'Message', 'State', 'ClosureEvent', 'Unobserved']\n52 imports\ndaemon/conversation.gleam 96 fns 62 pub; types ['Info', 'RunCompletion', 'Preview', 'CapturedInfo', 'Creation', 'CreationRecord', 'ChildCreation', 'Stage', 'Snapshot', 'SourceStats', 'FoldStep', 'FitSchedule', 'LoadedRow', 'Direction', 'Range', 'TranscriptOwnership', 'Continuation', 'SourcePage', 'ToolAssociation', 'PinnedPrompt']\n31 imports\n['daemon/session.gleam', 'daemon/session/creation.gleam', 'daemon/session_activity.gleam', 'daemon/session_collection.gleam', 'daemon/session_configuration.gleam', 'daemon/session_configure.gleam', 'daemon/session_deletion.gleam', 'daemon/session_diagnostics.gleam', 'daemon/session_extensions.gleam', 'daemon/session_history.gleam', 'daemon/session_last_call.gleam', 'daemon/session_namespace.gleam', 'daemon/session_preferences.gleam', 'daemon/session_prompt.gleam', 'daemon/session_provider.gleam', 'daemon/session_run.gleam', 'daemon/session_state.gleam', 'daemon/session_submission.gleam', 'daemon/session_workspace.gleam']","label":"from collections import defaultdict · 16 lines · 17 lines out","done":19.1,"cache":"40k/40k cached (4%)","trace":{"summary":"read daemon/{session,conversation}.gleam","rows":[["read","daemon/session.gleam"],["read","daemon/conversation.gleam"]],"truncated":false},"ms":"8ms"},{"at":22.7,"t":"think","text":"I should check session.gleam to understand the Message type's size and how the handler function is structured, which will help me justify splitting the module.","end":24.8},{"at":25.1,"t":"cell","code":"src<span class=\"o\">=(<\/span>root<span class=\"o\">/<\/span><span class=\"s\">\"daemon/session.gleam\"<\/span><span class=\"o\">).<\/span>read_text<span class=\"o\">().<\/span>splitlines<span class=\"o\">()<\/span>\n<span class=\"c\"># function spans<\/span>\nstarts<span class=\"o\">=[(<\/span>i<span class=\"o\">,<\/span>m<span class=\"o\">.<\/span>group<span class=\"o\">(<\/span><span class=\"n\">2<\/span><span class=\"o\">))<\/span> <span class=\"k\">for<\/span> i<span class=\"o\">,<\/span>l <span class=\"k\">in<\/span> enumerate<span class=\"o\">(<\/span>src<span class=\"o\">)<\/span> <span class=\"k\">if<\/span> <span class=\"o\">(<\/span>m<span class=\"o\">:=<\/span>re<span class=\"o\">.<\/span>match<span class=\"o\">(<\/span>r<span class=\"s\">'^(pub )?fn (\\w+)'<\/span><span class=\"o\">,<\/span>l<span class=\"o\">))]<\/span>\nspans<span class=\"o\">=[(<\/span>starts<span class=\"o\">[<\/span>k<span class=\"o\">+<\/span><span class=\"n\">1<\/span><span class=\"o\">][<\/span><span class=\"n\">0<\/span><span class=\"o\">]<\/span> <span class=\"k\">if<\/span> k<span class=\"o\">+<\/span><span class=\"n\">1<\/span><span class=\"o\">&lt;<\/span>len<span class=\"o\">(<\/span>starts<span class=\"o\">)<\/span> <span class=\"k\">else<\/span> len<span class=\"o\">(<\/span>src<span class=\"o\">))-<\/span>i <span class=\"k\">for<\/span> k<span class=\"o\">,(<\/span>i<span class=\"o\">,<\/span>_<span class=\"o\">)<\/span> <span class=\"k\">in<\/span> enumerate<span class=\"o\">(<\/span>starts<span class=\"o\">)]<\/span>\nbig<span class=\"o\">=<\/span>sorted<span class=\"o\">(<\/span>zip<span class=\"o\">(<\/span>spans<span class=\"o\">,[<\/span>n <span class=\"k\">for<\/span> _<span class=\"o\">,<\/span>n <span class=\"k\">in<\/span> starts<span class=\"o\">],[<\/span>i<span class=\"o\">+<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> i<span class=\"o\">,<\/span>_ <span class=\"k\">in<\/span> starts<span class=\"o\">]),<\/span>reverse<span class=\"o\">=<\/span><span class=\"k\">True<\/span><span class=\"o\">)[:<\/span><span class=\"n\">12<\/span><span class=\"o\">]<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>big<span class=\"o\">)<\/span>\nm<span class=\"o\">=<\/span>next<span class=\"o\">(<\/span>i <span class=\"k\">for<\/span> i<span class=\"o\">,<\/span>l <span class=\"k\">in<\/span> enumerate<span class=\"o\">(<\/span>src<span class=\"o\">)<\/span> <span class=\"k\">if<\/span> l<span class=\"o\">.<\/span>startswith<span class=\"o\">(<\/span><span class=\"s\">\"pub type Message\"<\/span><span class=\"o\">)<\/span> <span class=\"k\">or<\/span> l<span class=\"o\">.<\/span>startswith<span class=\"o\">(<\/span><span class=\"s\">\"type Message\"<\/span><span class=\"o\">))<\/span>\nend<span class=\"o\">=<\/span>next<span class=\"o\">(<\/span>i <span class=\"k\">for<\/span> i <span class=\"k\">in<\/span> range<span class=\"o\">(<\/span>m<span class=\"o\">+<\/span><span class=\"n\">1<\/span><span class=\"o\">,<\/span>len<span class=\"o\">(<\/span>src<span class=\"o\">))<\/span> <span class=\"k\">if<\/span> src<span class=\"o\">[<\/span>i<span class=\"o\">].<\/span>startswith<span class=\"o\">(<\/span><span class=\"s\">\"}\"<\/span><span class=\"o\">))<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span><span class=\"s\">\"Message variants:\"<\/span><span class=\"o\">,<\/span>sum<span class=\"o\">(<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> l <span class=\"k\">in<\/span> src<span class=\"o\">[<\/span>m<span class=\"o\">:<\/span>end<span class=\"o\">]<\/span> <span class=\"k\">if<\/span> re<span class=\"o\">.<\/span>match<span class=\"o\">(<\/span>r<span class=\"s\">'^  [A-Z]\\w*'<\/span><span class=\"o\">,<\/span>l<span class=\"o\">)),<\/span><span class=\"s\">\"lines\"<\/span><span class=\"o\">,<\/span>end<span class=\"o\">-<\/span>m<span class=\"o\">)<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span><span class=\"s\">\"\\n\"<\/span><span class=\"o\">.<\/span>join<span class=\"o\">(<\/span>src<span class=\"o\">[:<\/span><span class=\"n\">12<\/span><span class=\"o\">]))<\/span>\nc<span class=\"o\">=(<\/span>root<span class=\"o\">/<\/span><span class=\"s\">\"daemon/conversation.gleam\"<\/span><span class=\"o\">).<\/span>read_text<span class=\"o\">().<\/span>splitlines<span class=\"o\">()<\/span>\ncs<span class=\"o\">=[(<\/span>i<span class=\"o\">,<\/span>mm<span class=\"o\">.<\/span>group<span class=\"o\">(<\/span><span class=\"n\">2<\/span><span class=\"o\">))<\/span> <span class=\"k\">for<\/span> i<span class=\"o\">,<\/span>l <span class=\"k\">in<\/span> enumerate<span class=\"o\">(<\/span>c<span class=\"o\">)<\/span> <span class=\"k\">if<\/span> <span class=\"o\">(<\/span>mm<span class=\"o\">:=<\/span>re<span class=\"o\">.<\/span>match<span class=\"o\">(<\/span>r<span class=\"s\">'^(pub )?fn (\\w+)'<\/span><span class=\"o\">,<\/span>l<span class=\"o\">))]<\/span>\ncsp<span class=\"o\">=[(<\/span>cs<span class=\"o\">[<\/span>k<span class=\"o\">+<\/span><span class=\"n\">1<\/span><span class=\"o\">][<\/span><span class=\"n\">0<\/span><span class=\"o\">]<\/span> <span class=\"k\">if<\/span> k<span class=\"o\">+<\/span><span class=\"n\">1<\/span><span class=\"o\">&lt;<\/span>len<span class=\"o\">(<\/span>cs<span class=\"o\">)<\/span> <span class=\"k\">else<\/span> len<span class=\"o\">(<\/span>c<span class=\"o\">))-<\/span>i <span class=\"k\">for<\/span> k<span class=\"o\">,(<\/span>i<span class=\"o\">,<\/span>_<span class=\"o\">)<\/span> <span class=\"k\">in<\/span> enumerate<span class=\"o\">(<\/span>cs<span class=\"o\">)]<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>sorted<span class=\"o\">(<\/span>zip<span class=\"o\">(<\/span>csp<span class=\"o\">,[<\/span>n <span class=\"k\">for<\/span> _<span class=\"o\">,<\/span>n <span class=\"k\">in<\/span> cs<span class=\"o\">]),<\/span>reverse<span class=\"o\">=<\/span><span class=\"k\">True<\/span><span class=\"o\">)[:<\/span><span class=\"n\">10<\/span><span class=\"o\">])<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span><span class=\"s\">\"\\n\"<\/span><span class=\"o\">.<\/span>join<span class=\"o\">(<\/span>c<span class=\"o\">[:<\/span><span class=\"n\">15<\/span><span class=\"o\">]))<\/span>","out":"[(954, 'handle', 1200), (165, 'submission_error', 185), (138, 'start', 350), (124, 'finish_turn', 3135), (104, 'command_op', 2199), (79, 'admit_operation', 3795), (78, 'kernel_opened', 2575), (77, 'compact', 2901), (65, 'apply_workspace_state', 3693), (60, 'start_summary', 3341), (60, 'prepare_turn_pipeline', 3036), (58, 'select_strategy', 2978)]\nMessage variants: 69 lines 151\n//// One coordinator per session. Workers own model/tool loops; clients never own workers.\n\nimport albedo/actor_call\nimport albedo/clock\n\nimport albedo/daemon/active_output\nimport albedo/daemon/bus\nimport albedo/daemon/context_snapshot\nimport albedo/daemon/conversation\nimport albedo/daemon/event_buffer\nimport albedo/daemon/events as view\nimport albedo/daemon/family\n[(206, 'read_range'), (102, 'commit_with_letters'), (92, 'move_rows_in'), (73, 'tool_associations_in'), (68, 'delete_in'), (68, 'create_child_identified'), (58, 'initialise'), (54, 'record_usage'), (54, 'capture_in'), (49, 'recover_sessions')]\nimport albedo/daemon/family\nimport albedo/daemon/image_fit\nimport albedo/daemon/images\nimport albedo/daemon/mail\nimport albedo/daemon/message_content as events\nimport albedo/daemon/migrations/conversation_columns\nimport albedo/daemon/note\nimport albedo/daemon/notice\nimport albedo/daemon/operations\nimport albedo/daemon/requests\nimport albedo/daemon/session_configuration\nimport albedo/daemon/session_workspace\nimport albedo/daemon/store\nimport albedo/daemon/tool_results\nimport albedo/daemon/transcript","label":"src=(root/\"daemon/session.gleam\").read_text()… · 15 lines · 30 lines out","done":25.6,"cache":"41k/43k cached (4%)","trace":{"summary":"read daemon/{session,conversation}.gleam","rows":[["read","daemon/session.gleam"],["read","daemon/conversation.gleam"]],"truncated":false},"ms":"6ms"},{"at":27.3,"t":"think","text":"Let me check whether that handler delegates to other functions or inlines everything—954 lines across 69 variants averages about 14 lines each, so I want to see what clusters of variant names exist.","end":29.4},{"at":29.7,"t":"cell","code":"<span class=\"k\">print<\/span><span class=\"o\">([<\/span>re<span class=\"o\">.<\/span>match<span class=\"o\">(<\/span>r<span class=\"s\">'^  ([A-Z]\\w*)'<\/span><span class=\"o\">,<\/span>l<span class=\"o\">).<\/span>group<span class=\"o\">(<\/span><span class=\"n\">1<\/span><span class=\"o\">)<\/span> <span class=\"k\">for<\/span> l <span class=\"k\">in<\/span> src<span class=\"o\">[<\/span>m<span class=\"o\">:<\/span>end<span class=\"o\">]<\/span> <span class=\"k\">if<\/span> re<span class=\"o\">.<\/span>match<span class=\"o\">(<\/span>r<span class=\"s\">'^  [A-Z]\\w*'<\/span><span class=\"o\">,<\/span>l<span class=\"o\">)])<\/span>","out":"['Resume', 'Rewarm', 'ReadCapture', 'ReadSummary', 'ReadStatus', 'KernelJobs', 'GlancesDue', 'GlancesObserved', 'ReadAwaited', 'ReadKernel', 'ChangeConfiguration', 'InterruptCaptured', 'Abort', 'Submit', 'CancelInput', 'ReadCommands', 'ReadSelection', 'ChangeWorkspace', 'ApplyWorkspace', 'Interrupt', 'ChangeModel', 'ReadEffort', 'ChangeEffort', 'ReadCompactAt', 'ChangeCompactAt', 'StopJob', 'UpgradeKernel', 'UpgradeCompletion', 'Read', 'Watch', 'Unwatch', 'Consumed', 'Publish', 'AgentProgress', 'ToolProgressDelta', 'ToolProgressRunning', 'ToolProgressReset', 'ToolProgressFinish', 'ProgressFlush', 'PublishOutput', 'Commit', 'CommitFits', 'RecordContext', 'RecordUsage', 'ReportPin', 'ReportSent', 'ReportCompacting', 'CallInBackground', 'BackgroundFinished', 'Compact', 'ReloadData', 'RefreshRequested', 'DrainSteering', 'ReadContext', 'Finished', 'Down', 'Idle', 'Release', 'EvictHistory', 'Collect', 'Close', 'Unload', 'RewindHistory', 'StartSummary', 'CloseForDeletion', 'ClaimDeletion', 'KernelOpened', 'StartQueued', 'AdmitOperation']","label":"print([re.match(r'^  ([A-Z]\\w*)',l).group(1) … · 1 line · 1 line out","done":30.2,"cache":"43k/44k cached (5%)","trace":null,"ms":"2ms"},{"at":32.6,"t":"answer","html":"<p>I counted lines in all 270 <code>.gleam<\/code> files under <code>src/albedo<\/code> (87,917 lines in total) and didn't change anything.<\/p>\n<p><strong>Top 10 modules, by subsystem<\/strong><\/p>\n<table><thead><tr><th>subsystem<\/th><th>module<\/th><th>lines<\/th><\/tr><\/thead><tbody><tr><td>daemon<\/td><td><code>daemon/session.gleam<\/code><\/td><td>3,939<\/td><\/tr><tr><td><\/td><td><code>daemon/conversation.gleam<\/code><\/td><td>2,655<\/td><\/tr><tr><td><\/td><td><code>daemon/http_sessions.gleam<\/code><\/td><td>1,803<\/td><\/tr><tr><td><\/td><td><code>daemon/registry.gleam<\/code><\/td><td>1,382<\/td><\/tr><tr><td><\/td><td><code>daemon/server.gleam<\/code><\/td><td>1,117<\/td><\/tr><tr><td>harness core<\/td><td><code>harness/runtime.gleam<\/code><\/td><td>1,573<\/td><\/tr><tr><td><\/td><td><code>harness/loop.gleam<\/code><\/td><td>1,338<\/td><\/tr><tr><td><\/td><td><code>harness/extension.gleam<\/code><\/td><td>1,038<\/td><\/tr><tr><td>extensions<\/td><td><code>extensions/snapcompact/extension.gleam<\/code><\/td><td>1,029<\/td><\/tr><tr><td><\/td><td><code>extensions/webhooks/ledger.gleam<\/code><\/td><td>1,023<\/td><\/tr><\/tbody><\/table>\n<p>By whole directory, <code>daemon/<\/code> has 34.8k lines in 79 files, and <code>harness/<\/code> itself has 10.7k in 33. The largest extensions are discord (3.4k), python (3.1k) and <code>openai_api<\/code> (2.9k).<\/p>\n<p><strong>The one most worth splitting: <code>daemon/session.gleam<\/code><\/strong><\/p>\n<ul><li><strong>It's big and the size is in one place.<\/strong> It's about 50% larger than the next file, with 141 functions, 52 imports and 15 types. One function, <code>handle<\/code>, is 954 lines (lines 1200–2154). It's the actor's message loop, matching 69 <code>Message<\/code> variants inline.<\/li><li><strong>It mixes several jobs.<\/strong> The variants group into clear clusters:<ul><li>turn lifecycle: <code>Submit<\/code>, <code>Finished<\/code>, <code>Commit<\/code>, <code>CommitFits<\/code>, <code>DrainSteering<\/code>, <code>StartQueued<\/code>, <code>AdmitOperation<\/code><\/li><li>progress streaming: the five <code>ToolProgress*<\/code> messages, <code>ProgressFlush<\/code>, <code>PublishOutput<\/code>, <code>AgentProgress<\/code><\/li><li>compaction and summaries: <code>Compact<\/code>, <code>StartSummary<\/code>, <code>ReportCompacting<\/code>, <code>RewindHistory<\/code>, <code>EvictHistory<\/code><\/li><li>kernel: <code>KernelOpened<\/code>, <code>UpgradeKernel<\/code>, <code>UpgradeCompletion<\/code>, <code>KernelJobs<\/code>, <code>StopJob<\/code><\/li><li>settings changes: <code>ChangeModel<\/code>, <code>ChangeEffort<\/code>, <code>ChangeCompactAt<\/code>, <code>ChangeWorkspace<\/code><\/li><li>shutdown: <code>Close<\/code>, <code>Unload<\/code>, <code>CloseForDeletion<\/code>, <code>ClaimDeletion<\/code><\/li><\/ul><p>The functions below <code>handle<\/code> follow the same lines: <code>finish_turn<\/code> (124), <code>prepare_turn_pipeline<\/code> (60), <code>compact<\/code> (77), <code>select_strategy<\/code> (58), <code>start_summary<\/code> (60), <code>kernel_opened<\/code> (78), <code>command_op<\/code> (104).<\/p><\/li><li><strong>The codebase already splits it this way.<\/strong> There are 18 sibling modules: <code>session_run<\/code>, <code>session_submission<\/code>, <code>session_history<\/code>, <code>session_configure<\/code>, <code>session_deletion<\/code> and others. So splitting further means moving more clusters into that existing pattern, not inventing a new structure.<\/li><li><strong>It changes the most, so it costs the most.<\/strong> Nearly every daemon feature touches it, which makes it the likeliest file to cause merge conflicts between sessions working in the checkout at the same time. It's also the hardest to read.<\/li><\/ul>\n<p>The natural first cuts are a turn module (<code>finish_turn<\/code>, <code>prepare_turn_pipeline<\/code>, the commit/fit handling), a compaction module (<code>compact<\/code>, <code>select_strategy<\/code>, <code>start_summary<\/code>, rewind/evict), and a tool-progress module. <code>handle<\/code> would then just route each variant to a function. These should be plain functions that take and return <code>State<\/code>, not new actors, so the session actor stays the only owner of its state. Only <code>handle<\/code> would get shorter; the 69 variants stay as they are.<\/p>\n<p><strong>Runner-up: <code>daemon/conversation.gleam<\/code>.<\/strong> It's the SQLite store layer, with 62 public functions. Its longest function, <code>read_range<\/code>, is 206 lines, and <code>commit_with_letters<\/code> and <code>move_rows_in<\/code> are around 100 each. It's more cohesive (it's all persistence), so splitting it pays off less. Trimming <code>read_range<\/code> would help more than splitting the file.<\/p>\n<p><code>http_sessions.gleam<\/code> (1.8k) is probably just a long list of HTTP routes, which is wide rather than tangled, so I'd leave it until last. I haven't read it to confirm. (｡•̀ᴗ-)✧<\/p>","end":44.6},{"at":45.2,"t":"done","foot":"(ᵔᴥᵔ) 37s · 4 tools · 108.7 tok/s"}],"end":47.5}</script>
+<script>const B8=[0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21].map(v=>(v+.5)/64);
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v,mix=(a,b,t)=>a+(b-a)*t,sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+function hash3(x,y,z){let h=(x*374761393+y*668265263+z*2147483647)|0;h=(h^(h>>>13))*1274126177|0;return((h^(h>>>16))>>>0)/4294967295}
+function vn(x,y,z){const xi=Math.floor(x),yi=Math.floor(y),zi=Math.floor(z),xf=x-xi,yf=y-yi,zf=z-zi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf),w=zf*zf*(3-2*zf),c=(a,b,d)=>hash3(xi+a,yi+b,zi+d);
+ return mix(mix(mix(c(0,0,0),c(1,0,0),u),mix(c(0,1,0),c(1,1,0),u),v),mix(mix(c(0,0,1),c(1,0,1),u),mix(c(0,1,1),c(1,1,1),u),v),w)}
+function fbm(x,y,z,o=4){let s=0,a=.5,f=1,n=0;for(let i=0;i<o;i++){s+=a*vn(x*f,y*f,z*f);n+=a;a*=.5;f*=2.03}return s/n}
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU=Math.PI*2;
+
+// earth albedo maps (equirectangular): ocean .06, land .15–.4, ice .85; clouds; night lights on land
+const TW=512,TH=256,land=new Float32Array(TW*TH),cloud=new Float32Array(TW*TH),city=new Float32Array(TW*TH);
+for(let j=0;j<TH;j++){const lat=(j/TH-.5)*Math.PI;for(let i=0;i<TW;i++){const lon=i/TW*TAU,X=Math.cos(lat)*Math.cos(lon),Y=Math.sin(lat),Z=Math.cos(lat)*Math.sin(lon);
+  const h=fbm(X*1.6+9,Y*1.6,Z*1.6,5);const isLand=h>.53;let a=isLand?.18+.22*fbm(X*6,Y*6,Z*6,3):.05;const ice=Math.abs(lat)>1.22+.1*h;if(ice)a=.85;land[j*TW+i]=a;
+  cloud[j*TW+i]=sstep(.5,.7,fbm(X*2.4+3,Y*4.2,Z*2.4-7,5))*.75;
+  if(isLand&&!ice){const cl=fbm(X*14+2,Y*14,Z*14,3);city[j*TW+i]=cl>.6&&hash3(i,j,5)>.82?.35+.4*hash3(i,j,9):0}}}
+
+const cv=document.getElementById('sky'),ctx=cv.getContext('2d'),PX=3;
+const pal=['#1b151d','#3a2b42','#8b63b0','#ddb3ff','#f6eff8'].map(hex);
+let W,H,img,buf;function size(){W=Math.ceil(innerWidth/PX);H=Math.ceil(innerHeight/PX);cv.width=W;cv.height=H;img=ctx.createImageData(W,H);buf=img.data}
+size();addEventListener('resize',size);
+const P={x:.5,y:.5,tx:.5,ty:.5,moved:false};
+addEventListener('pointermove',e=>{P.tx=e.clientX/innerWidth;P.ty=e.clientY/innerHeight;P.moved=true});
+
+// one planet; returns brightness, or -1 when (x,y) is off the disc
+function planet(x,y,g){const dx=(x-g.cx)/g.R,dy=(y-g.cy)/g.R,r2=dx*dx+dy*dy;if(r2>=1)return -1;
+  const nz=Math.sqrt(1-r2),tl=g.tilt||0,my=dy*Math.cos(tl)-nz*Math.sin(tl),mz=dy*Math.sin(tl)+nz*Math.cos(tl);
+  const lat=Math.asin(clamp(my,-1,1)),lon=((Math.atan2(dx,mz)+g.rot)%TAU+TAU)%TAU;
+  const ti=((lon/TAU*TW)|0)%TW,tj=clamp(((lat/Math.PI+.5)*TH)|0,0,TH-1),tc=(((lon+g.rot*.6)%TAU)/TAU*TW|0)%TW;
+  const a=Math.max(land[tj*TW+ti],cloud[tj*TW+tc]),L=g.L,lam=dx*L[0]+dy*L[1]+nz*L[2],v=a*Math.max(0,lam);g.sum+=v;g.n++;
+  let out=Math.pow(v,.62)*1.05*(g.exp||1)+(1-nz)**3*.35*sstep(-.15,.4,lam)+.03;
+  if(g.night){const c=city[tj*TW+ti]*(1-cloud[tj*TW+tc]*.9)*sstep(.05,-.15,lam);if(c>0&&hash3(x,y,11)>.35){out+=c;g.lights++}}
+  return out}
+// the glow outside the limb, strongest on the sunward side (or all round when backlit)
+function halo(x,y,g,width=.12,k=.32){const dx=(x-g.cx)/g.R,dy=(y-g.cy)/g.R,r=Math.hypot(dx,dy);if(r>=1+width)return 0;
+  const toward=(dx*g.L[0]+dy*g.L[1])/r;const back=g.L[2]<0?clamp(-g.L[2]*1.4)*.8:0;
+  return (1-(r-1)/width)**2*k*clamp(toward*.8+.4+back)}
+function stars(x,y,t,d=.9991){const s=hash3(x,y,7);return s>d?.35+.3*Math.sin(t*.003+s*900):0}
+// the sun glides toward its target (the cursor, or its idle path), so taking over from the idle orbit never jumps
+const SUN={x:null,y:null};
+function sunFrom(cx,cy,R,t,z,idle){const[tx,ty]=P.moved?[P.tx*W,P.ty*H]:idle(t);
+  if(SUN.x===null){SUN.x=tx;SUN.y=ty}else{SUN.x=mix(SUN.x,tx,.05);SUN.y=mix(SUN.y,ty,.05)}
+  const lx=(SUN.x-cx)/R,ly=(SUN.y-cy)/R,n=Math.hypot(lx,ly,z);return[lx/n,ly/n,z/n]}
+
+
+// ── orbits ──
+const SATS=[['infra','14d 6h','looking after ana\'s servers',1.45,.31,.0011,.2],['reviewer','3h 12m','reading the storage diff',1.75,-.22,-.0008,1.3],
+ ['scout','41m','searching the gleam docs',1.22,.5,.0016,2.6],['niri','6d','writing in her journal',2.05,.12,.0006,4.1],
+ ['bench','2d 19h','abba runs on valefar\'s gpu',1.6,-.48,.0009,5.2],['survey','52s','sizing up src/albedo',1.9,-.3,.0007,3.3]]
+ .map(([n,u,st,r,tilt,w,a])=>({n,u,st,r,tilt,w,a,speed:1}));
+const TARGET=SATS.length-1,RS=1.7;
+const box=document.getElementById('sats');
+SATS.forEach(s=>{const e=document.createElement('div');e.className='sat';e.innerHTML=`${s.n}<i>${s.u}</i><span class="st">&nbsp;· ${s.st}</span>`;box.appendChild(e);s.el=e});
+const hint=document.querySelector('.hint'),win=document.getElementById('win'),dive=document.getElementById('dive');
+let hot=-1,lastT=0,dpx=-1,dpy=-1;
+addEventListener('pointermove',e=>{dpx=e.clientX;dpy=e.clientY});
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+
+function frame(t){const dt=lastT?Math.min(64,t-lastT):16;lastT=t;
+  const m=innerWidth<760,g={cx:W*(m?.55:.68),cy:H*(m?.33:.5),R:Math.min(W,H)*(m?.2:.25),rot:t*.00004,sum:0,n:0};
+  g.L=sunFrom(g.cx,g.cy,g.R,t,.5,t=>[g.cx-g.R*2,g.cy-g.R*1.2]);
+  // dive progress: 0 at the top, 1 once the window is fully open
+  // the dive runs from the top of the page until the window's sticky stage lets go, so nothing holds the reader once it is open
+  const span=dive.offsetTop+dive.offsetHeight-innerHeight,p=clamp(scrollY/span),e=ease(p);
+  // orbits advance by their own clock; a hovered one (and everything, as we dive) slows down
+  for(const[i,s]of SATS.entries()){const near=s.sx==null||dpx<0?1:sstep(40,220,Math.hypot(s.sx-dpx,s.sy-dpy));s.speed=mix(s.speed,(i===hot?.05:mix(.12,1,near))*(1-e),.08);if(!reduce)s.a+=s.w*dt*s.speed;
+    const ox=Math.cos(s.a)*s.r,oz=Math.sin(s.a)*s.r;s.x=g.cx+ox*g.R;s.y=g.cy+(oz*s.tilt+ox*.08)*g.R;s.z=oz}
+  // camera: zoom about the target satellite, sliding it to the centre of the screen
+  const T=SATS[TARGET],z=Math.exp(e*Math.log(70)),c=ease(clamp(e/.6)),Sx=mix(T.x,W/2,c),Sy=mix(T.y,H/2,c);
+  const toW=(x,y)=>[T.x+(x-Sx)/z,T.y+(y-Sy)/z];
+  const orbit=new Uint8Array(W*H);
+  for(const s of SATS)for(let k=0;k<900;k+=3){const a=k/900*TAU,ox=Math.cos(a)*s.r,oz=Math.sin(a)*s.r,X=Math.round(g.cx+ox*g.R),Y=Math.round(g.cy+(oz*s.tilt+ox*.08)*g.R);if(X>=0&&X<W&&Y>=0&&Y<H)orbit[Y*W+X]=oz<0?2:1}
+  const fadeOrb=1-clamp(e*4),dim=1-clamp((p-.55)/.45)*.55;let i=0;
+  for(let y=0;y<H;y++){const by=(y&7)<<3;for(let x=0;x<W;x++,i+=4){
+    const[xw,yw]=e>0?toW(x,y):[x,y];let v=planet(xw,yw,g);let sat=-1;
+    for(const s of SATS){const dx=(xw-s.x)/RS,dy=(yw-s.y)/RS,d2=dx*dx+dy*dy;if(d2<1&&(v<0||s.z<0||(s===T&&e>0))){const nz=Math.sqrt(1-d2);sat=clamp(.25+.9*Math.max(0,dx*g.L[0]+dy*g.L[1]+nz*g.L[2]));break}}
+    if(sat>=0)v=sat;
+    else if(v<0){const o=orbit[clamp(Math.round(yw),0,H-1)*W+clamp(Math.round(xw),0,W-1)];
+      // the target's glow grows as we approach it
+      const tdx=(xw-T.x)/RS,tdy=(yw-T.y)/RS,tr=Math.sqrt(tdx*tdx+tdy*tdy);const glow=e>0&&tr<4?(1-(tr-1)/3)**2*.35*e:0;
+      v=Math.max((o===1?.13:o===2?.24:0)*fadeOrb,halo(xw,yw,g)+stars(x,y,t)+glow)}
+    let val=clamp(v*dim)*4,k=val|0;if(val-k>B8[by|(x&7)])k++;if(k>4)k=4;const c=pal[k];buf[i]=c[0];buf[i+1]=c[1];buf[i+2]=c[2];buf[i+3]=255}}
+  ctx.putImageData(img,0,0);
+  // labels follow their satellites; hover picks the nearest one within reach
+  let near=-1,best=44*44;
+  SATS.forEach((s,i)=>{const sx=(Sx+(s.x-T.x)*z)*PX,sy=(Sy+(s.y-T.y)*z)*PX,hidden=s.z>0&&Math.hypot(s.x-g.cx,s.y-g.cy)<g.R;
+    s.el.style.opacity=hidden?0:1-clamp(e*5);const flip=m?sx>innerWidth*.62:sx>innerWidth-320;s.el.classList.toggle('flip',flip);s.el.style.transform=flip?`translate(calc(${sx-8}px - 100%),${sy-7}px)`:`translate(${sx+8}px,${sy-7}px)`;
+    s.sx=sx;s.sy=sy;const d=(sx-dpx)**2+(sy-dpy)**2;if(!hidden&&e<.05&&d<best){best=d;near=i}});
+  if(near!==hot){hot=near;SATS.forEach((s,i)=>s.el.classList.toggle('hot',i===hot));document.body.style.cursor=hot>=0?'default':''}
+  // the window opens out of the satellite
+  const fit=Math.min(1,innerHeight*.74/win.offsetHeight),w0=2*RS*z*PX/win.offsetWidth,o=clamp((e-.68)/.27),sc=mix(Math.min(fit,w0),fit,ease(o));
+  const tx=(Sx*PX-innerWidth/2)*(1-ease(o)),ty=(Sy*PX-innerHeight/2)*(1-ease(o));win.style.opacity=o;win.style.transform=`translate(${tx}px,${ty}px) scale(${sc})`;hint.style.opacity=1-clamp(p*6);tick(t,p);
+}
+
+
+// ── the session, rebuilt from its transcript: a timeline of blocks that stream into real DOM ──
+const S=JSON.parse(document.getElementById('session').textContent);
+const log=document.getElementById('log'),typed=document.getElementById('typed'),status=document.getElementById('status'),cacheEl=document.getElementById('cache'),
+  latest=document.getElementById('latest'),stateEl=document.getElementById('state'),bPlay=document.getElementById('bPlay');
+const FACES=['( ˘ω˘ )','( ˘ω˘ ).','( ˘ω˘ )..','( ˘ω˘ )...','(・ω・ )?','( ˘ω˘ )...'];
+let T=0,playing=false,paused=false,fresh=true,live=[],next=0,stick=true,finished=false;
+const el=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
+function add(node){const near=stick;log.appendChild(node);if(near)log.scrollTop=log.scrollHeight}
+// text that streams in: every text node starts empty, and its element shows once its first character does
+function streamer(root){const nodes=[],w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())nodes.push([n,n.data]);
+  const hid=[...root.querySelectorAll('p,li,tr,ul,table,div')];hid.forEach(e=>e.hidden=true);nodes.forEach(([n])=>n.data='');
+  const total=nodes.reduce((s,[,d])=>s+d.length,0);let shown=0,i=0;
+  return f=>{const want=Math.round(total*clamp(f));while(shown<want&&i<nodes.length){const[n,d]=nodes[i];
+    if(!n.data){let p=n.parentNode;while(p&&p!==root){p.hidden=false;p=p.parentNode}}
+    const take=Math.min(d.length-n.data.length,want-shown);n.data=d.slice(0,n.data.length+take);shown+=take;if(n.data.length===d.length)i++}}}
+function start(ev){
+  if(ev.t==='type'){live.push({ev,f:x=>typed.textContent=ev.text.slice(0,Math.round(ev.text.length*x))})}
+  else if(ev.t==='user'){live=live.filter(l=>l.ev.t!=='type');typed.textContent='';document.getElementById('empty')?.remove();const b=el('div','blk you');b.append(el('div','lbl','you'),el('div','txt'));b.lastChild.textContent=ev.text;add(b);status.dataset.on=1}
+  else if(ev.t==='think'){const b=el('div','blk think');const l=el('div','lbl','thinking');l.onclick=()=>b.classList.toggle('folded');const x=el('div','txt');x.textContent=ev.text;b.append(l,x);add(b);
+    const s=streamer(x);live.push({ev,f:s,after:()=>{}});ev.node=b}
+  else if(ev.t==='cell'){const host=S.timeline[S.timeline.indexOf(ev)-1].node||log.lastChild;
+    const c=el('div','cell');const btn=el('button','',`<span class="tw">▸</span><span><span class="py">python</span> · ${ev.label}</span><span class="sp">⠋</span>`);
+    btn.setAttribute('aria-expanded','false');btn.onclick=()=>{const o=c.classList.toggle('open');btn.setAttribute('aria-expanded',o)};
+    const body=el('div','body');body.append(el('pre','',ev.code));const out=el('pre','out','');body.append(out);c.append(btn,body);host.appendChild(c);if(stick)log.scrollTop=log.scrollHeight;
+    live.push({ev,cell:true,c,out,btn})}
+  else if(ev.t==='answer'){const b=el('div','blk ans',ev.html);add(b);live.push({ev,f:streamer(b)})}
+  else if(ev.t==='done'){status.dataset.on='';add(el('div','donel',ev.foot));finished=true}}
+// what a cell touched, from its trace: one summary row that opens into every read and listing
+function traceEl(tr){const w=el('div','trace');const b=el('button','',`<span class="tw">▸</span><span>${tr.summary}</span>`);b.setAttribute('aria-expanded','false');
+  const rows=el('div','rows',tr.rows.map(([k,p])=>`<div><span class="tk">${k}</span>${p}</div>`).join('')+(tr.truncated?'<div class="dim">some activity was not captured; this list is incomplete</div>':''));
+  b.onclick=()=>{const o=w.classList.toggle('open');b.setAttribute('aria-expanded',o)};w.append(b,rows);return w}
+function step(){while(next<S.timeline.length&&S.timeline[next].at<=T)start(S.timeline[next++]);
+  live=live.filter(L=>{const ev=L.ev;
+    if(L.cell){const sp=L.btn.querySelector('.sp');if(T>=ev.done){sp.textContent=ev.ms;sp.className='ms';L.out.innerHTML=ev.out;cacheEl.textContent=ev.cache;if(ev.trace)L.c.appendChild(traceEl(ev.trace));if(stick)log.scrollTop=log.scrollHeight;return false}
+      sp.textContent='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[Math.floor(T*12)%10];return true}
+    L.f((T-ev.at)/(ev.end-ev.at));if(T>=ev.end){L.after&&L.after();return false}return true});
+  if(stick)log.scrollTop=log.scrollHeight;
+  status.textContent=status.dataset.on?`${live.some(l=>l.ev.t==='answer')?'responding':'thinking'} ${FACES[Math.floor(T*2)%FACES.length]}`:'';
+    stateEl.textContent=finished?'idle · done':paused?'paused':'working'}
+function reset(){T=0;next=0;live=[];finished=false;stick=true;log.innerHTML='<p class="empty" id="empty">What would you like to work on?</p>';typed.textContent='';status.dataset.on='';cacheEl.textContent='—/— cached';step()}
+// the reader's own scrolling decides whether the log follows: any move up lets go, reaching the end takes hold again
+let touched=0;const letGo=()=>{if(log.scrollHeight<=log.clientHeight+4)return;touched=performance.now();stick=false;latest.classList.add('on')};
+log.addEventListener('wheel',e=>{if(e.deltaY<0)letGo()},{passive:true});
+log.addEventListener('touchmove',()=>{touched=performance.now()},{passive:true});
+log.addEventListener('keydown',e=>{if(['ArrowUp','PageUp','Home'].includes(e.key))letGo()});
+log.addEventListener('scroll',()=>{const gap=log.scrollHeight-log.scrollTop-log.clientHeight;
+  if(gap<4)stick=true;else if(performance.now()-touched<400)stick=false;latest.classList.toggle('on',!stick)});
+latest.onclick=()=>{log.scrollTo({top:log.scrollHeight,behavior:'smooth'})};
+bPlay.onclick=()=>{paused=!paused;bPlay.textContent=paused?'▶':'❚❚';bPlay.setAttribute('aria-label',paused?'play':'pause')};
+document.getElementById('bReplay').onclick=()=>{reset();paused=false;bPlay.textContent='❚❚'};
+document.getElementById('bSkip').onclick=()=>{T=S.end;step()};
+let lastTick=0,winSeen=false;new IntersectionObserver(es=>winSeen=es[0].isIntersecting,{threshold:.25}).observe(document.getElementById('win'));
+function tick(t,p){const dt=lastTick?Math.min(.1,(t-lastTick)/1000):0;lastTick=t;
+  if(p<.3&&T>0&&!fresh){reset();fresh=true}
+  const open=p>.6&&winSeen;if(open)fresh=false;
+  if(open&&!paused&&!finished){T+=reduce?S.end:dt;step()}}
+reset();
+function loop(t){P.x=mix(P.x,P.tx,.08);P.y=mix(P.y,P.ty,.08);frame(t);requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+
+// ── the canvas: one world transform, windows and notes in world coordinates, ties measured on screen ──
+(()=>{const vp=document.getElementById('vp'),world=document.getElementById('world'),ties=document.getElementById('ties'),hints=document.getElementById('hints'),zPct=document.getElementById('zPct');
+let X=0,Y=0,Z=1,hintT;
+const apply=()=>{world.style.transform=`translate(${X}px,${Y}px) scale(${Z})`;
+  // dots merge as the view zooms out, so they stay 18–36 px apart on screen
+  let s=36*Z;while(s<18)s*=2;vp.style.backgroundSize=`${s}px ${s}px`;vp.style.backgroundPosition=`${X}px ${Y}px`;zPct.textContent=Math.round(Z*100)+'%';
+  hints.classList.remove('fade');clearTimeout(hintT);hintT=setTimeout(()=>hints.classList.add('fade'),4000);drawTies()};
+const items=()=>[...world.querySelectorAll('.win2,.note2')];
+function fit(){const r=vp.getBoundingClientRect();let a=1e9,b=1e9,c=-1e9,d=-1e9;
+  items().forEach(e=>{const x=e.offsetLeft,y=e.offsetTop;a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x+e.offsetWidth);d=Math.max(d,y+e.offsetHeight)});
+  Z=Math.min(1,Math.min((r.width-60)/(c-a),(r.height-90)/(d-b)));X=(r.width-(c-a)*Z)/2-a*Z;Y=(r.height-30-(d-b)*Z)/2-b*Z;apply()}
+function zoomAt(f,cx,cy){const nz=Math.min(1.6,Math.max(.25,Z*f));X=cx-(cx-X)*nz/Z;Y=cy-(cy-Y)*nz/Z;Z=nz;apply()}
+const local=e=>{const r=vp.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+vp.addEventListener('wheel',e=>{if(!(e.ctrlKey||e.metaKey))return;e.preventDefault();const[cx,cy]=local(e);zoomAt(Math.exp(-e.deltaY*(e.ctrlKey&&Math.abs(e.deltaY)<50?.01:.002)),cx,cy)},{passive:false});
+document.getElementById('zIn').onclick=()=>{const r=vp.getBoundingClientRect();zoomAt(1.15,r.width/2,r.height/2)};
+document.getElementById('zOut').onclick=()=>{const r=vp.getBoundingClientRect();zoomAt(1/1.15,r.width/2,r.height/2)};
+document.getElementById('zFit').onclick=fit;
+// dragging: empty canvas pans, a title bar or a note's grip moves its item
+let drag=null;
+vp.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button,[contenteditable],.wb,.comp,.rfoot,.ctl2'))return;
+  const item=e.target.closest('.wt,.grip')?.closest('.win2,.note2');
+  world.querySelectorAll('.win2').forEach(w=>w.classList.toggle('sel',w===item));
+  drag={item,x:e.clientX,y:e.clientY,ox:item?item.offsetLeft:X,oy:item?item.offsetTop:Y};vp.setPointerCapture(e.pointerId);if(!item)vp.classList.add('grabbing')});
+vp.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(drag.item){drag.item.style.left=drag.ox+dx/Z+'px';drag.item.style.top=drag.oy+dy/Z+'px';drawTies()}else{X=drag.ox+dx;Y=drag.oy+dy;apply()}});
+const end=()=>{drag=null;vp.classList.remove('grabbing')};vp.addEventListener('pointerup',end);vp.addEventListener('pointercancel',end);
+// two clicks on empty canvas leave a loose note
+let nid=3;
+function note(x,y,text,tie){const n=document.createElement('div');n.className='note2';n.dataset.id='n'+nid++;if(tie)n.dataset.tie=tie;
+  n.style.cssText=`left:${x}px;top:${y}px;width:230px`;n.innerHTML=`<div class="grip">⋮⋮</div><div class="nt" contenteditable="true"></div><div class="nf">${tie?'tied to '+document.getElementById(tie).dataset.label:'loose note'}</div>`;
+  n.querySelector('.nt').textContent=text;world.appendChild(n);const t=n.querySelector('.nt');t.focus();document.getSelection().selectAllChildren(t);drawTies();return n}
+vp.addEventListener('dblclick',e=>{if(e.target!==vp&&e.target!==world)return;const[cx,cy]=local(e);note((cx-X)/Z,(cy-Y)/Z,'a thought…')});
+// + beside a diff line ties a new note to that line
+document.querySelectorAll('.plus').forEach((b,i)=>{const row=b.closest('.dl');row.id=row.id||'dl'+i;row.dataset.label='line 185';
+  b.onclick=()=>{const rev=row.closest('.win2');note(rev.offsetLeft+rev.offsetWidth+40,rev.offsetTop+row.offsetTop-10,'',row.id)}});
+document.getElementById('anchorLine').dataset.label='line 185';document.getElementById('anchorMsg').dataset.label='a message';
+// ties: parents to children (dashed), notes to what they are about (solid, with the target tinted)
+function pt(el,side){const vr=vp.getBoundingClientRect(),r=el.getBoundingClientRect();const x=side==='l'?r.left:side==='r'?r.right:(r.left+r.right)/2;
+  return[(x-vr.left-X)/Z,(r.top+r.height/2-vr.top-Y)/Z]}
+function drawTies(){let s='';world.querySelectorAll('.tint').forEach(t=>t.classList.remove('tint','tied'));
+  world.querySelectorAll('.win2[data-parent]').forEach(w=>{const p=world.querySelector(`[data-id="${w.dataset.parent}"]`);
+    const a=[p.offsetLeft+p.offsetWidth,p.offsetTop+40],b=[w.offsetLeft,w.offsetTop+40];
+    s+=`<path d="M${a} C${a[0]+40},${a[1]} ${b[0]-40},${b[1]} ${b}" stroke="#ddb3ff55" stroke-width="${1.2/Z}" stroke-dasharray="${5/Z} ${5/Z}" fill="none"/>`});
+  world.querySelectorAll('.note2[data-tie]').forEach(n=>{const t=document.getElementById(n.dataset.tie);if(!t)return;
+    const box=t.closest('.wb'),br=box.getBoundingClientRect(),tr=t.getBoundingClientRect();
+    const seen=tr.bottom>br.top&&tr.top<br.bottom;t.classList.add('tint');
+    const nr=n.getBoundingClientRect(),left=nr.left>tr.right;let[tx,ty]=pt(t,left?'r':'l');
+    if(!seen){const[,by]=pt(box,'c');ty=Math.max(Math.min(ty,(br.bottom-vp.getBoundingClientRect().top-Y)/Z),(br.top-vp.getBoundingClientRect().top-Y)/Z)}
+    const[nx,ny]=[n.offsetLeft+(left?0:n.offsetWidth),n.offsetTop+18];
+    s+=`<path d="M${nx},${ny} C${nx+(left?-60:60)},${ny} ${tx+(left?60:-60)},${ty} ${tx},${ty}" stroke="#ecc77f${n.classList.contains('sent')?'55':'bb'}" stroke-width="${1.4/Z}" fill="none"/><circle cx="${tx}" cy="${ty}" r="${3/Z}" fill="#ecc77f"/>`});
+  ties.innerHTML=s}
+world.querySelectorAll('.wb').forEach(b=>b.addEventListener('scroll',drawTies));
+new ResizeObserver(()=>drawTies()).observe(world);
+// send review: every unsent note tied into the review goes as one message
+const toast=document.getElementById('toast');
+document.getElementById('sendReview').onclick=()=>{const ns=[...world.querySelectorAll('.note2[data-tie]:not(.sent)')].filter(n=>document.getElementById(n.dataset.tie)?.closest('[data-id="review"]'));
+  ns.forEach(n=>n.classList.add('sent'));toast.textContent=ns.length?`sent ${ns.length} note${ns.length>1?'s':''} to albedo with the review`:'no notes on the review yet: press + beside a line';
+  toast.classList.add('on');setTimeout(()=>toast.classList.remove('on'),2200);drawTies()};
+document.getElementById('openReview').onclick=()=>focusOn('review');document.getElementById('openTrace').onclick=()=>focusOn('trace');
+function focusOn(id){const w=world.querySelector(`[data-id="${id}"]`),r=vp.getBoundingClientRect(),z0=Z,x0=X,y0=Y,nz=Math.min(1,(r.width-80)/w.offsetWidth,(r.height-80)/w.offsetHeight);
+  const nx=r.width/2-(w.offsetLeft+w.offsetWidth/2)*nz,ny=r.height/2-(w.offsetTop+w.offsetHeight/2)*nz;let t0=null;
+  world.querySelectorAll('.win2').forEach(o=>o.classList.toggle('sel',o===w));
+  const step=t=>{t0??=t;const k=Math.min(1,(t-t0)/450),e=1-Math.pow(1-k,3);Z=z0+(nz-z0)*e;X=x0+(nx-x0)*e;Y=y0+(ny-y0)*e;apply();if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
+// the trace of the survey session: model calls and cells on one lane, chips for what each cell touched
+const TR={end:45.2,model:[[6.7,11.9],[12.5,18.6],[19.2,25.1],[25.6,29.7],[30.1,45.2]],tools:[[11.9,12.5,'read src/albedo/ +63'],[18.6,19.2,'read 2 files'],[25.1,25.6,'read 2 files'],[29.7,30.1,'print(…)']]};
+const tb=document.getElementById('traceBody'),pc=v=>(v/TR.end*100).toFixed(2)+'%';
+const think=TR.model.reduce((s,[a,b])=>s+b-a,0),code=TR.tools.reduce((s,[a,b])=>s+b-a,0);
+tb.innerHTML=`<div class="legend"><span><b style="background:#5c4d61"></b>thinking ${Math.round(think)}s</span><span><b style="background:#ddb3ff"></b>running code ${code.toFixed(1)}s</span><span>4 calls · 0 failed · 43k tokens</span></div>
+<div class="spent"><i style="width:${think/TR.end*100}%;background:#5c4d61"></i><i style="width:${code/TR.end*100}%;background:#ddb3ff"></i><i style="flex:1;background:#2e2531"></i></div>
+<div class="lane">${TR.model.map(([a,b],i)=>`<i class="m${i?'':' first'}" style="left:${pc(a)};width:${pc(b-a)}"></i>`).join('')}${TR.tools.map(([a,b])=>`<i class="t" style="left:${pc(a)};width:max(3px,${pc(b-a)})"></i>`).join('')}</div>
+<div class="chips">${TR.tools.map(([a,,c],i)=>`<span style="left:${pc(a)};top:${4+(i%2)*15}px">${c}</span>`).join('')}</div>
+<div class="axis">${[0,10,20,30,40].map(s=>`<span style="left:${pc(s)}">${s}s</span>`).join('')}</div><div class="ph2"></div>`;
+document.getElementById('replay').onclick=()=>{let t0=null;const step=t=>{t0??=t;const k=Math.min(1,(t-t0)/4000);tb.style.setProperty('--t',k);if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)};
+// the artifact: this page's planet, drawn small by the same functions
+const mini=document.getElementById('mini'),mctx=mini.getContext('2d');let mimg,MW,MH,mlast=0,mvis=false;
+new IntersectionObserver(es=>mvis=es[0].isIntersecting).observe(mini);
+function drawMini(t){requestAnimationFrame(drawMini);if(!mvis||t-mlast<70)return;mlast=t;
+  if(!mimg){MW=Math.ceil(mini.clientWidth/2.2);MH=Math.ceil(mini.clientHeight/2.2);mini.width=MW;mini.height=MH;mimg=mctx.createImageData(MW,MH)}
+  const g={cx:MW*.62,cy:MH*.45,R:Math.min(MW,MH)*.36,rot:t*.00006,sum:0,n:0};const a=t*.0002;const lx=Math.cos(a),ly=-.4,n=Math.hypot(lx,ly,.5);g.L=[lx/n,ly/n,.5/n];
+  const d=mimg.data;let i=0;for(let y=0;y<MH;y++){const by=(y&7)<<3;for(let x=0;x<MW;x++,i+=4){const p=planet(x,y,g);let v=clamp(p>=0?p:halo(x,y,g)+stars(x*7,y*7,t))*4,k=v|0;if(v-k>B8[by|(x&7)])k++;if(k>4)k=4;const c=pal[k];d[i]=c[0];d[i+1]=c[1];d[i+2]=c[2];d[i+3]=255}}
+  mctx.putImageData(mimg,0,0)}
+requestAnimationFrame(drawMini);
+// open on the chat, its review and its trace at full size; the rest of the board waits past the edges
+function frame(ids){const r=vp.getBoundingClientRect();const ws=ids.map(i=>world.querySelector(`[data-id="${i}"]`));
+  const a=Math.min(...ws.map(w=>w.offsetLeft)),b=Math.min(...ws.map(w=>w.offsetTop)),c=Math.max(...ws.map(w=>w.offsetLeft+w.offsetWidth)),d=Math.max(...ws.map(w=>w.offsetTop+w.offsetHeight));
+  Z=Math.min(1,(r.width-60)/(c-a),(r.height-70)/(d-b));X=(r.width-(c-a)*Z)/2-a*Z;Y=(r.height-40-(d-b)*Z)/2-b*Z;apply()}
+requestAnimationFrame(()=>frame(innerWidth<760?['chat']:['chat','review','trace']));
+})();
+</script></body></html>
