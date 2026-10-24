@@ -3025,6 +3025,7 @@ export interface components {
                 name: string;
                 tool_call_id: components["schemas"]["ID"];
                 progress_call_id: components["schemas"]["ID"] | null;
+                title?: string | null;
             } | null;
             /** @description Observed thinking duration, when recorded. */
             thinking_duration_ms?: components["schemas"]["Counter"] | null;
@@ -3753,6 +3754,7 @@ export interface components {
                 tool_call_id: components["schemas"]["ID"];
                 progress_call_id: components["schemas"]["ID"];
                 name: string;
+                title?: string | null;
                 arguments: components["schemas"]["DynamicJSON"];
                 result: components["schemas"]["DynamicJSON"];
                 trace: components["schemas"]["ToolTrace"] | null;

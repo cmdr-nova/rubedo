@@ -1,6 +1,7 @@
 //// Bounded live projection of a streaming tool's JSON arguments.
 
 import albedo/cell_title
+import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dict.{type Dict}
 import gleam/int
@@ -330,18 +331,22 @@ pub fn progress_id(
   <> int.to_string(output_index)
 }
 
-fn snapshot(call: Call) -> Snapshot {
-  let scanner = case call.scanner.title, call.scanner.code_head {
-    None, [_, ..] -> finish_head_line(call.scanner)
-    _, _ -> call.scanner
+fn resolve_title(scanner: Scanner) -> Option(String) {
+  case scanner.title, scanner.code_head {
+    None, [_, ..] -> finish_head_line(scanner).title
+    title, _ -> title
   }
-  let tail = queue_values(scanner.code_tail)
-  let code = case scanner.disabled, call.name, tail {
+}
+
+fn snapshot(call: Call) -> Snapshot {
+  let title = resolve_title(call.scanner)
+  let tail = queue_values(call.scanner.code_tail)
+  let code = case call.scanner.disabled, call.name, tail {
     True, _, _ -> None
     False, "python", [] -> None
     False, "python", _ ->
       Some(#(
-        scanner.code_total - scanner.code_tail.size,
+        call.scanner.code_total - call.scanner.code_tail.size,
         string.from_utf_codepoints(tail),
       ))
     False, _, _ -> None
@@ -351,9 +356,21 @@ fn snapshot(call: Call) -> Snapshot {
     call.tool_call_id,
     call.name,
     call.phase,
-    scanner.title,
+    title,
     code,
   )
+}
+
+/// Derives the title of a tool call in bounded O(1) time by scanning a 4096-scalar prefix.
+pub fn call_title(call: types.ToolCall) -> Option(String) {
+  case call.name {
+    "python" -> {
+      let prefix = text_scalars.take(call.arguments, 4096)
+      let s = scan(scanner(), prefix)
+      resolve_title(s)
+    }
+    _ -> None
+  }
 }
 
 fn add_head_codepoints(

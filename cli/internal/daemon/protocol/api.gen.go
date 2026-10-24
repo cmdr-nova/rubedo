@@ -1151,8 +1151,9 @@ type HistoryEntry struct {
 	// ThinkingDurationMs Observed thinking duration, when recorded.
 	ThinkingDurationMs *Counter `json:"thinking_duration_ms,omitempty" nullable:"true"`
 	Tool               *struct {
-		Name           string `json:"name"`
-		ProgressCallID *ID    `json:"progress_call_id" nullable:"true"`
+		Name           string  `json:"name"`
+		ProgressCallID *ID     `json:"progress_call_id" nullable:"true"`
+		Title          *string `json:"title,omitempty" nullable:"true"`
 
 		// ToolCallID Opaque identity. Never infer a resource type or route from its contents.
 		ToolCallID ID `json:"tool_call_id"`
@@ -3020,6 +3021,7 @@ type SessionToolEvent struct {
 
 		// Result Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
 		Result DynamicJSON `json:"result"`
+		Title  *string     `json:"title,omitempty" nullable:"true"`
 
 		// ToolCallID Opaque identity. Never infer a resource type or route from its contents.
 		ToolCallID ID         `json:"tool_call_id"`

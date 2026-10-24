@@ -8639,6 +8639,11 @@ components:
                 anyOf:
                 - $ref: '#/components/schemas/ID'
                 - type: 'null'
+              title:
+                anyOf:
+                - type: string
+                  maxLength: 160
+                - type: 'null'
             required: [name, tool_call_id, progress_call_id]
             additionalProperties: false
           - type: 'null'
@@ -10706,6 +10711,11 @@ components:
             name:
               type: string
               maxLength: 100
+            title:
+              anyOf:
+              - type: string
+                maxLength: 160
+              - type: 'null'
             arguments:
               $ref: '#/components/schemas/DynamicJSON'
             result:

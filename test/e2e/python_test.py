@@ -585,3 +585,70 @@ class PythonToolsTests(unittest.TestCase):
             self.assertTrue(progress_events)
             self.assertEqual(progress_events[-1].get("title"), "print(1)")
 
+
+    def test_e2e_settled_titles(self):
+        session = self.app.session()
+
+        # (a) python cell with title comment -> tool.title equals title without '#'
+        self.code = "# summarize repository structure\nprint('hello')\n"
+        self.app.prompt(session, "run titled cell").close()
+        self.app.idle(session)
+        items = self.app.history(session)["items"]
+        tool_call_a = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_a["tool"].get("title"), "summarize repository structure")
+
+        # (b) python cell with no comment -> tool.title is first code line
+        self.code = "y = 42\nprint(y)\n"
+        self.app.prompt(session, "run untitled cell").close()
+        self.app.idle(session)
+        items = self.app.history(session)["items"]
+        tool_call_b = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_b["tool"].get("title"), "y = 42")
+
+        # (c) arguments exceeding 64k -> content_complete false, arguments null on stream event, title carried on stream & history
+        self.code = "# massive payload cell\nx = '" + ("a" * 70000) + "'\n"
+        before = self.app.stream_page(session)
+        self.app.prompt(session, "run large cell").close()
+        self.app.idle(session)
+        events = self.app.stream_page(session, before)["events"]
+        tool_events = [e for e in events if e.get("type") == "tool"]
+        self.assertTrue(tool_events)
+        stream_tool = tool_events[-1]["data"]
+        self.assertFalse(stream_tool["content_complete"])
+        self.assertIsNone(stream_tool["arguments"])
+        self.assertEqual(stream_tool.get("title"), "massive payload cell")
+        items = self.app.history(session)["items"]
+        tool_call_c = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_c["tool"].get("title"), "massive payload cell")
+
+        # (d) non-python tool -> title null
+        (self.app.workspace / "test.txt").write_text("hello world")
+        self.call({"path": "test.txt"}, session, tool="files.read")
+        items = self.app.history(session)["items"]
+        tool_call_d = [e for e in items if e["kind"] == "tool_call" and e["tool"]["name"] == "files.read"][-1]
+        self.assertIsNone(tool_call_d["tool"].get("title"))
+
+        # (e) shebang-then-comment skips secondary comments and resolves to first code line
+        self.code = "#!/usr/bin/env python3\n# secondary comment\nprint('from shebang')\n"
+        self.app.prompt(session, "run shebang cell").close()
+        self.app.idle(session)
+        items = self.app.history(session)["items"]
+        tool_call_e = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_e["tool"].get("title"), "print('from shebang')")
+
+        # (f) key order other than code-first still resolves title
+        self.arguments = {"timeout_ms": 1000, "code": "# title with key order\nx = 1\n"}
+        self.app.prompt(session, "run key order cell").close()
+        self.app.idle(session)
+        self.arguments = None
+        items = self.app.history(session)["items"]
+        tool_call_f = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_f["tool"].get("title"), "title with key order")
+
+        # (g) 4096-scalar bound: leading whitespace exceeding 4096 scalars yields null title
+        self.code = ("\n" * 5000) + "# late title\nprint('late')\n"
+        self.app.prompt(session, "run late cell").close()
+        self.app.idle(session)
+        items = self.app.history(session)["items"]
+        tool_call_g = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertIsNone(tool_call_g["tool"].get("title"))

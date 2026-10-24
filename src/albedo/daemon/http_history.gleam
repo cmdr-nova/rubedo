@@ -6,6 +6,7 @@ import albedo/daemon/mail
 import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/notice
+import albedo/daemon/tool_progress as progress
 import albedo/daemon/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -184,7 +185,12 @@ fn project_row(
           let name =
             option.map(association, fn(tool) { tool.name })
             |> option.unwrap("unknown")
-          let call = types.ToolCall(call_id, name, "")
+          let call_args =
+            option.map(association, fn(tool) {
+              option.unwrap(tool.arguments, "")
+            })
+            |> option.unwrap("")
+          let call = types.ToolCall(call_id, name, call_args)
           let trace =
             json.parse(
               text,
@@ -331,6 +337,7 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
           #("name", json.string(call.name)),
           #("tool_call_id", json.string(call.id)),
           #("progress_call_id", json.null()),
+          #("title", json.nullable(progress.call_title(call), json.string)),
         ])
       }),
     ),
