@@ -539,7 +539,8 @@ class PythonToolsTests(unittest.TestCase):
         progress_events = [
             e["data"]["progress"]
             for e in events
-            if e.get("type") == "tool_progress" and e.get("data", {}).get("progress") is not None
+            if e.get("type") == "tool_progress"
+            and e.get("data", {}).get("progress") is not None
         ]
         titled_events = [
             p for p in progress_events if p.get("title") == "compute aggregate report"
@@ -554,7 +555,9 @@ class PythonToolsTests(unittest.TestCase):
         self.assertTrue(
             long_previews, "expected tail preview where title was dropped from preview"
         )
-        self.assertNotIn("compute aggregate report", long_previews[-1]["preview"]["text"])
+        self.assertNotIn(
+            "compute aggregate report", long_previews[-1]["preview"]["text"]
+        )
 
         # 2. Verify settled cell in cells.list() has the extracted title comment exactly without '#'
         cell_info = self.run_cell(
@@ -566,7 +569,6 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(cell_info["output"].strip(), "EXACT MATCH")
 
-
     def test_e2e_settled_titles(self):
         session = self.app.session()
 
@@ -576,7 +578,9 @@ class PythonToolsTests(unittest.TestCase):
         self.app.idle(session)
         items = self.app.history(session)["items"]
         tool_call_a = [e for e in items if e["kind"] == "tool_call"][-1]
-        self.assertEqual(tool_call_a["tool"].get("title"), "summarize repository structure")
+        self.assertEqual(
+            tool_call_a["tool"].get("title"), "summarize repository structure"
+        )
 
         # (b) python cell with no comment -> tool.title is first code line
         self.code = "y = 42\nprint(y)\n"
@@ -606,7 +610,11 @@ class PythonToolsTests(unittest.TestCase):
         (self.app.workspace / "test.txt").write_text("hello world")
         self.call({"path": "test.txt"}, session, tool="files.read")
         items = self.app.history(session)["items"]
-        tool_call_d = [e for e in items if e["kind"] == "tool_call" and e["tool"]["name"] == "files.read"][-1]
+        tool_call_d = [
+            e
+            for e in items
+            if e["kind"] == "tool_call" and e["tool"]["name"] == "files.read"
+        ][-1]
         self.assertIsNone(tool_call_d["tool"].get("title"))
 
         # (e) key order other than code-first still resolves title
