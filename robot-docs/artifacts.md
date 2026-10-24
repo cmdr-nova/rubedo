@@ -62,7 +62,7 @@ X-Content-Type-Options: nosniff
 
 so a page opened in its own tab is sandboxed exactly as one in a window.
 
-While it runs, `albedo web` keeps `$ALBEDO_HOME/web.json`: `{"pid", "port", "url"}`, where `url` is its loopback base (`http://127.0.0.1:4317`). It removes the file when it stops.
+While it runs, `albedo web` keeps `$ALBEDO_HOME/web.json` with its `pid`, bound `port`, loopback `url` (`http://127.0.0.1:4317`), `names`, `addresses`, `allow`, `local`, `public`, and `tailnet_https`. It removes the file when it stops.
 
 ## the boundary
 

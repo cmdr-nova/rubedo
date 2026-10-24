@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type Server struct {
 	dist     string
 	key      string
 	hosts    map[string]bool
+	public   *url.URL
 	clients  []*net.IPNet
 	upstream Upstream
 	proxy    *httputil.ReverseProxy
@@ -113,10 +115,16 @@ func (s *Server) Answer(names ...string) {
 	}
 }
 
-// LaunchURL is the address that signs a browser in; it works once per
-// browser, which keeps the cookie after that.
-func (s *Server) LaunchURL(addr string) string {
-	return "http://" + addr + "/?key=" + s.key
+// Key is the sign-in key the printed links carry; a browser trades it once
+// for the cookie and keeps that after.
+func (s *Server) Key() string { return s.key }
+
+// Publish accepts the origin a proxy in front of this listener serves the page
+// through. The proxy may pass the public name as Host (tailscale serve does),
+// so that name is answered, and the page's Origin is the public one rather
+// than the request host's own. A nil origin publishes none.
+func (s *Server) Publish(origin *url.URL) {
+	s.public = origin
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +203,7 @@ func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) rewriteFrame(pr *httputil.ProxyRequest) {
 	endpoint := s.upstream.Snapshot()
-	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", endpoint.Port)}
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(endpoint.Port))}
 	pr.SetURL(target)
 	pr.Out.URL.Path = "/extensions/artifacts" + pr.In.URL.Path
 	pr.Out.URL.RawPath = ""
@@ -225,17 +233,34 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The cookie is SameSite=Strict, so this only catches a page on another
-	// local port that shares the cookie jar's host.
-	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+	// local port that shares the cookie jar's host, and one behind a proxy
+	// that rewrites Host and serves the page from an origin of its own.
+	if origin := r.Header.Get("Origin"); origin != "" && !s.ownOrigin(origin, r.Host) {
 		writeError(w, http.StatusForbidden, "origin_forbidden", "origin is not allowed")
 		return
 	}
 	s.proxy.ServeHTTP(w, r)
 }
 
+// ownOrigin reports whether a browser Origin is this page: the host the request
+// arrived through, whatever scheme it used (a proxy that terminates TLS makes
+// the page https while this server speaks http), or the origin Publish named,
+// whose host need not be r.Host because a proxy may pass loopback as Host.
+func (s *Server) ownOrigin(origin, host string) bool {
+	parsed, err := ParseOrigin(origin)
+	if err != nil {
+		return false
+	}
+	// The Host header is the same origin when it names the same host and port;
+	// a proxy may forward the default port the browser left out of the origin
+	// (nginx's $host:$server_port), and an absent port means the scheme's own.
+	request := &url.URL{Scheme: parsed.Scheme, Host: host}
+	return SameOrigin(parsed, request) || SameOrigin(parsed, s.public)
+}
+
 func (s *Server) rewrite(pr *httputil.ProxyRequest) {
 	endpoint := s.upstream.Snapshot()
-	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", endpoint.Port)}
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(endpoint.Port))}
 	pr.SetURL(target)
 	pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, "/api")
 	pr.Out.URL.RawPath = ""
@@ -273,13 +298,22 @@ func (s *Server) validKey(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.key)) == 1
 }
 
-// allowed refuses other names that resolve here (DNS rebinding).
+// allowed answers only the names this machine is reached by: loopback, a
+// shared address, an answered tailnet name, and the host a proxy publishes
+// this listener under. Other names that resolve here are refused (DNS
+// rebinding).
 func (s *Server) allowed(hostport string) bool {
+	host := hostname(hostport)
+	return s.hosts[host] || (s.public != nil && host == s.public.Hostname())
+}
+
+// hostname is hostport's host, lower case and without a port or brackets.
+func hostname(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
-	return s.hosts[strings.ToLower(strings.Trim(host, "[]"))]
+	return strings.ToLower(strings.Trim(host, "[]"))
 }
 
 // client lets this machine in, and devices on the shared networks. Unshared,

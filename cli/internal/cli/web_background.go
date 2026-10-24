@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,20 +17,24 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/qr"
 	"albedo/cli/internal/webui"
+
 	"github.com/spf13/cobra"
 )
 
-func backgroundWeb(cmd *cobra.Command, deps Dependencies, port int, allow []string, local, save, stop, rotate, noOpen bool) error {
+func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options, save, stop, rotate, noOpen bool) error {
 	home := config.HomeDir()
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	manifest, _ := webui.ReadManifest(webui.ManifestPath())
-	alive := webui.ManifestAlive(manifest)
+	manifest, manifestErr := webui.ReadManifest(webui.ManifestPath())
+	alive := manifestErr == nil && webui.ManifestAlive(manifest)
+	running := manifest.Options
 	if alive && !stop {
-		if cmd.Flags().Changed("port") && port != manifest.Port ||
-			cmd.Flags().Changed("local") && local != manifest.Local ||
-			(cmd.Flags().Changed("allow") || save) && !slices.Equal(allow, manifest.Allow) {
+		if cmd.Flags().Changed("port") && options.Port != running.Port ||
+			cmd.Flags().Changed("local") && options.Local != running.Local ||
+			cmd.Flags().Changed("public-url") && options.Public != running.Public ||
+			cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS ||
+			(cmd.Flags().Changed("allow") || save) && !options.SameAllow(running) {
 			return fmt.Errorf("albedo web is already serving with different options; run albedo web --stop first")
 		}
 	}
@@ -45,12 +49,19 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, port int, allow []stri
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		if rotate {
-			port, allow, local = manifest.Port, manifest.Allow, manifest.Local
-		}
 		alive = false
 	}
+	if rotate && manifestErr == nil {
+		// Restart how the last server was published, even if it died without
+		// removing web.json: its tailscale handler still points at the port.
+		options = manifest.Options
+	}
 	if stop {
+		if manifest.TailnetHTTPS {
+			if err := webui.NewServe(manifest.Port).Release(cmd.Context()); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "left the tailnet serve config alone: %v\n", err)
+			}
+		}
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "albedo web is off")
 		return err
 	}
@@ -63,7 +74,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, port int, allow []stri
 		if err != nil {
 			return err
 		}
-		if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, allow); err != nil {
+		if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, options.Allow); err != nil {
 			return err
 		}
 	}
@@ -77,13 +88,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, port int, allow []stri
 		if err != nil {
 			return err
 		}
-		args := []string{"web", "--serve", "--no-open", "--port", strconv.Itoa(port)}
-		for _, network := range allow {
-			args = append(args, "--allow", network)
-		}
-		if local {
-			args = append(args, "--local")
-		}
+		args := serveArgs(options)
 		if save {
 			args = append(args, "--save")
 		}
@@ -126,24 +131,57 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, port int, allow []stri
 	if err != nil {
 		return err
 	}
-	return printWebLinks(cmd, deps, manifest.URL+"/?key="+string(key), strconv.Itoa(manifest.Port), manifest.Names, manifest.Addresses, noOpen)
+	return printWebLinks(cmd, deps, string(key), strconv.Itoa(manifest.Port), manifest.Names, manifest.Addresses, manifest.PublicOrigin(), noOpen)
 }
 
-func printWebLinks(cmd *cobra.Command, deps Dependencies, link, bound string, names, addresses []string, noOpen bool) error {
+func printWebLinks(cmd *cobra.Command, deps Dependencies, key, bound string, names, addresses []string, public *url.URL, noOpen bool) error {
 	out := cmd.OutOrStdout()
+	launch := func(host string) string {
+		return webui.LaunchLink(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, bound)}, key)
+	}
+	link := launch("127.0.0.1")
+	if public != nil {
+		// A proxy in front answers under its own origin, so the link a device
+		// off this machine needs is that one, not loopback's http.
+		link = webui.LaunchLink(public, key)
+	}
 	if _, err := fmt.Fprintf(out, "albedo web is serving at %s\n", link); err != nil {
 		return err
 	}
-	key := strings.SplitN(link, "?key=", 2)[1]
-	launch := func(host string) string { return "http://" + net.JoinHostPort(host, bound) + "/?key=" + key }
-	var phone string
-	if len(names) > 0 {
-		phone = launch(names[0])
-		fmt.Fprintf(out, "  on your tailnet: %s\n", phone)
+	// When the public origin is the tailnet itself, the direct http://name:port
+	// link is the same machine over an insecure origin: it loses notifications
+	// and clipboard, and the secure link is already printed above. A custom
+	// proxy keeps the direct link, which is still useful.
+	tailnetPublic := false
+	if public != nil {
+		for _, name := range names {
+			if strings.EqualFold(public.Hostname(), name) {
+				tailnetPublic = true
+				break
+			}
+		}
+	}
+	phone := ""
+	if public != nil {
+		phone = link
+	}
+	if len(names) > 0 && !tailnetPublic {
+		onTailnet := launch(names[0])
+		if onTailnet != link {
+			fmt.Fprintf(out, "  on your tailnet: %s\n", onTailnet)
+		}
+		if phone == "" {
+			phone = onTailnet
+		}
 	}
 	for _, address := range addresses {
+		if tailnetPublic && webui.TailscaleNetwork.Contains(net.ParseIP(address)) {
+			continue
+		}
 		shared := launch(address)
-		fmt.Fprintf(out, "  on the network: %s\n", shared)
+		if shared != link {
+			fmt.Fprintf(out, "  on the network: %s\n", shared)
+		}
 		if phone == "" {
 			phone = shared
 		}

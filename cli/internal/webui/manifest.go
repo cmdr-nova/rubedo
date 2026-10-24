@@ -3,22 +3,71 @@ package webui
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
 	"albedo/cli/internal/config"
 )
 
-// Manifest describes a running albedo web listener.
+// Options is what a web listener serves and how it is published: the flags a
+// running server must match, and what --new-link resumes. A field here is a
+// flag in newWeb, a line in serveArgs, and a condition in backgroundWeb's
+// changed-options check.
+type Options struct {
+	// Port is what the command was asked to serve on (0 picks a free one),
+	// and in a manifest the port it bound.
+	Port  int      `json:"port"`
+	Allow []string `json:"allow,omitempty"`
+	Local bool     `json:"local,omitempty"`
+	// Public is the origin a proxy serves this listener through, in the form
+	// ParseOrigin returns, and empty when it is not behind a proxy.
+	Public       string `json:"public,omitempty"`
+	TailnetHTTPS bool   `json:"tailnet_https,omitempty"`
+}
+
+// PublicOrigin is the origin a proxy serves this listener through, and nil when
+// it is not behind a proxy. A recorded origin that no longer parses counts as
+// none: the links then stay on loopback.
+func (o Options) PublicOrigin() *url.URL {
+	origin, err := ParseOrigin(o.Public)
+	if err != nil {
+		return nil
+	}
+	return origin
+}
+
+// SameAllow reports whether other allows the same networks. The flags are a
+// set: order, CIDR or address spelling, and a repeated network do not make a
+// different server.
+func (o Options) SameAllow(other Options) bool {
+	return slices.Equal(canonicalNetworks(o.Allow), canonicalNetworks(other.Allow))
+}
+
+func canonicalNetworks(networks []string) []string {
+	out := make([]string, len(networks))
+	for i, text := range networks {
+		network, err := ParseNetwork(text)
+		if err != nil {
+			out[i] = text
+			continue
+		}
+		out[i] = network.String()
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Manifest describes a running albedo web listener: what it serves, and the
+// process and addresses a later command needs to find it.
 type Manifest struct {
+	Options
 	Names     []string `json:"names,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
-	Allow     []string `json:"allow,omitempty"`
-	Local     bool     `json:"local,omitempty"`
 	PID       int      `json:"pid"`
-	Port      int      `json:"port"`
 	URL       string   `json:"url"`
 }
 

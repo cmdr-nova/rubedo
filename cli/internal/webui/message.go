@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -142,7 +143,13 @@ func (s *Server) call(ctx context.Context, method, path string, body, result any
 		}
 		payload = bytes.NewReader(data)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", endpoint.Port, path), payload)
+	target, err := url.Parse(path)
+	if err != nil {
+		return 0, err
+	}
+	target.Scheme = "http"
+	target.Host = net.JoinHostPort("127.0.0.1", strconv.Itoa(endpoint.Port))
+	request, err := http.NewRequestWithContext(ctx, method, target.String(), payload)
 	if err != nil {
 		return 0, err
 	}

@@ -60,6 +60,24 @@ func request(method, target string, cookie string) *http.Request {
 	return r
 }
 
+// refuseOrigins checks that the server answers each browser Origin on host
+// with 403.
+func refuseOrigins(t *testing.T, server *Server, host string, origins map[string]string) {
+	t.Helper()
+	for name, origin := range origins {
+		t.Run(name, func(t *testing.T) {
+			call := request(http.MethodPost, "/api/sessions", server.key)
+			call.Host = host
+			call.Header.Set("Origin", origin)
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, call)
+			if response.Code != http.StatusForbidden {
+				t.Errorf("Origin %q on Host %q answered %d, want 403", origin, host, response.Code)
+			}
+		})
+	}
+}
+
 func TestLaunchKeyBecomesCookieAndUnlocksTheAPI(t *testing.T) {
 	var forwarded *http.Request
 	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -458,5 +476,85 @@ func TestTailnetNamesAreAnsweredAndServedOnlyWhenRunning(t *testing.T) {
 		if response.Code != status {
 			t.Errorf("%s: status %d, want %d", host, response.Code, status)
 		}
+	}
+}
+
+// TestAnOriginFromAProxyThatTerminatesTLSIsAccepted pins the bug this guards:
+// behind `tailscale serve`, or any proxy that terminates TLS while forwarding
+// the name it serves, the page is https while this server speaks http, so an
+// origin compared against "http://"+Host answered 403 to every POST from the
+// page it had served.
+func TestAnOriginFromAProxyThatTerminatesTLSIsAccepted(t *testing.T) {
+	var reached atomic.Bool
+	server, _ := newServer(t, func(http.ResponseWriter, *http.Request) { reached.Store(true) })
+	server.Answer("albedo.example.ts.net")
+
+	throughProxy := request(http.MethodPost, "/api/sessions", server.key)
+	throughProxy.Host = "albedo.example.ts.net"
+	throughProxy.Header.Set("Origin", "https://albedo.example.ts.net")
+
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, throughProxy)
+	if response.Code != http.StatusOK || !reached.Load() {
+		t.Fatalf("https origin through a proxy answered %d, reached %v", response.Code, reached.Load())
+	}
+
+	refuseOrigins(t, server, "albedo.example.ts.net", map[string]string{
+		"another host":  "https://evil.example",
+		"opaque origin": "null",
+	})
+}
+
+// TestAPublishedOriginIsAnsweredAndAccepted pins the other half a proxy needs:
+// --public-url names the page's origin, but a proxy may forward its own address
+// as Host (nginx's default), so the published name must be answered as well as
+// the public origin accepted beside the request host's own.
+func TestAPublishedOriginIsAnsweredAndAccepted(t *testing.T) {
+	var reached atomic.Bool
+	server, _ := newServer(t, func(http.ResponseWriter, *http.Request) { reached.Store(true) })
+	// The flag says the default port; the browser leaves it out.
+	public, err := ParseOrigin("https://Albedo.Example.TS.net:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Publish(public)
+
+	// The last is a proxy that forwards the default port the browser left out.
+	for _, host := range []string{"albedo.example.ts.net", "albedo.example.ts.net:443", "127.0.0.1:4317"} {
+		t.Run(host, func(t *testing.T) {
+			reached.Store(false)
+			call := request(http.MethodPost, "/api/sessions", server.key)
+			call.Host = host
+			call.Header.Set("Origin", "https://albedo.example.ts.net")
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, call)
+			if response.Code != http.StatusOK || !reached.Load() {
+				t.Fatalf("Host %s: answered %d, reached %v", host, response.Code, reached.Load())
+			}
+		})
+	}
+
+	refuseOrigins(t, server, "127.0.0.1:4317", map[string]string{
+		"another host":  "https://evil.example",
+		"other scheme":  "http://albedo.example.ts.net:443",
+		"opaque origin": "null",
+	})
+
+	// Unpublished, that origin is nobody's page: only the request host's own
+	// origin passes, so a proxy that rewrites Host needs --public-url.
+	server.Publish(nil)
+	call := request(http.MethodPost, "/api/sessions", server.key)
+	call.Header.Set("Origin", "https://albedo.example.ts.net")
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, call)
+	if response.Code != http.StatusForbidden {
+		t.Errorf("an unpublished origin answered %d, want 403", response.Code)
+	}
+	unpublishedHost := request(http.MethodGet, "/api/sessions", server.key)
+	unpublishedHost.Host = "albedo.example.ts.net"
+	response = httptest.NewRecorder()
+	server.ServeHTTP(response, unpublishedHost)
+	if response.Code != http.StatusMisdirectedRequest {
+		t.Errorf("an unpublished name answered %d, want 421", response.Code)
 	}
 }
