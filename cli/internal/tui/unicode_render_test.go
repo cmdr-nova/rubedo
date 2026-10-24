@@ -27,7 +27,7 @@ func TestAgentCanvasKeepsCellWidthWhenUnicodeLabelsAreOverwritten(t *testing.T) 
 }
 
 func TestPythonBurstLabelTruncatesWholeUnicodeCharacters(t *testing.T) {
-	code := strings.Repeat("#", 44) + "東京e\u0301界\nprint('done')"
+	code := "# " + strings.Repeat("x", 42) + "東京e\u0301界\nprint('done')"
 	label := pyLabel(code)
 	if !utf8.ValidString(label) || ansi.StringWidth(label) > 48 || !strings.HasSuffix(label, "…") {
 		t.Fatalf("truncated label is not valid terminal text: %q", label)

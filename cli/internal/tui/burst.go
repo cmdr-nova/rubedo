@@ -252,7 +252,7 @@ func collect(entries []HistoryEntry) burst {
 // pyLabel is what a python cell that ran nothing external was doing: the
 // first line of it, folded and capped.
 func pyLabel(code string) string {
-	line := oneLine(firstLine(code))
+	line := oneLine(pythonCellTitle(code))
 	return ansi.Truncate(line, 48, "…")
 }
 
