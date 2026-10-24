@@ -1,10 +1,10 @@
 //// Cell source and terminal results survive kernel loss. Never replay automatically.
 
+import albedo/cell_title
 import albedo/daemon/images
 import albedo/daemon/store
 import albedo/harness/extensions/python/kernel as python
 import albedo/openai_api/types
-import albedo/text_scalars
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -255,54 +255,7 @@ pub fn recent(
 
 /// The cell's title comment or first nonempty code line, cut to 120 graphemes.
 pub fn first_line(source: String) -> String {
-  scan_title(string.split(source, "\n"), "")
-  |> text_scalars.take(120)
-}
-
-fn scan_title(lines: List(String), fallback: String) -> String {
-  case lines {
-    [] -> fallback
-    [raw, ..rest] -> {
-      let line = string.trim(raw)
-      case line {
-        "" -> scan_title(rest, fallback)
-        _ -> {
-          let is_comment = string.starts_with(line, "#")
-          case fallback, is_comment, comment_title(line) {
-            "", _, Ok(title) -> title
-            "", False, _ -> line
-            "", True, _ -> scan_title(rest, line)
-            _, False, _ -> line
-            _, True, _ -> scan_title(rest, fallback)
-          }
-        }
-      }
-    }
-  }
-}
-
-fn comment_title(line: String) -> Result(String, Nil) {
-  case string.starts_with(line, "#") && !string.starts_with(line, "#!") {
-    False -> Error(Nil)
-    True -> {
-      let stripped = strip_hashes(line)
-      let title = case string.starts_with(stripped, " ") {
-        True -> string.drop_start(stripped, 1)
-        False -> stripped
-      }
-      case string.trim(title) {
-        "" -> Error(Nil)
-        cleaned -> Ok(cleaned)
-      }
-    }
-  }
-}
-
-fn strip_hashes(text: String) -> String {
-  case string.starts_with(text, "#") {
-    True -> strip_hashes(string.drop_start(text, 1))
-    False -> text
-  }
+  cell_title.first_line(source)
 }
 
 @external(erlang, "albedo_native", "new_id")

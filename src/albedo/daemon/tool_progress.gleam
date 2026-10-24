@@ -1,5 +1,6 @@
 //// Bounded live projection of a streaming tool's JSON arguments.
 
+import albedo/cell_title
 import albedo/text_scalars
 import gleam/dict.{type Dict}
 import gleam/int
@@ -59,6 +60,8 @@ type Scanner {
     code_total: Int,
     code_tail: Queue,
     code_head: List(UtfCodepoint),
+    head_count: Int,
+    fallback: String,
     title: Option(String),
     head_done: Bool,
     disabled: Bool,
@@ -370,10 +373,14 @@ fn add_head_codepoint(scanner: Scanner, character: UtfCodepoint) -> Scanner {
       case string.utf_codepoint_to_int(character) {
         10 -> finish_head_line(scanner)
         _ -> {
+          let count = scanner.head_count + 1
           let head = [character, ..scanner.code_head]
-          case list.length(head) > 512 {
-            True -> finish_head_line(Scanner(..scanner, code_head: head))
-            False -> Scanner(..scanner, code_head: head)
+          case count > 512 {
+            True ->
+              finish_head_line(
+                Scanner(..scanner, code_head: head, head_count: count),
+              )
+            False -> Scanner(..scanner, code_head: head, head_count: count)
           }
         }
       }
@@ -388,55 +395,45 @@ fn finish_head_line(scanner: Scanner) -> Scanner {
     |> string.from_utf_codepoints
     |> string.trim
   case line {
-    "" -> Scanner(..scanner, code_head: [])
+    "" -> Scanner(..scanner, code_head: [], head_count: 0)
     _ -> {
       let is_comment = string.starts_with(line, "#")
-      case is_comment, comment_title(line) {
-        _, Ok(title) ->
+      case scanner.fallback, is_comment, cell_title.comment_title(line) {
+        "", _, Ok(title) ->
           Scanner(
             ..scanner,
             title: Some(text_scalars.take(title, 160)),
             code_head: [],
+            head_count: 0,
             head_done: True,
           )
-        False, _ ->
+        "", False, _ ->
           Scanner(
             ..scanner,
             title: Some(text_scalars.take(line, 160)),
             code_head: [],
+            head_count: 0,
             head_done: True,
           )
-        True, Error(_) ->
-          Scanner(..scanner, code_head: [], title: case scanner.title {
-            None -> Some(text_scalars.take(line, 160))
-            Some(_) -> scanner.title
-          })
+        "", True, _ ->
+          Scanner(
+            ..scanner,
+            fallback: line,
+            code_head: [],
+            head_count: 0,
+            title: Some(text_scalars.take(line, 160)),
+          )
+        _, False, _ ->
+          Scanner(
+            ..scanner,
+            title: Some(text_scalars.take(line, 160)),
+            code_head: [],
+            head_count: 0,
+            head_done: True,
+          )
+        _, True, _ -> Scanner(..scanner, code_head: [], head_count: 0)
       }
     }
-  }
-}
-
-fn comment_title(line: String) -> Result(String, Nil) {
-  case string.starts_with(line, "#") && !string.starts_with(line, "#!") {
-    False -> Error(Nil)
-    True -> {
-      let stripped = strip_hashes(line)
-      let title = case string.starts_with(stripped, " ") {
-        True -> string.drop_start(stripped, 1)
-        False -> stripped
-      }
-      case string.trim(title) {
-        "" -> Error(Nil)
-        cleaned -> Ok(cleaned)
-      }
-    }
-  }
-}
-
-fn strip_hashes(text: String) -> String {
-  case string.starts_with(text, "#") {
-    True -> strip_hashes(string.drop_start(text, 1))
-    False -> text
   }
 }
 
@@ -453,6 +450,8 @@ fn scanner() -> Scanner {
     code_total: 0,
     code_tail: Queue([], [], 0),
     code_head: [],
+    head_count: 0,
+    fallback: "",
     title: None,
     head_done: False,
     disabled: False,
