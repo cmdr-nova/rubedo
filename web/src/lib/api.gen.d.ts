@@ -1774,21 +1774,6 @@ export interface components {
             thinking: boolean;
             tools: boolean;
             dismissed_notices: components["schemas"]["ID"][];
-            /**
-             * @description Run the web client under the daemon.
-             * @default false
-             */
-            web_enabled: boolean;
-            /**
-             * @description Web listener port; zero asks the OS for a free port.
-             * @default 4317
-             */
-            web_port: number;
-            /**
-             * @description Serve only loopback, ignoring saved networks and automatic tailnet sharing.
-             * @default false
-             */
-            web_local: boolean;
             /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
             web_allow?: string[];
         };
@@ -1796,12 +1781,6 @@ export interface components {
             thinking?: boolean;
             tools?: boolean;
             dismissed_notices?: components["schemas"]["ID"][];
-            /** @description Run the web client under the daemon. */
-            web_enabled?: boolean;
-            /** @description Web listener port; zero asks the OS for a free port. */
-            web_port?: number;
-            /** @description Serve only loopback, ignoring saved networks and automatic tailnet sharing. */
-            web_local?: boolean;
             /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
             web_allow?: string[];
         };

@@ -6,8 +6,11 @@ package webui
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 )
 
@@ -33,7 +37,6 @@ type Upstream interface {
 type Server struct {
 	dist     string
 	key      string
-	keyPath  string
 	hosts    map[string]bool
 	clients  []*net.IPNet
 	upstream Upstream
@@ -43,14 +46,36 @@ type Server struct {
 	messages guard
 }
 
-// New checks that dist holds a built client and draws a fresh launch key.
+func KeyPath() string { return filepath.Join(config.HomeDir(), "web-key") }
+
+// New checks the built client and reuses the home's private sign-in key.
 func New(dist string, upstream Upstream) (*Server, error) {
 	if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
 		return nil, fmt.Errorf("the web client is not built (%s has no index.html); run npm ci && npm run build in web/", dist)
 	}
-	key, err := newKey()
-	if err != nil {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
 		return nil, err
+	}
+	key := hex.EncodeToString(raw)
+	file, err := os.OpenFile(KeyPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = file.WriteString(key)
+		if err = errors.Join(err, file.Close()); err != nil {
+			return nil, err
+		}
+	} else {
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		data, err := os.ReadFile(KeyPath())
+		if err != nil {
+			return nil, err
+		}
+		key = string(data)
+		if _, err := hex.DecodeString(key); err != nil || len(key) != 48 {
+			return nil, fmt.Errorf("invalid web sign-in key in %s", KeyPath())
+		}
 	}
 	s := &Server{dist: dist, key: key, hosts: map[string]bool{"127.0.0.1": true, "localhost": true}, upstream: upstream, static: http.FileServer(http.Dir(dist))}
 	s.proxy = &httputil.ReverseProxy{
@@ -134,7 +159,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 		http.Error(w, "this launch link is from another albedo web; open the link it printed", http.StatusForbidden)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -245,15 +270,7 @@ func (s *Server) refresh() {
 }
 
 func (s *Server) validKey(candidate string) bool {
-	key := s.key
-	if s.keyPath != "" {
-		var err error
-		key, err = readKey(s.keyPath)
-		if err != nil {
-			return false
-		}
-	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(key)) == 1
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.key)) == 1
 }
 
 // allowed refuses other names that resolve here (DNS rebinding).

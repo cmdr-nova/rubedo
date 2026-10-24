@@ -34,6 +34,7 @@ func (f *fakeUpstream) Refresh(context.Context) error {
 
 func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpstream) {
 	t.Helper()
+	t.Setenv("ALBEDO_HOME", t.TempDir())
 	dist := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
 		t.Fatal(err)

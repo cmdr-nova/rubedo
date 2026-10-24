@@ -135,13 +135,7 @@ func DismissServerNotices(ctx context.Context, conn *Connection, etag string, id
 // SaveWebAllow keeps the networks `albedo web` serves to, for its next start.
 func SaveWebAllow(ctx context.Context, conn *Connection, etag string, networks []string) error {
 	var change protocol.UISettingsChange
-	return patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"web_allow": networks}, &change)
-}
-
-// SaveWebSettings saves the requested web settings under the observed UI validator.
-func SaveWebSettings(ctx context.Context, conn *Connection, etag string, patch map[string]any) error {
-	var change protocol.UISettingsChange
-	return patchSettingsGroup(ctx, conn, "ui", etag, patch, &change)
+	return patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"web_allow": append([]string{}, networks...)}, &change)
 }
 
 // BuildIdentity identifies daemon code by its label and content digest.

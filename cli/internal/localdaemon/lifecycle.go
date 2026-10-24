@@ -1,4 +1,3 @@
-// Package localdaemon discovers and starts the local daemon.
 package localdaemon
 
 import (
@@ -215,26 +214,12 @@ func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*e
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "ALBEDO_API_KEY", "ALBEDO_MODEL", "ALBEDO_BASE_URL", "ALBEDO_PROTOCOL", "ALBEDO_HOME", "ALBEDO_CLI", "ALBEDO_WEB_DIST":
+		case "ALBEDO_API_KEY", "ALBEDO_MODEL", "ALBEDO_BASE_URL", "ALBEDO_PROTOCOL", "ALBEDO_HOME":
 		default:
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cli, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("cannot locate the web server executable: %w", err)
-	}
-	dist := os.Getenv("ALBEDO_WEB_DIST")
-	if dist == "" && options.ProjectRoot != "" {
-		dist = filepath.Join(options.ProjectRoot, "web", "dist")
-	}
-	if dist != "" {
-		dist, err = filepath.Abs(dist)
-		if err != nil {
-			return nil, err
-		}
-	}
-	cmd.Env = append(cmd.Env, "ALBEDO_HOME="+options.HomeDir, "ALBEDO_CLI="+cli, "ALBEDO_WEB_DIST="+dist)
+	cmd.Env = append(cmd.Env, "ALBEDO_HOME="+options.HomeDir)
 	return cmd, nil
 }
 

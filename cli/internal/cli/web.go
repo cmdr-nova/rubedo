@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -25,9 +24,9 @@ func newWeb(deps Dependencies) *cobra.Command {
 	command := &cobra.Command{Use: "web", Short: "open the canvas client in a browser", Long: `Serve the browser client and open it. The daemon is found or started as for
 the terminal client. The page reaches the daemon through this command, which
 keeps the daemon's token; it signs the browser in with the link it prints, so
-keep that link to yourself. The daemon keeps serving after this command exits.
-Use --stop to turn it off, --new-link to sign every browser out, or
---foreground to serve in this terminal until Ctrl-C.
+keep that link to yourself. It keeps serving after this command exits.
+Use --stop to stop it, --new-link to sign browsers out, or --foreground to
+serve in this terminal until Ctrl-C.
 
 In a terminal it also draws a QR code of the link another device can reach (the
 tailnet name, else the first network address) so a phone can scan it.
@@ -41,7 +40,7 @@ listens on this machine's addresses inside that network and prints a link for
 each, and only devices on an allowed network may connect. A network is CIDR
 (10.0.0.0/8) or an address whose trailing zeros stand for any (10.0.0.0).
 Repeat it for several. --save remembers the networks given, in
-the daemon's settings; managed runs always remember them. --save alone forgets them.
+the daemon's settings, for every later albedo web; --save alone forgets them.
 Anyone holding a link controls the daemon, so only open it to your own devices.
 
 The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,49 +51,23 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if port < 0 || port > 65535 {
 			return fmt.Errorf("port must be between 0 and 65535")
 		}
-		var conn *daemon.Connection
-		var err error
-		if serve {
-			conn, err = deps.Application.Existing(cmd.Context())
-		} else {
-			conn, err = deps.Application.Connect(cmd.Context())
+		if !foreground && !serve {
+			return backgroundWeb(cmd, deps, port, allow, local, save, stop, newLink, noOpen)
 		}
+		conn, err := deps.Application.Connect(cmd.Context())
 		if err != nil {
 			return err
-		}
-		if conn == nil {
-			return fmt.Errorf("the owning daemon is not running")
-		}
-		if !foreground && !serve {
-			return managedWeb(cmd, deps, conn, webOptions{
-				port: port, allow: allow, save: save, local: local,
-				stop: stop, newLink: newLink, noOpen: noOpen,
-			}, dist)
 		}
 		server, err := webui.New(dist, conn)
 		if err != nil {
 			return err
 		}
-		if err = server.UsePersistentKey(); err != nil {
-			return err
-		}
-		if newLink {
-			if _, err = webui.RotateKey(); err != nil {
-				return err
-			}
-			if err = server.UsePersistentKey(); err != nil {
-				return err
-			}
-		}
 		settings, err := daemon.GetSettings(cmd.Context(), conn)
 		if err != nil {
 			return err
 		}
-		if serve {
-			port, local, allow = settings.UI.WebPort, settings.UI.WebLocal, settings.UI.WebAllow
-		}
-		if save && !serve {
-			if err = daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, allow); err != nil {
+		if save {
+			if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, allow); err != nil {
 				return fmt.Errorf("cannot save the allowed networks: %w", err)
 			}
 		} else if len(allow) == 0 && !local {
@@ -102,12 +75,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		}
 		var networks []*net.IPNet
 		for _, text := range allow {
-			if local {
-				break
-			}
-			network, parseErr := webui.ParseNetwork(text)
-			if parseErr != nil {
-				return parseErr
+			network, err := webui.ParseNetwork(text)
+			if err != nil {
+				return err
 			}
 			networks = append(networks, network)
 		}
@@ -123,9 +93,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		bind := "127.0.0.1"
 		var addresses, names []string
 		if len(networks) > 0 {
-			machine, addressErr := webui.NetworkAddresses()
-			if addressErr != nil {
-				return fmt.Errorf("cannot list this machine's network addresses: %w", addressErr)
+			machine, err := webui.NetworkAddresses()
+			if err != nil {
+				return fmt.Errorf("cannot list this machine's network addresses: %w", err)
 			}
 			addresses = server.Share(networks, machine)
 			if len(addresses) == 0 && !implicit {
@@ -144,9 +114,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		// an older albedo web would silently shadow this one: claim loopback
 		// first to find out.
 		if bind != "127.0.0.1" && port != 0 {
-			probe, listenErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-			if listenErr != nil {
-				return fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port to pick another): %w", port, listenErr)
+			probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			if err != nil {
+				return fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port to pick another): %w", port, err)
 			}
 			probe.Close()
 		}
@@ -160,15 +130,10 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		manifestPath := webui.ManifestPath()
 		ownsManifest := true
 		if existing, readErr := webui.ReadManifest(manifestPath); readErr == nil && webui.ManifestAlive(existing) {
-			ownsManifest = serve && !existing.Managed && existing.Port != boundPort
+			ownsManifest = false
 		}
 		if ownsManifest {
-			manifest := webui.Manifest{
-				PID: os.Getpid(), Port: boundPort, URL: "http://127.0.0.1:" + bound,
-				Addresses: addresses, Names: names, Managed: serve,
-				ConfiguredPort: port, Local: local, Allow: allow,
-			}
-			if err := webui.WriteManifest(manifestPath, manifest); err != nil {
+			if err := webui.WriteManifest(manifestPath, webui.Manifest{PID: os.Getpid(), Port: boundPort, URL: "http://127.0.0.1:" + bound, Names: names, Addresses: addresses, Allow: allow, Local: local}); err != nil {
 				listener.Close()
 				return fmt.Errorf("cannot write web.json: %w", err)
 			}
@@ -189,12 +154,6 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			<-cmd.Context().Done()
 			httpServer.Close()
 		}()
-		if serve {
-			go func() {
-				_, _ = io.Copy(io.Discard, cmd.InOrStdin())
-				_ = httpServer.Close()
-			}()
-		}
 		if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
@@ -207,11 +166,12 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("local", "allow")
 	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks for later runs (alone, forget them)")
 	command.Flags().BoolVar(&foreground, "foreground", false, "serve in this terminal until interrupted")
-	command.Flags().BoolVar(&serve, "serve", false, "daemon-owned web child")
+	command.Flags().BoolVar(&serve, "serve", false, "background web server")
 	_ = command.Flags().MarkHidden("serve")
-	command.Flags().BoolVar(&stop, "stop", false, "turn the daemon's web client off")
-	command.Flags().BoolVar(&newLink, "new-link", false, "replace the sign-in link and sign every browser out")
+	command.Flags().BoolVar(&stop, "stop", false, "stop the background web server")
+	command.Flags().BoolVar(&newLink, "new-link", false, "replace the sign-in link and sign browsers out")
 	command.MarkFlagsMutuallyExclusive("foreground", "serve", "stop")
 	command.MarkFlagsMutuallyExclusive("stop", "new-link")
+	command.MarkFlagsMutuallyExclusive("foreground", "new-link")
 	return command
 }

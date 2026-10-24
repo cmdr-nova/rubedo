@@ -3308,15 +3308,6 @@ type UISettings struct {
 
 	// WebAllow Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8).
 	WebAllow []string `json:"web_allow,omitempty"`
-
-	// WebEnabled Run the web client under the daemon.
-	WebEnabled *bool `json:"web_enabled,omitempty"`
-
-	// WebLocal Serve only loopback, ignoring saved networks and automatic tailnet sharing.
-	WebLocal *bool `json:"web_local,omitempty"`
-
-	// WebPort Web listener port; zero asks the OS for a free port.
-	WebPort *int64 `json:"web_port,omitempty"`
 }
 
 // UISettingsChange defines model for UISettingsChange.
@@ -3334,15 +3325,6 @@ type UISettingsPatch struct {
 
 	// WebAllow Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8).
 	WebAllow []string `json:"web_allow,omitempty"`
-
-	// WebEnabled Run the web client under the daemon.
-	WebEnabled *bool `json:"web_enabled,omitempty"`
-
-	// WebLocal Serve only loopback, ignoring saved networks and automatic tailnet sharing.
-	WebLocal *bool `json:"web_local,omitempty"`
-
-	// WebPort Web listener port; zero asks the OS for a free port.
-	WebPort *int64 `json:"web_port,omitempty"`
 }
 
 // UISettingsResource defines model for UISettingsResource.

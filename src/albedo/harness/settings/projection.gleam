@@ -37,9 +37,6 @@ type UI {
     tools: Bool,
     dismissed_notices: List(String),
     web_allow: List(String),
-    web_enabled: Bool,
-    web_port: Int,
-    web_local: Bool,
   )
 }
 
@@ -112,27 +109,13 @@ pub fn ui_group(picker: Dynamic) -> Result(Dynamic, Error) {
       decode.list(text),
     )
     use web_allow <- decode.optional_field("web_allow", [], decode.list(text))
-    use web_enabled <- decode.optional_field("web_enabled", False, decode.bool)
-    use web_port <- decode.optional_field("web_port", 4317, decode.int)
-    use web_local <- decode.optional_field("web_local", False, decode.bool)
-    decode.success(UI(
-      thinking,
-      tools,
-      notices,
-      web_allow,
-      web_enabled,
-      web_port,
-      web_local,
-    ))
+    decode.success(UI(thinking, tools, notices, web_allow))
   }
   use ui <- result.try(
     decode.run(picker, decoder) |> result.replace_error(InvalidValue),
   )
   case
-    list.length(ui.dismissed_notices) <= 1000
-    && list.length(ui.web_allow) <= 64
-    && ui.web_port >= 0
-    && ui.web_port <= 65_535
+    list.length(ui.dismissed_notices) <= 1000 && list.length(ui.web_allow) <= 64
   {
     False -> Error(InvalidValue)
     True ->
@@ -145,9 +128,6 @@ pub fn ui_group(picker: Dynamic) -> Result(Dynamic, Error) {
             dynamic.list(list.map(ui.dismissed_notices, dynamic.string)),
           ),
           #("web_allow", dynamic.list(list.map(ui.web_allow, dynamic.string))),
-          #("web_enabled", dynamic.bool(ui.web_enabled)),
-          #("web_port", dynamic.int(ui.web_port)),
-          #("web_local", dynamic.bool(ui.web_local)),
         ]),
       )
   }

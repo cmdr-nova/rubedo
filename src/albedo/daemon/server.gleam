@@ -119,7 +119,6 @@ pub fn start(
     intake_attempts,
   ))
   webhook_intake.publish(intake_port)
-  start_web(config.home)
   Ok(#(port, intake_port))
 }
 
@@ -1116,6 +1115,3 @@ fn protocol_shutdown(
 
 @external(erlang, "albedo_daemon", "refuse_home")
 fn refuse_home(home: String) -> Nil
-
-@external(erlang, "albedo_web", "start")
-fn start_web(home: String) -> Nil

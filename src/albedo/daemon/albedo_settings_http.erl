@@ -162,14 +162,11 @@ candidate(_, <<"models">>, Patch, Docs, _, _, _) ->
     end,
     {Docs#{<<"extensions.json">> => Next#{<<"raisedCaps">> => Raised}}, <<"not_applicable">>};
 candidate(_, <<"ui">>, Patch, Docs, _, _, _) ->
-    fields(Patch, [<<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>, <<"web_enabled">>, <<"web_port">>, <<"web_local">>]),
+    fields(Patch, [<<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>]),
     maps:foreach(
         fun
             (<<"dismissed_notices">>, Value) -> strings(Value, 1000, 512);
-            (<<"web_allow">>, Value) ->
-                strings(Value, 64, 64),
-                lists:foreach(fun network/1, Value);
-            (<<"web_port">>, Value) -> counter(Value, 0, 65535);
+            (<<"web_allow">>, Value) -> strings(Value, 64, 64);
             (_, Value) -> true = is_boolean(Value)
         end,
         Patch
@@ -325,27 +322,3 @@ saved_config(Document) ->
         {ok, Value} -> Value;
         {error, Reason} -> throw({settings, Reason})
     end.
-
-%% Match the web listener's CIDR and bare IPv4 network syntax.
-network(Value) ->
-    Valid = case binary:split(Value, <<"/">>, [global]) of
-        [Address] ->
-            case inet:parse_strict_address(binary_to_list(Address)) of
-                {ok, IP} when tuple_size(IP) =:= 4 -> true;
-                {ok, {0, 0, 0, 0, 0, 65535, _, _}} -> true;
-                _ -> false
-            end;
-        [Address, Bits] ->
-            case inet:parse_strict_address(binary_to_list(Address)) of
-                {ok, IP} ->
-                    Maximum = case tuple_size(IP) of 4 -> 32; 8 -> 128 end,
-                    try
-                        N = binary_to_integer(Bits),
-                        re:run(Bits, <<"^[0-9]+$">>, [{capture, none}]) =:= match
-                            andalso N >= 0 andalso N =< Maximum
-                    catch error:badarg -> false end;
-                _ -> false
-            end;
-        _ -> false
-    end,
-    ensure(Valid, 400, <<"invalid_request">>, <<"web_allow requires IPv4 addresses or CIDR networks">>).

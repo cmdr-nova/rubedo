@@ -13,15 +13,13 @@ import (
 
 // Manifest describes a running albedo web listener.
 type Manifest struct {
-	URL            string   `json:"url"`
-	Addresses      []string `json:"addresses,omitempty"`
-	Names          []string `json:"names,omitempty"`
-	Allow          []string `json:"allow"`
-	PID            int      `json:"pid"`
-	Port           int      `json:"port"`
-	ConfiguredPort int      `json:"configured_port"`
-	Managed        bool     `json:"managed,omitempty"`
-	Local          bool     `json:"local"`
+	Names     []string `json:"names,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
+	Allow     []string `json:"allow,omitempty"`
+	Local     bool     `json:"local,omitempty"`
+	PID       int      `json:"pid"`
+	Port      int      `json:"port"`
+	URL       string   `json:"url"`
 }
 
 // ManifestPath returns the shared web listener manifest path.
