@@ -39,7 +39,7 @@ pub fn read(state: session_state.State(message)) -> Result(json.Json, String) {
     )
     None, Some(_), _ -> #(
       "agent",
-      "this session is an agent named by its parent; leave its name alone",
+      "this session is an agent named by whoever started it; leave its name alone",
     )
     None, None, True -> #(
       "model",
@@ -138,7 +138,7 @@ fn refuse_owned(current: config.Configuration) -> Result(Nil, String) {
       )
     None, Some(_) ->
       Error(
-        "this session is an agent named by its parent; leave its name alone",
+        "this session is an agent named by whoever started it; leave its name alone",
       )
     None, None -> Ok(Nil)
   }

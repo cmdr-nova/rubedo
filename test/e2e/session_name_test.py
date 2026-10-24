@@ -8,7 +8,7 @@ daemon, its storage and a kernel's `commands` object show all of that at once.
 import json
 import unittest
 
-from harness import Albedo, Provider, latest_user, python, text
+from harness import Albedo, Provider, latest_user, python, text, wait_until
 
 
 def tool_output(request):
@@ -33,6 +33,20 @@ class SessionNameTests(unittest.TestCase):
                 return python(
                     "print(await commands.rename('apple pie recipe'))\n"
                     "print(await commands.rename('apple pie recipe'))"
+                )
+            if "start the agents" in prompt:
+                return python(
+                    "models = await agents.models()\n"
+                    "await agents.self.spawn('child task rename', name='scout', model=models[0])\n"
+                    "await agents.start('peer task rename', 'helper', models[0])\n"
+                )
+            if "task rename" in prompt:
+                return python(
+                    "print(await commands.rename())\n"
+                    "try:\n"
+                    "    await commands.rename('mine')\n"
+                    "except CommandsError as error:\n"
+                    "    print('REFUSED', error)"
                 )
             if "who named" in prompt:
                 return python("print(await commands.rename())")
@@ -138,6 +152,21 @@ class SessionNameTests(unittest.TestCase):
                 [argument["name"] for argument in offered["mutation"]["arguments"]],
                 ["name"],
             )
+
+    def test_an_agent_is_named_by_whoever_started_it_not_by_the_user(self):
+        # Creating one fills `name` too, so only who started it tells them apart.
+        with Albedo(self.provider) as app:
+            session = app.session()
+            self.turn(app, session, "start the agents")
+            wait_until(
+                lambda: sum("REFUSED" in output for output in self.outputs) >= 2,
+                30,
+                f"the child and the peer never answered: {self.outputs}",
+            )
+            for output in (o for o in self.outputs if "REFUSED" in o):
+                self.assertIn("'source': 'agent'", output)
+                self.assertIn("whoever started it", output)
+                self.assertNotIn("the user named", output)
 
     def test_a_name_must_be_a_few_words(self):
         with Albedo(self.provider) as app:
