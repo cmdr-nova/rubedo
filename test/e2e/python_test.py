@@ -566,25 +566,6 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(cell_info["output"].strip(), "EXACT MATCH")
 
-        # 3. Verify shebang and empty-comment first lines fall back to first code line
-        for code_fixture in [
-            "#!/usr/bin/env python3\n# real title\nprint(1)\n",
-            "#\n# real title\nprint(1)\n",
-        ]:
-            self.code = code_fixture
-            before_fixture = self.app.stream_page(session)
-            self.app.prompt(session, "run fallback cell").close()
-            self.app.idle(session)
-            events = self.app.stream_page(session, before_fixture)["events"]
-            progress_events = [
-                e["data"]["progress"]
-                for e in events
-                if e.get("type") == "tool_progress"
-                and e.get("data", {}).get("progress") is not None
-            ]
-            self.assertTrue(progress_events)
-            self.assertEqual(progress_events[-1].get("title"), "print(1)")
-
 
     def test_e2e_settled_titles(self):
         session = self.app.session()
@@ -628,27 +609,27 @@ class PythonToolsTests(unittest.TestCase):
         tool_call_d = [e for e in items if e["kind"] == "tool_call" and e["tool"]["name"] == "files.read"][-1]
         self.assertIsNone(tool_call_d["tool"].get("title"))
 
-        # (e) shebang-then-comment skips secondary comments and resolves to first code line
-        self.code = "#!/usr/bin/env python3\n# secondary comment\nprint('from shebang')\n"
-        self.app.prompt(session, "run shebang cell").close()
-        self.app.idle(session)
-        items = self.app.history(session)["items"]
-        tool_call_e = [e for e in items if e["kind"] == "tool_call"][-1]
-        self.assertEqual(tool_call_e["tool"].get("title"), "print('from shebang')")
-
-        # (f) key order other than code-first still resolves title
+        # (e) key order other than code-first still resolves title
         self.arguments = {"timeout_ms": 1000, "code": "# title with key order\nx = 1\n"}
         self.app.prompt(session, "run key order cell").close()
         self.app.idle(session)
         self.arguments = None
         items = self.app.history(session)["items"]
-        tool_call_f = [e for e in items if e["kind"] == "tool_call"][-1]
-        self.assertEqual(tool_call_f["tool"].get("title"), "title with key order")
+        tool_call_e = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertEqual(tool_call_e["tool"].get("title"), "title with key order")
 
-        # (g) 4096-scalar bound: leading whitespace exceeding 4096 scalars yields null title
-        self.code = ("\n" * 5000) + "# late title\nprint('late')\n"
+        # (f) 512-scalar bound: 1000 leading blank lines then title -> null title
+        self.code = ("\n" * 1000) + "# late title\nprint('late')\n"
         self.app.prompt(session, "run late cell").close()
         self.app.idle(session)
         items = self.app.history(session)["items"]
+        tool_call_f = [e for e in items if e["kind"] == "tool_call"][-1]
+        self.assertIsNone(tool_call_f["tool"].get("title"))
+
+        # (g) within 512-scalar bound: 100 leading blank lines then title -> title found
+        self.code = ("\n" * 100) + "# early title\nprint('early')\n"
+        self.app.prompt(session, "run early cell").close()
+        self.app.idle(session)
+        items = self.app.history(session)["items"]
         tool_call_g = [e for e in items if e["kind"] == "tool_call"][-1]
-        self.assertIsNone(tool_call_g["tool"].get("title"))
+        self.assertEqual(tool_call_g["tool"].get("title"), "early title")

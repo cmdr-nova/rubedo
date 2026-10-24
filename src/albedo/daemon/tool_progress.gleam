@@ -62,7 +62,6 @@ type Scanner {
     code_tail: Queue,
     code_head: List(UtfCodepoint),
     head_count: Int,
-    fallback: String,
     title: Option(String),
     head_done: Bool,
     disabled: Bool,
@@ -361,11 +360,11 @@ fn snapshot(call: Call) -> Snapshot {
   )
 }
 
-/// Derives the title of a tool call in bounded O(1) time by scanning a 4096-scalar prefix.
+/// Derives the title of a tool call in bounded O(1) time by scanning a 512-scalar prefix.
 pub fn call_title(call: types.ToolCall) -> Option(String) {
   case call.name {
     "python" -> {
-      let prefix = text_scalars.take(call.arguments, 4096)
+      let prefix = text_scalars.take(call.arguments, 512)
       let s = scan(scanner(), prefix)
       resolve_title(s)
     }
@@ -414,42 +413,18 @@ fn finish_head_line(scanner: Scanner) -> Scanner {
   case line {
     "" -> Scanner(..scanner, code_head: [], head_count: 0)
     _ -> {
-      let is_comment = string.starts_with(line, "#")
-      case scanner.fallback, is_comment, cell_title.comment_title(line) {
-        "", _, Ok(title) ->
-          Scanner(
-            ..scanner,
-            title: Some(text_scalars.take(title, 160)),
-            code_head: [],
-            head_count: 0,
-            head_done: True,
-          )
-        "", False, _ ->
-          Scanner(
-            ..scanner,
-            title: Some(text_scalars.take(line, 160)),
-            code_head: [],
-            head_count: 0,
-            head_done: True,
-          )
-        "", True, _ ->
-          Scanner(
-            ..scanner,
-            fallback: line,
-            code_head: [],
-            head_count: 0,
-            title: Some(text_scalars.take(line, 160)),
-          )
-        _, False, _ ->
-          Scanner(
-            ..scanner,
-            title: Some(text_scalars.take(line, 160)),
-            code_head: [],
-            head_count: 0,
-            head_done: True,
-          )
-        _, True, _ -> Scanner(..scanner, code_head: [], head_count: 0)
+      let cleaned = cell_title.clean_title(line)
+      let title = case cleaned {
+        "" -> None
+        _ -> Some(text_scalars.take(cleaned, 160))
       }
+      Scanner(
+        ..scanner,
+        title: title,
+        code_head: [],
+        head_count: 0,
+        head_done: True,
+      )
     }
   }
 }
@@ -468,7 +443,6 @@ fn scanner() -> Scanner {
     code_tail: Queue([], [], 0),
     code_head: [],
     head_count: 0,
-    fallback: "",
     title: None,
     head_done: False,
     disabled: False,
