@@ -154,6 +154,20 @@ class SettingsTest(unittest.TestCase):
             json.loads((self.app.home / "creds.json").read_text())["providers"],
         )
 
+    # exclusive: saves global profiles and model caps
+    @exclusive
+    def test_switching_a_profile_model_does_not_stale_the_cap_validator(self):
+        self.patch("providers", {"profiles": {"cap-profile": self.profile()}})
+        with self.app.api("/settings?group=models") as response:
+            json.load(response)
+            observed = response.headers["ETag"]
+        self.patch("providers", {"profiles": {"cap-profile": {"model": "switched"}}})
+        self.patch("models", {"compact_at": {"fixture/cap": 100_000}}, etag=observed)
+        self.assertEqual(self.group("models")["compact_at"], {"fixture/cap": 100_000})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.patch("models", {"compact_at": {"fixture/cap": None}}, etag=observed)
+        self.assertEqual(caught.exception.code, 412)
+
     # exclusive: stored-data compatibility remains independent of the HTTP protocol
     @exclusive
     def test_legacy_flat_provider_remains_available_after_save(self):

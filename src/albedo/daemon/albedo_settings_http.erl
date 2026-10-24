@@ -86,7 +86,12 @@ group(Name, Groups) -> case maps:find(Name, Groups) of {ok, Value} -> Value; err
 validator(Name, Value, Revisions) -> #{<<"url">> => <<"/settings?group=", Name/binary>>, <<"etag">> => group_etag(Name, Value, Revisions)}.
 group_etag(Name, Value, Revisions) ->
     Counter = maps:get(Name, Revisions, 0), true = is_integer(Counter) andalso Counter >= 0,
-    albedo_http_api:etag(encode(#{<<"value">> => Value, <<"revision">> => Counter})).
+    albedo_http_api:etag(encode(#{<<"value">> => observed(Name, Value), <<"revision">> => Counter})).
+
+%% The cache priors list every profile's model, so a model switch would stale
+%% a cap edit made against the models group it did not touch.
+observed(<<"models">>, Value) -> maps:remove(<<"cache_ttl_priors">>, Value);
+observed(_, Value) -> Value.
 encode(Value) -> iolist_to_binary(json:encode(Value)).
 nonempty(<<>>) -> null; nonempty(Value) -> Value.
 
