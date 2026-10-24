@@ -34,7 +34,7 @@
     {#if count}<span class="count">{count}</span>{/if}
   </button>
   {#if open}
-    <ul class="list nowheel" class:up>
+    <ul class="list nowheel holds-wheel" class:up>
       {@render children()}
     </ul>
   {/if}
@@ -81,6 +81,7 @@
     margin: 0;
     padding: 4px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     list-style: none;
     background: var(--surface);
     border-radius: 12px;

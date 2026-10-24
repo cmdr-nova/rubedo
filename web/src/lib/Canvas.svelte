@@ -22,7 +22,8 @@
   // anywhere but over a readable timeline that zooms and pans itself (a trace), an
   // up-down scroll over a readable window scrolls that window, a sideways one
   // over something that scrolls sideways (a diff's code, a wide table)
-  // scrolls that, and every other scroll pans the canvas freely. Holding space, or the
+  // scrolls that, a menu floating over the canvas keeps every scroll over it,
+  // and every other scroll pans the canvas freely. Holding space, or the
   // middle button, drags the canvas from anywhere, over windows too; holding
   // alt (option) drags a window by any part of it, not only its title bar.
   let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
@@ -145,6 +146,8 @@
         board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
+      // A menu floats over the canvas, so it keeps every scroll over it, even with nothing left to scroll.
+      if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.holds-wheel')) return;
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
       if (!vertical && board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
       if (vertical ? scrollsItself(event.target, event.deltaY) : scrollsSideways(event)) return;
