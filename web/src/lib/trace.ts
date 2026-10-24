@@ -1,5 +1,5 @@
 import { ApiError, listChildren, listJobs, readContentBatch, readHistory, readRequests, type HistoryEntry, type Job, type RequestRecord, type Session } from './api';
-import type { Trace as CallTrace } from './burst';
+import { pythonCellTitle, type Trace as CallTrace } from './burst';
 import { scaleLinear } from 'd3-scale';
 import { busy } from './live.svelte';
 import { jsonField } from './transcript.svelte';
@@ -137,11 +137,13 @@ export interface Input {
   source: string;
 }
 
-function inputOf(args: unknown): Input | null {
+function inputOf(tool: string, args: unknown): Input | null {
   if (!args || typeof args !== 'object') return null;
   const fields = args as Record<string, unknown>;
   const code = typeof fields.code === 'string' ? fields.code : Object.values(fields).find((value) => typeof value === 'string');
-  return typeof code === 'string' ? { line: firstLine(code).slice(0, 160), source: code.slice(0, SOURCE) } : null;
+  if (typeof code !== 'string') return null;
+  const line = tool === 'python' ? pythonCellTitle(code) : firstLine(code);
+  return { line: line.slice(0, 160), source: code.slice(0, SOURCE) };
 }
 
 function failedResult(entry: HistoryEntry): boolean {
@@ -316,7 +318,7 @@ function toolSteps(lane: string, entries: HistoryEntry[], now: number): Step[] {
     .filter((entry) => entry.kind === 'tool_call' && entry.tool)
     .map((call) => {
       const result = results.get(call.tool!.tool_call_id);
-      const input = inputOf(jsonField(call, 'arguments'));
+      const input = inputOf(call.tool?.name ?? '', jsonField(call, 'arguments'));
       const did = result?.content.find((part) => part.kind === 'trace');
       const traced = result?.content.some((part) => part.kind === 'reference' && part.reference.field === 'trace');
       return {
@@ -637,7 +639,7 @@ export async function details(trace: Trace, signal?: AbortSignal, known?: Readon
         for (const step of batch) {
           const input = parsed(step.entry && fields.get(step.entry)?.arguments);
           const did = parsed(step.traced && fields.get(step.traced)?.trace);
-          found.set(step.id, { input: inputOf(input) ?? known?.get(step.id)?.input, did: did && typeof did === 'object' ? (did as CallTrace) : known?.get(step.id)?.did });
+          found.set(step.id, { input: inputOf(step.name, input) ?? known?.get(step.id)?.input, did: did && typeof did === 'object' ? (did as CallTrace) : known?.get(step.id)?.did });
         }
       }
     }),

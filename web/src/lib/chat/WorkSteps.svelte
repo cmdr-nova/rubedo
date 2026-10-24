@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Session } from '../api';
-  import { summarize, type Step } from '../burst';
+  import { pythonCellTitle, summarize, type Step } from '../burst';
   import { jsonField, madeIn, type Block, type Made, type Transcript } from '../transcript.svelte';
   import Markdown from './Markdown.svelte';
   import ToolStep from './ToolStep.svelte';
@@ -120,7 +120,7 @@
         {:else if step.kind === 'tool'}
           <ToolStep entry={step.entry} name={step.name} done={step.done} {transcript} />
         {:else if step.kind === 'progress'}
-          <p class="running"><span class="spinner" aria-label="running"></span><span class="name">{step.name}</span><span class="preview">{step.preview.split('\n').find((line) => line.trim())?.trim() ?? ''}</span></p>
+          <p class="running"><span class="spinner" aria-label="running"></span><span class="name">{step.name}</span><span class="preview">{step.name === 'python' ? pythonCellTitle(step.preview) : (step.preview.split('\n').find((line) => line.trim())?.trim() ?? '')}</span></p>
         {/if}
       {/each}
     </div>

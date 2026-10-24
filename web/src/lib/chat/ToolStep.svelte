@@ -2,6 +2,7 @@
   import type { HistoryEntry } from '../api';
   import { jsonField, type Transcript } from '../transcript.svelte';
   import { traceLink } from '../tracelink.svelte';
+  import { pythonCellTitle } from '../burst';
 
   // One tool call in a turn's steps: a line naming what ran, opening to the
   // code and what came back. Full content is fetched on opening.
@@ -18,7 +19,8 @@
     if (!input) return null;
     const first = Object.values(input).find((value) => typeof value === 'string') as string | undefined;
     const code = typeof input.code === 'string' ? input.code : first;
-    return code?.split('\n').find((line) => line.trim())?.trim() ?? null;
+    if (!code) return null;
+    return tool === 'python' ? pythonCellTitle(code) : (code.split('\n').find((line) => line.trim())?.trim() ?? null);
   }
 
   // The python tool answers with a JSON record; show its output and value.

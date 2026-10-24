@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
+const burstSource = stripTypeScriptTypes(await readFile(new URL('../src/lib/burst.ts', import.meta.url), 'utf8'));
+const { pythonCellTitle } = await import(`data:text/javascript;base64,${Buffer.from(burstSource).toString('base64')}`);
 const source = stripTypeScriptTypes((await readFile(new URL('../src/lib/trace.ts', import.meta.url), 'utf8')).replace(/^import .*;$/gm, ''));
 let imports = 0;
 const iso = (ms) => new Date(ms).toISOString();
@@ -40,9 +42,10 @@ async function fixture({ old = false } = {}) {
       const rows = (requests.get(id) ?? []).filter((r) => r.sequence > after);
       return { items: rows.slice(0, limit), next: rows.length > limit ? 'more' : null };
     },
+    pythonCellTitle,
   };
   globalThis.__traceAPI = api;
-  const prelude = 'const {ApiError,busy,jsonField,listChildren,listJobs,readHistory,readRequests,readContentBatch} = globalThis.__traceAPI;';
+  const prelude = 'const {ApiError,busy,jsonField,listChildren,listJobs,readHistory,readRequests,readContentBatch,pythonCellTitle} = globalThis.__traceAPI;';
   const mod = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString('base64')}#${++imports}`);
   delete globalThis.__traceAPI;
   const cursor = new mod.TraceCursor();
@@ -132,7 +135,7 @@ test('long tasks paginate once, then request only the tail', async () => {
 
 test('hydration keeps an earlier input when its result arrives and skips filled details', async () => {
   const f = await fixture();
-  const step = { id: 'tool', entry: 'call' };
+  const step = { id: 'tool', entry: 'call', name: 'python' };
   const trace = { lanes: [{ id: 'root', steps: [step] }] };
   f.content.set('call', { arguments: '{"code":"print(1)"}' });
   const known = await f.details(trace);
