@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Session } from '../api';
-  import { pythonCellTitle, summarize, type Step } from '../burst';
+  import { summarize, type Step } from '../burst';
   import { jsonField, madeIn, type Block, type Made, type Transcript } from '../transcript.svelte';
   import Markdown from './Markdown.svelte';
   import ToolStep from './ToolStep.svelte';
@@ -33,7 +33,7 @@
     summarize(
       steps.flatMap((step): Step[] => {
         if (step.kind === 'thinking') return [{ kind: 'thinking', ms: step.ms }];
-        if (step.kind === 'tool') return [{ kind: 'tool', name: step.name, args: jsonField(step.entry, 'arguments') as Record<string, unknown> | undefined, trace: step.trace, failed: step.failed }];
+        if (step.kind === 'tool') return [{ kind: 'tool', name: step.name, title: step.entry.tool?.title, args: jsonField(step.entry, 'arguments') as Record<string, unknown> | undefined, trace: step.trace, failed: step.failed }];
         return [];
       }),
       session?.workspace ?? '',
@@ -93,7 +93,6 @@
 
   function progressLabel(step: { name: string; title?: string | null; preview: string }): string {
     if (step.title) return step.title;
-    if (step.name === 'python') return pythonCellTitle(step.preview);
     return step.preview.split('\n').find((line) => line.trim())?.trim() ?? '';
   }
 </script>

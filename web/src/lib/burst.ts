@@ -11,6 +11,7 @@ export interface Step {
   kind: 'thinking' | 'tool';
   ms?: number | null;
   name?: string;
+  title?: string | null;
   args?: Record<string, unknown>;
   trace?: Trace;
   failed?: boolean;
@@ -48,25 +49,7 @@ function firstLine(text: string): string {
   return text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
 }
 
-/** Extracts a python cell's title comment or falls back to its first code line. */
-export function pythonCellTitle(code: string): string {
-  let fallback = '';
-  for (const raw of code.split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (!fallback) {
-      if (line.startsWith('#') && !line.startsWith('#!')) {
-        let title = line.replace(/^#+/, '');
-        if (title.startsWith(' ')) title = title.slice(1);
-        title = title.trim();
-        if (title) return title;
-      }
-      fallback = line;
-    }
-    if (!line.startsWith('#')) return line;
-  }
-  return fallback;
-}
+
 
 /** What a command line runs: the program, and its subcommand when it has one. */
 export function commandName(command: string): string {
@@ -162,7 +145,8 @@ export function summarize(steps: Step[], workspace: string): Summary {
       continue;
     }
     const code = typeof step.args?.code === 'string' ? step.args.code : '';
-    if (step.name === 'python') python.add(oneLine(pythonCellTitle(code)).slice(0, 48) || 'cell');
+    const label = step.title || (code ? firstLine(code) : '');
+    if (step.name === 'python') python.add(oneLine(label).slice(0, 48) || 'cell');
     else if (step.name) used.add(step.name);
   }
   const edits = edited.keys;
