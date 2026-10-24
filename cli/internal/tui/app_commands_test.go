@@ -101,7 +101,7 @@ func TestModelChangeCapturesProviderAndCapBeforeExecution(t *testing.T) {
 			session := &daemon.Session{ID: "original", Provider: "old", ETag: "\"session-a\""}
 			app := &AppModel{Conn: conn, ActiveSession: session, Profiles: config.Profiles{ETag: "\"providers-a\"", Providers: map[string]config.Settings{"new": {Protocol: "responses"}}}, SettingsETags: map[string]string{"models": "\"models-a\""}}
 			raised := true
-			cmd := app.changeModelCmd("chosen", "new", "high", &raised, 7, "provider/cap")
+			cmd := app.changeModelCmd("chosen", "new", "high", capChange{CapKey: "provider/cap", Raise: &raised}, 7)
 			session.ID, session.Provider = "changed", "new"
 			raised = false
 			app.Conn, app.ActiveSession = nil, nil

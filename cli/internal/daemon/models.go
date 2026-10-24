@@ -17,6 +17,9 @@ type Model struct {
 	Efforts, Input              []string
 	Context, MaxContext, Output int
 	Raised                      bool
+	// CompactAt is the tokens every session compacts this model at; zero
+	// follows the model's window.
+	CompactAt int
 }
 type EffortResult struct {
 	Effort, Message, ETag string
@@ -35,6 +38,15 @@ type ModelChangeRequest struct {
 type ModelContextCapRequest struct {
 	CapKey, ETag string
 	Enabled      bool
+}
+
+// ModelCapsRequest changes what is saved for one model in one write: raise its
+// cap, set the window it compacts at, or clear that window with zero. A nil
+// field is left as it is.
+type ModelCapsRequest struct {
+	CapKey, ETag string
+	Raise        *bool
+	CompactAt    *int
 }
 
 func ListProfileModels(ctx context.Context, conn *Connection, profile config.Settings) ([]Model, error) {
@@ -68,7 +80,7 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 			if row.ID == "" || row.CapKey == "" || row.Efforts == nil {
 				return fieldError("model")
 			}
-			model := Model{ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised}
+			model := Model{ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
 			for _, effort := range row.Efforts {
 				model.Efforts = append(model.Efforts, effort.ID)
 			}
@@ -112,12 +124,32 @@ func ChangeModel(ctx context.Context, conn *Connection, id string, request Model
 	return selection, nil
 }
 func SetModelContextCap(ctx context.Context, conn *Connection, request ModelContextCapRequest) (string, error) {
+	return SetModelCaps(ctx, conn, ModelCapsRequest{CapKey: request.CapKey, ETag: request.ETag, Raise: &request.Enabled})
+}
+
+// SetModelCaps saves the changes in request and returns the settings' new ETag.
+func SetModelCaps(ctx context.Context, conn *Connection, request ModelCapsRequest) (string, error) {
 	if request.CapKey == "" {
 		return "", fieldError("model cap key")
 	}
+	patch := map[string]any{}
+	if request.Raise != nil {
+		patch["raised_caps"] = map[string]bool{request.CapKey: *request.Raise}
+	}
+	if request.CompactAt != nil {
+		patch["compact_at"] = map[string]any{request.CapKey: optionalWindow(*request.CompactAt)}
+	}
 	var change protocol.ModelSettingsChange
-	err := patchSettingsGroup(ctx, conn, "models", request.ETag, map[string]any{"raised_caps": map[string]bool{request.CapKey: request.Enabled}}, &change)
+	err := patchSettingsGroup(ctx, conn, "models", request.ETag, patch, &change)
 	return change.Resource.ETag, err
+}
+
+// optionalWindow is a window for the settings patch, null for none.
+func optionalWindow(tokens int) any {
+	if tokens == 0 {
+		return nil
+	}
+	return tokens
 }
 func ReadEffort(ctx context.Context, conn *Connection, session Session) (EffortResult, error) {
 	params := protocol.ListModelsParams{Model: &session.Model}

@@ -1342,9 +1342,14 @@ fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {
     "" -> info.source
     provider -> provider <> " " <> info.source
   }
-  let source = case Some(tokens) == info.context_tokens {
+  let raised = selection.raised_window(info)
+  let source = case raised == info.context_tokens {
     True -> source
     False -> source <> "; cap raised"
+  }
+  let source = case Some(tokens) == raised {
+    True -> source
+    False -> source <> "; compact-at"
   }
   compaction.Capacity(tokens, source)
 }

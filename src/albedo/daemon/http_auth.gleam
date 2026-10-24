@@ -73,7 +73,7 @@ pub fn settings(
             "catalog_revision",
             "choices",
           ]
-          "models" -> ["raised_caps"]
+          "models" -> ["raised_caps", "compact_at"]
           _ -> ["thinking", "tools", "dismissed_notices", "web_allow"]
         }
         use patch <- result.try(http_api.body(req, allowed, decode.dynamic))

@@ -173,7 +173,27 @@ func (m *AppModel) loadCommandCatalogCmd(gen int) tea.Cmd {
 	}
 }
 
-func (m *AppModel) changeModelCmd(model, provider, effort string, raiseCap *bool, gen int, capKey string) tea.Cmd {
+// capChange is what the model picker changed about a model's context besides
+// the model itself, by the model's cap key. Nil fields were left alone.
+type capChange struct {
+	CapKey    string
+	Raise     *bool
+	CompactAt *int
+}
+
+// captured is c with its choices copied, so the command keeps what was chosen
+// when it was made.
+func (c capChange) captured() capChange {
+	if c.Raise != nil {
+		c.Raise = new(*c.Raise)
+	}
+	if c.CompactAt != nil {
+		c.CompactAt = new(*c.CompactAt)
+	}
+	return c
+}
+
+func (m *AppModel) changeModelCmd(model, provider, effort string, caps capChange, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID, currentProvider, etag string
 	if hasSession {
@@ -182,11 +202,8 @@ func (m *AppModel) changeModelCmd(model, provider, effort string, raiseCap *bool
 	modelsETag := m.SettingsETags["models"]
 	providersETag := m.Profiles.ETag
 	profiles := maps.Clone(m.Profiles.Providers)
-	saveCap := raiseCap != nil
-	var capEnabled bool
-	if saveCap {
-		capEnabled = *raiseCap
-	}
+	saveCaps := caps.Raise != nil || caps.CompactAt != nil
+	caps = caps.captured()
 	return func() tea.Msg {
 		if conn == nil || !hasSession {
 			return modelChangedMsg{Err: errors.New("no active session or connection"), SessionID: sessionID, Gen: gen}
@@ -211,8 +228,8 @@ func (m *AppModel) changeModelCmd(model, provider, effort string, raiseCap *bool
 			return changed
 		}
 		// Keep the confirmed switch if the following cap update fails.
-		if saveCap {
-			updatedETag, err := daemon.SetModelContextCap(context.Background(), conn, daemon.ModelContextCapRequest{CapKey: capKey, ETag: modelsETag, Enabled: capEnabled})
+		if saveCaps {
+			updatedETag, err := daemon.SetModelCaps(context.Background(), conn, daemon.ModelCapsRequest{CapKey: caps.CapKey, ETag: modelsETag, Raise: caps.Raise, CompactAt: caps.CompactAt})
 			if err != nil {
 				changed.Err = fmt.Errorf("switched model; context cap update: %w", err)
 				return changed
@@ -385,7 +402,7 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 		case "/model":
 			if msg.Args != "" {
 				m.ModelGen++
-				return m.changeModelCmd(msg.Args, "", "", nil, m.ModelGen, ""), true
+				return m.changeModelCmd(msg.Args, "", "", capChange{}, m.ModelGen), true
 			}
 			return m.openModelPicker(), true
 		case "/work", "/paperclips":

@@ -154,6 +154,7 @@ pub fn groups(
   )
   use composition <- result.try(composition_groups(documents))
   use raised <- result.try(section(extensions, "raisedCaps"))
+  use compact_at <- result.try(section(extensions, "compactAt"))
   use ui <- result.try(ui_group(picker))
   let providers =
     object([
@@ -178,6 +179,7 @@ pub fn groups(
           "models",
           object([
             #("raised_caps", object(dict.to_list(raised))),
+            #("compact_at", object(dict.to_list(compact_at))),
             #("cache_ttl_priors", dynamic.list(priors)),
           ]),
         ),

@@ -1,9 +1,11 @@
 //// A session's saved extension selection: which extensions it runs over the
 //// installed set and the global defaults, how a change is proposed, checked
-//// and recorded, the raised context caps, and the summaries the UI shows.
+//// and recorded, the raised context caps and saved compact-at windows, and
+//// the summaries the UI shows.
 
 import albedo/daemon/family
 import albedo/daemon/store
+import albedo/harness/context_limits
 import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/page
@@ -11,6 +13,7 @@ import albedo/harness/protect
 import albedo/harness/settings
 import gleam/dict
 import gleam/dynamic/decode
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -154,12 +157,38 @@ pub fn raise_cap(model: String, raised: Bool) -> Result(Nil, String) {
   }
 }
 
-/// The window a session on this model gets: the provider's maximum once the
-/// user raised the cap, its default window otherwise.
-pub fn window(info: extension.ModelInfo) -> Option(Int) {
+/// The window the user saved for a model to compact against, from the
+/// `compactAt` section of extensions.json. An unreadable file, or an entry
+/// that is no window the daemon accepts, saves nothing.
+pub fn compact_at(model: String) -> Option(Int) {
+  settings.load("compactAt", decode.dict(decode.string, decode.int), dict.new())
+  |> result.unwrap(dict.new())
+  |> dict.get(model)
+  |> option.from_result
+  |> option.then(fn(tokens) {
+    case context_limits.is_window(tokens) {
+      True -> Some(tokens)
+      False -> None
+    }
+  })
+}
+
+/// The model's window before any saved compact-at: the provider's maximum
+/// once the user raised the cap, its default window otherwise.
+pub fn raised_window(info: extension.ModelInfo) -> Option(Int) {
   case info.max_context_tokens, list.contains(raised_caps(), info.model) {
     Some(max), True -> Some(max)
     _, _ -> info.context_tokens
+  }
+}
+
+/// The window a session on this model gets: its saved compact-at when that
+/// is below the model's window, the model's window otherwise.
+pub fn window(info: extension.ModelInfo) -> Option(Int) {
+  case compact_at(info.model), raised_window(info) {
+    Some(saved), Some(model) -> Some(int.min(saved, model))
+    Some(saved), None -> Some(saved)
+    None, model -> model
   }
 }
 

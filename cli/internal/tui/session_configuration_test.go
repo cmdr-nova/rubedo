@@ -134,7 +134,7 @@ func TestRefusedModelChangeReadsTheValidatorBeforeTheNextAttempt(t *testing.T) {
 	app.Profiles.ETag = `"providers-a"`
 	t.Cleanup(app.Chat.Close)
 
-	refused := app.changeModelCmd("second", "old", "", nil, app.ModelGen, "")()
+	refused := app.changeModelCmd("second", "old", "", capChange{}, app.ModelGen)()
 	_, command := app.Update(refused)
 	if app.ActiveSession.ETag != `"seen-a"` {
 		t.Fatalf("a refused change moved the validator to %q", app.ActiveSession.ETag)
@@ -145,7 +145,7 @@ func TestRefusedModelChangeReadsTheValidatorBeforeTheNextAttempt(t *testing.T) {
 		t.Fatalf("refusal left validator %q, want the refreshed one", app.ActiveSession.ETag)
 	}
 
-	accepted := app.changeModelCmd("second", "old", "", nil, app.ModelGen, "")()
+	accepted := app.changeModelCmd("second", "old", "", capChange{}, app.ModelGen)()
 	if message, ok := accepted.(modelChangedMsg); !ok || message.Err != nil {
 		t.Fatalf("retried change failed: %+v", accepted)
 	}
@@ -203,7 +203,7 @@ func TestRefusedProviderDefaultReadsTheGroupBeforeTheNextAttempt(t *testing.T) {
 	app.Profiles.ETag = `"providers-b"`
 	t.Cleanup(app.Chat.Close)
 
-	refused := app.changeModelCmd("second", "old", "", nil, app.ModelGen, "")()
+	refused := app.changeModelCmd("second", "old", "", capChange{}, app.ModelGen)()
 	changed, ok := refused.(modelChangedMsg)
 	if !ok || changed.Err == nil || changed.Selection == nil {
 		t.Fatalf("refused default save: %+v", refused)
@@ -220,7 +220,7 @@ func TestRefusedProviderDefaultReadsTheGroupBeforeTheNextAttempt(t *testing.T) {
 	if app.Profiles.ETag != `"providers-a"` {
 		t.Fatalf("providers group kept %q after its read", app.Profiles.ETag)
 	}
-	accepted := app.changeModelCmd("second", "old", "", nil, app.ModelGen, "")()
+	accepted := app.changeModelCmd("second", "old", "", capChange{}, app.ModelGen)()
 	if message, ok := accepted.(modelChangedMsg); !ok || message.Err != nil {
 		t.Fatalf("retried change failed: %+v", accepted)
 	}

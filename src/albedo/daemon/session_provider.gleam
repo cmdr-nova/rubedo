@@ -140,14 +140,23 @@ pub fn read_compact_at(
         <> int.to_string(tokens)
         <> "-token window.",
     )
-    option.None, option.Some(tokens) -> #(
-      "model",
-      "This session uses "
-        <> state.info.model
-        <> "'s "
-        <> int.to_string(tokens)
-        <> "-token window; /compact-at <tokens> overrides it for this session.",
-    )
+    option.None, option.Some(tokens) -> {
+      let origin = case selection.compact_at(state.info.model) {
+        option.Some(saved) if saved == tokens ->
+          " (saved for this model in /model)"
+        _ -> ""
+      }
+      #(
+        "model",
+        "This session uses "
+          <> state.info.model
+          <> "'s "
+          <> int.to_string(tokens)
+          <> "-token window"
+          <> origin
+          <> "; /compact-at <tokens> overrides it for this session.",
+      )
+    }
     option.None, option.None -> #(
       "unknown",
       "No context window is configured or catalogued for "

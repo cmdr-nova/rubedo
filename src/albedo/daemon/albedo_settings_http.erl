@@ -154,9 +154,13 @@ candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared) ->
     end,
     {Docs#{<<"extensions.json">> => Next}, <<"not_applicable">>};
 candidate(_, <<"models">>, Patch, Docs, _, _, _) ->
-    fields(Patch, [<<"raised_caps">>]), Ext = maps:get(<<"extensions.json">>, Docs),
-    Next = boolean_choices(object(<<"raisedCaps">>, Ext), object(<<"raised_caps">>, Patch)),
-    {Docs#{<<"extensions.json">> => Ext#{<<"raisedCaps">> => Next}}, <<"not_applicable">>};
+    fields(Patch, [<<"raised_caps">>, <<"compact_at">>]), Ext = maps:get(<<"extensions.json">>, Docs),
+    Raised = boolean_choices(object(<<"raisedCaps">>, Ext), object(<<"raised_caps">>, Patch)),
+    Next = case maps:is_key(<<"compact_at">>, Patch) of
+        true -> Ext#{<<"compactAt">> => window_choices(object(<<"compactAt">>, Ext), object(<<"compact_at">>, Patch))};
+        false -> Ext
+    end,
+    {Docs#{<<"extensions.json">> => Next#{<<"raisedCaps">> => Raised}}, <<"not_applicable">>};
 candidate(_, <<"ui">>, Patch, Docs, _, _, _) ->
     fields(Patch, [<<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>]),
     maps:foreach(
@@ -263,6 +267,7 @@ source_choices(Prior, Changes) -> maps:fold(fun
 end, Prior, Changes).
 secret_choices(_, null) -> #{};
 secret_choices(Prior, Changes) -> maps:fold(fun(K, null, Acc) -> maps:remove(K, Acc); (K, V, Acc) -> text(V, 0, 16384), Acc#{K => V} end, Prior, Changes).
+window_choices(Prior, Changes) -> maps:fold(fun(K, null, Acc) -> maps:remove(K, Acc); (K, V, Acc) -> text(K, 1, 512), counter(V, 1, 100000000), Acc#{K => V} end, Prior, Changes).
 boolean_choices(Prior, Changes) -> maps:fold(fun(K, null, Acc) -> maps:remove(K, Acc); (K, V, Acc) when is_boolean(V) -> text(K, 1, 512), Acc#{K => V} end, Prior, Changes).
 
 fields(Map, Allowed) when is_map(Map) -> true = lists:all(fun(K) -> lists:member(K, Allowed) end, maps:keys(Map));

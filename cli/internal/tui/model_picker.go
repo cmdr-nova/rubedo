@@ -21,8 +21,11 @@ type ModelPickerSelectMsg struct {
 	// raises it to the provider's maximum, false restores the default window.
 	RaiseCap *bool
 	CapKey   string
-	Model    string
-	Provider string
+	// CompactAt is set when you changed the tokens the model compacts at
+	// here, for every session: zero clears it.
+	CompactAt *int
+	Model     string
+	Provider  string
 	// Effort is the chosen reasoning level. Empty lets the daemon choose.
 	Effort string
 }
@@ -72,6 +75,12 @@ type ModelPickerModel struct {
 	// the same model under two profiles shares it.
 	caps    map[string]bool
 	efforts map[string]string
+	// windows are compaction windows chosen here, by cap key, zero for
+	// cleared. Like caps they save when you switch.
+	windows map[string]int
+	// edit is the window field in the details pane, live while editing.
+	edit    textinput.Model
+	editing bool
 	// The session's selection when the picker opened.
 	Profile, Model, Effort string
 	Error                  string
@@ -134,6 +143,8 @@ func NewModelPickerModel(conn *daemon.Connection, profiles config.Profiles, mode
 		catalogs:    catalogs,
 		efforts:     map[string]string{},
 		caps:        map[string]bool{},
+		windows:     map[string]int{},
+		edit:        newWindowField(),
 		search:      search,
 	}
 	m.refilter(true)
@@ -268,6 +279,20 @@ func (m ModelPickerModel) raised(r modelRow) bool {
 	return r.model.Raised
 }
 
+// compactAt is the tokens a row's model compacts at: your choice here, else
+// the saved one. Zero follows the model's window.
+func (m ModelPickerModel) compactAt(r modelRow) int {
+	if tokens, ok := m.windows[r.model.CapKey]; ok {
+		return tokens
+	}
+	return r.model.CompactAt
+}
+
+// compactable reports whether a row's model has a window to compact below.
+func compactable(r modelRow) bool {
+	return !r.typed && r.model.Context > 0
+}
+
 // window is the context a row would switch with.
 func (m ModelPickerModel) window(r modelRow) int {
 	if raisable(r.model) && m.raised(r) {
@@ -308,6 +333,9 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		if m.Saving {
 			return m, nil
 		}
+		if m.editing {
+			return m.updateEdit(msg)
+		}
 		switch msg.String() {
 		case "esc", "ctrl+c", "ctrl+d":
 			return m, func() tea.Msg { return ModelPickerCancelMsg{} }
@@ -325,6 +353,9 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 			if raised, changed := m.caps[r.model.CapKey]; changed && raised != r.model.Raised {
 				choice.RaiseCap = &raised
 			}
+			if tokens, changed := m.windows[r.model.CapKey]; changed && tokens != r.model.CompactAt {
+				choice.CompactAt = &tokens
+			}
 			return m, func() tea.Msg { return choice }
 		case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 			m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])
@@ -332,6 +363,13 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		case "tab":
 			if r, ok := m.highlighted(); ok && raisable(r.model) {
 				m.caps[r.model.CapKey] = !m.raised(r)
+				return m, nil
+			}
+		case "ctrl+e":
+			if r, ok := m.highlighted(); ok && compactable(r) {
+				m.editing, m.Error = true, ""
+				m.edit.SetValue(compactTokensOrEmpty(m.compactAt(r)))
+				m.edit.CursorEnd()
 				return m, nil
 			}
 		case "left", "right":
@@ -352,6 +390,47 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		m.refilter(true)
 	}
 	return m, cmd
+}
+
+// updateEdit is the window field's keys: enter keeps the value, esc drops it.
+func (m ModelPickerModel) updateEdit(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {
+	r, ok := m.highlighted()
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.editing, m.Error = false, ""
+	case "enter":
+		if ok && m.keepWindow(r) {
+			m.editing = false
+		}
+	default:
+		var cmd tea.Cmd
+		m.edit, cmd = m.edit.Update(msg)
+		m.Error = ""
+		return m, cmd
+	}
+	return m, nil
+}
+
+// keepWindow takes the field's text as the row's compaction window. An empty
+// field clears it. It reports false, with the reason in Error, when the text
+// is no window the model can compact below.
+func (m *ModelPickerModel) keepWindow(r modelRow) bool {
+	raw := strings.TrimSpace(m.edit.Value())
+	if raw == "" {
+		m.windows[r.model.CapKey] = 0
+		return true
+	}
+	tokens, err := daemon.ParseTokenWindow(raw)
+	if err != nil {
+		m.Error = err.Error()
+		return false
+	}
+	if limit := m.window(r); int(tokens) > limit {
+		m.Error = "past the model's " + compactTokens(limit) + " window"
+		return false
+	}
+	m.windows[r.model.CapKey] = int(tokens)
+	return true
 }
 
 // ── view ───────────────────────────────────────────────────────────────────

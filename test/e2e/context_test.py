@@ -259,6 +259,63 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(limited["compaction"]["input_limit_tokens"], 100000)
         self.assertIn("context-limits (fixture-cap)", limited["compaction"]["source"])
 
+    def test_a_model_compact_at_reaches_every_session_and_only_lowers(self):
+        def fixture():
+            models = self.read(f"/models?provider_profile={self.app.profile}")["items"]
+            return next(item for item in models if item["id"] == "fixture")
+
+        def save(value):
+            with self.app.api("/settings?group=models") as response:
+                etag = response.headers["ETag"]
+                response.read()
+            with self.app.api(
+                "/settings?group=models",
+                {"compact_at": {fixture()["cap_key"]: value}},
+                method="PATCH",
+                headers={"If-Match": etag},
+            ) as response:
+                return json.load(response)
+
+        def compaction(session):
+            self.app.prompt(session, "compact at the model's window").close()
+            self.app.idle(session)
+            return self.read(f"/sessions/{session}/context")["compaction"]
+
+        self.assertIsNone(fixture()["compact_at"])
+        for refused in (0, -5, "100k", 1.5, 100_000_001):
+            with self.assertRaises(urllib.error.HTTPError, msg=refused) as error:
+                save(refused)
+            self.assertEqual(error.exception.code, 400, refused)
+        self.assertIsNone(fixture()["compact_at"])
+
+        settings = save(120000)
+        self.assertEqual(
+            settings["resource"]["value"]["compact_at"], {"fixture": 120000}
+        )
+        self.assertEqual(fixture()["compact_at"], 120000)
+        self.assertEqual(fixture()["default_context_tokens"], 200000)
+        self.assertEqual(fixture()["effective_context_tokens"], 120000)
+
+        # A session that already ran, and one that did not exist yet, both
+        # compact at the model's saved window.
+        limited = compaction(self.session)
+        self.assertEqual(limited["input_limit_tokens"], 120000)
+        self.assertIn("compact-at", limited["source"])
+        later = self.app.session()
+        self.assertEqual(compaction(later)["input_limit_tokens"], 120000)
+        window = self.read(f"/sessions/{later}/context-window")
+        self.assertEqual(window["effective_context_tokens"], 120000)
+        self.assertIn("saved for this model", window["message"])
+
+        # A window past the model's own changes nothing.
+        save(300000)
+        self.assertEqual(fixture()["effective_context_tokens"], 200000)
+        self.assertEqual(compaction(self.session)["input_limit_tokens"], 200000)
+
+        save(None)
+        self.assertIsNone(fixture()["compact_at"])
+        self.assertEqual(compaction(later)["input_limit_tokens"], 200000)
+
     def test_combining_marks_cannot_make_context_pages_unbounded(self):
         message = "a" + "\u0301" * 20000
         self.turn(message)

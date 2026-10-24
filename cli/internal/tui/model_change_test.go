@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"albedo/cli/internal/config"
@@ -37,7 +38,7 @@ func TestModelChangeRetainsConfirmedSelectionWhenCapFails(t *testing.T) {
 			t.Cleanup(app.Chat.Close)
 			app.State, app.ModelPicker.Saving, app.ModelGen = AppStateModelPicker, true, 1
 			raise := true
-			msg := app.changeModelCmd("requested", "provider", "", &raise, app.ModelGen, "provider/cap")().(modelChangedMsg)
+			msg := app.changeModelCmd("requested", "provider", "", capChange{CapKey: "provider/cap", Raise: &raise}, app.ModelGen)().(modelChangedMsg)
 			if msg.Err == nil || msg.Selection == nil {
 				t.Fatalf("lost confirmed switch or following failure: %+v", msg)
 			}
@@ -78,7 +79,7 @@ func TestModelChangeFailureDoesNotApplySelectionOrRaiseCap(t *testing.T) {
 			t.Cleanup(app.Chat.Close)
 			app.State, app.ModelPicker.Saving, app.ModelGen = AppStateModelPicker, true, 1
 			raise := true
-			msg := app.changeModelCmd("requested", "provider", "", &raise, app.ModelGen, "provider/cap")().(modelChangedMsg)
+			msg := app.changeModelCmd("requested", "provider", "", capChange{CapKey: "provider/cap", Raise: &raise}, app.ModelGen)().(modelChangedMsg)
 			updated, cmd := app.Update(msg)
 			app = updated.(*AppModel)
 			if msg.Err == nil || msg.Selection != nil || requests != 1 || cmd != nil {
@@ -125,5 +126,45 @@ func TestModelChangePreservesScreenAfterLeavingPicker(t *testing.T) {
 	app = updated.(*AppModel)
 	if cmd != nil || app.ActiveSession.Model != "confirmed" || app.Chat.Model != "confirmed" || app.State != AppStateSessionPicker {
 		t.Fatal("confirmed switch failed to update its session or changed an unrelated screen")
+	}
+}
+
+func TestModelChangeSavesCapsInOneWrite(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		change capChange
+		want   map[string]any
+	}{
+		{"window only", capChange{CapKey: "provider/cap", CompactAt: new(100_000)}, map[string]any{"compact_at": map[string]any{"provider/cap": float64(100_000)}}},
+		{"cleared", capChange{CapKey: "provider/cap", CompactAt: new(0)}, map[string]any{"compact_at": map[string]any{"provider/cap": nil}}},
+		{"both", capChange{CapKey: "provider/cap", Raise: new(true), CompactAt: new(150_000)}, map[string]any{"raised_caps": map[string]any{"provider/cap": true}, "compact_at": map[string]any{"provider/cap": float64(150_000)}}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var writes []map[string]any
+			conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+				group := r.URL.Query().Get("group")
+				if r.URL.Path == "/sessions/session" {
+					writeSessionChange(w, "session", "requested", "provider")
+					return
+				}
+				if group == "models" {
+					var body map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					writes = append(writes, body)
+				}
+				_ = json.NewEncoder(w).Encode(testwire.SettingsChange(group, testwire.Settings()[group]))
+			})
+			session := &daemon.Session{ID: "session", Model: "old", Provider: "provider", ETag: "\"session-a\""}
+			app := NewAppModel(conn, Bootstrap{Settings: daemon.Settings{Profiles: config.Profiles{ETag: "\"providers-a\"", Providers: map[string]config.Settings{"provider": {Protocol: "responses"}}}}}, session, "", false, nil)
+			app.SettingsETags = map[string]string{"models": "\"models-a\""}
+			t.Cleanup(app.Chat.Close)
+			msg := app.changeModelCmd("requested", "provider", "", scenario.change, 1)().(modelChangedMsg)
+			if msg.Err != nil {
+				t.Fatalf("switch failed: %v", msg.Err)
+			}
+			if len(writes) != 1 || !reflect.DeepEqual(writes[0], scenario.want) {
+				t.Fatalf("model settings writes %v, want one %v", writes, scenario.want)
+			}
+		})
 	}
 }

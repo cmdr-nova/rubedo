@@ -195,3 +195,74 @@ func TestModelPickerTabRaisesAModelsContextCap(t *testing.T) {
 		t.Fatalf("gpt-5.5 should send no cap, got %v", *got)
 	}
 }
+
+func TestModelPickerCompactAtSendsTheWindowOnEnter(t *testing.T) {
+	windowed := func() ModelPickerModel {
+		m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
+		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{
+			{ID: "gpt-5", CapKey: "work/gpt-5", Context: 400_000, CompactAt: 150_000},
+		}})
+		return m
+	}
+	ctrlE := tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+
+	m := windowed()
+	if got := chosen(t, m); got.CompactAt != nil {
+		t.Fatalf("untouched row sent compact at %d", *got.CompactAt)
+	}
+
+	// The field opens on the saved window; a new one replaces it.
+	m = pickerKey(m, ctrlE)
+	if m.edit.Value() != "150k" {
+		t.Fatalf("field opened on %q, want the saved 150k", m.edit.Value())
+	}
+	m.edit.SetValue("")
+	m = pickerKey(m, typed("100k"), enter)
+	if m.editing {
+		t.Fatalf("a valid window left the field open: %q", m.Error)
+	}
+	if got := chosen(t, m); got.CompactAt == nil || *got.CompactAt != 100_000 {
+		t.Fatalf("compact at %v, want 100000", got.CompactAt)
+	}
+
+	// An empty field clears the saved window.
+	m = pickerKey(m, ctrlE)
+	m.edit.SetValue("")
+	m = pickerKey(m, enter)
+	if got := chosen(t, m); got.CompactAt == nil || *got.CompactAt != 0 {
+		t.Fatalf("compact at %v, want 0 to clear", got.CompactAt)
+	}
+
+	// Choosing the saved value back is no change.
+	m = pickerKey(m, ctrlE, typed("150k"), enter)
+	if got := chosen(t, m); got.CompactAt != nil {
+		t.Fatalf("saved window sent again: %d", *got.CompactAt)
+	}
+}
+
+func TestModelPickerCompactAtRefusesWhatItCannotCompactBelow(t *testing.T) {
+	m := pickerKey(loadedPicker(t), tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	// gpt-5 has no catalog cap key here, so the window is the model's 400k.
+	for _, text := range []string{"lots", "2m", "0"} {
+		m.edit.SetValue(text)
+		m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if !m.editing || m.Error == "" {
+			t.Fatalf("%q was accepted (editing=%v)", text, m.editing)
+		}
+	}
+	m = pickerKey(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.editing || m.Error != "" {
+		t.Fatalf("esc left the field open: editing=%v error=%q", m.editing, m.Error)
+	}
+	if got := chosen(t, m); got.CompactAt != nil {
+		t.Fatalf("a refused window was sent: %d", *got.CompactAt)
+	}
+}
+
+func TestModelPickerCompactAtNeedsAKnownWindow(t *testing.T) {
+	m := pickerKey(loadedPicker(t), tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	if r, _ := m.highlighted(); r.model.ID != "o4-mini" || m.editing {
+		t.Fatalf("a model with no catalogued window opened the field (row %s)", r.model.ID)
+	}
+}

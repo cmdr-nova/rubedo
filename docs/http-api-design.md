@@ -344,7 +344,7 @@ that group's canonical representation and its `ETag` header.
 | `extensions` | Global default enablement keyed by extension name. |
 | `extension_settings` | `sections`: the daemon's own sections, then each installed extension's that declares settings, with its `name` in extensions.json, a label saying what it configures, its `category` (`web_search`, `context`, `agents`, `models_and_caching` or `tools`, which `/config` groups sections by), its declared fields (key, label, description, kind `integer`, `text` or `limit`, default, range) and saved values, and the `problem` when its owner cannot use its saved section. A limit takes -1 for no limit. A patch is `values` keyed by section then key; null restores the default. |
 | `capabilities` | Global skill, instruction, and MCP preferences keyed by their stable preference key. |
-| `models` | Per-model raised context choices and the cache TTL prior table, with source and units. |
+| `models` | Per-model raised context choices and saved compact-at windows, and the cache TTL prior table, with source and units. |
 | `ui` | `thinking`, `tools`, `dismissed_notices`, and `web_allow` (the networks `albedo web` serves). Per-session pin, archive, and visits are session fields. |
 
 `PATCH /settings?group={name}` changes exactly one group per request. Its body
@@ -373,8 +373,11 @@ Changing a profile does not implicitly select it. Changing
 Changing a per-model raised-cap choice affects that model's next prepared
 requests across sessions. `models.raised_caps` maps returned `cap_key` values
 to booleans: true uses the advertised maximum, false uses the ordinary limit,
-and null removes a choice. Missing choices default to false. Clients do not
-construct cap keys. Existing requests keep their captured settings.
+and null removes a choice. Missing choices default to false. `models.compact_at`
+maps the same keys to a token count (1 to 100,000,000) every session on that
+model compacts against, or null to remove it. It only lowers: a count above the
+model's window is kept but changes nothing. Clients do not construct cap keys.
+Existing requests keep their captured settings.
 
 Global capability selection accepts `catalog_session_id`, `catalog_revision`,
 and candidate-ID `choices`; the daemon resolves the IDs to preference keys.
@@ -451,7 +454,7 @@ selection uses the session override, then the global preference, then true.
 A definition with `enabled: false` remains unavailable regardless of selection.
 Global MCP preference changes use the same catalog revision guard as global
 skill and instruction choices. Other group writes use `extensions.defaults`,
-`models.raised_caps`, or `ui.thinking`, `ui.tools`, `ui.dismissed_notices`, and `ui.web_allow`.
+`models.raised_caps`, `models.compact_at`, or `ui.thinking`, `ui.tools`, `ui.dismissed_notices`, and `ui.web_allow`.
 Capabilities read as `preferences` keyed by stable preference key; their
 write-only selection fields are siblings in the capabilities group.
 
@@ -1018,7 +1021,7 @@ Neither runtime action automatically retries an uncertain external effect.
 `endpoint` for a not-yet-saved profile. It always returns model objects,
 never a mode-dependent array of plain IDs. Objects contain ID, label, effort
 choices, default and effective context tokens, nullable maximum context and
-output tokens, input modalities, image edge, raised state, and cache policy.
+output tokens, input modalities, image edge, raised state, saved compact-at window, and cache policy.
 Unknown facts are nullable. Optional `model` returns a single metadata row
 for a requested ID, including an unlisted manual ID and its `cap_key`.
 Manual IDs remain accepted when the provider cannot enumerate them.

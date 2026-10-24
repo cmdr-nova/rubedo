@@ -585,6 +585,7 @@ fn model_json(
     ),
     #("image_edge", json.null()),
     #("raised", json.bool(list.contains(selection.raised_caps(), model.id))),
+    #("compact_at", json.nullable(selection.compact_at(model.id), json.int)),
     #("cap_key", json.string(model.id)),
     #(
       "cache_policy",

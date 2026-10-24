@@ -5963,6 +5963,12 @@ components:
           type: object
           additionalProperties:
             type: boolean
+        compact_at:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+            maximum: 100000000
         cache_ttl_priors:
           type: array
           items:
@@ -5979,9 +5985,18 @@ components:
             anyOf:
             - type: boolean
             - type: 'null'
-      description: Keys are cap_key values from model metadata. True raises to the advertised maximum;
-        false uses the ordinary limit; null clears the choice. A missing choice defaults to false. Only
-        raised_caps is writable.
+        compact_at:
+          type: object
+          additionalProperties:
+            anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 100000000
+            - type: 'null'
+      description: Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised
+        maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false.
+        For compact_at, a token count is the window every session on that model compacts against, as long
+        as it is below the model's window; null clears it. Only raised_caps and compact_at are writable.
       additionalProperties: false
     UISettings:
       type: object
@@ -9793,6 +9808,12 @@ components:
           - type: 'null'
         raised:
           type: boolean
+        compact_at:
+          anyOf:
+          - $ref: '#/components/schemas/Counter'
+          - type: 'null'
+          description: The window the user saved for this model, below its own; null or absent follows
+            the model.
         cap_key:
           $ref: '#/components/schemas/ID'
         cache_policy:

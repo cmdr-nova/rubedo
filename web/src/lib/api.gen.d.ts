@@ -1756,12 +1756,18 @@ export interface components {
             raised_caps: {
                 [key: string]: boolean;
             };
+            compact_at?: {
+                [key: string]: number;
+            };
             cache_ttl_priors: components["schemas"]["CachePrior"][];
         };
-        /** @description Keys are cap_key values from model metadata. True raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. Only raised_caps is writable. */
+        /** @description Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. For compact_at, a token count is the window every session on that model compacts against, as long as it is below the model's window; null clears it. Only raised_caps and compact_at are writable. */
         ModelSettingsPatch: {
             raised_caps?: {
                 [key: string]: boolean | null;
+            };
+            compact_at?: {
+                [key: string]: number | null;
             };
         };
         UISettings: {
@@ -3432,6 +3438,8 @@ export interface components {
             input_modalities: string[];
             image_edge: number | null;
             raised: boolean;
+            /** @description The window the user saved for this model, below its own; null or absent follows the model. */
+            compact_at?: components["schemas"]["Counter"] | null;
             cap_key: components["schemas"]["ID"];
             cache_policy: {
                 ttl_seconds: components["schemas"]["Counter"] | null;

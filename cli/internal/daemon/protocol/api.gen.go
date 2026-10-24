@@ -1743,7 +1743,10 @@ type Model struct {
 	} `json:"cache_policy"`
 
 	// CapKey Opaque identity. Never infer a resource type or route from its contents.
-	CapKey                 ID       `json:"cap_key"`
+	CapKey ID `json:"cap_key"`
+
+	// CompactAt The window the user saved for this model, below its own; null or absent follows the model.
+	CompactAt              *Counter `json:"compact_at,omitempty" nullable:"true"`
 	DefaultContextTokens   *Counter `json:"default_context_tokens" nullable:"true"`
 	EffectiveContextTokens *Counter `json:"effective_context_tokens" nullable:"true"`
 	Efforts                []struct {
@@ -1784,8 +1787,9 @@ type ModelReloadOutcome struct {
 
 // ModelSettings defines model for ModelSettings.
 type ModelSettings struct {
-	CacheTTLPriors []CachePrior    `json:"cache_ttl_priors"`
-	RaisedCaps     map[string]bool `json:"raised_caps"`
+	CacheTTLPriors []CachePrior     `json:"cache_ttl_priors"`
+	CompactAt      map[string]int64 `json:"compact_at,omitempty"`
+	RaisedCaps     map[string]bool  `json:"raised_caps"`
 }
 
 // ModelSettingsChange defines model for ModelSettingsChange.
@@ -1795,9 +1799,10 @@ type ModelSettingsChange struct {
 	Resource    ModelSettingsResource `json:"resource"`
 }
 
-// ModelSettingsPatch Keys are cap_key values from model metadata. True raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. Only raised_caps is writable.
+// ModelSettingsPatch Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. For compact_at, a token count is the window every session on that model compacts against, as long as it is below the model's window; null clears it. Only raised_caps and compact_at are writable.
 type ModelSettingsPatch struct {
-	RaisedCaps map[string]*bool `json:"raised_caps,omitempty"`
+	CompactAt  map[string]*int64 `json:"compact_at,omitempty"`
+	RaisedCaps map[string]*bool  `json:"raised_caps,omitempty"`
 }
 
 // ModelSettingsResource defines model for ModelSettingsResource.

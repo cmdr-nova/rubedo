@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -276,6 +277,9 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 		}
 		facts = append(facts, [2]string{"cap", state})
 	}
+	if compactable(r) {
+		facts = append(facts, [2]string{"compact", m.compactFact(r)})
+	}
 	if r.model.Output > 0 {
 		facts = append(facts, [2]string{"output", compactTokens(r.model.Output) + " tokens"})
 	}
@@ -283,6 +287,46 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 		facts = append(facts, [2]string{"input", strings.Join(r.model.Input, ", ")})
 	}
 	return facts
+}
+
+// compactFact is where a row's model compacts: the window field while it is
+// open, else the saved or chosen window.
+func (m ModelPickerModel) compactFact(r modelRow) string {
+	faint, dot := DefaultStyles.Faint, DefaultStyles.Decor.Render(" · ")
+	if m.editing {
+		return m.edit.View()
+	}
+	tokens := m.compactAt(r)
+	switch {
+	case tokens != r.model.CompactAt && tokens == 0:
+		return faint.Render("model window") + dot + brandInk(1).Render("clears")
+	case tokens != r.model.CompactAt:
+		return brandInk(1).Bold(true).Render("at "+compactTokens(tokens)) + dot + faint.Render("saves on enter")
+	case tokens == 0:
+		return faint.Render("model window")
+	}
+	return "at " + compactTokens(tokens) + dot + faint.Render("all sessions")
+}
+
+// compactTokensOrEmpty seeds the window field: nothing for no window.
+func compactTokensOrEmpty(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return compactTokens(n)
+}
+
+// newWindowField is the details pane's window input.
+func newWindowField() textinput.Model {
+	input := newField()
+	input.Prompt = ""
+	input.Placeholder = "100k"
+	input.SetWidth(10)
+	st := input.Styles()
+	st.Focused.Placeholder = DefaultStyles.Faint
+	input.SetStyles(st)
+	input.Focus()
+	return input
 }
 
 // compactTokens writes a token count as 8k, 400k or 1.05m.
@@ -307,6 +351,9 @@ func (m ModelPickerModel) summary(r modelRow) string {
 	}
 	if raisable(r.model) && m.raised(r) {
 		parts = append(parts, "cap raised")
+	}
+	if tokens := m.compactAt(r); tokens > 0 {
+		parts = append(parts, "compacts at "+compactTokens(tokens))
 	}
 	if r.model.Output > 0 {
 		parts = append(parts, compactTokens(r.model.Output)+" output")
@@ -381,7 +428,14 @@ func (m ModelPickerModel) footer(width int) string {
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
 		hints = append(hints, hint{"tab", "cap"})
 	}
-	left := " " + keyHints(append(hints, hint{"enter", "switch"}, hint{"esc", "back"})...)
+	if r, ok := m.highlighted(); ok && compactable(r) {
+		hints = append(hints, hint{"ctrl+e", "edit"})
+	}
+	hints = append(hints, hint{"enter", "switch"}, hint{"esc", "back"})
+	if m.editing {
+		hints = []hint{{"enter", "keep"}, {"esc", "drop"}}
+	}
+	left := " " + keyHints(hints...)
 	loading, models := 0, 0
 	for _, c := range m.catalogs {
 		if c.loading {

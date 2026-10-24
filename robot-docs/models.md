@@ -59,6 +59,16 @@ A provider can report a larger window than a session uses by default; Codex repo
 
 Compaction, `/context`, and every session on that model then use the maximum from their next request. A catalog reports the maximum as `ModelInfo.max_context_tokens`; a model without one has nothing to raise.
 
+## compact-at
+
+A model can have its own compaction window, saved for every session on it and always at or below the model's window (a larger saved value changes nothing). `ctrl+e` in the `/model` picker edits it for the highlighted model (an empty field clears it; `100k`, `1.5m` and `250000` all parse), saved when you switch models, like the cap. It is stored in the `compactAt` section of `$ALBEDO_HOME/extensions.json`, keyed like `raisedCaps`:
+
+```json
+{ "compactAt": { "gpt-5": 150000 } }
+```
+
+`PATCH /settings?group=models` writes it as `compact_at` (a count, or null to clear), and `GET /models` answers it as `compact_at` beside `raised`. `selection.compact_at` reads it and `selection.window` is the one answer everything uses: the lower of the saved window and the model's window (default, or the maximum once raised). `/context`, `/compact-at` and compaction all see it from the next request; `source` then names it (`…; compact-at`). It sits in the same layer as `context-limits.json`, so a session's own `/compact-at` outranks it, and so does a strategy's configured `contextWindowTokens`. See [compaction](compaction.md).
+
 ## context limits (`context-limits.json`)
 
 `priv/context-limits.json` and `$ALBEDO_HOME/context-limits.json` merge by entry `id` (with local overriding default, and new local ids placed first) using the same `{extension?, host?, model?}` glob matcher as `cache-ttl.json`:
