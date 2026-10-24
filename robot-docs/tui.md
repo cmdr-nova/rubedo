@@ -139,7 +139,7 @@ the stream is one long-lived zstd-coded response ([sessions](sessions.md#stream-
 
 what the client shows about the kernel and the sidebar is pushed, not polled: the stream's reset carries everything on attach, `kernel` arrives when the job facts change, and `glances` when the sidebar's values do. the minute-long read is there for a daemon too old to push them (the events are additive, so an old daemon simply never sends them); a live event bumps `statusRevision`, which drops any reply already in flight.
 
-python cells show their title (from the leading # comment or first code line) in collapsed tool rows (`python · <title>`), burst summaries (`python <title>`, capped at 48 display columns), and live action rows (`running <title>`).
+python cells show their title (supplied by the daemon on history entries and progress events, falling back to line 1 for older daemons) in collapsed tool rows (`python · <title>`), burst summaries (`python <title>`, capped at 48 display columns), and live action rows (`running <title>`).
 
 background work is not a wait. an idle session whose `run()` jobs are still going keeps the status line's static marker (`N background jobs running · <command>`) and the sidebar's job glance, both kept current by the pushed facts, and draws no face: an hour-long job costs the client nothing per second. the face only moves for what the person is waiting on, which is also why an idle session with a job shows the composer's hint — it is a session you can type into.
 

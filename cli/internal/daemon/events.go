@@ -198,6 +198,7 @@ type StreamEvent struct {
 	Strategy       string
 	ToolName       string
 	ToolResult     string
+	ToolTitle      string
 	ProgressCallID string
 	SubmissionIDs  []string
 	Evicted        int

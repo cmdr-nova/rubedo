@@ -159,6 +159,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 			}
 		}
 		event.ToolName, event.ProgressCallID = data.Name, data.ProgressCallID
+		event.ToolTitle = value(data.Title)
 		arguments, _ := dynamicValue(data.Arguments)
 		event.ToolArgs, _ = arguments.(map[string]any)
 		if json.Unmarshal(data.Result, &event.ToolResult) != nil {
@@ -305,6 +306,7 @@ type toolEventData struct {
 	ToolCallID      string                     `json:"tool_call_id"`
 	ProgressCallID  string                     `json:"progress_call_id"`
 	Name            string                     `json:"name"`
+	Title           *string                    `json:"title,omitempty"`
 	Arguments       json.RawMessage            `json:"arguments"`
 	Result          json.RawMessage            `json:"result"`
 	Trace           json.RawMessage            `json:"trace"`

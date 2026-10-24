@@ -98,7 +98,7 @@ func pythonSourceLine(preview *daemon.ToolCodePreview) string {
 	if preview == nil {
 		return ""
 	}
-	return pythonCellTitle(preview.Text)
+	return firstLine(preview.Text)
 }
 
 // renderProgress holds the last tool action in one row; a call still being

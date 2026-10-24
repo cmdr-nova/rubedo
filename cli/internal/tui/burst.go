@@ -179,7 +179,7 @@ func factsOf(entry HistoryEntry) entryFacts {
 	}
 	switch entry.ToolName {
 	case "python":
-		f.py = append(f.py, cmp.Or(pyLabel(arg("code")), "cell"))
+		f.py = append(f.py, cmp.Or(pyLabel(entry.ToolTitle, arg("code")), "cell"))
 	case "shell", "bash":
 		f.ran = append(f.ran, cmp.Or(commandName(arg("command")), entry.ToolName))
 	case "read_file":
@@ -251,9 +251,12 @@ func collect(entries []HistoryEntry) burst {
 
 // pyLabel is what a python cell that ran nothing external was doing: the
 // first line of it, folded and capped.
-func pyLabel(code string) string {
-	line := oneLine(pythonCellTitle(code))
-	return ansi.Truncate(line, 48, "…")
+func pyLabel(title, code string) string {
+	line := title
+	if line == "" {
+		line = firstLine(code)
+	}
+	return ansi.Truncate(oneLine(line), 48, "…")
 }
 
 // clause is a verb and what it acted on: n things, noun in the plural,

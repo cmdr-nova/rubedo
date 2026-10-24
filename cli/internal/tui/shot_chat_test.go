@@ -43,16 +43,16 @@ func init() {
 			}, w, h)
 		}},
 		shotState{name: "settled-titled", view: func(w, h int) string {
-			return renderSettledChatShot("# find which go files label python cells\nprint(1)", w, h)
+			return renderSettledChatShot("find which go files label python cells", "# find which go files label python cells\nprint(1)", w, h)
 		}},
 		shotState{name: "settled-no-title", view: func(w, h int) string {
-			return renderSettledChatShot("import os\nprint(os.getcwd())", w, h)
+			return renderSettledChatShot("", "import os\nprint(os.getcwd())", w, h)
 		}},
 		shotState{name: "settled-long-title", view: func(w, h int) string {
-			return renderSettledChatShot("# examine and categorize all repository files across multiple nested directory structures to compute statistics\nx = 1", w, h)
+			return renderSettledChatShot("examine and categorize all repository files across multiple nested directory structures to compute statistics", "# examine and categorize all repository files across multiple nested directory structures to compute statistics\nx = 1", w, h)
 		}},
 		shotState{name: "settled-cjk-title", view: func(w, h int) string {
-			return renderSettledChatShot("# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
+			return renderSettledChatShot("東京e\u0301界のファイルを検索する", "# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
 		}},
 	)
 }
@@ -71,7 +71,7 @@ func renderLiveChatShot(progress *daemon.ToolProgress, width, height int) string
 	return m.View()
 }
 
-func renderSettledChatShot(code string, width, height int) string {
+func renderSettledChatShot(title, code string, width, height int) string {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
 	client := daemon.NewChatClient(conn, session.ID)
@@ -79,6 +79,7 @@ func renderSettledChatShot(code string, width, height int) string {
 	m.handleStreamEvent(daemon.StreamEvent{
 		Type:       daemon.EventTool,
 		ToolName:   "python",
+		ToolTitle:  title,
 		ToolArgs:   map[string]any{"code": code},
 		ToolResult: `{"status":"ok","output":"done"}`,
 	})

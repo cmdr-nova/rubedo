@@ -283,31 +283,6 @@ func firstLine(text string) string {
 	return ""
 }
 
-// pythonCellTitle extracts a cell's title comment or falls back to its first code line.
-func pythonCellTitle(code string) string {
-	fallback := ""
-	for line := range strings.SplitSeq(code, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if fallback == "" {
-			if strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#!") {
-				title := strings.TrimLeft(line, "#")
-				title = strings.TrimPrefix(title, " ")
-				if title = strings.TrimSpace(title); title != "" {
-					return title
-				}
-			}
-			fallback = line
-		}
-		if !strings.HasPrefix(line, "#") {
-			return line
-		}
-	}
-	return fallback
-}
-
 func toolSummary(entry HistoryEntry) string {
 	arg := func(key string) string {
 		if entry.ToolArgs == nil {
@@ -317,8 +292,11 @@ func toolSummary(entry HistoryEntry) string {
 	}
 	switch entry.ToolName {
 	case "python":
-		if title := pythonCellTitle(arg("code")); title != "" {
-			return "python · " + title
+		if entry.ToolTitle != "" {
+			return "python · " + entry.ToolTitle
+		}
+		if line := firstLine(arg("code")); line != "" {
+			return "python · " + line
 		}
 		return "python"
 	case "shell":
