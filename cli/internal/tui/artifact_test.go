@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/webui"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFindOrStartWebUsesLiveManifest(t *testing.T) {
@@ -45,5 +47,49 @@ func TestClosedBurstKeepsTheNewestArtifactRow(t *testing.T) {
 	rendered := (TranscriptRenderer{}).RenderBurst([]HistoryEntry{made(1), made(2)}, DisplayFlags{}, 120)
 	if strings.Count(rendered, "albedo:artifact:") != 1 || !strings.Contains(rendered, "albedo:artifact:abc.2") {
 		t.Fatalf("a closed burst should offer the newest version once: %q", rendered)
+	}
+}
+
+// fakeWeb stands in for the albedo binary: the script is what `albedo web
+// --no-open` does, and a live manifest is what a started server leaves behind.
+func fakeWeb(t *testing.T, script string) (executable, manifest string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("ALBEDO_HOME", home)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(server.Close)
+	data, _ := json.Marshal(webui.Manifest{PID: os.Getpid(), URL: server.URL})
+	t.Setenv("FAKE_WEB_MANIFEST", string(data))
+	executable = filepath.Join(t.TempDir(), "albedo")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return executable, filepath.Join(home, "web.json")
+}
+
+func TestStartWebFallsBackToAFreePortWhenTheDefaultIsTaken(t *testing.T) {
+	executable, manifest := fakeWeb(t, `case "$*" in
+*"--port 0"*) printf '%s' "$FAKE_WEB_MANIFEST" > "$ALBEDO_HOME/web.json" ;;
+*) echo "cannot listen on 0.0.0.0:4317: address already in use" >&2; exit 1 ;;
+esac`)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	got, err := startWeb(ctx, executable, manifest)
+	if err != nil || !strings.HasPrefix(got, "http://127.0.0.1:") {
+		t.Fatalf("startWeb = %q, %v; want the server the --port 0 attempt started", got, err)
+	}
+}
+
+func TestStartWebReportsWhyTheServerDidNotStart(t *testing.T) {
+	executable, manifest := fakeWeb(t, `echo "cannot listen on 0.0.0.0:4317: address already in use" >&2; exit 1`)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	started := time.Now()
+	_, err := startWeb(ctx, executable, manifest)
+	if err == nil || !strings.Contains(err.Error(), "address already in use") {
+		t.Fatalf("startWeb error = %v; want the child's own message", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatalf("a dead child was waited on for %s", time.Since(started))
 	}
 }

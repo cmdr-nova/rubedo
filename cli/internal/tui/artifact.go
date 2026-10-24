@@ -89,11 +89,27 @@ func findOrStartWeb(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot find albedo web: %w", err)
 	}
-	log, err := os.OpenFile(filepath.Join(filepath.Dir(path), "web.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	return startWeb(ctx, executable, path)
+}
+
+// startWeb starts albedo web on its usual port, so the link people know stays
+// put. If that child dies at once (the port is taken) any free port will do:
+// artifacts open on whatever server runs.
+func startWeb(ctx context.Context, executable, path string) (string, error) {
+	base, err := launchWeb(ctx, executable, path)
+	if err == nil || ctx.Err() != nil {
+		return base, err
+	}
+	return launchWeb(ctx, executable, path, "--port", "0")
+}
+
+func launchWeb(ctx context.Context, executable, path string, extra ...string) (string, error) {
+	logPath := filepath.Join(filepath.Dir(path), "web.log")
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
-	command := exec.Command(executable, "web", "--no-open")
+	command := exec.Command(executable, append([]string{"web", "--no-open"}, extra...)...)
 	command.Stdout, command.Stderr, command.Env = log, log, os.Environ()
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
@@ -101,17 +117,33 @@ func findOrStartWeb(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
 	_ = log.Close()
-	go func() { _ = command.Wait() }() // reaped when it stops, not left as a zombie
+	exited := make(chan error, 1)
+	go func() { exited <- command.Wait() }() // also reaps it when it stops
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return "", errors.New("albedo web did not start within 8 seconds")
+		case err := <-exited:
+			if err != nil {
+				return "", webFailure(logPath, err)
+			}
+			exited = nil // it started its background server and left
 		case <-ticker.C:
 			if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
 				return manifest.URL, nil
 			}
 		}
 	}
+}
+
+// webFailure is the last line the server logged, which says why it stopped.
+func webFailure(logPath string, err error) error {
+	output, _ := os.ReadFile(logPath)
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		text = err.Error()
+	}
+	return errors.New(text[strings.LastIndex(text, "\n")+1:])
 }
