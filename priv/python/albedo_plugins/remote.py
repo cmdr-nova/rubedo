@@ -811,7 +811,7 @@ class RemoteConnection:
             except Exception as error:
                 # A busy session refuses rather than queueing, as it does for a
                 # local job's wake, so this retries until the run ends.
-                if getattr(error, "code", "") != "busy":
+                if getattr(error, "code", "") not in ("busy", "unknown"):
                     return  # the daemon is gone, or the session is shutting down
                 await asyncio.sleep(NOTICE_RETRY)
 
@@ -1361,12 +1361,14 @@ class FallbackJob(JobOutput):
                 await host_call("jobs.completed", self._notice())
                 return
             except HostErrorType as error:
-                if getattr(error, "code", "") != "busy":
-                    self.capture.write(f"\n[completion notice not delivered: {error}\n")
+                if getattr(error, "code", "") not in ("busy", "unknown"):
+                    self.capture.write(
+                        f"\n[completion notice not delivered: {error}]\n"
+                    )
                     return
             except Exception:
                 return  # the kernel is going away; the result stays on the handle
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(NOTICE_RETRY)
 
     def _notice(self) -> dict[str, object]:
         """The wake turn's display text, model text, and the facts behind both."""

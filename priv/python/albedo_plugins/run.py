@@ -835,11 +835,11 @@ async def _announce() -> None:
         try:
             await notify("jobs.completed", notice([job._facts() for job in batch]))
         except Exception as error:
-            if getattr(error, "code", "") == "busy":
+            if getattr(error, "code", "") in ("busy", "unknown"):
                 await asyncio.sleep(NOTICE_RETRY)
                 continue
             for job in batch:
-                job.capture.write(f"\n[completion notice not delivered: {error}\n")
+                job.capture.write(f"\n[completion notice not delivered: {error}]\n")
         for job in batch:
             owed.pop(job.id, None)
 

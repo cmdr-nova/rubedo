@@ -1380,7 +1380,7 @@ async def announce_cells() -> None:
         try:
             await host("cells.completed", {"display": display, "text": text})
         except Exception as error:
-            if getattr(error, "code", "") == "busy":
+            if getattr(error, "code", "") in ("busy", "unknown"):
                 await asyncio.sleep(2)
                 continue
             for id in batch:

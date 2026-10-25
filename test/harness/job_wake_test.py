@@ -153,6 +153,21 @@ class WakeProtocolTest(unittest.TestCase):
             {
                 "type": "reply",
                 "id": retry["id"],
+                "value": {
+                    "ok": False,
+                    "code": "unknown",
+                    "message": "albedo restarted while this call ran",
+                },
+            }
+        )
+        after_restart = self.owner.wait_for(
+            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
+            timeout=RETRY_WINDOW,
+        )
+        self.owner.send(
+            {
+                "type": "reply",
+                "id": after_restart["id"],
                 "value": {"ok": False, "code": "unavailable", "message": "no session"},
             }
         )
