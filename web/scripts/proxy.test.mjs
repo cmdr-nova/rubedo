@@ -7,7 +7,7 @@ import { createServer as createHTTPServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -31,8 +31,7 @@ function readUntil(socket, complete) {
   });
 }
 
-test('Vite upgrades /api/events with the daemon token and without browser headers', { timeout: 10000 }, async () => {
-  const home = await mkdtemp(join(tmpdir(), 'albedo-vite-proxy-'));
+describe('Vite daemon proxy', () => {
   const previousHome = process.env.ALBEDO_HOME;
   const backend = createHTTPServer();
   const upstreamSockets = new Set();
@@ -54,10 +53,14 @@ test('Vite upgrades /api/events with the daemon token and without browser header
       socket.on('data', (chunk) => socket.write(chunk));
     });
   });
+  let home;
   let vite;
   let client;
   let forbidden;
-  try {
+
+  // Cold Vite/Svelte startup is separate from the upgrade's protocol budget.
+  before(async () => {
+    home = await mkdtemp(join(tmpdir(), 'albedo-vite-proxy-'));
     await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve));
     await writeFile(join(home, 'daemon.json'), JSON.stringify({
       port: backend.address().port, token: 'daemon-secret',
@@ -72,6 +75,20 @@ test('Vite upgrades /api/events with the daemon token and without browser header
       optimizeDeps: { noDiscovery: true, include: [] },
     });
     await vite.listen();
+  }, { timeout: 60000 });
+
+  after(async () => {
+    client?.destroy();
+    forbidden?.destroy();
+    for (const socket of upstreamSockets) socket.destroy();
+    await vite?.close();
+    await new Promise((resolve) => backend.close(resolve));
+    if (previousHome === undefined) delete process.env.ALBEDO_HOME;
+    else process.env.ALBEDO_HOME = previousHome;
+    if (home) await rm(home, { recursive: true, force: true });
+  }, { timeout: 10000 });
+
+  test('Vite upgrades /api/events with the daemon token and without browser headers', { timeout: 10000 }, async () => {
     const port = vite.httpServer.address().port;
     client = connect({ host: '127.0.0.1', port });
     client.setTimeout(5000, () => client.destroy(new Error('proxy handshake timed out')));
@@ -107,14 +124,5 @@ test('Vite upgrades /api/events with the daemon token and without browser header
     forbidden.write(handshake.replace(`Origin: http://127.0.0.1:${port}`, 'Origin: https://evil.example'));
     assert.match((await rejection).toString(), /^HTTP\/1\.1 403 /);
     assert.equal(upgrades, 1, 'foreign origin reached the daemon');
-  } finally {
-    client?.destroy();
-    forbidden?.destroy();
-    for (const socket of upstreamSockets) socket.destroy();
-    await vite?.close();
-    await new Promise((resolve) => backend.close(resolve));
-    if (previousHome === undefined) delete process.env.ALBEDO_HOME;
-    else process.env.ALBEDO_HOME = previousHome;
-    await rm(home, { recursive: true, force: true });
-  }
+  });
 });
