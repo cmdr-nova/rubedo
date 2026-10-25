@@ -9,7 +9,7 @@ decision to stop supporting that upgrade path.
 
 | Supported data | Implementation owner | Coverage |
 | --- | --- | --- |
-| Older core and extension schemas, inline images, and session preferences | Core migrations, extension-contributed migrations, and preference import | [startup scenarios](../test/e2e/migrations_test.py), [migration ordering](../test/harness/migration_test.gleam) |
+| Older core and extension schemas, inline images, and session preferences | Core migrations, extension-contributed migrations, and preference import | [startup scenarios](../test/e2e/migrations_test.py), [mail schema upgrade](../test/daemon/mail_migration_test.gleam), [migration ordering](../test/harness/migration_test.gleam) |
 | Older transcript metadata, titles, and timestamps | Conversation columns and transcript classification | [conversation tests](../test/daemon/conversation_test.gleam), [metadata backfill](../test/daemon/transcript_sources_test.gleam) |
 | Inline image records and TEXT image payloads | Image-store and cell-image migrations | [image-store tests](../test/daemon/image_store_test.gleam), [cell image readers](../test/harness/tool_image_test.gleam) |
 | Legacy item-count compaction state | Rolling's lazy compatibility reader | [rolling tests](../test/harness/rolling_test.gleam) |

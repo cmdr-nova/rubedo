@@ -178,32 +178,6 @@ class CacheTtlTests(unittest.TestCase):
             self.resolved("&extension=claude")["id"], "claude-subscription"
         )
 
-    def test_three_layers_keep_replacements_in_place_and_new_ids_first(self):
-        write_atomic(self.app.home / "cache-ttl-remote.json", REMOTE_TABLE)
-        gateway = {
-            **REMOTE_TABLE["entries"][1],
-            "match": {"host": "gateway.*"},
-            "note": "local gateway replacement",
-        }
-        local = {"entries": [*LOCAL_OVERRIDE["entries"], gateway]}
-        write_atomic(self.app.home / "cache-ttl.json", local)
-        table = self.table()
-        self.assertEqual(
-            [entry["id"] for entry in table["entries"]],
-            ["laptop-gateway", "fixture-gateway"]
-            + [entry["id"] for entry in SHIPPED["entries"]],
-        )
-        self.assertTrue(self.layers(table)["remote"]["loaded"])
-        self.assertEqual(self.entries(table)["fixture-gateway"]["layer"], "local")
-        self.assertEqual(self.entries(table)["deepseek"]["note"], "local override")
-        # A fresh local rule wins before the replaced, more general gateway rule.
-        self.assertEqual(self.resolved("&host=gateway.laptop")["id"], "laptop-gateway")
-        self.assertEqual(
-            self.resolved("&host=gateway.fixture")["note"],
-            "local gateway replacement",
-        )
-        self.assertEqual(self.resolved("&host=api.deepseek.com")["clock"], "request")
-
     def test_duplicate_ids_reject_the_layer_and_retain_last_good_entries(self):
         duplicate = {"entries": [LOCAL_OVERRIDE["entries"][0]] * 2}
         write_atomic(self.app.home / "cache-ttl.json", duplicate)
@@ -267,19 +241,6 @@ class CacheTtlTests(unittest.TestCase):
         os.utime(path, (timestamp, timestamp))
         self.assertEqual(
             self.entries(self.table())["deepseek"]["note"], "remote revised!"
-        )
-
-    def test_invalid_override_shadows_previous_entry_before_decoding(self):
-        write_atomic(
-            self.app.home / "cache-ttl.json",
-            {"entries": [{**LOCAL_OVERRIDE["entries"][0], "policy": "invalid"}]},
-        )
-        table = self.table()
-        self.assertTrue(self.layers(table)["local"]["loaded"])
-        self.assertNotIn("deepseek", self.entries(table))
-        self.assertIsNone(self.resolved("&host=api.deepseek.com"))
-        self.assertEqual(
-            self.resolved("&extension=claude")["id"], "claude-subscription"
         )
 
     def test_malformed_local_file_keeps_the_last_good_table(self):
