@@ -225,7 +225,7 @@ func TestWebhookListAndCopyUseTheIntakeAddress(t *testing.T) {
 		t.Fatalf("the footer dropped ctrl+l before the session's chords: %q", footer)
 	}
 	m.SetSize(70, 20)
-	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "url       POST http://127.0.0.1") {
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "url        POST http://127.0.0.1") {
 		t.Fatalf("a narrow pane lost the url:\n%s", plain)
 	}
 	m, cmd := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})

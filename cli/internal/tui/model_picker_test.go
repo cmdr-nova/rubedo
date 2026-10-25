@@ -318,7 +318,7 @@ func TestModelPickerCompactAtNeedsAKnownWindow(t *testing.T) {
 
 func TestCompactErrorKeepsTheEditKeysAtNarrowWidth(t *testing.T) {
 	view := ansi.Strip(pickerShot(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: tea.KeyExtended, Text: "lots"}, tea.KeyPressMsg{Code: tea.KeyEnter})(70, 20))
-	if !strings.Contains(view, "enter save") || !strings.Contains(view, "not lo") {
+	if !strings.Contains(view, "enter save") || !strings.Contains(view, " lots") {
 		t.Fatalf("a long compact error should keep the edit keys:\n%s", view)
 	}
 }

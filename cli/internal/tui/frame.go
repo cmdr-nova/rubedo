@@ -156,7 +156,7 @@ func notice(text string, warns bool) string {
 // The keys lose their labels only when no three labelled hints fit at all.
 func footerLine(width int, hints []hint, status string, urgent bool) string {
 	if len(hints) == 0 {
-		return " " + status
+		return statusRows(width, status)
 	}
 	if status != "" {
 		left := fitHints(hints, width-ansi.StringWidth(status)-3)
@@ -176,7 +176,17 @@ func footerLine(width int, hints []hint, status string, urgent bool) string {
 		keys = " " + ansi.Truncate(keyHints(bare...), max(1, width-2), "…")
 	}
 	if urgent && status != "" {
-		return " " + ansi.Truncate(status, max(1, width-2), "…") + "\n" + keys
+		return statusRows(width, status) + "\n" + keys
 	}
 	return keys
+}
+
+// statusRows is a status on rows of its own, wrapped to two at most.
+func statusRows(width int, status string) string {
+	rows := strings.Split(lipgloss.Wrap(status, max(1, width-2), " /"), "\n")
+	if len(rows) > 2 {
+		rows = rows[:2]
+		rows[1] = ansi.Truncate(rows[1], max(1, width-3), "") + "…"
+	}
+	return " " + strings.Join(rows, "\n ")
 }

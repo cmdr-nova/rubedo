@@ -20,6 +20,7 @@ type listEntry struct {
 	name    string // what the filter underlines
 	desc    string // faint after the name, and searched
 	tag     string // styled, at the right edge
+	faint   bool   // a row that is done with, drawn faint unless selected
 	search  []string
 	detail  func(width int) []string // the pane's lines; nil leaves it blank
 }
@@ -206,7 +207,8 @@ func (l listView) list(width, height int) []string {
 		}
 		newGroup := r.group != "" && (prev == nil || prev.group != r.group)
 		if newGroup {
-			if len(all) > 0 && height >= 10 {
+			// A group's heading has no rule of its own, so it keeps its gap.
+			if len(all) > 0 {
 				all = append(all, line{shown: -1})
 			}
 			all = append(all, line{text: groupHeading(r.group, width), shown: -1})
@@ -260,8 +262,11 @@ func (l listView) list(width, height int) []string {
 func (l listView) row(s listShown, selected bool, width, leadW, nameW int) string {
 	r := l.rows[s.row]
 	bar, nameStyle := " ", lipgloss.NewStyle()
-	if selected {
+	switch {
+	case selected:
 		bar, nameStyle = selectBar(), DefaultStyles.Bold
+	case r.faint:
+		nameStyle = DefaultStyles.Faint
 	}
 	line := bar + " "
 	if leadW > 0 {
@@ -315,15 +320,17 @@ func paneTitle(name, description string, width int) []string {
 	return append(lines, DefaultStyles.Decor.Render(strings.Repeat("─", width)))
 }
 
+// factLabelW is the label column of a detail pane's facts.
+const factLabelW = 11
+
 // factRows is one labelled fact of a detail pane; a long value wraps under
 // itself.
 func factRows(label, value string, width int) []string {
-	const labelW = 10
 	var lines []string
-	for i, l := range svWrap(value, max(1, width-labelW), 4) {
-		cell := strings.Repeat(" ", labelW)
+	for i, l := range svWrap(value, max(1, width-factLabelW), 4) {
+		cell := strings.Repeat(" ", factLabelW)
 		if i == 0 {
-			cell = DefaultStyles.Muted.Render(svCell(label, labelW, false))
+			cell = DefaultStyles.Muted.Render(svCell(label, factLabelW, false))
 		}
 		lines = append(lines, cell+l)
 	}

@@ -179,7 +179,7 @@ func (m WebhooksPageModel) details(hook webhookEntry, width int) []string {
 	if address := cmp.Or(hook.Address, hook.URL); address != "" {
 		url = "POST " + address
 	}
-	lines = append(lines, factRows("url", ansi.Truncate(url, max(1, width-10), "…"), width)...)
+	lines = append(lines, factRows("url", ansi.Truncate(url, max(1, width-factLabelW), "…"), width)...)
 	lines = append(lines, factRows("wakes", sessionLabel(m.Sessions, hook.Session, m.SessionID), width)...)
 	lines = append(lines, factRows("signature", hook.Header+": "+hook.Prefix+"<hex HMAC-SHA256 of the body>", width)...)
 	lines = append(lines, factRows("secret", "stored · ctrl+g makes a new one", width)...)

@@ -571,7 +571,7 @@ var svMarkdownMarks = strings.NewReplacer("**", "", "__", "", "`", "")
 
 // svWrap word-wraps plain text into at most maxLines lines of width columns.
 func svWrap(text string, width, maxLines int) []string {
-	lines := strings.Split(ansi.Wrap(text, width, " -"), "\n")
+	lines := strings.Split(ansi.Wrap(text, width, " /"), "\n")
 	if len(lines) > maxLines {
 		lines = lines[:maxLines]
 		last := strings.TrimRight(lines[maxLines-1], " ")

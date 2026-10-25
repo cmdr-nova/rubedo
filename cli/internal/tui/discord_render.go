@@ -293,7 +293,7 @@ func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string 
 		dms += " · " + plural(bot.Requests, "request") + " waiting"
 	}
 	lines = append(lines, factRows("dms", dms, width)...)
-	lines = append(lines, factRows("invite", ansi.Truncate(cmp.Or(bot.Invite, "once the bot connects"), max(1, width-10), "…"), width)...)
+	lines = append(lines, factRows("invite", ansi.Truncate(cmp.Or(bot.Invite, "once the bot connects"), max(1, width-factLabelW), "…"), width)...)
 	lines = append(lines, "")
 	return append(lines, paneNote("Enter chooses its channels and who may DM it.", width)...)
 }
