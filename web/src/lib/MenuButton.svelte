@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
 
   // A title-bar icon that lists things: the session's background jobs, the
-  // artifacts it made. The list closes on a pick, a click elsewhere or Escape;
+  // artifacts it made, the agents it started. The list closes on a pick, a click elsewhere or Escape;
   // `up` opens it above the icon, for the phone's composer.
   let {
     label,

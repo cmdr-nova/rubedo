@@ -9,7 +9,9 @@
   import ReviewNode from './nodes/ReviewNode.svelte';
   import TerminalNode from './nodes/TerminalNode.svelte';
   import TraceNode from './nodes/TraceNode.svelte';
+  import AgentsNode from './nodes/AgentsNode.svelte';
   import Tethers from './Tethers.svelte';
+  import { zoomFactor } from './wheel';
   import TraceTie from './TraceTie.svelte';
   import SessionNode from './nodes/SessionNode.svelte';
   import ArtifactNode from './nodes/ArtifactNode.svelte';
@@ -22,13 +24,14 @@
   // anywhere but over a readable timeline that zooms and pans itself (a trace), an
   // up-down scroll over a readable window scrolls that window, a sideways one
   // over something that scrolls sideways (a diff's code, a wide table)
-  // scrolls that, a menu floating over the canvas keeps every scroll over it,
-  // and every other scroll pans the canvas freely. Holding space, or the
-  // middle button, drags the canvas from anywhere, over windows too; holding
-  // alt (option) drags a window by any part of it, not only its title bar.
+  // scrolls that, a menu floating over the canvas, or a view that pans and
+  // zooms itself, keeps every scroll over it, and every other scroll pans the
+  // canvas freely. Holding space, or the middle button, drags the canvas from
+  // anywhere, over windows too; holding alt (option) drags a window by any
+  // part of it, not only its title bar.
   let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
 
-  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, artifact: ArtifactNode, note: NoteNode };
+  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, agents: AgentsNode, artifact: ArtifactNode, note: NoteNode };
 
   // A double-click on empty canvas leaves a note there. Holding space, a
   // double-click anywhere, over windows too, takes the view there instead.
@@ -59,14 +62,6 @@
       if ((overflow === 'auto' || overflow === 'scroll') && target.scrollWidth > target.clientWidth + 1) return true;
     }
     return false;
-  }
-
-  // A pinch moves a few pixels at a time, a mouse wheel's notch a hundred or
-  // so (or a few lines), so a notch is one fixed step rather than a jump.
-  const NOTCH = 1.1;
-  function zoomFactor(event: WheelEvent) {
-    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 40;
-    return Math.abs(pixels) >= 50 ? NOTCH ** -Math.sign(pixels) : Math.exp(-pixels * 0.01);
   }
 
   let hand = $state(false);
@@ -146,7 +141,8 @@
         board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
-      // A menu floats over the canvas, so it keeps every scroll over it, even with nothing left to scroll.
+      // A menu floating over the canvas, or a view that pans and zooms itself (the agents tree), keeps
+      // every scroll over it, even with nothing left to scroll.
       if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.holds-wheel')) return;
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
       if (!vertical && board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;

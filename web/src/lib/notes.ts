@@ -46,6 +46,7 @@ export function windowName(board: Board, window: string): string {
   const name = sessions.byId.get(node.data.sessionId)?.name || 'untitled session';
   if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
   if (node.type === 'trace') return `the trace of ${name}`;
+  if (node.type === 'agents') return `the agents of ${name}`;
   return node.type === 'review' ? `the review of ${name}` : node.type === 'terminal' ? `a terminal of ${name}` : name;
 }
 

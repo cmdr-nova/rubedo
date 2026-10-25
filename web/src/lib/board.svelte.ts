@@ -1,5 +1,6 @@
 import type { Edge, Node, Viewport, useSvelteFlow } from '@xyflow/svelte';
 import { uuidv7 } from './api';
+import { growInto } from './agentTree';
 
 // A board is an open canvas: windows sit anywhere, the view pans freely and
 // zooms out to an overview. Svelte Flow draws, drags and sizes the windows;
@@ -22,6 +23,8 @@ export type TerminalWindow = Node<{ sessionId: string; job: string; parent?: str
  * types again, with `earlier` of the turns before it.
  */
 export type TraceWindow = Node<{ sessionId: string; from: number; earlier?: number; parent?: string }, 'trace'>;
+/** The agents of the family whose root is `sessionId`, as a tree. */
+export type AgentsWindow = Node<{ sessionId: string; parent?: string; fit?: { width: number; height: number } }, 'agents'>;
 /**
  * A page the agent made, beside the chat it came from. `version` pins one
  * version, or is null to follow the newest; `latest` is the newest version
@@ -48,12 +51,13 @@ export type Target =
  * sent only by its own button.
  */
 export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | ArtifactWindow | NoteWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | NoteWindow;
 
 /** A note's width, and about how tall one just made stands. */
 export const NOTE = { width: 260, height: 110 };
 const ARTIFACT = { width: 720 };
 const TRACE = { width: 940 };
+const AGENTS = { width: 760 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
 const READABLE = 0.6;
 const HANDLES = { note: '.note-handle' };
@@ -101,6 +105,8 @@ export class Board {
   #whenShown: ((flow: Flow) => void) | null = null;
   /** Artifact windows the reader closed, which a new version does not open again. */
   #dismissed = new Set<string>();
+  /** Agents windows that have grown to their tree once, and been brought into view for it. */
+  #grown = new Set<string>();
   #stop: () => void;
 
   constructor(id: string) {
@@ -165,9 +171,43 @@ export class Board {
     if (pane) this.zoomAt(zoom / this.viewport.zoom, { x: pane.width / 2, y: pane.height / 2 });
   }
 
-  /** Brings a session's window into view, placing it beside the selected (or newest) window first. */
-  openSession(sessionId: string) {
-    this.#open({ id: `session:${sessionId}`, type: 'session', data: { sessionId } });
+  /**
+   * Brings a session's window into view, placing it beside the selected (or
+   * newest) window first, or beside `parent` when an agent is opened from it.
+   */
+  openSession(sessionId: string, parent?: string) {
+    this.#open({ id: `session:${sessionId}`, type: 'session', data: parent ? { sessionId, parent } : { sessionId } });
+  }
+
+  /** Opens the tree of a family's agents beside the window it was asked from. */
+  openAgents(rootId: string, parent?: string) {
+    const id = `agents:${rootId}`;
+    const fresh = !this.nodes.some((node) => node.id === id);
+    this.#open({ id, type: 'agents', data: { sessionId: rootId, parent } }, AGENTS.width);
+    // A new one is as big as it opens, which is a size it may still be fitted from.
+    if (fresh) this.nodes = this.nodes.map((node) => (node.id === id && node.type === 'agents' ? { ...node, data: { ...node.data, fit: { width: node.width ?? AGENTS.width, height: node.height ?? 0 } } } : node));
+  }
+
+  /**
+   * Sizes an agents window to its tree, as far as there is room, and keeps that
+   * size with it, so after a reload it can be told from the person's own.
+   */
+  fitAgents(id: string, width: number, height: number) {
+    const node = this.nodes.find((candidate) => candidate.id === id);
+    if (!node || node.type !== 'agents') return;
+    const box = (window: Window) => ({ x: window.position.x, y: window.position.y, width: window.width ?? SIZE.width, height: window.height ?? 720 });
+    const others = this.nodes.filter((other) => other.id !== id && other.type !== 'note').map(box);
+    // No bigger than the pane shows at this zoom, as #add sizes a new window.
+    const pane = paneRect();
+    const shown = pane ? { width: pane.width / this.viewport.zoom - 48, height: pane.height / this.viewport.zoom - 140 } : { width, height };
+    const fitted = growInto(box(node), others, { width: Math.max(SIZE.minWidth, Math.min(width, shown.width)), height: Math.max(SIZE.minHeight, Math.min(height, shown.height)) }, GAP);
+    if (fitted.width === node.width && fitted.height === node.height && node.data.fit?.width === fitted.width && node.data.fit?.height === fitted.height) return;
+    this.nodes = this.nodes.map((candidate) => (candidate.id === id && candidate.type === 'agents' ? { ...candidate, ...fitted, data: { ...candidate.data, fit: fitted } } : candidate));
+    // The first growth of the window being worked in brings it whole into view; later ones leave the view where it is.
+    if (node.selected && !this.#grown.has(id) && (fitted.width > (node.width ?? 0) || fitted.height > (node.height ?? 0))) {
+      this.#grown.add(id);
+      this.#withFlow(() => this.reveal(id));
+    }
   }
 
   /** Opens the review of one turn's changes beside the window it was asked from. */

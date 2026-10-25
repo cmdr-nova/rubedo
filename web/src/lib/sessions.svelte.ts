@@ -1,4 +1,4 @@
-import { ApiError, listSessions, type Session } from './api';
+import { ApiError, getSession, listSessions, type Session } from './api';
 import { followSessions, type StreamEvent } from './stream';
 import { notifications } from './notifications.svelte';
 
@@ -16,7 +16,10 @@ class Sessions {
   link = $state<Link>('connecting');
   loaded = $state(false);
   streaming = $state(false);
-  byId = $derived(new Map(this.list.map((session) => [session.id, session])));
+  // Agents a window shows: they are not in the list, which holds only the
+  // sessions a person started, so a window of one keeps its record here.
+  agents = $state.raw(new Map<string, Session>());
+  byId = $derived(new Map([...this.agents, ...this.list.map((session): [string, Session] => [session.id, session])]));
 
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inflight: AbortController | undefined;
@@ -68,6 +71,29 @@ class Sessions {
     clearTimeout(this.#soon);
     this.#inflight?.abort();
     if (!this.streaming) this.#later(30_000);
+  }
+
+  /** Keeps an agent's record for the window about to show it. */
+  adopt(session: Session) {
+    if (!this.list.some((listed) => listed.id === session.id)) this.agents = new Map(this.agents).set(session.id, session);
+  }
+
+  /** Brings the kept agents up to date from a read of their family. */
+  refreshAgents(family: Session[]) {
+    const changed = family.filter((session) => this.agents.has(session.id));
+    if (changed.length) this.agents = new Map([...this.agents, ...changed.map((session): [string, Session] => [session.id, session])]);
+  }
+
+  /** Whether the session is known, reading an agent's record from the daemon when it is not in the list. */
+  async ensure(id: string): Promise<boolean> {
+    if (this.byId.has(id)) return true;
+    try {
+      this.adopt(await getSession(id));
+      return true;
+    } catch (error) {
+      // Only the daemon saying it has no such session makes it gone; a read that failed is no answer.
+      return !(error instanceof ApiError && error.status === 404);
+    }
   }
 
   /** Reads the list again shortly, once for a burst of changes. */

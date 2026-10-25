@@ -94,6 +94,11 @@ export function listChildren(sessionId: string, signal?: AbortSignal): Promise<S
   return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);
 }
 
+/** A whole family: the root session and every agent under it, however deep, with their own status. */
+export function listFamily(rootId: string, signal?: AbortSignal): Promise<Session[]> {
+  return get<Page<Session>>(`/sessions?family_id=${encodeURIComponent(rootId)}&limit=200`, signal).then((page) => page.items);
+}
+
 type ContentPage = components['schemas']['EntryContentPage'];
 
 /**
