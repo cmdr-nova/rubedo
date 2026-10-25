@@ -28,6 +28,7 @@ kernel that is gone from a connection that merely dropped.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import socket
@@ -77,8 +78,9 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
             close_fds=True,
         )
     assert kernel.stdin is not None
-    kernel.stdin.write(token.encode() + b"\n")
-    kernel.stdin.close()
+    # A kernel that already exited closed this pipe; the loop below reports it.
+    with contextlib.suppress(BrokenPipeError), kernel.stdin:
+        kernel.stdin.write(token.encode() + b"\n")
     deadline = time.monotonic() + START_TIMEOUT
     while time.monotonic() < deadline:
         connection = connect(run_dir)
