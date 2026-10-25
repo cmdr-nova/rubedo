@@ -73,6 +73,7 @@ class AgentsTests(unittest.TestCase):
                         return
 
             threading.Thread(target=hold, daemon=True).start()
+            self.stalled_connections = held
             self.addCleanup(lambda: [c.close() for c in held])
             self.addCleanup(stalled.close)
             providers[f"stalled-{self.provider.route}"] = {
@@ -1069,10 +1070,12 @@ class AgentsTests(unittest.TestCase):
         self.assertEqual(made["provider_profile"], self.beta)
         self.assertEqual([s for _, s in latencies if s != 200], [])
         self.assertLess(max(t for t, _ in latencies), 2, latencies)
-        # The endpoint's failure is remembered: the next spawn does not wait.
-        began = time.monotonic()
+        # The endpoint's failure is remembered: the next spawn does not ask it
+        # again. Counted, not timed: a spawn on a loaded machine takes seconds.
+        asked = len(self.stalled_connections)
+        self.assertGreater(asked, 0)
         self.spawn(parent, "scout-2", "scan", f"fixture-beta-{self.provider.route}")
-        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(len(self.stalled_connections), asked)
         self.app.idle(made["id"])
 
     def test_request_to_missing_session_is_rejected(self):
