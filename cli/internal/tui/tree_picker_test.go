@@ -261,3 +261,12 @@ func TestTreeFilterTakesEveryLetter(t *testing.T) {
 		t.Fatalf("the filter left %q under the cursor", row.key)
 	}
 }
+
+func TestTreeLoadFailureDoesNotClaimNoHistory(t *testing.T) {
+	m := NewTreePickerModel(nil, "s")
+	m.SetSize(80, 24)
+	m, _ = m.Update(treeLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
+	if view := ansi.Strip(m.View()); strings.Contains(view, "No history checkpoints") {
+		t.Fatalf("a failed load reads as an empty history:\n%s", view)
+	}
+}

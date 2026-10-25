@@ -61,10 +61,10 @@ const chatMargin = 1
 func (m ChatModel) chatWidth() int { return max(1, m.Width-2*chatMargin) }
 
 // sidebarWidth is 0 without glances or room for them. The transcript keeps at
-// least 72 columns beside a sidebar of 20 to 32.
+// least 72 columns beside a sidebar of 28 to 32.
 func (m ChatModel) sidebarWidth() int {
 	room := m.chatWidth() - 72 - 2
-	if room < 20 || len(m.activeGlances()) == 0 {
+	if room < 28 || len(m.activeGlances()) == 0 {
 		return 0
 	}
 	return min(32, room)

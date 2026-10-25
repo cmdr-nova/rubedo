@@ -55,7 +55,7 @@ func init() {
 			m.notice = operationError(errors.New("the session changed since the list loaded"), "Could not rename the session: ", "")
 		}, append([]tea.Msg{ctrl('r')}, append(typedKeys(" again"), enter)...)...)},
 		shotState{"archive-failed", sessionsRefused(func(m *SessionViewer) {
-			m.Saving, m.notice = false, "daemon connection unavailable"
+			m.Saving, m.notice = false, "Could not archive the session: daemon connection unavailable"
 		}, ctrl('a'))},
 	)
 }

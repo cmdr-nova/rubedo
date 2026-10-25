@@ -140,6 +140,22 @@ func drawTail(line tailLine, width, limit int) []string {
 	return out
 }
 
+// graphOffset scrolls a tall swarm so the selected dot and its children's
+// dots stay in view, the selected one first when both do not fit.
+func (m AgentsViewModel) graphOffset(height int) int {
+	n := m.nodes[m.selected]
+	if n == nil {
+		return 0
+	}
+	bottom := n.y + 3
+	for _, child := range m.nodes {
+		if child.parent == m.selected {
+			bottom = max(bottom, child.y+2)
+		}
+	}
+	return max(0, min(bottom-height, n.y-1))
+}
+
 func (m AgentsViewModel) View() string {
 	if m.Width <= 0 || m.Height <= 0 {
 		return ""
@@ -163,21 +179,21 @@ func (m AgentsViewModel) View() string {
 	}
 	bodyH := max(1, m.Height-3-max(1, len(confirmRows)))
 	dagW := m.dagWidth()
-	// Scroll so the selected dot stays in view on a tall swarm.
-	offset := 0
-	if n := m.nodes[m.selected]; n != nil && n.y+3 > bodyH {
-		offset = n.y + 3 - bodyH
-	}
 	pw := m.paneWidth()
-	stacked := 0
+	var stacked []string
 	if pw == 0 {
-		stacked = min(len(m.paneHeader()), max(1, bodyH/2))
-		bodyH = max(1, bodyH-stacked)
-		offset = 0
-		if n := m.nodes[m.selected]; n != nil && n.y+3 > bodyH {
-			offset = n.y + 3 - bodyH
+		// Under the graph no tail follows, so the header ends at its facts.
+		stacked = m.paneHeader()
+		stacked = stacked[:max(0, len(stacked)-1)]
+		for len(stacked) > 0 && stacked[len(stacked)-1] == "" {
+			stacked = stacked[:len(stacked)-1]
+		}
+		stacked = stacked[:min(len(stacked), max(0, bodyH/2-1))]
+		if len(stacked) > 0 {
+			bodyH = max(1, bodyH-len(stacked)-1)
 		}
 	}
+	offset := m.graphOffset(bodyH)
 	canvas := newCanvas(dagW, bodyH+offset)
 	m.drawEdges(canvas)
 	m.drawNodes(canvas)
@@ -195,13 +211,9 @@ func (m AgentsViewModel) View() string {
 		out = append(out, " "+row)
 	}
 
-	if stacked > 0 {
-		rows := m.paneHeader()
-		for i := range stacked {
-			row := ""
-			if i < len(rows) {
-				row = rows[i]
-			}
+	if len(stacked) > 0 {
+		out = append(out, " "+DefaultStyles.Decor.Render(strings.Repeat("─", max(0, m.Width-2))))
+		for _, row := range stacked {
 			out = append(out, " "+ansi.Truncate(row, max(1, m.Width-1), "…"))
 		}
 	}

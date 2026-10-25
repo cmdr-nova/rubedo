@@ -36,10 +36,10 @@ func (m *AgentsViewModel) dagWidth() int {
 }
 
 func (m *AgentsViewModel) paneWidth() int {
-	if m.Width < 96 {
+	if m.Width < paneMinWidth {
 		return 0
 	}
-	return min(46, max(34, m.Width/3))
+	return min(46, max(36, m.Width/3))
 }
 
 // layout places dots by depth, each depth wrapped into rows that fit the
@@ -339,6 +339,13 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 		}
 		c.put(n.x+2, n.y, name, label)
 		if id == agentsYou {
+			switch {
+			case m.root != "":
+			case m.err != nil:
+				c.put(n.x, n.y+2, "could not load agents", colors.faint)
+			default:
+				c.put(n.x, n.y+2, "loading agents…", colors.faint)
+			}
 			continue
 		}
 		// The jam: five bars riding the token rate.

@@ -113,8 +113,8 @@ func svLayout(width int) svColumns {
 		cols.age = 4
 		rest -= cols.age + 2
 	}
-	if width >= 56 {
-		cols.model = min(20, max(14, width/5))
+	if width >= 48 {
+		cols.model = min(20, max(12, width/5))
 		rest -= cols.model + 2
 	}
 	if width >= 90 {
@@ -182,7 +182,7 @@ func (m SessionViewer) hints() []hint {
 		if _, ok := m.Highlighted(); !ok {
 			return []hint{{"esc", "back"}}
 		}
-		return []hint{{"↑↓", "move"}, {"enter", "open"}, {"ctrl+r", "rename"}, {"ctrl+a", "restore"}, {"ctrl+d", "delete"}, {"esc", "back"}}
+		return []hint{{"↑↓", "move"}, {"enter", "open"}, {"ctrl+d", "delete"}, {"ctrl+r", "rename"}, {"ctrl+a", "restore"}, {"esc", "back"}}
 	}
 	esc := "quit"
 	if m.HasActive {

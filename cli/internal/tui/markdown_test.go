@@ -6,6 +6,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 var markdownSamples = []string{
@@ -134,6 +136,16 @@ func TestMarkdownRendersTheSameBlockByBlock(t *testing.T) {
 					t.Fatalf("sample %d at %d, width %d:\n got %q\nwant %q", i, end, width, got, want)
 				}
 			}
+		}
+	}
+}
+
+// A tab in a code row is padded as one cell, but a terminal draws it out to
+// its stop, past the row's width.
+func TestMarkdownCodeRowsKeepNoTabs(t *testing.T) {
+	for row := range strings.SplitSeq(RenderMarkdownAnsi("```go\nfunc f() {\n\treturn 1\n}\n```", 40), "\n") {
+		if strings.Contains(row, "\t") || ansi.StringWidth(row) > 40 {
+			t.Fatalf("row %q is %d cells wide or keeps a tab", row, ansi.StringWidth(row))
 		}
 	}
 }

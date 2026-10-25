@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -69,5 +70,22 @@ func TestArchiveOutlivesAnOlderSessionListing(t *testing.T) {
 	settleApp(app, cmd)
 	if !app.SessionPicker.archivedIDs["s1"] {
 		t.Fatal("an older listing brought the archived session back")
+	}
+}
+
+// A refused archive says what failed, not only the daemon's reason.
+func TestArchiveFailureNamesTheArchive(t *testing.T) {
+	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "daemon connection unavailable", http.StatusInternalServerError)
+	})
+	app := NewAppModel(conn, Bootstrap{}, nil, "", false, nil)
+	app.State = AppStateSessionPicker
+	updated, _ := app.Update(sessionsLoadedMsg{Gen: app.SessionGen, Sessions: []daemon.Session{{ID: "s1", Title: "one", Workspace: "/work"}}})
+	app = updated.(*AppModel)
+	updated, cmd := app.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+	app = updated.(*AppModel)
+	settleApp(app, cmd)
+	if !strings.HasPrefix(app.SessionPicker.notice, "Could not archive the session: ") {
+		t.Fatalf("notice = %q", app.SessionPicker.notice)
 	}
 }

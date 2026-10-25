@@ -76,5 +76,6 @@ type uiSavedMsg struct {
 	Prefs   daemon.UIPreferences
 	Gen     int
 	Session string // the pinned or archived session; empty for shared preferences
+	Action  string // what a session's save did: archive, restore, pin or unpin
 	Open    bool
 }

@@ -44,8 +44,12 @@ func (m *AppModel) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
 			return m.loadSettingsCmd(m.SettingsGen), true
 		}
 		if msg.Err != nil {
-			m.Chat.AddError(msg.Err.Error())
-			m.SessionPicker.notice = msg.Err.Error()
+			text := msg.Err.Error()
+			if msg.Action != "" {
+				text = operationError(msg.Err, "Could not "+msg.Action+" the session: ", text)
+			}
+			m.Chat.AddError(text)
+			m.SessionPicker.notice = text
 			return nil, true
 		}
 		m.SessionPicker.notice = ""
@@ -132,6 +136,21 @@ func (m *AppModel) loadSettingsCmd(gen int) tea.Cmd {
 	}
 }
 
+// sessionAction is what a session's patch does, for a failure to name.
+func sessionAction(patch daemon.UIPreferencesPatch) string {
+	switch {
+	case patch.Archived != nil && *patch.Archived:
+		return "archive"
+	case patch.Archived != nil:
+		return "restore"
+	case patch.Pinned != nil && *patch.Pinned:
+		return "pin"
+	case patch.Pinned != nil:
+		return "unpin"
+	}
+	return ""
+}
+
 func (m *AppModel) patchUICmd(session string, patch daemon.UIPreferencesPatch, gen int) tea.Cmd {
 	conn := m.Conn
 	if session == "" {
@@ -157,7 +176,7 @@ func (m *AppModel) patchUICmd(session string, patch daemon.UIPreferencesPatch, g
 		} else {
 			prefs, err = daemon.PatchSessionUI(context.Background(), conn, session, patch)
 		}
-		return uiSavedMsg{Prefs: prefs, Gen: gen, Session: session, Err: err}
+		return uiSavedMsg{Prefs: prefs, Gen: gen, Session: session, Action: sessionAction(patch), Err: err}
 	}
 }
 
