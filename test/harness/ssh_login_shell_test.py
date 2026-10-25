@@ -31,13 +31,13 @@ def stand_in_shell(directory: Path, *, motd: str = "") -> str:
 
 
 class LoginShellTest(unittest.TestCase):
-    def run_command(self, shell, command):
+    def run_command(self, shell, command, **env):
         return subprocess.run(
             ["/bin/sh", "-c", command],
             input="from-stdin\n",
             text=True,
             capture_output=True,
-            env={**os.environ, "SHELL": shell},
+            env={**os.environ, "SHELL": shell, **env},
             timeout=30,
         )
 
@@ -56,10 +56,13 @@ class LoginShellTest(unittest.TestCase):
         self.assertEqual(done.stderr, "to-stderr\n")
 
     def test_the_script_leaves_no_temporary_file(self):
-        command = albedo_ssh.in_login_shell("true")
-        before = set(Path("/tmp").glob("albedo-remote-*"))
-        self.run_command("/bin/sh", command)
-        self.assertEqual(set(Path("/tmp").glob("albedo-remote-*")), before)
+        # A directory of its own: other suites run these scripts in /tmp too.
+        with tempfile.TemporaryDirectory() as scratch:
+            done = self.run_command(
+                "/bin/sh", albedo_ssh.in_login_shell("true"), TMPDIR=scratch
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(list(Path(scratch).iterdir()), [])
 
 
 if __name__ == "__main__":

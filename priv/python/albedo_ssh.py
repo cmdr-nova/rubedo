@@ -184,7 +184,7 @@ def in_login_shell(script: str) -> str:
     # whose command line still holds it.
     login = f'rm -f "$0"; exec 1>&3 2>&4 3>&- 4>&-; {script}'
     outer = (
-        "f=$(mktemp /tmp/albedo-remote-XXXXXX 2>/dev/null) || exit 1\n"
+        'f=$(mktemp "${TMPDIR:-/tmp}/albedo-remote-XXXXXX" 2>/dev/null) || exit 1\n'
         "trap 'rm -f -- \"$f\"' EXIT HUP INT TERM\n"
         "cat > \"$f\" <<'ALBEDO-REMOTE' || exit 1\n"
         f"{login}\n"
