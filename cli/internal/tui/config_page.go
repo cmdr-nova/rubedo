@@ -343,7 +343,7 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 func (m ConfigPageModel) hints(setting daemon.ExtensionSetting, ok bool) []hint {
 	hints := []hint{{"↑↓", "move"}}
 	if ok {
-		hints = append(hints, hint{"enter", "edit"}, hint{"ctrl+e", "edit"})
+		hints = append(hints, hint{"enter", "edit"})
 		if setting.Saved.Set() {
 			hints = append(hints, hint{"ctrl+x", "reset"})
 		}
