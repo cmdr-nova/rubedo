@@ -108,19 +108,25 @@ func (m FolderPicker) hints() []hint {
 	if m.inSessions {
 		return append(hints, hint{"↑↓", "move"}, hint{"enter", "open"}, hint{"←", "folders"})
 	}
-	hints = append(hints, hint{"↑↓", "move"}, hint{"tab", "open"}, hint{"shift+tab", "up"})
 	row, ok := m.highlighted()
+	if ok {
+		hints = append(hints, hint{"↑↓", "move"}, hint{"tab", "open"})
+	}
+	hints = append(hints, hint{"shift+tab", "up"})
 	if ok && len(m.sessionsIn(row.path)) > 0 {
 		hints = append(hints, hint{"→", "sessions"})
 	}
 	if ok && m.probe(row.hostKey).State == "needs_auth" {
 		hints = append(hints, hint{"ctrl+l", "sign in"})
 	}
-	action := "move here"
-	if m.browse {
-		action = "new session"
+	if m.target() != "" {
+		action := "move here"
+		if m.browse {
+			action = "new session"
+		}
+		hints = append(hints, hint{"enter", action})
 	}
-	return append(hints, hint{"enter", action}, hint{"esc", "back"})
+	return append(hints, hint{"esc", "back"})
 }
 
 // retryHint is the way back into a session list that failed to load.
@@ -184,7 +190,7 @@ func (m FolderPicker) emptyNote() string {
 	case l == nil:
 		return "loading…"
 	case l.Err != nil:
-		return l.Err.Error()
+		return DefaultStyles.Error.Render(l.Err.Error())
 	case len(l.List.Entries) == 0:
 		return "No folders here"
 	}
@@ -394,6 +400,9 @@ func (m FolderPicker) preview(width, height int) []string {
 	if m.inSessions && height-len(lines)-len(body)-sessionHead < min(3, len(sessions)) {
 		lines = append(lines[:1], m.sessionRows(sessions, width, height-1)...)
 		return append(lines, make([]string, max(0, height-len(lines)))...)[:height]
+	}
+	if len(body) == 0 {
+		lines = lines[:1]
 	}
 	for _, l := range body {
 		lines = append(lines, "  "+l)

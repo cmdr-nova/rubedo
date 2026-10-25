@@ -366,6 +366,13 @@ func TestFolderFooterKeepsAMissingFolderWhole(t *testing.T) {
 	}
 }
 
+func TestFolderFooterDropsKeysAFailedListingCannotUse(t *testing.T) {
+	m := folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "/nowhere/", nil)
+	if footer := ansi.Strip(m(120, 30)); strings.Contains(footer, "tab open") || strings.Contains(footer, "new session") {
+		t.Fatalf("a folder that is not there still offers open and new session: %q", footer)
+	}
+}
+
 func TestFolderPickerCtrlDGoesBack(t *testing.T) {
 	m := NewFolderBrowser(remoteFolders("ready", ""), "/Users/dawn/proj/albedo", "")
 	m.SetSize(100, 16)
