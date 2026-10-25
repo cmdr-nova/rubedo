@@ -51,8 +51,23 @@ suite() {
   pids+=("$!")
 }
 failed=0
+# Names the suites still running every 30 s, so a long quiet stretch (CI's log
+# shows nothing until a suite ends) reads as progress rather than a stall.
+ticker() {
+  while sleep 30; do
+    local running=()
+    for i in "${!pids[@]}"; do
+      if kill -0 "${pids[$i]}" 2>/dev/null; then
+        running+=("${names[$i]}")
+      fi
+    done
+    echo "... ${SECONDS}s, still running: ${running[*]}"
+  done
+}
 # Waits for every suite started so far, printing each one's log if it failed.
 settle() {
+  ticker &
+  local ticking=$!
   for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then
       echo "ok      ${names[$i]}"
@@ -62,6 +77,8 @@ settle() {
       cat "$(log "${names[$i]}")"
     fi
   done
+  kill "$ticking"
+  wait "$ticking" 2>/dev/null || true
   names=()
   pids=()
 }
