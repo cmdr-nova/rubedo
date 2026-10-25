@@ -98,6 +98,39 @@
     font-size: inherit;
     background: none;
   }
+  .markdown :global(.codeblock) {
+    position: relative;
+    margin: 0 0 0.75em;
+  }
+  .markdown :global(.codeblock pre) {
+    margin: 0;
+  }
+  .markdown :global(.code-copy) {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding: 2px 8px;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 560;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+  .markdown :global(.codeblock:hover .code-copy),
+  .markdown :global(.code-copy:focus-visible),
+  .markdown :global(.code-copy.done) {
+    opacity: 1;
+  }
+  .markdown :global(.code-copy:hover),
+  .markdown :global(.code-copy.done) {
+    color: var(--text);
+    background: var(--hover);
+  }
   .markdown :global(blockquote) {
     padding: 8px 14px;
     color: var(--muted);

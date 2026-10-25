@@ -50,6 +50,9 @@
   // selection through its bridge (artifacts.svelte.ts).
   let pressed = false;
   let offer = $state<{ x: number; y: number } | null>(null);
+  // When the current selection first appeared: the note button waits for it
+  // to settle, so it is never under the pointer the moment a drag ends.
+  let offerSince: number | null = null;
   $effect(() => {
     let frame = 0;
     const read = () => {
@@ -144,12 +147,20 @@
       }
       paths = next;
       if (highlights) paint(ranges);
-      // Under the end of the selection, kept on the canvas, so it shows
-      // wherever the window sits.
+      // Above the start of the selection, and only once it has settled for a
+      // beat, so a press meant to start or grow a selection never lands on
+      // the button; kept on the canvas, so it shows wherever the window sits.
       const chosen = !tying.note && !pressed && selectionLines();
-      const last = chosen && chosen.at(-1);
-      offer = last
-        ? { x: Math.max(8, Math.min(last.right - origin.left - 24, origin.width - 72)), y: Math.max(8, Math.min(last.bottom - origin.top + 6, origin.height - 32)) }
+      const first = chosen && chosen[0];
+      if (chosen && offerSince === null) offerSince = performance.now();
+      if (!chosen) offerSince = null;
+      const settled = offerSince !== null && performance.now() - offerSince > 400;
+      const below = first ? first.top - origin.top < 38 : false;
+      offer = first && settled
+        ? {
+            x: Math.max(8, Math.min(first.left - origin.left, origin.width - 72)),
+            y: Math.max(8, below ? first.bottom - origin.top + 6 : first.top - origin.top - 30),
+          }
         : null;
       if (tying.note && !board.nodes.some((node) => node.id === tying.note)) tying.note = null;
       if (tying.note) {

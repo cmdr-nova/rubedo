@@ -50,4 +50,31 @@ export async function enhance(root: HTMLElement) {
       } catch {}
     }
   }
+  // A copy button on every code block. The listener is real rather than
+  // inline HTML from the renderer, and the block stays a plain `pre`, so
+  // selecting it still works; the button reports and then falls asleep.
+  for (const pre of [...root.querySelectorAll<HTMLElement>('pre:not([data-copy])')]) {
+    pre.dataset.copy = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'codeblock';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'code-copy';
+    button.textContent = 'copy';
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pre.textContent ?? '');
+      } catch {
+        return;
+      }
+      button.textContent = 'copied';
+      button.classList.add('done');
+      setTimeout(() => {
+        button.textContent = 'copy';
+        button.classList.remove('done');
+      }, 1200);
+    });
+    pre.replaceWith(wrap);
+    wrap.append(button, pre);
+  }
 }
