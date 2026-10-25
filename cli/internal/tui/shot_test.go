@@ -60,7 +60,9 @@ type shotSize struct {
 	width, height int
 }
 
-var shotSizes = []shotSize{{"wide", 120, 30}, {"narrow", 70, 20}}
+// wide and narrow are the two layouts; 100x24 and 80x24 sit either side of
+// paneMinWidth, where the pane moves from beside the list to under it.
+var shotSizes = []shotSize{{"wide", 120, 30}, {"100x24", 100, 24}, {"80x24", 80, 24}, {"narrow", 70, 20}}
 
 // A shot state is one situation of a screen: how it draws in a terminal of
 // the given size.
