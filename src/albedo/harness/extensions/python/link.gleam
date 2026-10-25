@@ -127,13 +127,26 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
   Ok(Nil)
 }
 
+fn ensure(db: sqlight.Connection) -> Result(Nil, String) {
+  use present <- result.try(store.rows(
+    db,
+    "SELECT 1 FROM sqlite_master WHERE type='view' AND name='kernel_records'",
+    [],
+    decode.field(0, decode.int, decode.success),
+  ))
+  case present {
+    [_] -> Ok(Nil)
+    _ -> apply(db)
+  }
+}
+
 /// Record a kernel about to boot, replacing whatever the session had.
 pub fn create(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
       // Embedded runtimes may boot kernels without installing the python
       // extension that owns these tables.
-      use _ <- result.try(apply(db))
+      use _ <- result.try(ensure(db))
       use _ <- result.try(forget_session(db, record.session))
       store.run(
         db,
@@ -148,7 +161,7 @@ pub fn create(storage: store.Store, record: Record) -> Result(Nil, String) {
 pub fn stage(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(apply(db))
+      use _ <- result.try(ensure(db))
       store.run(
         db,
         "INSERT INTO kernel_stages(session,kernel,token,run_dir,cwd,modules,home) VALUES(?,?,?,?,?,?,?)",
@@ -317,7 +330,7 @@ pub fn lose(storage: store.Store, record: Record) -> Nil {
         |> json.to_string
       let _ =
         store.query(storage, fn(db) {
-          use _ <- result.try(apply(db))
+          use _ <- result.try(ensure(db))
           store.run(
             db,
             "INSERT OR REPLACE INTO kernel_lost(session,jobs) VALUES(?,?)",
@@ -356,7 +369,7 @@ pub fn forget_lost(
   session: String,
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
-    use _ <- result.try(apply(db))
+    use _ <- result.try(ensure(db))
     store.run(db, "DELETE FROM kernel_lost WHERE session=?", [
       sqlight.text(session),
     ])
@@ -420,7 +433,7 @@ pub fn disown(storage: store.Store) -> Result(Int, String) {
   let runs = home <> "/run/"
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(apply(db))
+      use _ <- result.try(ensure(db))
       use foreign <- result.try(
         store.rows(
           db,
