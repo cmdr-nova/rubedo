@@ -8,9 +8,11 @@ import (
 	"albedo/cli/internal/daemon"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // configSections are the declared settings the unit tests load, in registry
@@ -220,5 +222,12 @@ func TestConfigFormEncodesALimit(t *testing.T) {
 				t.Fatalf("encoded %s, err %v; want %q, refused %v", encoded, err, test.want, test.refused)
 			}
 		})
+	}
+}
+
+func TestConfigProblemSurvivesTheNarrowPane(t *testing.T) {
+	view := ansi.Strip(configShot(nil)(70, 20))
+	if !strings.Contains(view, "exa triggerPercent must be a whole number from 1 to 99") {
+		t.Fatalf("the highlighted setting's problem should be in the narrow pane:\n%s", view)
 	}
 }

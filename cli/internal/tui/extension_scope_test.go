@@ -7,6 +7,7 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/testwire"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -160,5 +161,21 @@ func TestExtensionEnableKeepsConfirmedSaveWhenReloadFails(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestExtensionConfirmShowsTheScopeItChangesAtNarrowWidth(t *testing.T) {
+	view := ansi.Strip(extensionsShot(nil, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})(70, 20))
+	if !strings.Contains(view, "on (its own choice)") {
+		t.Fatalf("the follow-global question should show the session choice it removes:\n%s", view)
+	}
+}
+
+func TestExtensionsSayALoadFailed(t *testing.T) {
+	m := NewExtensionPickerModel(nil, "s")
+	m.SetSize(70, 20)
+	m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Could not load extensions") {
+		t.Fatalf("a failed load should not read as an empty list:\n%s", view)
 	}
 }

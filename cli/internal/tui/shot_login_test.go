@@ -17,8 +17,8 @@ func init() {
 		shotState{"provider-remove-ask", loginShot(nil, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})},
 		shotState{"provider-remove-stray-key", loginShot(nil, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: 'x', Text: "x"})},
 		shotState{"provider-error", loginShot(func(m *LoginModel) { m.Error = "daemon refused the change" })},
-		shotState{"first-run", loginEmpty(nil)},
-		shotState{"first-run-sign-in-hint", loginEmpty(func(m *LoginModel) { m.Step = StepName })},
+		shotState{"first-run", loginEmpty(func(m *LoginModel) { m.SignIns = nil })},
+		shotState{"first-run-sign-in-hint", loginEmpty(nil)},
 		shotState{"load-failed", loginEmpty(func(m *LoginModel) { m.Error = "daemon connection unavailable" })},
 		shotState{"sign-in-flows", loginShot(func(m *LoginModel) {
 			login, _ := m.signInFor("claude")

@@ -119,7 +119,7 @@ func formFooter(note string, width int, own ...hint) string {
 	if note != "" {
 		line = DefaultStyles.Faint.Render(note) + DefaultStyles.Decor.Render(" · ") + line
 	}
-	return ansi.Truncate(line, width, "…")
+	return " " + ansi.Truncate(line, max(1, width-1), "…")
 }
 
 func padRight(s string, n int) string {

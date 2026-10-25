@@ -247,3 +247,13 @@ func TestMCPPaneShowsSettingsAndKeysOpenFormAndDelete(t *testing.T) {
 		t.Fatal("esc should cancel the delete question")
 	}
 }
+
+func TestCapabilityNarrowViewsKeepWhatTheyAreAbout(t *testing.T) {
+	followGlobal := capsShot("skills", capsSkills(), true, nil, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	if view := ansi.Strip(followGlobal(70, 20)); !strings.Contains(view, "off (its own choice)") {
+		t.Fatalf("the follow-global question should show the session choice it removes:\n%s", view)
+	}
+	if view := ansi.Strip(capsShot("mcp", capsServers(), true, nil)(70, 20)); !strings.Contains(view, "ctrl+o add server") {
+		t.Fatalf("the narrow mcp footer should keep the way to add a server:\n%s", view)
+	}
+}

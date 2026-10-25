@@ -75,7 +75,7 @@ func init() {
 		shotState{"no-match", configShot(nil, typed("zzz")...)},
 		shotState{"saving", configShot(func(m *ConfigPageModel) { m.Saving = true })},
 		shotState{"notice", configShot(func(m *ConfigPageModel) {
-			m.Notice = "These settings changed elsewhere. Review them before saving again."
+			m.Notice, m.noticeWarns = "These settings changed elsewhere. Review them before saving again.", true
 		})},
 		shotState{"loading", func(width, height int) string {
 			m := NewConfigPageModel(nil)

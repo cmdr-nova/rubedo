@@ -61,9 +61,12 @@ func (m *LoginModel) SetSize(width, height int) {
 func (m LoginModel) View() string {
 	width := cmp.Or(m.Width, 80)
 	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/login")
-	right := DefaultStyles.Faint.Render(m.Name)
+	right := m.Name
 	if m.Step == StepChoose || m.Step == StepRemove {
-		right = DefaultStyles.Faint.Render(homePath(config.HomeDir()))
+		right = homePath(config.HomeDir())
+	}
+	if right != "" {
+		right = DefaultStyles.Faint.Render(right)
 	}
 	footer := m.footer(width)
 	// A removal question keeps the list it asks about on screen, the way every
@@ -77,7 +80,7 @@ func (m LoginModel) View() string {
 		title:  title,
 		right:  right,
 		filter: m.filterLine(),
-		list:   func(w, _ int) []string { return m.body(w) },
+		list:   m.bodyList,
 		footer: footer,
 	}
 	return f.view(m.Width, m.Height)
@@ -90,6 +93,11 @@ func (m LoginModel) filterLine() string {
 		return ""
 	}
 	return promptLead() + DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
+}
+
+// bodyList is the body in the list's place, on the frame's gutter.
+func (m LoginModel) bodyList(width, _ int) []string {
+	return inset(m.body(max(1, width-1)))
 }
 
 // body is the text above a question: what it asks, what it takes, and what
@@ -278,14 +286,13 @@ func (m LoginModel) signInHint() string {
 	return "browser sign-in finishes on its own; paste the callback URL or code if it stalls"
 }
 
-// footer is the keys, with an error on a row of its own above them so the
-// keys keep their labels.
+// footer is the keys, with an error or the catalog's note beside them.
 func (m LoginModel) footer(width int) string {
 	if m.Step == StepRemove {
 		return m.confirm.footer(width, m.Error)
 	}
 	if m.Error != "" {
-		return " " + DefaultStyles.Error.Render(ansi.Truncate(m.Error, max(1, width-2), "…")) + "\n" + footerLine(width, m.hints(), "", false)
+		return footerLine(width, m.hints(), DefaultStyles.Error.Render(m.Error), true)
 	}
 	status := ""
 	if m.CatalogNote != "" && (m.Step == StepModels || m.Step == StepOAuthModels) {

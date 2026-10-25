@@ -429,7 +429,6 @@ func (m ModelPickerModel) footer(width int) string {
 	if m.editing {
 		hints = []hint{{"enter", "save"}, {"esc", "drop"}}
 	}
-	left := " " + keyHints(hints...)
 	loading, models := 0, 0
 	for _, c := range m.catalogs {
 		if c.loading {
@@ -451,14 +450,7 @@ func (m ModelPickerModel) footer(width int) string {
 		right = DefaultStyles.Faint.Render(counted(models, "model")) + DefaultStyles.Decor.Render(" · ") +
 			DefaultStyles.Faint.Render(counted(len(m.catalogs), "profile"))
 	}
-	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right) - 1
-	if gap >= 3 {
-		return left + strings.Repeat(" ", gap) + right
-	}
-	if m.Error != "" {
-		return " " + right
-	}
-	return left
+	return footerLine(width, hints, right, m.Saving || m.saving != nil || m.Error != "")
 }
 
 func counted(n int, noun string) string {

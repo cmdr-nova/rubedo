@@ -310,3 +310,10 @@ func TestModelPickerCompactAtNeedsAKnownWindow(t *testing.T) {
 		t.Fatalf("a model with no catalogued window opened the field (row %s)", r.model.ID)
 	}
 }
+
+func TestCompactErrorKeepsTheEditKeysAtNarrowWidth(t *testing.T) {
+	view := ansi.Strip(pickerShot(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: tea.KeyExtended, Text: "lots"}, tea.KeyPressMsg{Code: tea.KeyEnter})(70, 20))
+	if !strings.Contains(view, "enter save") || !strings.Contains(view, "not lo") {
+		t.Fatalf("a long compact error should keep the edit keys:\n%s", view)
+	}
+}
