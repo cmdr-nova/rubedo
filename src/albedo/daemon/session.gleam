@@ -3633,21 +3633,30 @@ fn start_waiting_in_workspace(state: State) -> State {
   case turn.starts_turn(state.steering) {
     False -> state
     True ->
-      case kernel_or_park(state, StartQueued) {
-        Error(state) -> state
-        Ok(state) ->
-          case prepare_turn_pipeline(state, state.steering) {
-            Error(#(state, err)) -> failed_queued(state, submission_error(err))
-            Ok(#(state, kernel, client, history, run_id)) ->
-              start_worker(
-                state,
-                kernel,
-                client,
-                history,
-                turn.Turn(None, False),
-                run_id,
-              )
-          }
+      // A missing folder is known now: waiting in the boot queue first only
+      // delays the block and replaces its reason with the boot's failure.
+      case workspace_ready(state) {
+        Error(error) -> failed_queued(state, submission_error(error))
+        Ok(Nil) -> start_in_workspace(state)
+      }
+  }
+}
+
+fn start_in_workspace(state: State) -> State {
+  case kernel_or_park(state, StartQueued) {
+    Error(state) -> state
+    Ok(state) ->
+      case prepare_turn_pipeline(state, state.steering) {
+        Error(#(state, err)) -> failed_queued(state, submission_error(err))
+        Ok(#(state, kernel, client, history, run_id)) ->
+          start_worker(
+            state,
+            kernel,
+            client,
+            history,
+            turn.Turn(None, False),
+            run_id,
+          )
       }
   }
 }

@@ -150,6 +150,11 @@ func TestTUIMissingWorkspaceSendsTheTurnFromThePickedFolder(t *testing.T) {
 	if !receipt.Pending() {
 		t.Fatalf("blocked input was lost: %+v", receipt)
 	}
+	// A queued kernel boot would fail in the missing folder too, but later and
+	// with the boot's reason instead of the folder's.
+	if detail := receipt.BlockingDetail(); !strings.HasPrefix(detail, "workspace not found: ") {
+		t.Fatalf("blocked for %q, not the missing workspace", detail)
+	}
 	d.Update(tui.ChatOperationResolvedMsg{SessionID: session.ID, Generation: d.App.Chat.Generation, Handle: admitted.Handle, Receipt: receipt})
 	if d.App.State != tui.AppStateChat || d.App.Chat.TextArea.Value() != "" || !strings.Contains(d.View(), "hello from nowhere") {
 		t.Fatalf("blocked admission state=%v composer=%q view=%q", d.App.State, d.App.Chat.TextArea.Value(), d.View())
