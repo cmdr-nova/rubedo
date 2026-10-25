@@ -49,7 +49,9 @@ class KernelDetachTests(unittest.TestCase):
         self.app = Albedo(
             self.provider,
             protocol="responses",
-            prepare=lambda app: app.env.update(ALBEDO_TEST_TIME_SCALE="5"),
+            prepare=lambda app: app.env.update(
+                ALBEDO_TEST_TIME_SCALE="5", ALBEDO_IDLE_SECONDS="600"
+            ),
         )
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
