@@ -48,6 +48,7 @@ func init() {
 		shotState{"filtering", treeShot(shotTyped("retry")...)},
 		shotState{"no-match", treeShot(shotTyped("zzz")...)},
 		shotState{"confirm-rewind", treeShot(enter)},
+		shotState{"confirm-summary", treeShot(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
 		shotState{"confirm-branch", treeShot(branch)},
 		shotState{"branching", treeShot(branch, enter)},
 		shotState{"branch-failed", func(width, height int) string {

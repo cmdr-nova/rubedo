@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"errors"
+	"fmt"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -95,6 +96,32 @@ func init() {
 			page := historyPage()
 			page.Omitted = "earlier turns were dropped from this request"
 			return contextReader(width, height, page).View()
+		}},
+		shotState{"long-list", func(width, height int) string {
+			snapshot := contextSnapshot()
+			history := snapshot.Sections[2]
+			snapshot.Sections = snapshot.Sections[:2]
+			for turn := range 14 {
+				section := history
+				section.ID, section.Label = fmt.Sprintf("turn-%d", turn), fmt.Sprintf("Turn %d", turn+1)
+				section.ItemCount, section.ByteCount, section.Pages = 4, 13000, 1
+				snapshot.Sections = append(snapshot.Sections, section)
+			}
+			m := NewContextInspectorModel(nil, "s")
+			m.SetSize(width, height)
+			m, _ = m.Update(contextSnapshotLoadedMsg{Gen: m.Generation, Snapshot: snapshot})
+			for range 12 {
+				m, _ = m.Update(down)
+			}
+			return m.View()
+		}},
+		shotState{"reader-next-page", func(width, height int) string {
+			m := contextReader(width, height, historyPage())
+			m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+			page := historyPage()
+			page.Page = 1
+			m, _ = m.Update(contextPageLoadedMsg{Gen: m.Generation, SectionID: "history", Page: 1, Data: &page})
+			return m.View()
 		}},
 		shotState{"pending", func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")

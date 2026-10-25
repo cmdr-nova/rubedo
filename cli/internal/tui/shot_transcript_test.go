@@ -44,7 +44,61 @@ func init() {
 		shotState{name: "empty", view: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil)
 		}},
+		shotState{name: "running-transcript", view: func(w, h int) string {
+			return renderChatShot(w, h, shotRunning)
+		}},
+		shotState{name: "queued", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				shotRunning(m)
+				m.pendingUsers = []PendingUserTurn{
+					{OperationID: "op-1", Text: "and check the narrow layout", At: 7, Queued: true},
+					{OperationID: "op-2", Text: "then commit it", At: 8, Queued: true},
+				}
+			})
+		}},
+		shotState{name: "composer-multiline", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.TextArea.SetValue("make the footer say when it polled\n\n- keep the counts out\n- under a minute, say just now")
+			})
+		}},
+		shotState{name: "image-attached", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 1280, Height: 720}}
+				m.TextArea.SetValue("why does the footer wrap here " + m.Images.add(pastedImage{ImageAttachment: image}))
+			})
+		}},
+		shotState{name: "notice", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.AddNotice("Recovered the created session 01a172c2")
+			})
+		}},
 	)
+}
+
+// shotRunning starts a second turn after the conversation, with a cell running.
+func shotRunning(m *ChatModel) {
+	m.Status = daemon.AgentStatus{Phase: &phaseTool, Running: true}
+	m.appendSettledEntry(HistoryEntry{Kind: EntryUser, Speaker: "You", Text: "now make it tick once a minute", Timestamp: 7})
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventToolProgress, Progress: &daemon.ToolProgress{
+		CallID: "p1", Name: "python", Phase: "running", Title: "vet and test the tui package",
+		Code: &daemon.ToolCodePreview{Text: "# vet and test the tui package\nprint(1)"},
+	}})
+}
+
+// renderChatShot is the conversation with setup applied after it, laid out
+// again for whatever setup put in the chrome.
+func renderChatShot(width, height int, setup func(*ChatModel)) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.Status.Idle = true
+	m.SetSize(width, height)
+	for _, entry := range shotConversation() {
+		m.appendSettledEntry(entry)
+	}
+	setup(&m)
+	m.SetSize(width, height)
+	return m.View()
 }
 
 func shotConversation() []HistoryEntry {

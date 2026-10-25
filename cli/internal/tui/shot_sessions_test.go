@@ -3,6 +3,8 @@
 package tui
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"albedo/cli/internal/daemon"
@@ -40,7 +42,50 @@ func init() {
 			return m.View()
 		}},
 		shotState{"confirm-enter", sessionsShot(func(m *SessionViewer) { m.OpenArchive() }, ctrl('d'), enter)},
+		shotState{"long-scrolled", sessionsShot(func(m *SessionViewer) {
+			m.SetSessions(manySessions(m.clock(), 30, false), nil)
+			m.focus(fmt.Sprintf("s%02d", 29))
+		})},
+		shotState{"archive-several", sessionsShot(func(m *SessionViewer) {
+			m.SetSessions(append(manySessions(m.clock(), 2, false), manySessions(m.clock(), 5, true)...), nil)
+			m.OpenArchive()
+		})},
+		// The root model owns the I/O; these are what it leaves after a refusal.
+		shotState{"rename-failed", sessionsRefused(func(m *SessionViewer) {
+			m.notice = operationError(errors.New("the session changed since the list loaded"), "Could not rename the session: ", "")
+		}, append([]tea.Msg{ctrl('r')}, append(typedKeys(" again"), enter)...)...)},
+		shotState{"archive-failed", sessionsRefused(func(m *SessionViewer) {
+			m.Saving, m.notice = false, "daemon connection unavailable"
+		}, ctrl('a'))},
 	)
+}
+
+// sessionsRefused presses keys, then applies what the root model does when
+// the daemon refuses what they asked for.
+func sessionsRefused(refused func(*SessionViewer), keys ...tea.Msg) func(width, height int) string {
+	return func(width, height int) string {
+		m := sessionsModel(width, height, nil)
+		for _, key := range keys {
+			m, _ = m.Update(key)
+		}
+		refused(&m)
+		return m.View()
+	}
+}
+
+// manySessions is count sessions an hour apart, live or archived.
+func manySessions(now time.Time, count int, archived bool) []daemon.Session {
+	titles := []string{"Fix flaky warm test", "Read the folder picker spec", "Trim the quota footer", "Port the tree picker", "Bisect the ssh master drop"}
+	prefix := "s"
+	if archived {
+		prefix = "a"
+	}
+	sessions := make([]daemon.Session, count)
+	for i := range sessions {
+		at := now.Add(-time.Duration(i+1) * time.Hour).Unix()
+		sessions[i] = daemon.Session{ID: fmt.Sprintf("%s%02d", prefix, i), Title: titles[i%len(titles)], Model: "gpt-5", Workspace: "/Users/dawn/proj/albedo", LastAssistantAt: &at, Archived: archived, TranscriptCount: 4 + i}
+	}
+	return sessions
 }
 
 // typedKeys is the keystrokes that type text into a picker.
