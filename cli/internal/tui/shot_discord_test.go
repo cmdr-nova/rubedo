@@ -5,6 +5,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"errors"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -43,12 +44,25 @@ var galleryDMs = daemon.DiscordDMs{
 	Requests: []daemon.DiscordRequest{{UserID: "70351110224678914", Username: "kestrel", Preview: "hey! is this ana's albedo? mine wants to compare notes on the build", Count: 2, LastAt: galleryNow.Add(-7 * time.Minute).UnixMilli()}},
 }
 
+// moreDiscordSessions make the add form's session picker longer than it shows.
+var moreDiscordSessions = []daemon.Session{
+	{ID: "w", Title: "reading list", Workspace: "/srv/notes"},
+	{ID: "x", Title: "homelab dashboards", Workspace: "/srv/homelab"},
+	{ID: "y", Title: "triage the flaky upload tests", Workspace: "/srv/albedo"},
+	{ID: "z", Title: "recipes", Workspace: "/srv/kitchen"},
+	{ID: "z1", Title: "tangled mirror", Workspace: "/srv/tangled"},
+	{ID: "z2", Title: "photo archive", Workspace: "/srv/photos"},
+	{ID: "z3", Title: "keyboard firmware", Workspace: "/srv/qmk"},
+	{ID: "z4", Title: "tax paperwork", Workspace: "/srv/paperwork"},
+}
+
 var galleryNow = time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	tab := tea.KeyPressMsg{Code: tea.KeyTab}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	right := tea.KeyPressMsg{Code: tea.KeyRight}
 	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	ctrl := func(r rune) tea.Msg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
 	typed := func(text string) []tea.Msg {
@@ -98,10 +112,18 @@ func init() {
 		shotState{"form-add-session", discordShot(nil, ctrl('o'), tab)},
 		shotState{"form-add-owner", discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("albedo"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab})...)},
 		shotState{"form-invalid", discordShot(nil, ctrl('o'), ctrl('s'))},
+		shotState{"form-session-scrolled", discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{right}, 7))...)},
+		shotState{"form-saving", discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("lab"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab}, typed("80351110224678912"), []tea.Msg{ctrl('s')})...)},
 		shotState{"form-edit", discordShot(nil, ctrl('e'))},
 		shotState{"channels", discordOpenShot(nil)},
 		shotState{"channels-cycled", discordOpenShot(nil, down, down, down, space)},
 		shotState{"channels-filter", discordOpenShot(nil, typed("albe")...)},
+		shotState{"channels-no-servers", func(w, h int) string {
+			m := discordModel(w, h, nil)
+			m, _ = m.Update(enter)
+			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions, Bots: galleryBots, Guilds: []daemon.DiscordGuild{}, DMs: &daemon.DiscordDMs{Owner: galleryDMs.Owner}})
+			return m.View()
+		}},
 		shotState{"channels-offline", func(w, h int) string {
 			m := discordModel(w, h, nil)
 			m, _ = m.Update(down)

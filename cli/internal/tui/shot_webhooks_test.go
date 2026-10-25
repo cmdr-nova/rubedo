@@ -4,6 +4,8 @@ package tui
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -44,6 +46,8 @@ func init() {
 			m, _ = m.Update(webhooksSavedMsg{Gen: m.Generation, Err: errors.New("daemon refused the change: webhook etag is stale")})
 			return m.View()
 		}},
+		shotState{"long-name", webhooksListShot(append([]webhookEntry{longHook}, galleryHooks...))},
+		shotState{"many-hooks", webhooksListShot(manyHooks(), slices.Repeat([]tea.Msg{down}, 14)...)},
 		shotState{"notice", webhooksShot(func(m *WebhooksPageModel) {
 			m.Notice = "deploy disabled. New deliveries will receive a 404 response."
 		})},
@@ -71,6 +75,14 @@ func init() {
 		shotState{"form-typed", webhooksShot(nil, append([]tea.Msg{ctrl('o')}, typed("ci-deploys")...)...)},
 		shotState{"form-invalid", webhooksShot(nil, ctrl('o'), ctrl('s'))},
 		shotState{"form-edit", webhooksShot(nil, ctrl('e'))},
+		shotState{"form-save-failed", func(w, h int) string {
+			m := webhooksModel(w, h, nil)
+			for _, key := range slices.Concat([]tea.Msg{ctrl('o')}, typed("ci-deploys"), []tea.Msg{ctrl('s')}) {
+				m, _ = m.Update(key)
+			}
+			m, _ = m.Update(webhooksSavedMsg{Gen: m.Generation, Err: errors.New("daemon refused the change: a webhook named ci-deploys already wakes this session")})
+			return m.View()
+		}},
 		shotState{"reveal", func(w, h int) string {
 			m := webhooksModel(w, h, nil)
 			m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
@@ -94,6 +106,27 @@ func webhooksModel(width, height int, setup func(*WebhooksPageModel)) WebhooksPa
 		setup(&m)
 	}
 	return m
+}
+
+// webhooksListShot is the screen loaded with hooks instead of the gallery's.
+func webhooksListShot(hooks []webhookEntry, keys ...tea.Msg) func(width, height int) string {
+	return webhooksShot(func(m *WebhooksPageModel) { m.setHooks(hooks) }, keys...)
+}
+
+// longHook has the longest name a hook may have, and deliveries waiting.
+var longHook = webhookEntry{ID: "wh9", Session: "s", Name: "github-actions-release-pipeline-staging-eu-west-1-canary-deploys", Enabled: true, URL: "/extensions/webhooks/hooks/wh9/deliveries", Header: "x-hub-signature-256", Prefix: "sha256=", Queued: 14}
+
+// manyHooks are more hooks than a screen holds, spread over both sessions.
+func manyHooks() []webhookEntry {
+	names := []string{"deploy", "alerts", "sentry", "stripe", "linear", "pagerduty", "renovate", "tangled-ci", "spindle", "uptime", "grafana", "status-page", "backups", "cert-expiry", "dns", "billing", "mailgun", "calendar", "rss", "nightly", "fuzz", "bench"}
+	sessions := []string{"s", "t"}
+	hooks := make([]webhookEntry, len(names))
+	for i, name := range names {
+		id := fmt.Sprintf("m%d", i)
+		hooks[i] = webhookEntry{ID: id, Session: sessions[i*len(sessions)/len(names)], Name: name, Enabled: i%5 != 3, URL: "/extensions/webhooks/hooks/" + id + "/deliveries", Header: "x-albedo-signature", Prefix: "sha256="}
+	}
+	hooks[4].Queued = 3
+	return hooks
 }
 
 func webhooksShot(setup func(*WebhooksPageModel), keys ...tea.Msg) func(width, height int) string {

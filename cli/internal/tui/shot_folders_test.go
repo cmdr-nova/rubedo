@@ -3,7 +3,9 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"fmt"
 
 	"albedo/cli/internal/daemon"
 
@@ -11,6 +13,30 @@ import (
 )
 
 const shotHere = "/Users/dawn/proj/albedo"
+
+// shotDeep is a workspace nested deeper than any pane is wide.
+const shotDeep = "/Users/dawn/proj/albedo/.jj/workspaces/blockout-review-of-every-tui-screen/cli/internal/tui/testdata"
+
+// folderSessions is the gallery's folder source with its own sessions.
+type folderSessions struct {
+	*fakeFolders
+	sessions []daemon.Session
+}
+
+func (f folderSessions) Sessions(context.Context) ([]daemon.Session, error) { return f.sessions, nil }
+
+// busyFolders has n named sessions in workspace.
+func busyFolders(workspace string, n int) folderSessions {
+	titles := []string{"fix the flaky upload tests", "blockout review of every tui screen", "nix shim carry fix", "cache fade footer", "remote workspaces", "vents pass", "antigravity quota wall", "picker follow-up"}
+	sessions := make([]daemon.Session, n)
+	for i := range sessions {
+		sessions[i] = daemon.Session{ID: fmt.Sprintf("s%d", i), Title: titles[i%len(titles)], Workspace: workspace}
+		if i >= len(titles) {
+			sessions[i].Title += fmt.Sprintf(" (%d)", i/len(titles)+1)
+		}
+	}
+	return folderSessions{remoteFolders("ready", ""), sessions}
+}
 
 func init() {
 	session := daemon.Session{ID: "a", Workspace: shotHere}
@@ -34,6 +60,10 @@ func init() {
 		shotState{"sessions-stepped", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
 			*m, _ = m.Update(right)
 		})},
+		shotState{"sessions-stepped-many", folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotHere, 18), shotHere, "") }, "", func(m *FolderPicker) {
+			*m, _ = m.Update(right)
+		})},
+		shotState{"long-crumb", folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotDeep, 2), shotDeep, "") }, "", nil)},
 		shotState{"sessions-failed", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
 			m.sessionsError = "daemon did not answer"
 		})},
