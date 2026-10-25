@@ -75,7 +75,9 @@ class IdleReapTests(unittest.TestCase):
             provider,
             protocol="responses",
             prepare=lambda app: app.env.update(
-                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_INSPECT="1"
+                ALBEDO_TEST_TIME_SCALE="100",
+                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
+                ALBEDO_INSPECT="1",
             ),
         )
         self.app.__enter__()

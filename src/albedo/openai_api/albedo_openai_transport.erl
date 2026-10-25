@@ -27,9 +27,10 @@
 
 open(URL, Headers, Body, Timeout)
         when is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
+    EffectiveTimeout = albedo_clock:delay(Timeout),
     case parse_url(URL) of
         {ok, Request} ->
-            case connection(Request, Headers, Body, Timeout) of
+            case connection(Request, Headers, Body, EffectiveTimeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),

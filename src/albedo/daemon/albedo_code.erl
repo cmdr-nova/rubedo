@@ -13,16 +13,20 @@
 %% Preloads in the background; a module that will not load is reported once.
 %% The outcome stays in a persistent term for inspection.
 start() ->
-    _ = spawn(fun() ->
-        Outcome = try preload() catch Class:Reason ->
-            {error, iolist_to_binary(io_lib:format("preload failed: ~p:~0p", [Class, Reason]))}
-        end,
-        case Outcome of
-            {ok, _} -> ok;
-            {error, Detail} -> io:format("code preload: ~ts~n", [Detail])
-        end,
-        persistent_term:put({?MODULE, preloaded}, Outcome)
-    end),
+    case os:getenv("ALBEDO_PRELOAD") of
+        "0" -> persistent_term:put({?MODULE, preloaded}, {ok, 0});
+        _ ->
+            _ = spawn(fun() ->
+                Outcome = try preload() catch Class:Reason ->
+                    {error, iolist_to_binary(io_lib:format("preload failed: ~p:~0p", [Class, Reason]))}
+                end,
+                case Outcome of
+                    {ok, _} -> ok;
+                    {error, Detail} -> io:format("code preload: ~ts~n", [Detail])
+                end,
+                persistent_term:put({?MODULE, preloaded}, Outcome)
+            end)
+    end,
     nil.
 
 %% {ok, Count} once every reachable module is loaded, or {error, Detail} naming

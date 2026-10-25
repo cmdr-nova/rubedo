@@ -3,6 +3,7 @@
 //// a read count throughout, what the next request would find cached, so a
 //// step never raises it above what the call itself read.
 
+import albedo/clock
 import albedo/harness/cache_ttl
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -39,6 +40,10 @@ pub fn fade(
     [] -> unmarked(entry)
     marks -> marked(marks, usage, measured)
   }
+  let steps =
+    list.map(steps, fn(step) {
+      Step(..step, after_ms: clock.delay_ms(step.after_ms))
+    })
   case steps {
     [] -> None
     steps ->

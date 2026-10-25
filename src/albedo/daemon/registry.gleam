@@ -344,7 +344,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     ScheduleTick -> {
       let _ = operations.prune(runtime.ledger(state.host))
       let _ = conversation.prune_creation(runtime.ledger(state.host))
-      let _ = process.send_after(state.self, state.config.tick_ms, ScheduleTick)
+      let _ = clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
       case state.scheduling {
         Some(_) -> actor.continue(state)
         None -> actor.continue(dispatch(state, True))
@@ -394,8 +394,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           )
         }
       }
-      let _ =
-        process.send_after(state.self, sweep_interval(state.config), Sweep)
+      let _ = clock.send_after(state.self, sweep_interval(state.config), Sweep)
       actor.continue(state)
     }
     Shutdown -> {
@@ -579,8 +578,8 @@ pub fn start(
       )
     case stage {
       Open -> {
-        let _ = process.send_after(self, sweep_interval(config), Sweep)
-        let _ = process.send_after(self, config.tick_ms, ScheduleTick)
+        let _ = clock.send_after(self, sweep_interval(config), Sweep)
+        let _ = clock.send_after(self, config.tick_ms, ScheduleTick)
         // Letters left from before a restart go out now, not a tick later.
         process.send(self, MailWaiting)
         // A parent idle on children the restart resumes waits on them.

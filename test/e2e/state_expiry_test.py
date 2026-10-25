@@ -38,6 +38,7 @@ class StateExpiryTests(unittest.TestCase):
             self.provider,
             protocol="responses",
             prepare=lambda app: app.env.update(
+                ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 ALBEDO_STATE_EXPIRY_SECONDS=str(EXPIRY_SECONDS),
             ),
@@ -99,6 +100,7 @@ class StateRetentionTests(unittest.TestCase):
             self.provider,
             protocol="responses",
             prepare=lambda app: app.env.update(
+                ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 ALBEDO_STATE_EXPIRY_SECONDS=str(10 * 86400),
             ),

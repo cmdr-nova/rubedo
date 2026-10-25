@@ -1,5 +1,6 @@
 //// Session listing and its bounded invalidation subscription.
 
+import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/http_api
 import albedo/daemon/http_stream
@@ -162,7 +163,7 @@ pub fn read(
                 process.send(subject, StreamWake)
               })
             process.send(subject, StreamWake)
-            let _ = process.send_after(subject, 5000, StreamTick)
+            let _ = clock.send_after(subject, 5000, StreamTick)
             CollectionStream(
               follow,
               subject,
@@ -457,7 +458,7 @@ fn collection_stream_loop(
               case message {
                 StreamWake -> Nil
                 StreamTick -> {
-                  let _ = process.send_after(state.subject, 5000, StreamTick)
+                  let _ = clock.send_after(state.subject, 5000, StreamTick)
                   Nil
                 }
               }

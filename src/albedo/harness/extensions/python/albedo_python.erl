@@ -274,7 +274,7 @@ started(S, Parent, Ref) ->
 %% A remote kernel on record that ssh can't reach right now: the session gets
 %% it at once, reattaching, and the attach goes on in the background.
 detached_start(S, Parent, Ref) ->
-    erlang:send_after(backoff(S), self(), reattach),
+    albedo_clock:send_after(backoff(S), self(), reattach),
     started(lost_at(S), Parent, Ref).
 
 startup_fail(S, Parent, Ref, Error) ->
@@ -413,7 +413,7 @@ rebind(Pid, Host) when is_function(Host, 2) -> call(Pid, {rebind, Host}).
 loop(S = #{port := Port, active := Active}) ->
     receive
         {call, From, Ref, {execute, Id, Data, Timeout}} when Active =:= none ->
-            Timer = erlang:send_after(Timeout, self(), {deadline, Ref}),
+            Timer = albedo_clock:send_after(Timeout, self(), {deadline, Ref}),
             Caller = monitor(process, From),
             loop((send_encoded(Data, S))#{active => {From, Ref, Timer, Caller, Id}});
         {call, From, Ref, {execute, _, _, _}} ->
@@ -457,7 +457,7 @@ loop(S = #{port := Port, active := Active}) ->
                             From ! {Ref, {error, <<"kernel is unreachable">>}},
                             loop(S);
                         _ ->
-                            Timer = erlang:send_after(?REMOTE_STOP_TIMEOUT, self(), {stop_timeout, Id, Ref}),
+                            Timer = albedo_clock:send_after(?REMOTE_STOP_TIMEOUT, self(), {stop_timeout, Id, Ref}),
                             Caller = monitor(process, From),
                             Stopping = maps:get(stopping, S, #{}),
                             Waiters = maps:get(Id, Stopping, []),
@@ -475,7 +475,7 @@ loop(S = #{port := Port, active := Active}) ->
         {call, From, Ref, {ask, Kind, Fields}} ->
             %% The caller is not monitored: a dead caller only costs a reply nobody reads.
             Rid = <<"ask-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
-            Timer = erlang:send_after(?ASK_TIMEOUT, self(), {ask_timeout, Rid}),
+            Timer = albedo_clock:send_after(?ASK_TIMEOUT, self(), {ask_timeout, Rid}),
             S1 = send(Fields#{type => Kind, id => Rid}, S),
             loop(S1#{asking => (maps:get(asking, S1, #{}))#{Rid => {From, Ref, Timer}}});
         {call, From, Ref, {rebind, Host}} when is_function(Host, 2) ->
@@ -587,7 +587,7 @@ loop(S = #{port := Port, active := Active}) ->
 %% is a dropped connection, and the kernel is attached again.
 bridge_lost(S, ?GONE) -> abandon(S#{port => none, exited => true});
 bridge_lost(S, _) ->
-    erlang:send_after(backoff(S), self(), reattach),
+    albedo_clock:send_after(backoff(S), self(), reattach),
     loop(lost_at(S#{port => none})).
 
 %% When a remote kernel's connection dropped, its grace started at the
@@ -629,7 +629,7 @@ attach_again(S = #{retries := Tries}) ->
         {error, Reason} ->
             log({bridge_failed, detail(Reason)}),
             S1 = S#{retries => Tries + 1},
-            erlang:send_after(backoff(S1), self(), reattach),
+            albedo_clock:send_after(backoff(S1), self(), reattach),
             loop(S1)
     end.
 
@@ -656,7 +656,7 @@ acknowledged(#{<<"ack">> := Ack}, S = #{kack := Seen}) when is_integer(Ack), Ack
 acknowledged(_, S) -> S.
 
 schedule_ack(S = #{flush := none}) ->
-    S#{flush => erlang:send_after(?ACK_DELAY, self(), flush_ack)};
+    S#{flush => albedo_clock:send_after(?ACK_DELAY, self(), flush_ack)};
 schedule_ack(S) -> S.
 
 flush_ack(S = #{in := In, acked := Acked}) when In > Acked ->
@@ -887,7 +887,7 @@ write(#{port := Port}, Data) -> send_port(Port, Data).
 
 interrupt_active(S = #{active := none}, _) -> S;
 interrupt_active(S = #{active := {_, Ref, _, _, Id}}, Reason) ->
-    erlang:send_after(2000, self(), {kill, Ref}),
+    albedo_clock:send_after(2000, self(), {kill, Ref}),
     send(#{type => <<"interrupt">>, id => Id, reason => Reason}, S).
 
 answer_detached(S = #{active := {From, Ref, Timer, Caller, _}}) ->

@@ -653,6 +653,9 @@ class DaemonTest(unittest.TestCase):
                 os.chmod(directory, 0o755)
             # erl finds its root from its own path, but nix's erl is a wrapper
             # that runs the original by absolute path; ERL_ROOTDIR wins in both.
+            # This scenario verifies the real upgrade protection, not the test
+            # daemon's normal fast boot mode.
+            app.daemon.env.pop("ALBEDO_PRELOAD", None)
             app.daemon.env.update(
                 ALBEDO_INSPECT="1",
                 ERL_ROOTDIR=str(install),

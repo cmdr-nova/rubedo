@@ -1,3 +1,4 @@
+import albedo/clock
 import albedo/daemon/active_output
 import albedo/daemon/configuration
 import albedo/daemon/http_active_output
@@ -1101,7 +1102,7 @@ fn protocol_shutdown(
           ))
       },
     )
-    let _ = process.send_after(registry, 100, Shutdown)
+    let _ = clock.send_after(registry, 100, Shutdown)
     Ok(http_api.reply(
       202,
       json.object([

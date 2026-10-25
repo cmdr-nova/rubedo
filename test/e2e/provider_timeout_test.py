@@ -18,6 +18,7 @@ BUDGET_MS = "1000"
 
 def capped(app):
     app.env["ALBEDO_PROVIDER_TIMEOUT_MS"] = BUDGET_MS
+    app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
 
 
 @exclusive

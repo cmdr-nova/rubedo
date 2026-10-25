@@ -367,6 +367,9 @@ class Daemon:
             ALBEDO_NO_BROWSER="1",
             ALBEDO_PARENT_PID=str(os.getpid()),
             ERL_FLAGS=TEST_VM_FLAGS,
+            # Test daemons do not need the package-upgrade safety preload; the
+            # daemon preload test removes this opt-out before it boots.
+            ALBEDO_PRELOAD="0",
             ALBEDO_IDLE_SECONDS="10",
             # Kernels outlive a stopped daemon only this long; one whose home
             # is removed leaves at once.

@@ -1,5 +1,6 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
+import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/core_settings
 import albedo/daemon/requests
@@ -831,7 +832,7 @@ pub fn reload_catalogs(
     })
   })
   let expired = process.new_subject()
-  let timer = process.send_after(expired, reload_timeout_ms, Nil)
+  let timer = clock.send_after(expired, reload_timeout_ms, Nil)
   let received =
     process.new_selector()
     |> process.select_map(answers, Some)

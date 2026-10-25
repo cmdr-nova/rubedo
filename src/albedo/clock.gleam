@@ -1,5 +1,7 @@
 //// Wall timestamps and elapsed-time deadlines use distinct clocks.
 
+import gleam/erlang/process
+
 type Unit {
   Millisecond
   Second
@@ -29,4 +31,21 @@ pub fn monotonic_ms() -> Int {
 /// Codex cache freshness retains its OS-clock source.
 pub fn os_system_ms() -> Int {
   os_system_time(Millisecond)
+}
+
+/// A timer's delay: `milliseconds`, divided by `ALBEDO_TEST_TIME_SCALE` when a
+/// test daemon sets it. Every daemon timer and wait goes through this.
+@external(erlang, "albedo_clock", "delay")
+pub fn delay_ms(milliseconds: Int) -> Int
+
+pub fn send_after(
+  subject: process.Subject(message),
+  milliseconds: Int,
+  message: message,
+) -> process.Timer {
+  process.send_after(subject, delay_ms(milliseconds), message)
+}
+
+pub fn sleep(milliseconds: Int) -> Nil {
+  process.sleep(delay_ms(milliseconds))
 }

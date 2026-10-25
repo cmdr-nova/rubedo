@@ -312,7 +312,7 @@ pub fn start(
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
     label("albedo_quota", home)
-    let _ = process.send_after(self, 0, Tick)
+    let _ = clock.send_after(self, 0, Tick)
     Ok(
       actor.initialised(State(
         home,
@@ -497,7 +497,7 @@ fn retick(state: State) -> actor.Next(State, Message) {
   case state.ticking {
     True -> actor.continue(state)
     False -> {
-      let _ = process.send_after(state.self, tick_delay(state), Tick)
+      let _ = clock.send_after(state.self, tick_delay(state), Tick)
       actor.continue(State(..state, ticking: True))
     }
   }

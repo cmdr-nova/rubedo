@@ -151,7 +151,7 @@ pub fn request(bot: String, body: json.Json) -> Result(String, String) {
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Tick -> {
-      process.send_after(state.self, tick_ms, Tick)
+      clock.send_after(state.self, tick_ms, Tick)
       actor.continue(reconciled(state))
     }
     Reconcile(reply) -> {

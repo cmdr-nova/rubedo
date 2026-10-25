@@ -189,7 +189,7 @@ run_flow(Owner, Id, {login, Provider, _, _, _, Store, {callback, Host, Port, Pat
             Self = self(),
             spawn_link(fun() -> accept(Socket, Path, Self) end),
             Owner ! {Id, ready, Authorize(Grant)},
-            erlang:send_after(?FLOW_TIMEOUT_MS, self(), timeout),
+            albedo_clock:send_after(?FLOW_TIMEOUT_MS, self(), timeout),
             Settle = settle_fn(Owner, Id),
             Outcome = wait(State),
             gen_tcp:close(Socket),
@@ -383,7 +383,7 @@ failed_record(Flow, Reason) ->
         <<"progress">> => <<>>}).
 
 finish(Flow) ->
-    erlang:send_after(900000, self(), {forget, maps:get(<<"id">>, Flow)}),
+    albedo_clock:send_after(900000, self(), {forget, maps:get(<<"id">>, Flow)}),
     Flow#{<<"terminal_at">> => erlang:system_time(millisecond),
     <<"retain_until">> => erlang:system_time(millisecond) + 900000}.
 

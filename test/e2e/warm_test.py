@@ -97,6 +97,11 @@ RESTART_TTL = {
 }
 # Past a restarted session's first ping, had there been one.
 RESTART_QUIET_SECONDS = 12
+TIME_SCALE = 5
+
+
+def fast_seconds(seconds):
+    return seconds / TIME_SCALE
 
 
 def release(gate):
@@ -136,6 +141,7 @@ class WarmTest(unittest.TestCase):
         }
 
         def prepare(app):
+            app.env["ALBEDO_TEST_TIME_SCALE"] = "5"
             (app.home / "cache-ttl.json").write_text(json.dumps(CACHE_TTL))
             app.write_extensions(
                 {"enabled": {"warm": True}, "warm": {"minCachedTokens": 1024}}
@@ -288,7 +294,7 @@ job.id"""
         ]
 
     def assert_no_pings(self, parent, child):
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.requests("/parent/")), 1)
         self.assertEqual([row["kind"] for row in self.rows(parent)], ["turn"])
 
@@ -371,7 +377,7 @@ job.id"""
         # Each ping is due an interval after the send before it, timed from
         # the moment the warmer sent it, which its request row stamps a little
         # later: rows apart from the turn's are bounded from the turn's.
-        interval = TTL_SECONDS * 900
+        interval = TTL_SECONDS * 900 / TIME_SCALE
         self.assertGreaterEqual(
             milliseconds(rows[1]["started_at"]),
             milliseconds(rows[0]["started_at"]) + interval,
@@ -385,14 +391,14 @@ job.id"""
         self.assertEqual(self.history(parent), before)
 
         # The budget is spent: no third ping past another interval.
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), 2)
 
         # Once the scout finishes, nothing new is scheduled either.
         self.gate.set()
         self.app.idle(child)
         self.app.idle(parent)
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), 2)
         # The scout's answer woke the parent with an ordinary turn.
         turns = self.turns("/parent/")
@@ -411,7 +417,7 @@ job.id"""
         # The fixture's clock counts the TTL from the send's start; nothing is
         # left after it.
         turn = self.rows(parent)[0]
-        expires = milliseconds(turn["started_at"]) + TTL_SECONDS * 1000
+        expires = milliseconds(turn["started_at"]) + TTL_SECONDS * 1000 / TIME_SCALE
         self.assertEqual(
             [(milliseconds(step["at"]), step["cached_tokens"]) for step in fade()],
             [(expires, 0)],
@@ -436,10 +442,13 @@ job.id"""
             )
         )
         self.assertLessEqual(
-            moved, milliseconds(ping["started_at"]) + TTL_SECONDS * 1000
+            moved, milliseconds(ping["started_at"]) + TTL_SECONDS * 1000 / TIME_SCALE
         )
         self.assertGreater(
-            moved, milliseconds(ping["started_at"]) + TTL_SECONDS * 1000 - 500
+            moved,
+            milliseconds(ping["started_at"])
+            + TTL_SECONDS * 1000 / TIME_SCALE
+            - 500 / TIME_SCALE,
         )
         self.gate.set()
         self.app.idle(child)
@@ -472,7 +481,7 @@ job.id"""
         self.app.idle(child)
         self.app.idle(parent)
         settled = len(self.pings(self.requests("/parent/")))
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
         # Every ping that did go out repeated a turn's request, budget aside.
         turns = self.turns("/parent/")
@@ -498,12 +507,12 @@ job.id"""
         )
         self.app.idle(parent)
         settled = len(self.pings(self.requests("/parent/")))
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
 
     def assert_a_service_is_not_warmed_for(self, remote):
         parent, _ = self.job(service=True, remote=remote)
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.requests("/parent/")), 2)
         self.assertEqual([row["kind"] for row in self.rows(parent)], ["turn", "turn"])
 
@@ -543,7 +552,7 @@ job.id"""
         self.app.idle(child)
         self.app.idle(parent)
         settled = len(self.pings(self.requests("/parent/")))
-        time.sleep(QUIET_SECONDS)
+        time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
 
     def restarted_pings(self, wait):
@@ -614,7 +623,9 @@ job.id"""
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         self.app.restart(
             prepare=lambda app: app.env.update(
-                ALBEDO_IDLE_SECONDS="1", ALBEDO_UNLOAD_SECONDS="1"
+                ALBEDO_TEST_TIME_SCALE="5",
+                ALBEDO_IDLE_SECONDS="1",
+                ALBEDO_UNLOAD_SECONDS="1",
             )
         )
         parent, child = self.swarm()
@@ -655,5 +666,5 @@ job.id"""
     @exclusive
     def test_a_restart_does_not_warm_a_session_with_only_a_service(self):
         _, _, _, pings = self.restarted_pings("service")
-        time.sleep(RESTART_QUIET_SECONDS)
+        time.sleep(fast_seconds(RESTART_QUIET_SECONDS))
         self.assertEqual(pings(), [])

@@ -139,6 +139,7 @@ class QuotaTests(unittest.TestCase):
         os.chmod(self.usage, os.stat(self.usage).st_mode | stat.S_IEXEC)
 
         def prepare(app):
+            app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
             # The poller resolves the core through the daemon's environment.
             app.env["ALBEDO_USAGE_CORE"] = self.usage
             app.write_extensions(

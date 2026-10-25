@@ -12,6 +12,7 @@
 //// also measures one TTL for free: its request row's `cachedInputTokens`
 //// says whether the cache was still there.
 
+import albedo/clock
 import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/harness/cache_ttl
@@ -287,8 +288,8 @@ fn plan(
             0 -> None
             pings ->
               Some(Plan(
-                ttl_seconds * 1000,
-                interval_ms(ttl_seconds),
+                clock.delay_ms(ttl_seconds * 1000),
+                clock.delay_ms(interval_ms(ttl_seconds)),
                 pings,
                 from_start,
               ))

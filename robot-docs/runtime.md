@@ -6,7 +6,12 @@
 `system_seconds` for durable timestamps and expiry, `monotonic_ms` for elapsed
 time and deadlines, and `os_system_ms` only when OS-clock semantics are required.
 Store slow-query timing uses `clock.monotonic_ms`. Reuse these functions instead
-of adding local clock externals or wrappers. Erlang native time units are
+of adding local clock externals or wrappers. Timers and waits go through
+`clock.send_after`, `clock.sleep` and `clock.delay_ms` (`albedo_clock` from
+Erlang), which divide the delay by `ALBEDO_TEST_TIME_SCALE`. Only a test that
+sets it in its fixture's `prepare` gets faster time; a durable timestamp or
+deadline compared against a scaled timer must be scaled the same way (the warm
+plan and cache fade do). Erlang native time units are
 VM-dependent; request an explicit unit rather than dividing native ticks.
 
 ## Unicode scalar limits
@@ -58,7 +63,9 @@ readiness, `albedo_code:start/0` loads, in the background, every module of every
 application reachable from `albedo`: declared dependencies plus the owners of
 every module their code imports (inets is reached this way; build tools on the
 code path such as Elixir and Mix are not). The outcome is kept in the
-persistent term `{albedo_code, preloaded}`. A runtime call that names a module
+persistent term `{albedo_code, preloaded}`. Test daemons may set
+`ALBEDO_PRELOAD=0` to skip this product safety work; normal launches leave it
+unset. A runtime call that names a module
 only dynamically, in an application nothing imports, is not covered: import
 it, or declare its application. ERTS port programs and OTP priv files cannot
 be preloaded, so `GET /server` adds a `runtime-removed-<instance>` warning

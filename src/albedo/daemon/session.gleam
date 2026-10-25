@@ -992,7 +992,7 @@ fn schedule_progress_flush(state: State) -> State {
     False, None | True, Some(_) -> state
     True, None -> {
       let token = state.progress_timer_token + 1
-      let timer = process.send_after(state.self, 100, ProgressFlush(token))
+      let timer = clock.send_after(state.self, 100, ProgressFlush(token))
       session_state.State(
         ..state,
         progress_timer_token: token,
@@ -1361,7 +1361,7 @@ fn handle(
           case turn.running(state.activity), state.active_submissions {
             Some(run), [submission] if submission.operation_id == Some(id) -> {
               interrupt_kernel(state)
-              let _ = process.send_after(state.self, 2500, Abort(run.id))
+              let _ = clock.send_after(state.self, 2500, Abort(run.id))
               answer(
                 session_state.State(
                   ..state,
@@ -1412,7 +1412,7 @@ fn handle(
           let requested = case turn.running(state.activity), run_id {
             Some(run), Some(id) if run.id == id -> {
               interrupt_kernel(state)
-              let _ = process.send_after(state.self, 2500, Abort(run.id))
+              let _ = clock.send_after(state.self, 2500, Abort(run.id))
               True
             }
             _, _ -> False
@@ -2720,7 +2720,7 @@ fn failed_queued(state: State, error: String) -> State {
       turn.operations(state.steering),
       error,
     )
-  let _ = process.send_after(state.self, 15_000, StartQueued)
+  let _ = clock.send_after(state.self, 15_000, StartQueued)
   session_state.emit(
     session_state.State(..state, blocked_until: clock.monotonic_ms() + 15_000),
     view.error("waiting inputs are blocked: " <> error),
@@ -3967,7 +3967,7 @@ fn interrupt_waiting(
     None, False -> answer(state, reply, False)
     Some(run), _ -> {
       interrupt_kernel(state)
-      let _ = process.send_after(state.self, 2500, Abort(run.id))
+      let _ = clock.send_after(state.self, 2500, Abort(run.id))
       let state = clear_tool_progress(state)
       answer(
         session_state.State(
