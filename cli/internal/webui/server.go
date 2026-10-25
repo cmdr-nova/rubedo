@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -120,11 +119,11 @@ func (s *Server) Answer(names ...string) {
 func (s *Server) Key() string { return s.key }
 
 // Publish accepts the origin a proxy in front of this listener serves the page
-// through. The proxy may pass the public name as Host (tailscale serve does),
-// so that name is answered, and the page's Origin is the public one rather
-// than the request host's own. A nil origin publishes none.
+// through: its host is answered, since a proxy may pass it as Host (tailscale
+// serve does), and it is the page's Origin rather than the request host's own.
 func (s *Server) Publish(origin *url.URL) {
 	s.public = origin
+	s.Answer(origin.Hostname())
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -202,19 +201,11 @@ func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rewriteFrame(pr *httputil.ProxyRequest) {
-	endpoint := s.upstream.Snapshot()
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(endpoint.Port))}
-	pr.SetURL(target)
+	s.toDaemon(pr)
 	pr.Out.URL.Path = "/extensions/artifacts" + pr.In.URL.Path
-	pr.Out.URL.RawPath = ""
 	if pr.In.URL.RawPath != "" {
 		pr.Out.URL.RawPath = "/extensions/artifacts" + pr.In.URL.RawPath
 	}
-	pr.Out.Host = target.Host
-	pr.Out.Header.Del("Origin")
-	pr.Out.Header.Del("Cookie")
-	pr.Out.Header.Del("Referer")
-	pr.Out.Header.Set("Authorization", "Bearer "+endpoint.Token)
 }
 
 // observeFrame drops any copy of the frame headers the daemon sent: ServeHTTP
@@ -259,12 +250,17 @@ func (s *Server) ownOrigin(origin, host string) bool {
 }
 
 func (s *Server) rewrite(pr *httputil.ProxyRequest) {
-	endpoint := s.upstream.Snapshot()
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(endpoint.Port))}
-	pr.SetURL(target)
+	s.toDaemon(pr)
 	pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, "/api")
+}
+
+// toDaemon sends a proxied request to the daemon with its token in place of
+// the browser's own credentials and origin. The caller sets the path.
+func (s *Server) toDaemon(pr *httputil.ProxyRequest) {
+	endpoint := s.upstream.Snapshot()
+	pr.SetURL(Loopback(endpoint.Port))
 	pr.Out.URL.RawPath = ""
-	pr.Out.Host = target.Host
+	pr.Out.Host = pr.Out.URL.Host
 	pr.Out.Header.Del("Origin")
 	pr.Out.Header.Del("Cookie")
 	pr.Out.Header.Del("Referer")
@@ -298,22 +294,13 @@ func (s *Server) validKey(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.key)) == 1
 }
 
-// allowed answers only the names this machine is reached by: loopback, a
-// shared address, an answered tailnet name, and the host a proxy publishes
-// this listener under. Other names that resolve here are refused (DNS
-// rebinding).
+// allowed refuses other names that resolve here (DNS rebinding).
 func (s *Server) allowed(hostport string) bool {
-	host := hostname(hostport)
-	return s.hosts[host] || (s.public != nil && host == s.public.Hostname())
-}
-
-// hostname is hostport's host, lower case and without a port or brackets.
-func hostname(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
-	return strings.ToLower(strings.Trim(host, "[]"))
+	return s.hosts[strings.ToLower(strings.Trim(host, "[]"))]
 }
 
 // client lets this machine in, and devices on the shared networks. Unshared,

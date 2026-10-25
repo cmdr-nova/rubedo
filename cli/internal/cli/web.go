@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,27 +17,6 @@ import (
 
 	"github.com/spf13/cobra"
 )
-
-// serveArgs is the command line that starts this server in the background, so
-// the child reaches the same networks and prints the same origin. A recorded
-// origin that no longer parses is left out, rather than handed to the child to
-// reject.
-func serveArgs(options webui.Options) []string {
-	args := []string{"web", "--serve", "--no-open", "--port", strconv.Itoa(options.Port)}
-	for _, network := range options.Allow {
-		args = append(args, "--allow", network)
-	}
-	if options.Local {
-		args = append(args, "--local")
-	}
-	switch public := options.PublicOrigin(); {
-	case options.TailnetHTTPS:
-		args = append(args, "--tailnet-https")
-	case public != nil:
-		args = append(args, "--public-url", public.String())
-	}
-	return args
-}
 
 func newWeb(deps Dependencies) *cobra.Command {
 	var port int
@@ -68,16 +45,13 @@ Repeat it for several. --save remembers the networks given, in
 the daemon's settings, for every later albedo web; --save alone forgets them.
 Anyone holding a link controls the daemon, so only open it to your own devices.
 
---public-url names the origin a proxy in front serves this command through
-(https://albedo.example.ts.net); the printed link, QR code, Host checks and
-Origin checks use it. --tailnet-https asks Tailscale for an HTTPS origin: it
-points tailscale serve at this listener, which fetches a certificate for the
-machine's MagicDNS name and proxies https to it, giving the page a secure
-origin for notifications and clipboard. It reuses a serve config already
-pointing here. Enable HTTPS certificates in the Tailscale admin console, or set
-dns.certificates and dns.challenge.provider on Headscale. A TLS-terminating
-proxy uses --public-url with its origin. web.json records --tailnet-https, so
---stop removes the handler.
+--public-url names the origin a proxy in front serves this through
+(https://albedo.example); the printed link and QR code carry it.
+--tailnet-https points tailscale serve at this listener instead, which gives
+the page an https origin on the machine's MagicDNS name, so notifications and
+clipboard work. It needs HTTPS certificates turned on for the tailnet, refuses
+a serve config that publishes anything else or uses Funnel, and removes its
+handler when the server stops.
 
 The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		dist := os.Getenv("ALBEDO_WEB_DIST")
@@ -87,16 +61,12 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if port < 0 || port > 65535 {
 			return fmt.Errorf("port must be between 0 and 65535")
 		}
-		var public *url.URL
+		options := webui.Options{Port: port, Allow: allow, Local: local, TailnetHTTPS: tailnetHTTPS}
 		if publicURL != "" {
-			parsed, err := webui.ParseOrigin(publicURL)
+			public, err := webui.ParseOrigin(publicURL)
 			if err != nil {
 				return err
 			}
-			public = parsed
-		}
-		options := webui.Options{Port: port, Allow: allow, Local: local, TailnetHTTPS: tailnetHTTPS}
-		if public != nil {
 			options.Public = public.String()
 		}
 		if !foreground && !serve {
@@ -164,7 +134,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if bind != "127.0.0.1" && options.Port != 0 {
 			probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(options.Port)))
 			if err != nil {
-				return fmt.Errorf("cannot listen on %s, is another albedo web running? (use --port to pick another): %w", net.JoinHostPort("127.0.0.1", strconv.Itoa(options.Port)), err)
+				return fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port to pick another): %w", options.Port, err)
 			}
 			probe.Close()
 		}
@@ -175,43 +145,25 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		defer listener.Close()
 		options.Port = listener.Addr().(*net.TCPAddr).Port
 		if options.TailnetHTTPS {
-			if !onTailnet {
-				return fmt.Errorf("--tailnet-https needs this machine signed in to Tailscale")
+			claim, err := tailnet.ServeHTTPS(options.Port)
+			if err != nil {
+				return err
 			}
-			if !tailnet.CanServeHTTPS() {
-				return fmt.Errorf("--tailnet-https needs a certificate for %s: enable HTTPS certificates in the Tailscale admin console, or set dns.certificates and dns.challenge.provider on Headscale; a proxy that terminates TLS uses --public-url", tailnet.Names[0])
-			}
-			claim := webui.NewServe(options.Port)
 			origin, err := claim.Claim(cmd.Context())
 			if err != nil {
 				return err
 			}
-			public = origin
 			options.Public = origin.String()
 			// Tailscale's handler outlives this process unless it is removed:
 			// take it down on Ctrl-C, --stop and a failed start alike.
-			defer func() {
-				if err := claim.Release(context.WithoutCancel(cmd.Context())); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "left the tailnet serve config alone: %v\n", err)
-				}
-			}()
+			defer releaseTailnet(cmd, options.Port)
 		}
-		if public != nil {
+		if public := options.PublicOrigin(); public != nil {
 			server.Publish(public)
 		}
+		manifest := webui.Manifest{Options: options, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(options.Port).String()}
 		manifestPath := webui.ManifestPath()
-		ownsManifest := true
-		if existing, readErr := webui.ReadManifest(manifestPath); readErr == nil && webui.ManifestAlive(existing) {
-			ownsManifest = false
-		}
-		if ownsManifest {
-			manifest := webui.Manifest{
-				Options:   options,
-				Names:     names,
-				Addresses: addresses,
-				PID:       os.Getpid(),
-				URL:       (&url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(options.Port))}).String(),
-			}
+		if existing, readErr := webui.ReadManifest(manifestPath); readErr != nil || !webui.ManifestAlive(existing) {
 			if err := webui.WriteManifest(manifestPath, manifest); err != nil {
 				return fmt.Errorf("cannot write web.json: %w", err)
 			}
@@ -222,7 +174,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 			}()
 		}
 		if !serve {
-			if err := printWebLinks(cmd, deps, server.Key(), strconv.Itoa(options.Port), names, addresses, public, noOpen); err != nil {
+			if err := printWebLinks(cmd, deps, server.Key(), manifest, noOpen); err != nil {
 				return err
 			}
 		}

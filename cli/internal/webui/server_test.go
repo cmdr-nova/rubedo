@@ -542,7 +542,7 @@ func TestAPublishedOriginIsAnsweredAndAccepted(t *testing.T) {
 
 	// Unpublished, that origin is nobody's page: only the request host's own
 	// origin passes, so a proxy that rewrites Host needs --public-url.
-	server.Publish(nil)
+	server, _ = newServer(t, func(http.ResponseWriter, *http.Request) {})
 	call := request(http.MethodPost, "/api/sessions", server.key)
 	call.Header.Set("Origin", "https://albedo.example.ts.net")
 	response := httptest.NewRecorder()

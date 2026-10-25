@@ -8,10 +8,9 @@ import (
 
 // TestManifestKeepsTheFlatWebJSONShape pins the on-disk contract: the TUI and a
 // later albedo read web.json written by an earlier one, and embedding the
-// options must not nest them under a key or lose a renamed field. The e2e
-// suites never start albedo web, so nothing else would notice: pid and url
-// would read as zero and --stop would leave a server and its tailscale handler
-// behind.
+// options must not nest them under a key or lose a renamed field, or pid and
+// url would read as zero and --stop would leave a server and its tailscale
+// handler behind when web.json was written by an older albedo.
 func TestManifestKeepsTheFlatWebJSONShape(t *testing.T) {
 	const earlier = `{"allow":["10.0.0.0/8"],"local":true,"public":"https://albedo.example.ts.net","tailnet_https":true,"names":["albedo.example.ts.net"],"pid":42,"port":4317,"url":"http://127.0.0.1:4317"}`
 	var manifest Manifest

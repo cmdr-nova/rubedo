@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -39,15 +40,8 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		}
 	}
 	if alive && (stop || rotate) {
-		if err := syscall.Kill(manifest.PID, syscall.SIGTERM); err != nil {
+		if err := stopWeb(manifest.PID); err != nil {
 			return err
-		}
-		until := time.Now().Add(2 * time.Second)
-		for syscall.Kill(manifest.PID, 0) == nil {
-			if time.Now().After(until) {
-				return fmt.Errorf("web server %d did not stop", manifest.PID)
-			}
-			time.Sleep(25 * time.Millisecond)
 		}
 		alive = false
 	}
@@ -57,10 +51,9 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		options = manifest.Options
 	}
 	if stop {
+		// A server that died without cleaning up left its handler behind.
 		if manifest.TailnetHTTPS {
-			if err := webui.NewServe(manifest.Port).Release(cmd.Context()); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "left the tailnet serve config alone: %v\n", err)
-			}
+			releaseTailnet(cmd, manifest.Port)
 		}
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "albedo web is off")
 		return err
@@ -106,7 +99,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		}
 		done := make(chan error, 1)
 		go func() { done <- child.Wait() }()
-		ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(cmd.Context(), webGrace)
 		defer cancel()
 		ticker := time.NewTicker(25 * time.Millisecond)
 		defer ticker.Stop()
@@ -120,7 +113,9 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 				output, _ := os.ReadFile(logPath)
 				return fmt.Errorf("web server did not start: %s (%v)", strings.TrimSpace(string(output)), err)
 			case <-ctx.Done():
-				_ = child.Process.Kill()
+				// Stopped rather than killed, so a tailscale handler it
+				// created is removed on the way out.
+				_ = stopWeb(child.Process.Pid)
 				<-done
 				return fmt.Errorf("web server startup: %w (check %s)", ctx.Err(), logPath)
 			case <-ticker.C:
@@ -131,64 +126,96 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if err != nil {
 		return err
 	}
-	return printWebLinks(cmd, deps, string(key), strconv.Itoa(manifest.Port), manifest.Names, manifest.Addresses, manifest.PublicOrigin(), noOpen)
+	return printWebLinks(cmd, deps, string(key), manifest, noOpen)
 }
 
-func printWebLinks(cmd *cobra.Command, deps Dependencies, key, bound string, names, addresses []string, public *url.URL, noOpen bool) error {
-	out := cmd.OutOrStdout()
-	launch := func(host string) string {
-		return webui.LaunchLink(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, bound)}, key)
+// serveArgs is the command line that starts this server in the background, so
+// the child reaches the same networks and prints the same origin. A recorded
+// origin that no longer parses is left out, rather than handed to the child to
+// reject.
+func serveArgs(options webui.Options) []string {
+	args := []string{"web", "--serve", "--no-open", "--port", strconv.Itoa(options.Port)}
+	for _, network := range options.Allow {
+		args = append(args, "--allow", network)
 	}
-	link := launch("127.0.0.1")
+	if options.Local {
+		args = append(args, "--local")
+	}
+	switch public := options.PublicOrigin(); {
+	case options.TailnetHTTPS:
+		args = append(args, "--tailnet-https")
+	case public != nil:
+		args = append(args, "--public-url", public.String())
+	}
+	return args
+}
+
+// webGrace is how long a background server may take to start or stop: a claim
+// on tailscale serve runs up to five tailscale commands.
+const webGrace = 30 * time.Second
+
+// stopWeb asks a web server to stop, waits while it removes its tailscale
+// handler and web.json, and kills it if it does not stop in time.
+func stopWeb(pid int) error {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return err
+	}
+	until := time.Now().Add(webGrace)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(until) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			return fmt.Errorf("web server %d did not stop, so it was killed", pid)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return nil
+}
+
+// releaseTailnet removes the tailscale serve handler for the listener on port,
+// even after Ctrl-C, and says so when it cannot.
+func releaseTailnet(cmd *cobra.Command, port int) {
+	if err := webui.NewServe(port).Release(context.WithoutCancel(cmd.Context())); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "could not remove the tailscale serve handler: %v\n", err)
+	}
+}
+
+// printWebLinks prints the link that signs this machine in, the links other
+// devices reach the server by, and a QR code of the first of those.
+func printWebLinks(cmd *cobra.Command, deps Dependencies, key string, manifest webui.Manifest, noOpen bool) error {
+	out := cmd.OutOrStdout()
+	direct := func(host string) string {
+		return webui.LaunchLink(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(manifest.Port))}, key)
+	}
+	link := direct("127.0.0.1")
+	var reachable []string
+	public := manifest.PublicOrigin()
 	if public != nil {
-		// A proxy in front answers under its own origin, so the link a device
-		// off this machine needs is that one, not loopback's http.
 		link = webui.LaunchLink(public, key)
+		reachable = append(reachable, link)
 	}
 	if _, err := fmt.Fprintf(out, "albedo web is serving at %s\n", link); err != nil {
 		return err
 	}
-	// When the public origin is the tailnet itself, the direct http://name:port
-	// link is the same machine over an insecure origin: it loses notifications
-	// and clipboard, and the secure link is already printed above. A custom
-	// proxy keeps the direct link, which is still useful.
-	tailnetPublic := false
-	if public != nil {
-		for _, name := range names {
-			if strings.EqualFold(public.Hostname(), name) {
-				tailnetPublic = true
-				break
-			}
-		}
+	// A public origin on the tailnet's own name is this machine over https; its
+	// direct http links would only lose the secure origin (notifications,
+	// clipboard).
+	tailnetPublic := public != nil && slices.Contains(manifest.Names, public.Hostname())
+	if len(manifest.Names) > 0 && !tailnetPublic {
+		onTailnet := direct(manifest.Names[0])
+		fmt.Fprintf(out, "  on your tailnet: %s\n", onTailnet)
+		reachable = append(reachable, onTailnet)
 	}
-	phone := ""
-	if public != nil {
-		phone = link
-	}
-	if len(names) > 0 && !tailnetPublic {
-		onTailnet := launch(names[0])
-		if onTailnet != link {
-			fmt.Fprintf(out, "  on your tailnet: %s\n", onTailnet)
-		}
-		if phone == "" {
-			phone = onTailnet
-		}
-	}
-	for _, address := range addresses {
+	for _, address := range manifest.Addresses {
 		if tailnetPublic && webui.TailscaleNetwork.Contains(net.ParseIP(address)) {
 			continue
 		}
-		shared := launch(address)
-		if shared != link {
-			fmt.Fprintf(out, "  on the network: %s\n", shared)
-		}
-		if phone == "" {
-			phone = shared
-		}
+		shared := direct(address)
+		fmt.Fprintf(out, "  on the network: %s\n", shared)
+		reachable = append(reachable, shared)
 	}
 	// Only a link another device can reach is worth scanning.
-	if phone != "" && deps.Terminal != nil && deps.Terminal.Capable {
-		if code, err := qr.Encode(phone); err == nil {
+	if len(reachable) > 0 && deps.Terminal != nil && deps.Terminal.Capable {
+		if code, err := qr.Encode(reachable[0]); err == nil {
 			fmt.Fprintf(out, "\n%s", code.Render())
 		}
 	}

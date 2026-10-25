@@ -4,10 +4,9 @@
 // exclusive), a lost --local would share it with the tailnet, and a lost --allow
 // would close it to the devices it was opened to. The same file pins what a
 // second albedo web does against a recorded server: attach with the same
-// options, refuse different ones, and treat --allow as a set. Spawning the
-// detached child and a tailnet is not something the E2E suites reach. It also
-// pins the printed links: a tailnet https origin must not be followed by the
-// direct http tailnet link, which loses the secure context.
+// options, refuse different ones, and treat --allow as a set; and the links it
+// prints for a published origin. test/e2e/web_test.py covers one round trip;
+// these cover every combination of options without spawning a server each.
 package cli
 
 import (
@@ -133,55 +132,48 @@ func recordedWeb(t *testing.T, options webui.Options) {
 	}
 }
 
-// TestPrintWebLinksOmitsTheDirectTailnetLink pins the tailnet link under
-// --tailnet-https: the public origin is the tailnet name, so the direct
-// http://name:port link and its 100.64/10 address are the same tailnet over an
-// insecure origin. Printing them sends people to a page whose notifications
-// and clipboard do not work.
-func TestPrintWebLinksOmitsTheDirectTailnetLink(t *testing.T) {
-	public, err := webui.ParseOrigin("https://albedo.example.ts.net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := &cobra.Command{}
-	var out bytes.Buffer
-	command.SetOut(&out)
-	if err := printWebLinks(command, Dependencies{}, "key", "4317", []string{"albedo.example.ts.net", "albedo"}, []string{"100.104.2.22", "10.0.0.5"}, public, true); err != nil {
-		t.Fatal(err)
-	}
-	got := out.String()
-	if !strings.Contains(got, "https://albedo.example.ts.net/?key=key") {
-		t.Errorf("no secure link: %q", got)
-	}
-	if strings.Contains(got, "http://albedo.example.ts.net") {
-		t.Errorf("printed the direct tailnet name: %q", got)
-	}
-	if strings.Contains(got, "http://100.104.2.22") {
-		t.Errorf("printed the direct tailnet address: %q", got)
-	}
-	if !strings.Contains(got, "http://10.0.0.5:4317/?key=key") {
-		t.Errorf("lost the shared network link: %q", got)
-	}
-}
-
-// TestPrintWebLinksKeepsTheDirectTailnetForACustomOrigin pins the other side:
-// a proxy on another host does not cover the tailnet's own http listener.
-func TestPrintWebLinksKeepsTheDirectTailnetForACustomOrigin(t *testing.T) {
-	public, err := webui.ParseOrigin("https://public.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := &cobra.Command{}
-	var out bytes.Buffer
-	command.SetOut(&out)
-	if err := printWebLinks(command, Dependencies{}, "key", "4317", []string{"albedo.example.ts.net"}, []string{"100.104.2.22"}, public, true); err != nil {
-		t.Fatal(err)
-	}
-	got := out.String()
-	if !strings.Contains(got, "https://public.example/?key=key") {
-		t.Errorf("no public link: %q", got)
-	}
-	if !strings.Contains(got, "on your tailnet: http://albedo.example.ts.net:4317/?key=key") {
-		t.Errorf("lost the direct tailnet link: %q", got)
+// TestPrintWebLinks pins the links a published server prints: a tailnet https
+// origin must not be followed by the direct http tailnet links, which lose the
+// secure context, while a proxy on another host keeps them.
+func TestPrintWebLinks(t *testing.T) {
+	for _, test := range []struct {
+		name, public string
+		want, absent []string
+	}{
+		{
+			name:   "tailnet https",
+			public: "https://albedo.example.ts.net",
+			want:   []string{"serving at https://albedo.example.ts.net/?key=key", "on the network: http://10.0.0.5:4317/?key=key"},
+			absent: []string{"http://albedo.example.ts.net", "http://100.104.2.22"},
+		},
+		{
+			name:   "another proxy",
+			public: "https://public.example",
+			want:   []string{"serving at https://public.example/?key=key", "on your tailnet: http://albedo.example.ts.net:4317/?key=key"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			command := &cobra.Command{}
+			var out bytes.Buffer
+			command.SetOut(&out)
+			manifest := webui.Manifest{
+				Options:   webui.Options{Port: 4317, Public: test.public},
+				Names:     []string{"albedo.example.ts.net", "albedo"},
+				Addresses: []string{"100.104.2.22", "10.0.0.5"},
+			}
+			if err := printWebLinks(command, Dependencies{}, "key", manifest, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("missing %q in %q", want, out.String())
+				}
+			}
+			for _, absent := range test.absent {
+				if strings.Contains(out.String(), absent) {
+					t.Errorf("printed %q in %q", absent, out.String())
+				}
+			}
+		})
 	}
 }

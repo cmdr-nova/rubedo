@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -27,19 +26,18 @@ type Tailnet struct {
 	certDomains []string
 }
 
-// CanServeHTTPS reports whether the control server offers a certificate for
-// this machine's MagicDNS name. A wildcard certificate covers one label.
-func (t Tailnet) CanServeHTTPS() bool {
+// ServeHTTPS is the claim on `tailscale serve` for the listener on port. It
+// returns an error naming the fix when the machine is not on a tailnet, or the
+// control server offers no certificate for its MagicDNS name (Headscale
+// without node certificates, or HTTPS turned off), before anything is changed.
+func (t Tailnet) ServeHTTPS(port int) (Serve, error) {
 	if len(t.Names) == 0 {
-		return false
+		return Serve{}, fmt.Errorf("--tailnet-https needs this machine signed in to Tailscale")
 	}
-	name := t.Names[0]
-	for _, domain := range t.certDomains {
-		if certificateCovers(domain, name) {
-			return true
-		}
+	if !slices.ContainsFunc(t.certDomains, func(domain string) bool { return certificateCovers(domain, t.Names[0]) }) {
+		return Serve{}, fmt.Errorf("this tailnet issues no certificate for %s: turn on HTTPS certificates in the Tailscale admin console, or dns.certificates on Headscale; a proxy that terminates TLS uses --public-url", t.Names[0])
 	}
-	return false
+	return NewServe(port), nil
 }
 
 // certificateCovers reports whether a certificate domain covers name. A
@@ -61,239 +59,11 @@ func certificateCovers(domain, name string) bool {
 // CurrentTailnet asks the tailscale CLI who this machine is, and reports
 // false when it is not installed, not running or not signed in.
 func CurrentTailnet(ctx context.Context) (Tailnet, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "tailscale", "status", "--json", "--peers=false").Output()
+	out, err := runTailscale(ctx, "status", "--json", "--peers=false")
 	if err != nil {
 		return Tailnet{}, false
 	}
-	return parseTailnet(out)
-}
-
-// Serve is this listener's claim on the node's https:443 root, which
-// `tailscale serve` publishes. Claim points the root here and returns the
-// origin it serves; Release removes it only while it still proxies this
-// listener.
-type Serve struct {
-	target string
-	run    func(context.Context, ...string) (string, error)
-}
-
-// NewServe is the claim for the listener on port.
-func NewServe(port int) Serve {
-	return newServe(port, runTailscale)
-}
-
-// newServe is NewServe with the CLI effect supplied, for tests.
-func newServe(port int, run func(context.Context, ...string) (string, error)) Serve {
-	return Serve{target: loopbackTarget(port), run: run}
-}
-
-// Claim points the https:443 root at this listener, reuses a root that already
-// points here, and returns an error for one that publishes something else. It
-// returns the origin the root serves.
-func (s Serve) Claim(ctx context.Context) (*url.URL, error) {
-	state, err := s.state(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read the tailscale serve config: %w", err)
-	}
-	switch state := state.(type) {
-	case rootOurs:
-		return httpsOrigin(state.hostport)
-	case rootBusy:
-		return nil, fmt.Errorf("tailscale serve already publishes %s; run `tailscale serve status` to see it, or pass --public-url with the address it serves", strings.Join(state.published, ", "))
-	case rootFree:
-		output, err := s.run(ctx, "serve", "--bg", "--https="+tailnetServePort, s.target)
-		if err != nil {
-			return nil, s.removeUnconfirmed(ctx, fmt.Errorf("cannot serve https on the tailnet: %w", err))
-		}
-		// tailscale serve exits 0 after printing how to enable HTTPS
-		// certificates when the tailnet has not, so read the config back
-		// instead of trusting the exit status.
-		next, err := s.state(ctx)
-		if err != nil {
-			return nil, s.removeUnconfirmed(ctx, didNotKeep(output, err))
-		}
-		ours, ok := next.(rootOurs)
-		if !ok {
-			return nil, didNotKeep(output, nil)
-		}
-		origin, err := httpsOrigin(ours.hostport)
-		if err != nil {
-			return nil, s.removeUnconfirmed(ctx, err)
-		}
-		return origin, nil
-	}
-	return nil, fmt.Errorf("classifyRoot returned a state Claim does not handle")
-}
-
-// removeUnconfirmed removes a handler Claim may have created when it cannot
-// return it, ignoring cancellation.
-func (s Serve) removeUnconfirmed(ctx context.Context, cause error) error {
-	if err := s.Release(context.WithoutCancel(ctx)); err != nil {
-		return fmt.Errorf("%w (and could not remove the tailscale serve handler it may have created: %v)", cause, err)
-	}
-	return cause
-}
-
-// Release removes the https:443 root if it still proxies this listener. A root
-// that now points somewhere else is left alone: someone replaced it, and it no
-// longer belongs to this command.
-func (s Serve) Release(ctx context.Context) error {
-	state, err := s.state(ctx)
-	if err != nil {
-		return err
-	}
-	if _, ok := state.(rootOurs); !ok {
-		return nil
-	}
-	_, err = s.run(ctx, "serve", "--https="+tailnetServePort, "--set-path", "/", "off")
-	return err
-}
-
-func (s Serve) state(ctx context.Context) (rootState, error) {
-	output, err := s.run(ctx, "serve", "status", "--json")
-	if err != nil {
-		return nil, err
-	}
-	return classifyRoot([]byte(output), s.target)
-}
-
-func didNotKeep(output string, err error) error {
-	if detail := strings.TrimSpace(output); detail != "" {
-		return fmt.Errorf("tailscale serve did not keep the https handler: %s", detail)
-	}
-	if err != nil {
-		return fmt.Errorf("tailscale serve did not keep the https handler: %w", err)
-	}
-	return fmt.Errorf("tailscale serve did not keep the https handler; check `tailscale serve status`")
-}
-
-// rootState is what the node's https:443 root is.
-type rootState interface{ rootState() }
-
-// rootFree is a root nothing publishes.
-type rootFree struct{}
-
-// rootOurs is a root that proxies this listener at hostport.
-type rootOurs struct{ hostport string }
-
-// rootBusy is a root someone else publishes. Published names the entries that
-// keep it from being free, as the config names them (a web host, tcp:port, a
-// service, funnel:host, foreground:session, or an unknown key); Claim turns
-// them into the refusal.
-type rootBusy struct{ published []string }
-
-func (rootFree) rootState() {}
-func (rootOurs) rootState() {}
-func (rootBusy) rootState() {}
-
-// classifyRoot reports what the `tailscale serve status --json` document says
-// the node's https:443 root is. An unknown key fails closed before a matching
-// web root is reused: a newer tailscale could publish through it, and creating
-// or reusing ours might replace it. Only after that does a matching root count
-// as ours; any other published entry keeps the root busy.
-func classifyRoot(status []byte, target string) (rootState, error) {
-	var parsed struct {
-		TCP map[string]json.RawMessage `json:"TCP"`
-		Web map[string]struct {
-			Handlers map[string]struct{ Proxy string } `json:"Handlers"`
-		} `json:"Web"`
-		Services    map[string]json.RawMessage `json:"Services"`
-		AllowFunnel map[string]bool            `json:"AllowFunnel"`
-		Foreground  map[string]json.RawMessage `json:"Foreground"`
-	}
-	if err := json.Unmarshal(status, &parsed); err != nil {
-		return nil, fmt.Errorf("tailscale serve status: %w", err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(status, &fields); err != nil {
-		return nil, fmt.Errorf("tailscale serve status: %w", err)
-	}
-	var unknown []string
-	for key := range fields {
-		switch key {
-		case "TCP", "Web", "Services", "AllowFunnel", "Foreground":
-		default:
-			unknown = append(unknown, key)
-		}
-	}
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		return rootBusy{published: unknown}, nil
-	}
-	hostports := make([]string, 0, len(parsed.Web))
-	for hostport := range parsed.Web {
-		hostports = append(hostports, hostport)
-	}
-	slices.Sort(hostports)
-	for _, hostport := range hostports {
-		_, port, err := net.SplitHostPort(hostport)
-		if err != nil || port != tailnetServePort {
-			continue
-		}
-		if handler, ok := parsed.Web[hostport].Handlers["/"]; ok && handler.Proxy == target {
-			return rootOurs{hostport: hostport}, nil
-		}
-	}
-	var published []string
-	for host := range parsed.Web {
-		published = append(published, host)
-	}
-	for port := range parsed.TCP {
-		published = append(published, "tcp:"+port)
-	}
-	for name := range parsed.Services {
-		published = append(published, name)
-	}
-	for host := range parsed.AllowFunnel {
-		published = append(published, "funnel:"+host)
-	}
-	for session := range parsed.Foreground {
-		published = append(published, "foreground:"+session)
-	}
-	if len(published) == 0 {
-		return rootFree{}, nil
-	}
-	slices.Sort(published)
-	return rootBusy{published: published}, nil
-}
-
-// tailnetServePort is the https port `tailscale serve` terminates TLS on; the
-// certificate and the handshake belong to tailscaled.
-const tailnetServePort = "443"
-
-// loopbackTarget is where tailscaled proxies the https root: this listener,
-// as plain http on loopback.
-func loopbackTarget(port int) string {
-	return (&url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}).String()
-}
-
-// httpsOrigin is the origin hostport serves over https, in the canonical form.
-func httpsOrigin(hostport string) (*url.URL, error) {
-	return ParseOrigin((&url.URL{Scheme: "https", Host: hostport}).String())
-}
-
-// runTailscale runs the tailscale CLI and keeps its own message, which names
-// the fix (no tailnet, https not enabled, no permission) rather than only an
-// exit status.
-func runTailscale(ctx context.Context, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, "tailscale", args...)
-	var stdout, stderr bytes.Buffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
-	if err != nil {
-		message := strings.TrimSpace(stderr.String())
-		if message == "" {
-			message = strings.TrimSpace(stdout.String())
-		}
-		if message != "" {
-			err = fmt.Errorf("%w: %s", err, message)
-		}
-	}
-	return stdout.String(), err
+	return parseTailnet([]byte(out))
 }
 
 func parseTailnet(status []byte) (Tailnet, bool) {
@@ -312,3 +82,136 @@ func parseTailnet(status []byte) (Tailnet, bool) {
 	short, _, _ := strings.Cut(full, ".")
 	return Tailnet{Names: []string{full, short}, certDomains: parsed.CertDomains}, true
 }
+
+// Serve is a listener's claim on the node's https:443 root, which `tailscale
+// serve` publishes with a certificate for the machine's MagicDNS name.
+type Serve struct{ target string }
+
+// NewServe is the claim for the listener on port.
+func NewServe(port int) Serve {
+	return Serve{target: Loopback(port).String()}
+}
+
+// Claim points the https:443 root at this listener, or reuses one that already
+// does, and returns the https origin it serves. It refuses a root that
+// publishes anything else, or that Funnel opens to the internet. A handler it
+// created but cannot confirm is removed before it returns.
+func (s Serve) Claim(ctx context.Context) (*url.URL, error) {
+	root, err := s.root(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the tailscale serve config: %w", err)
+	}
+	if root.ours == "" && len(root.busy) > 0 {
+		return nil, fmt.Errorf("tailscale serve already publishes %s; run `tailscale serve status` to see it, or pass --public-url with the address it serves", strings.Join(root.busy, ", "))
+	}
+	if root.ours == "" {
+		// tailscale serve exits 0 after printing how to enable HTTPS when
+		// the tailnet has not, so the config read back is the answer.
+		output, err := runTailscale(ctx, "serve", "--bg", "--https=443", s.target)
+		if err == nil {
+			root, err = s.root(ctx)
+		}
+		if err == nil && root.ours == "" {
+			detail := strings.TrimSpace(output)
+			if detail == "" {
+				detail = "check `tailscale serve status`"
+			}
+			err = fmt.Errorf("tailscale serve did not keep the https handler: %s", detail)
+		}
+		if err != nil {
+			if released := s.Release(context.WithoutCancel(ctx)); released != nil {
+				err = fmt.Errorf("%w (and could not remove the handler it may have created: %v)", err, released)
+			}
+			return nil, err
+		}
+	}
+	return ParseOrigin("https://" + root.ours)
+}
+
+// Release removes the https:443 root while it still proxies this listener; one
+// someone replaced since is theirs and stays.
+func (s Serve) Release(ctx context.Context) error {
+	root, err := s.root(ctx)
+	if err != nil || root.ours == "" {
+		return err
+	}
+	_, err = runTailscale(ctx, "serve", "--https=443", "--set-path", "/", "off")
+	return err
+}
+
+func (s Serve) root(ctx context.Context) (serveRoot, error) {
+	status, err := runTailscale(ctx, "serve", "status", "--json")
+	if err != nil {
+		return serveRoot{}, err
+	}
+	return parseServeRoot([]byte(status), s.target)
+}
+
+// serveRoot is what `tailscale serve status --json` says about the https:443
+// root: ours is the host:port whose root proxies the target, and busy names
+// every published entry ("Web host:443", "TCP 22", an unknown key) otherwise.
+type serveRoot struct {
+	ours string
+	busy []string
+}
+
+// parseServeRoot finds the target's root. A key it does not know keeps the
+// root busy even when the target's root is there, since a newer tailscale may
+// publish through it, and so does Funnel on that root.
+func parseServeRoot(status []byte, target string) (serveRoot, error) {
+	var fields map[string]json.RawMessage
+	var config struct {
+		Web map[string]struct {
+			Handlers map[string]struct{ Proxy string }
+		}
+		AllowFunnel map[string]bool
+	}
+	if err := json.Unmarshal(status, &fields); err != nil {
+		return serveRoot{}, fmt.Errorf("tailscale serve status: %w", err)
+	}
+	if err := json.Unmarshal(status, &config); err != nil {
+		return serveRoot{}, fmt.Errorf("tailscale serve status: %w", err)
+	}
+	var busy []string
+	known := true
+	for key, value := range fields {
+		var entries map[string]json.RawMessage
+		if !slices.Contains([]string{"TCP", "Web", "Services", "AllowFunnel", "Foreground"}, key) || json.Unmarshal(value, &entries) != nil {
+			busy, known = append(busy, key), false
+			continue
+		}
+		for name := range entries {
+			busy = append(busy, key+" "+name)
+		}
+	}
+	for hostport, web := range config.Web {
+		_, port, _ := net.SplitHostPort(hostport)
+		if known && port == "443" && web.Handlers["/"].Proxy == target && !config.AllowFunnel[hostport] {
+			return serveRoot{ours: hostport}, nil
+		}
+	}
+	slices.Sort(busy)
+	return serveRoot{busy: busy}, nil
+}
+
+// runTailscale runs the tailscale CLI, keeping its own message on failure,
+// which names the fix (not signed in, https off, no permission).
+func runTailscale(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, "tailscale", args...)
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil {
+		if message := strings.TrimSpace(stderr.String() + stdout.String()); message != "" {
+			return "", fmt.Errorf("%w: %s", err, message)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+// tailscaleTimeout bounds one tailscale command. They only talk to the local
+// tailscaled, and a claim runs at most five, inside the background start's
+// budget.
+const tailscaleTimeout = 5 * time.Second

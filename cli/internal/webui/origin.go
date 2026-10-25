@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -76,6 +77,11 @@ func SameOrigin(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme &&
 		strings.EqualFold(a.Hostname(), b.Hostname()) &&
 		originPort(a) == originPort(b)
+}
+
+// Loopback is the origin of a listener on port at 127.0.0.1.
+func Loopback(port int) *url.URL {
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 }
 
 // LaunchLink is the address that signs a browser in through origin: the key

@@ -2,14 +2,50 @@
 
 import http.cookiejar
 import json
+import os
 import re
 import socket
 import subprocess
+import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from harness import Albedo, exclusive
+
+# A tailscale CLI on PATH that keeps its serve config in $FAKE_TAILSCALE, so
+# --tailnet-https runs end to end without touching a real tailnet.
+FAKE_TAILSCALE = """
+import json, os, sys
+root = os.environ["FAKE_TAILSCALE"]
+path = os.path.join(root, "state.json")
+with open(path) as file:
+    state = json.load(file)
+args = sys.argv[1:]
+lost = False
+with open(os.path.join(root, "calls"), "a") as file:
+    file.write(" ".join(args) + "\\n")
+if args[:2] == ["status", "--json"]:
+    print(json.dumps({"BackendState": "Running", "Self": {"DNSName": "albedo.example.ts.net."}, "CertDomains": state["certs"]}))
+elif args == ["serve", "status", "--json"]:
+    lost = state.pop("lose_status", False)
+    if not lost:
+        print(json.dumps(state["serve"]))
+elif args[:3] == ["serve", "--bg", "--https=443"]:
+    root = {"Handlers": {"/": {"Proxy": args[3]}}}
+    state["serve"] = {"TCP": {"443": {"HTTPS": True}}, "Web": {"albedo.example.ts.net:443": root}}
+    state["lose_status"] = state.pop("flaky", False)
+elif args == ["serve", "--https=443", "--set-path", "/", "off"]:
+    state["serve"] = {}
+else:
+    sys.exit("unexpected tailscale " + " ".join(args))
+with open(path, "w") as file:
+    json.dump(state, file)
+if lost:
+    sys.exit("tailscaled went away")
+"""
 
 
 @exclusive
@@ -27,6 +63,26 @@ class WebTest(unittest.TestCase):
         self.assertIsNotNone(match, out)
         assert match is not None
         return match[0]
+
+    def tailnet(self, serve=None, certs=("albedo.example.ts.net",), **flags):
+        root = Path(tempfile.mkdtemp(dir=self.app.root))
+        (root / "state.json").write_text(
+            json.dumps({"serve": serve or {}, "certs": certs, **flags})
+        )
+        script = root / "tailscale"
+        script.write_text(f"#!{sys.executable}\n{FAKE_TAILSCALE}")
+        script.chmod(0o755)
+        self.app.env["FAKE_TAILSCALE"] = str(root)
+        self.app.env["PATH"] = f"{root}{os.pathsep}{os.environ['PATH']}"
+        return root
+
+    def refused(self, *args):
+        command = self.app.daemon.start_cli(
+            "web", "--no-open", *args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        out, err = command.communicate(timeout=60)
+        self.assertNotEqual(command.returncode, 0, out)
+        return err.decode()
 
     def browser(self, link):
         client = urllib.request.build_opener(
@@ -78,3 +134,49 @@ class WebTest(unittest.TestCase):
                     command.communicate()
             self.assertNotEqual(command.returncode, 0)
             self.assertIn("address already in use", err.decode().lower())
+
+    def test_tailnet_https_publishes_and_stop_removes_it(self):
+        root = self.tailnet()
+        out = self.app.cli("web", "--tailnet-https", "--no-open", "--port", "0")
+        self.assertRegex(out, r"serving at https://albedo\.example\.ts\.net/\?key=")
+        self.assertNotIn("http://albedo.example.ts.net", out)
+        proxy = json.loads((root / "state.json").read_text())["serve"]["Web"][
+            "albedo.example.ts.net:443"
+        ]["Handlers"]["/"]["Proxy"]
+        port = json.loads((self.app.home / "web.json").read_text())["port"]
+        self.assertEqual(proxy, f"http://127.0.0.1:{port}")
+        self.app.cli("web", "--stop")
+        self.assertEqual(json.loads((root / "state.json").read_text())["serve"], {})
+
+    def test_tailnet_https_refuses_without_changing_tailscale(self):
+        with self.subTest("no certificate, as on Headscale"):
+            root = self.tailnet(certs=None)
+            self.assertIn("issues no certificate", self.refused("--tailnet-https"))
+            self.assertNotIn("serve", (root / "calls").read_text())
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with self.subTest("our root opened to the internet by Funnel"):
+            funnel = {
+                "Web": {
+                    "albedo.example.ts.net:443": {
+                        "Handlers": {"/": {"Proxy": f"http://127.0.0.1:{port}"}}
+                    }
+                },
+                "AllowFunnel": {"albedo.example.ts.net:443": True},
+            }
+            root = self.tailnet(serve=funnel)
+            self.assertIn(
+                "AllowFunnel", self.refused("--tailnet-https", "--port", str(port))
+            )
+            self.assertEqual(
+                json.loads((root / "state.json").read_text())["serve"], funnel
+            )
+        with self.subTest("a handler created but not confirmed"):
+            root = self.tailnet(flaky=True)
+            self.assertIn(
+                "tailscaled went away",
+                self.refused("--tailnet-https", "--port", str(port)),
+            )
+            self.assertEqual(json.loads((root / "state.json").read_text())["serve"], {})
+            self.assertFalse((self.app.home / "web.json").exists())
