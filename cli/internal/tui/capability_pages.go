@@ -546,7 +546,7 @@ func (m CapabilityPageModel) candidateDetails(item capabilityItem, asked string,
 		session = onOff(*c.SessionOverride) + " (its own choice)"
 	}
 	scopes := scopeRows(global, session, asked, width)
-	lines := paneTitle(c.Title, valueOr(c.Description), width)
+	lines := paneTitle(item.Title, valueOr(c.Description), width)
 	if asked != "" {
 		lines, scopes = append(lines, scopes...), nil
 	}

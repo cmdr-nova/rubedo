@@ -1077,6 +1077,11 @@ func TestQuotaPaneLabelsWhatTheTrailCovers(t *testing.T) {
 			t.Fatalf("a short trail must not claim the span it was asked for:\n%s", view)
 		}
 	})
+	t.Run("the stacked pane leads with the trail the row cannot show", func(t *testing.T) {
+		if view := ansi.Strip(quotaWithTrails(80, 24).View()); !strings.Contains(view, "pace") || !strings.Contains(view, "last 24h") {
+			t.Fatalf("pace and the trail should come before the row's own facts:\n%s", view)
+		}
+	})
 }
 
 // The daemon's own labels, not the fixtures': a window label of "5h window"

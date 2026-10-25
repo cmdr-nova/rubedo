@@ -216,14 +216,13 @@ func (m QuotaModel) details(r daemon.QuotaObservation, width int) []string {
 	}
 	lines := paneTitle(quotaName(r), subtitle, width)
 	seen, _ := parseStamp(r.ObservedAt)
-	standing := standingOf(r, m.at)
-
+	var facts []string
 	if r.UsedPercent != nil {
 		used := fmt.Sprintf("%.0f%%", *r.UsedPercent)
 		if window := quotaWindow(r); window != "" {
 			used += " of the " + window + " window"
 		}
-		lines = append(lines, factRows("used", used, width)...)
+		facts = append(facts, factRows("used", used, width)...)
 	}
 	if resets, ok := resetOf(r); ok {
 		when := resets.In(m.at.Location()).Format("15:04")
@@ -234,39 +233,38 @@ func (m QuotaModel) details(r daemon.QuotaObservation, width int) []string {
 		if resets.After(m.at) {
 			text = "in " + quotaSpan(resets.Sub(m.at)) + " · " + when
 		}
-		lines = append(lines, factRows("resets", text, width)...)
+		facts = append(facts, factRows("resets", text, width)...)
 	}
-	lines = append(lines, factRows("seen", quotaSpan(m.at.Sub(seen))+" ago", width)...)
+	facts = append(facts, factRows("seen", quotaSpan(m.at.Sub(seen))+" ago", width)...)
 	if r.Scope != nil {
-		lines = append(lines, factRows("scope", *r.Scope, width)...)
+		facts = append(facts, factRows("scope", *r.Scope, width)...)
 	}
 	if r.Error != nil {
-		lines = append(lines, factRows("error", r.Error.Detail, width)...)
+		facts = append(facts, factRows("error", r.Error.Detail, width)...)
 	}
-	if standing == quotaFailed || standing == quotaUnknown {
-		return lines
+	if standing := standingOf(r, m.at); standing == quotaFailed || standing == quotaUnknown {
+		return append(lines, facts...)
 	}
 
 	trail, asked := m.trails[quotaKey(r)]
 	switch {
 	case !asked || trail.pending:
-		return append(lines, "", DefaultStyles.Faint.Render("reading history…"))
+		lines = append(lines, DefaultStyles.Faint.Render("reading history…"))
 	case trail.failed:
-		return append(lines, "", DefaultStyles.Faint.Render("history unavailable"))
+		lines = append(lines, DefaultStyles.Faint.Render("history unavailable"))
 	case len(trail.points) < 2:
-		return append(lines, "", DefaultStyles.Faint.Render("not enough readings yet"))
+		lines = append(lines, DefaultStyles.Faint.Render("not enough readings yet"))
+	default:
+		from := quotaTrailFrom(trail.points, m.trailSince(r))
+		reach := quotaReach(m.at.Sub(from))
+		if pace := quotaPace(trail.points, r, m.at); pace != "" {
+			lines = append(lines, factRows("pace", pace, width)...)
+		}
+		lines = append(lines, DefaultStyles.Muted.Render("last "+reach))
+		lines = append(lines, quotaSpark(trail.points, from, m.at, width)...)
+		lines = append(lines, quotaAxis(reach+" ago", "now", width))
 	}
-	from := quotaTrailFrom(trail.points, m.trailSince(r))
-	span := m.at.Sub(from)
-	reach := quotaReach(span)
-	lines = append(lines, "", DefaultStyles.Muted.Render("last "+reach))
-	lines = append(lines, quotaSpark(trail.points, from, m.at, width)...)
-	lines = append(lines, quotaAxis(reach+" ago", "now", width))
-	if pace := quotaPace(trail.points, r, m.at); pace != "" {
-		lines = append(lines, "")
-		lines = append(lines, factRows("pace", pace, width)...)
-	}
-	return lines
+	return append(append(lines, ""), facts...)
 }
 
 // quotaTrailSpan is how far back a limit's trail reaches: its window, but

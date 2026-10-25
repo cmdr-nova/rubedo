@@ -182,6 +182,11 @@ func TestModelPickerTabSavesAModelsContextCap(t *testing.T) {
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "tab raises to 872k") || !strings.Contains(view, "272k tokens") {
 		t.Fatalf("astra should offer to raise its cap:\n%s", view)
 	}
+	m.SetSize(100, 24)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "to 872k") {
+		t.Fatalf("a narrow pane should wrap the raise target, not cut it:\n%s", view)
+	}
+	m.SetSize(140, 30)
 	m, asked := savedCaps(t, m, tab)
 	if asked.CapKey != "codex/gpt-6-astra" || asked.Raise == nil || !*asked.Raise || asked.CompactAt != nil {
 		t.Fatalf("tab asked to save %+v, want astra's cap raised", asked)

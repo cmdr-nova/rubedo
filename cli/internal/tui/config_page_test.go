@@ -29,6 +29,13 @@ func configSections() []daemon.ExtensionSettingsSection {
 	}
 }
 
+func TestConfigFormShowsTheTypedTail(t *testing.T) {
+	view := ansi.Strip(configShot(nil, tea.KeyPressMsg{Code: tea.KeyEnter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research"))(80, 24))
+	if !strings.Contains(view, "team-research") {
+		t.Fatalf("the field should scroll to the cursor:\n%s", view)
+	}
+}
+
 func loadedConfigPage(t *testing.T, conn *daemon.Connection) ConfigPageModel {
 	t.Helper()
 	m := NewConfigPageModel(conn)

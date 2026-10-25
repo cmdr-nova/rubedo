@@ -406,7 +406,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 			facts = append(facts, [2]string{"effort", strings.Join(marks, DefaultStyles.Decor.Render(" · "))})
 		}
 		for _, f := range facts {
-			lines = append(lines, DefaultStyles.Muted.Render(svCell(f[0], 9, false))+f[1])
+			lines = append(lines, factRows(f[0], f[1], inner)...)
 		}
 		if len(facts) == 0 {
 			note("the catalog knows nothing else about this model.")
@@ -418,14 +418,18 @@ func (m ModelPickerModel) details(width, height int) []string {
 }
 
 func (m ModelPickerModel) footer(width int) string {
-	hints := []hint{{"↑↓", "move"}, {"←→", "effort"}}
+	hints := []hint{{"↑↓", "move"}}
+	if !m.Saving {
+		hints = append(hints, hint{"enter", "switch"})
+	}
+	hints = append(hints, hint{"←→", "effort"})
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
 		hints = append(hints, hint{"tab", "cap"})
 	}
 	if r, ok := m.highlighted(); ok && compactable(r) {
 		hints = append(hints, hint{"ctrl+e", "edit"})
 	}
-	hints = append(hints, hint{"enter", "switch"}, hint{"esc", "back"})
+	hints = append(hints, hint{"esc", "back"})
 	if m.editing {
 		hints = []hint{{"enter", "save"}, {"esc", "drop"}}
 	}

@@ -195,6 +195,19 @@ func TestServiceSignInCompletionSkipsModelsAndReturnsToChoose(t *testing.T) {
 	}
 }
 
+func TestAFailedSignInOffersToStartAnother(t *testing.T) {
+	m := loginModel(120, 30)
+	login := daemon.SignIn{Provider: "colab", Label: "Google Colab", Kind: "service", Flows: []string{"browser"}}
+	m.SignIns = append(m.SignIns, login)
+	m.startSignIn(login)
+	m.LoginID = "login-1"
+	m, _ = m.Update(signInStatusMsg{ID: "login-1", State: "failed", Message: "denied", Gen: m.Generation})
+	m, _ = pressEnter(m)
+	if m.Step != StepOAuth || m.Error != "" || m.Status != "starting sign-in…" {
+		t.Fatalf("enter after a failed sign-in did not start another: step %v, error %q, status %q", m.Step, m.Error, m.Status)
+	}
+}
+
 func TestServiceAccountSelectionDoesNotDraftModelProfile(t *testing.T) {
 	m := loginModel(120, 30)
 	serviceAcc := daemon.Account{ID: "acc-colab", Provider: "colab", Label: "colab-user@example.com", Kind: "service"}

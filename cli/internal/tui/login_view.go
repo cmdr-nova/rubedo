@@ -23,6 +23,12 @@ func (m LoginModel) inputWidth() int {
 	return max(8, m.Width-10-ansi.StringWidth(m.fieldLabel()))
 }
 
+// signInOver reports a sign-in that failed, was cancelled or expired, so the
+// step has nothing left to wait for.
+func (m LoginModel) signInOver() bool {
+	return m.Step == StepOAuth && m.LoginID == "" && m.Error != ""
+}
+
 // fieldLabel is what the text input is asked for.
 func (m LoginModel) fieldLabel() string {
 	if m.Step == StepOAuth {
@@ -89,7 +95,7 @@ func (m LoginModel) View() string {
 // filterLine is the question's input line; a step that is only waiting on the
 // daemon takes no input and shows none.
 func (m LoginModel) filterLine() string {
-	if m.Step == StepSaving {
+	if m.Step == StepSaving || m.signInOver() {
 		return ""
 	}
 	return promptLead() + DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
@@ -114,6 +120,9 @@ func (m LoginModel) body(width int) []string {
 		}
 		return []string{DefaultStyles.Faint.Render(state)}
 	case StepOAuth:
+		if m.signInOver() {
+			return []string{DefaultStyles.Muted.Render("The sign-in did not finish; the reason is in the footer.")}
+		}
 		lines := []string{DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…"))}
 		if m.LoginInstructions != "" {
 			lines = append(lines, paneNote(m.LoginInstructions, width)...)
@@ -197,6 +206,8 @@ func (m LoginModel) hints() []hint {
 			}
 		}
 		return append(hints, hint{"esc", "back"})
+	case m.signInOver():
+		return []hint{{"enter", "try again"}, {"esc", "cancel"}}
 	case m.Step == StepOAuth:
 		return []hint{{"enter", "submit code"}, {"esc", "cancel"}}
 	case m.Step == StepAPIKey && m.Draft.APIKey != "":

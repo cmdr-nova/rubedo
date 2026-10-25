@@ -100,6 +100,9 @@ func (f form) value(key string) string { return strings.TrimSpace(f.Inputs[key].
 func (f form) fit(width int) {
 	for _, input := range f.Inputs {
 		input.SetWidth(max(1, width))
+		if input.Focused() {
+			input.SetValue(input.Value())
+		}
 	}
 }
 
@@ -115,11 +118,15 @@ func formRow(focused bool, label string, pad int, value string, width int) strin
 // formFooter explains the focused field, then offers the keys every form
 // shares after any of its own.
 func formFooter(note string, width int, own ...hint) string {
-	line := keyHints(append(own, hint{"tab/↑↓", "move"}, hint{"enter", "next"}, hint{"ctrl+s", "save"}, hint{"esc", "cancel"})...)
-	if note != "" {
-		line = DefaultStyles.Faint.Render(note) + DefaultStyles.Decor.Render(" · ") + line
+	hints := append(own, hint{"tab/↑↓", "move"}, hint{"ctrl+s", "save"}, hint{"enter", "next"}, hint{"esc", "cancel"})
+	if note == "" {
+		return footerLine(width, hints, "", false)
 	}
-	return " " + ansi.Truncate(line, max(1, width-1), "…")
+	note = DefaultStyles.Faint.Render(note)
+	if keys := fitHints(hints, width-ansi.StringWidth(note)-3); keys != "" {
+		return " " + note + DefaultStyles.Decor.Render(" · ") + keys[1:]
+	}
+	return " " + ansi.Truncate(note, max(1, width-2), "…") + "\n" + footerLine(width, hints, "", false)
 }
 
 func padRight(s string, n int) string {
