@@ -18,13 +18,14 @@ For Go changes, use the Go and gopls supplied by `nix develop` (they come from t
 - Go: `go -C cli vet ./...` and `go -C cli test ./...`
 - Rust (optional `view` renderer): `cargo test --release --locked --manifest-path native/render/Cargo.toml`
 - Static checks only (formatters, lints, type checks, generated-code checks), in seconds: `test/quick.sh`
-- Everything that must pass before a commit: `./test.sh`, which starts with `test/quick.sh`
+- Everything that must pass before a commit: `./test.sh`, which starts with `test/quick.sh` and runs every suite, but only the e2e tests the change touches (it prints which and why; Go e2e only for a `cli/` change)
+- Everything: `./test.sh --full`, which CI runs on every push to main (`.tangled/workflows/test.yml`, on spindle); run it yourself after changing the test harness or anything most tests depend on
 
 Anything that opens a browser must set `ALBEDO_NO_BROWSER=1`; `test.sh` exports it for the whole gate.
 
 ### Test layout and the build lock
 
-`./test.sh` is the gate. It runs `test/quick.sh` first, then cargo test + renderer install, the web client's unit tests and the CLI build the Python e2e suite drives; then it compiles the daemon once and runs every suite at the same time (`gleam test`, each `test/harness/*_test.py`, Go unit tests, the Go e2e suite, the Python e2e suite), each into its own log, printed only when that suite fails.
+`./test.sh` is the gate. It runs `test/quick.sh` first, then cargo test + renderer install, the web client's unit tests and the CLI build the Python e2e suite drives; then it compiles the daemon once and runs every suite at the same time (`gleam test`, each `test/harness/*_test.py`, Go unit tests, the Go e2e suite, the Python e2e suite), each into its own log, printed only when that suite fails. Without `--full` it runs the Python e2e tests `test/e2e/e2e_select.py` picks for the change (files sharing a word with a changed path, `test/e2e/areas.toml`, and a smoke set), capped at about 90 s of recorded test time, and the Go e2e suite only for a `cli/` change. Test daemons skip the post-boot module preload (`ALBEDO_PRELOAD=0`), and a timer-bound test may set `ALBEDO_TEST_TIME_SCALE` in its fixture's `prepare` to run the daemon's timers faster (robot-docs/runtime.md).
 
 Python test files are loaded through `test/python_test_runner.py`; a selected file with no unittest cases fails. The E2E runner also rejects an empty aggregate before boot. Gleam and Erlang discovery selects `_test` files with exported test functions or generators, excluding the `albedo_test.gleam` entrypoint and manual tools. Support modules remain compiled but are not suites. Put reusable Python fixtures in `_support.py` modules. Inspection transport belongs to `test/e2e/inspect_support.py`; probes use the typed session diagnostics described in `robot-docs/runtime.md`.
 

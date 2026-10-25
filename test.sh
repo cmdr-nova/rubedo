@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Every check that must pass before a commit.
+# The gate before a commit. ./test.sh runs every check but only the e2e tests
+# the change touches (test/e2e/e2e_select.py picks them, and Go e2e only for a
+# cli/ change); ./test.sh --full runs everything, as CI does on every push.
 #
 # test/quick.sh runs first, then the other quick checks. Then the daemon is
 # compiled once and every suite runs at the same time, each into its own log,
@@ -10,6 +12,15 @@
 # PTY, or artifacts from an earlier benchmark run.
 set -euo pipefail
 cd "$(dirname "$0")"
+full=false
+case "${1:-}" in
+--full) full=true ;;
+"") ;;
+*)
+  echo "usage: $0 [--full]" >&2
+  exit 2
+  ;;
+esac
 export ALBEDO_NO_BROWSER=1
 # a detached kernel a suite left behind ends soon after, not in an hour
 export ALBEDO_KERNEL_GRACE_SECONDS=20
@@ -48,8 +59,20 @@ suite "go test" go -C cli test ./internal/... ./cmd/...
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$(python3 -c 'import os; print(max(1, min(4, (os.cpu_count() or 1) // 4)))')"
-suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
-suite "python e2e" python3 test/e2e/run.py
+if $full; then
+  suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
+  suite "python e2e" python3 test/e2e/run.py
+else
+  if {
+    git diff --name-only origin/main...HEAD
+    git diff --name-only HEAD
+    git ls-files --others --exclude-standard
+  } | grep '^cli/' >/dev/null; then
+    suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
+  fi
+  mapfile -t selected < <(python3 test/e2e/e2e_select.py --print-reasons)
+  suite "python e2e" python3 test/e2e/run.py "${selected[@]}"
+fi
 
 failed=0
 for i in "${!pids[@]}"; do

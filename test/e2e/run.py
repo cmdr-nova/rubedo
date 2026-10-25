@@ -123,7 +123,9 @@ def main():
     cpus = os.cpu_count() or 1
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "target", nargs="?", help="file.py, file:TestCase.test_method, or area"
+        "targets",
+        nargs="*",
+        help="one or more file.py, file:TestCase.test_method, or area targets",
     )
     parser.add_argument(
         "-j",
@@ -140,16 +142,19 @@ def main():
         help="concurrent exclusive daemons (default: %(default)s)",
     )
     args = parser.parse_args()
-    if args.target:
-        path = SUITE_DIR / args.target
-        if path.is_file():
-            suite = suite_for(path)
-        else:
-            file_part, _, test_name = args.target.partition(":")
-            path = SUITE_DIR / (
-                file_part if file_part.endswith(".py") else file_part + "_test.py"
-            )
-            suite = suite_for(path, test_name or None)
+    if args.targets:
+        suites = []
+        for target in args.targets:
+            path = SUITE_DIR / target
+            if path.is_file():
+                suites.append(suite_for(path))
+            else:
+                file_part, _, test_name = target.partition(":")
+                path = SUITE_DIR / (
+                    file_part if file_part.endswith(".py") else file_part + "_test.py"
+                )
+                suites.append(suite_for(path, test_name or None))
+        suite = unittest.TestSuite(suites)
     else:
         suite = unittest.TestSuite(
             suite_for(path) for path in sorted(SUITE_DIR.glob("*_test.py"))
