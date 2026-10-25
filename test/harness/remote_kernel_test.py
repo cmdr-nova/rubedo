@@ -65,8 +65,10 @@ class OwnerChannel:
 
     def recv(self):
         assert self.process.stdout is not None
-        if not select.select([self.process.stdout], [], [], 10)[0]:
-            raise AssertionError("kernel did not send a frame within 10 seconds")
+        # Local startup is ~70 ms, but a contended VM can delay a process for
+        # much longer; the protocol has no useful progress frame before ready.
+        if not select.select([self.process.stdout], [], [], 30)[0]:
+            raise AssertionError("kernel did not send a frame within 30 seconds")
         header = self.read_exact(4)
         size = struct.unpack(">I", header)[0]
         assert size <= MAX_FRAME, "control frame exceeds the ceiling"

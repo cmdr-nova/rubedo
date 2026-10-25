@@ -42,7 +42,10 @@ import albedo_link
 
 GONE = 3
 NO_FOLDER = 4
-START_TIMEOUT = 10.0  # seconds a starting kernel has to bind its socket
+# A kernel that is still alive gets this long to bind its socket: local startup
+# takes ~70 ms, but a remote host's scheduler or disk can be far slower, and a
+# kernel that exits fails at once instead.
+START_TIMEOUT = 120.0
 
 
 def connect(run_dir: str) -> socket.socket | None:
@@ -81,11 +84,24 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
         connection = connect(run_dir)
         if connection is not None:
             return connection
-        if kernel.poll() is not None:
-            break
+        status = kernel.poll()
+        if status is not None:
+            try:
+                detail = (
+                    open(os.path.join(run_dir, "kernel.log"), encoding="utf-8")
+                    .read()
+                    .strip()
+                )
+            except OSError:
+                detail = "no kernel log"
+            sys.stderr.write(
+                f"albedo_bridge: kernel exited with status {status}: {detail}\n"
+            )
+            sys.exit(GONE)
         time.sleep(0.02)
     sys.stderr.write(
-        f"albedo_bridge: kernel did not start (see {run_dir}/kernel.log)\n"
+        f"albedo_bridge: kernel did not start within {START_TIMEOUT:.0f}s "
+        f"(see {run_dir}/kernel.log)\n"
     )
     sys.exit(GONE)
 
