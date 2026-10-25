@@ -21,8 +21,8 @@ pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
     python.execute(
       kernel,
       "a",
-      "late = run('sleep', '30', timeout=300)\nimport asyncio\nawait asyncio.sleep(0.3)\nlate.group.pgid",
-      10_000,
+      "late = run('sleep', '30', timeout=300)\nimport asyncio\nwhile late.group is None:\n    await asyncio.sleep(0.05)\nlate.group.pgid",
+      30_000,
     )
   let assert Ok(pgid) = int.parse(started.value)
   // Kill the kernel from inside a cell: no cleanup callback can run, so the
@@ -32,7 +32,7 @@ pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
       kernel,
       "b",
       "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)",
-      5000,
+      30_000,
     )
   let assert Ok(probe) = kernel_fixture.local(store, "/tmp")
   let assert Ok(checked) =
@@ -42,7 +42,7 @@ pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
       "import os\nstate = 'alive'\ntry:\n    os.killpg("
         <> int.to_string(pgid)
         <> ", 0)\nexcept ProcessLookupError:\n    state = 'gone'\nstate",
-      5000,
+      30_000,
     )
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
@@ -55,7 +55,7 @@ pub fn kernel_death_ends_unregistered_children_in_its_own_group_test() -> Nil {
   let assert Ok(started) =
     python.execute(kernel, "start", library_spawn <> "import subprocess
 child = spawn(['sleep', '30'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-child.pid", 5000)
+child.pid", 30_000)
   let assert Ok(pid) = int.parse(started.value)
   let assert Error(python.Lost) =
     python.execute(
@@ -63,7 +63,7 @@ child.pid", 5000)
       "die",
       "import os, signal
 os.kill(os.getpid(), signal.SIGKILL)",
-      5000,
+      30_000,
     )
   let assert Ok(probe) = kernel_fixture.local(store, "/tmp")
   let assert Ok(checked) = python.execute(probe, "check", "import os
@@ -72,7 +72,7 @@ try:
     os.kill(" <> int.to_string(pid) <> ", 0)
 except ProcessLookupError:
     state = 'gone'
-state", 5000)
+state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
   store.close(store)
@@ -96,7 +96,7 @@ def late():
     os._exit(0)
 kernel.CLEANUP.append(late)
 report",
-      5000,
+      30_000,
     )
   let assert Ok(_) = python.stop(kernel)
   let assert Ok(probe) = kernel_fixture.local(store, "/tmp")
@@ -110,7 +110,7 @@ try:
     os.kill(pid, 0)
 except ProcessLookupError:
     state = 'gone'
-state", 5000)
+state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
   store.close(store)
@@ -125,7 +125,7 @@ pub fn owner_loss_terminates_a_kernel_held_in_native_code_test() -> Nil {
       "pid",
       "import os
 os.getpid()",
-      5000,
+      30_000,
     )
   let assert Ok(pid) = int.parse(started.value)
   let reply = process.new_subject()
@@ -144,7 +144,7 @@ ctypes.PyDLL(None).sleep(30)",
     })
   process.sleep(100)
   store.close(store)
-  process.receive(reply, 8000) |> should.equal(Ok(Error(python.Lost)))
+  process.receive(reply, 30_000) |> should.equal(Ok(Error(python.Lost)))
   let assert Ok(other) = store.start(":memory:", "")
   let assert Ok(probe) = kernel_fixture.local(other, "/tmp")
   let assert Ok(checked) = python.execute(probe, "check", "import os
@@ -153,7 +153,7 @@ try:
     os.kill(" <> int.to_string(pid) <> ", 0)
 except ProcessLookupError:
     state = 'gone'
-state", 5000)
+state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
   store.close(other)

@@ -29,7 +29,7 @@
 %% this only bounds a live one, which a busy machine can slow well past 10 s.
 -define(STARTUP_TIMEOUT, 120000).
 -define(SHUTDOWN_GRACE, 2000).   %% must exceed the kernel's own cleanup deadline
--define(HELPER_WAIT, 4000).      %% bounded status wait for one helper process
+-define(HELPER_WAIT, 15000).     %% bounded status wait for one helper process
 -define(HELPER_OUTPUT, 65536).   %% bounded verdict size
 -define(TERM_MS, 250).
 -define(KILL_MS, 1000).

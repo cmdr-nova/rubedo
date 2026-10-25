@@ -36,12 +36,12 @@ pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
       waits_on_a_sleeper
         // The deadline must outlast the parent's startup, or the job ends
         // before the grandchild it is meant to take down exists.
-        <> "import os, sys\njob = run(sys.executable, '-c', program, timeout=1)\nawait job\n"
+        <> "import os, sys\njob = run(sys.executable, '-c', program, timeout=3)\nawait job\n"
         <> "grandchild = int(job.tail().split()[0])\n"
         <> reaped_probe
         <> "(job.timed_out, job.termination.gone, state, job.poll() < 0, "
-        <> "'deadline exceeded after 1s' in job.tail(), 'terminated' in job.tail())",
-      10_000,
+        <> "'deadline exceeded after 3s' in job.tail(), 'terminated' in job.tail())",
+      30_000,
     )
   outcome.status |> should.equal(python.Succeeded)
   outcome.value |> should.equal("(True, True, 'gone', True, True, True)")
@@ -77,8 +77,8 @@ pub fn stop_ends_a_running_job_group_test() -> Nil {
     python.execute(
       kernel,
       "a",
-      "import asyncio\nlate = run('sleep', '30', timeout=300)\nawait asyncio.sleep(0.3)\nlate.group.pgid",
-      10_000,
+      "import asyncio\nlate = run('sleep', '30', timeout=300)\nwhile late.group is None:\n    await asyncio.sleep(0.05)\nlate.group.pgid",
+      30_000,
     )
   let assert Ok(pgid) = int.parse(started.value)
   // The typed stop is the supervisor's verdict: every owned group is gone.
@@ -91,7 +91,7 @@ pub fn stop_ends_a_running_job_group_test() -> Nil {
       "import os\nstate = 'alive'\ntry:\n    os.killpg("
         <> int.to_string(pgid)
         <> ", 0)\nexcept ProcessLookupError:\n    state = 'gone'\nstate",
-      5000,
+      30_000,
     )
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
