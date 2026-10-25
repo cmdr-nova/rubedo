@@ -6,6 +6,9 @@ mismatch once made the sweep a no-op), and only the real daemon exercises both.
 """
 
 import os
+from pathlib import Path
+import shutil
+import tempfile
 import time
 import unittest
 
@@ -34,6 +37,15 @@ class StateExpiryTests(unittest.TestCase):
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
+        # Kernels boot slower than the retention, as on a busy machine: a
+        # session's next turn then boots while its saved state is expired.
+        slow = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, slow)
+        python3 = slow / "python3"
+        python3.write_text(
+            f'#!/bin/sh\nsleep {EXPIRY_SECONDS}\nexec {shutil.which("python3")} "$@"\n'
+        )
+        python3.chmod(0o755)
         self.app = Albedo(
             self.provider,
             protocol="responses",
@@ -41,6 +53,7 @@ class StateExpiryTests(unittest.TestCase):
                 ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 ALBEDO_STATE_EXPIRY_SECONDS=str(EXPIRY_SECONDS),
+                PATH=f"{slow}{os.pathsep}{app.env['PATH']}",
             ),
         )
         self.app.__enter__()
@@ -56,15 +69,19 @@ class StateExpiryTests(unittest.TestCase):
 
     def test_an_idle_session_loses_its_state_and_a_live_kernel_keeps_it(self):
         idle, live = self.app.session(), self.app.session()
-        for session in (idle, live):
-            self.turn(session, "remember this")
+        # A saved state lasts from its idle save to its expiry, a few wall
+        # seconds, so each session is checked straight after its own turn:
+        # the other session's turn (a kernel boot) may outlast that window.
+        self.turn(live, "remember this")
         wait_until(
-            lambda: self.state(idle).exists() and self.state(live).exists(),
-            15,
-            "idle kernels were never saved",
+            lambda: self.state(live).exists(), 15, "an idle kernel was never saved"
         )
         # a background job pins this session's kernel, so it is not idle
         self.turn(live, "pin this")
+        self.turn(idle, "remember this")
+        wait_until(
+            lambda: self.state(idle).exists(), 15, "an idle kernel was never saved"
+        )
         wait_until(
             lambda: not self.state(idle).exists(), 30, "an idle session kept its state"
         )

@@ -203,15 +203,26 @@ fn expire(
             info.stage != conversation.Idle,
           )
         })
-      let expired =
+      // A loaded session deletes its own state, in the actor where its boots
+      // start: a turn begun since these reports keeps what its kernel restores.
+      let unloaded =
         state_expiry.expired(
           candidates,
           sweep.now_seconds,
           sweep.state_expiry_seconds,
         )
+        |> list.filter(fn(id) {
+          case session.live(id) {
+            Some(owner) -> {
+              let _ = session.expire_state(owner)
+              False
+            }
+            None -> True
+          }
+        })
       reclaim(
         sweep.home,
-        expired,
+        unloaded,
         protected,
         list.map(infos, fn(info) { info.id }),
       )

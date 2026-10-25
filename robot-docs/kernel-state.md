@@ -25,9 +25,9 @@ A session's state file is deleted when the session has been idle longer than `AL
 
 The same sweep deletes saved pastes (`$ALBEDO_HOME/pastes/<session>/<input>-<n>.md`, see `daemon/pastes.gleam`) whose file is older than the retention, whatever their session's activity.
 
-The sweep runs once shortly after startup and then every `min(1 day, retention)` seconds, in its own process, never in a request or in the registry. A filesystem or store error ends that sweep quietly. It logs one line, `python state expiry: reclaimed N files (B bytes)`, when it deleted something.
+The sweep runs once shortly after startup and then every `min(1 day, retention)` seconds, in its own process, never in a request or in the registry. A filesystem or store error ends that sweep quietly. It logs one line, `python state expiry: reclaimed N files (B bytes)`, when it deleted something; that count leaves out the files loaded sessions delete themselves (below).
 
-Never deleted: the state of a session that holds a live kernel or is running a turn (a failed or timed-out status check counts as protected), and the state of any session the store knows about that is still inside its retention.
+Never deleted: the state of a session that holds a live kernel, is running a turn, or is booting a kernel (whose kernel restores that file; a failed or timed-out status check counts as protected), and the state of any session the store knows about that is still inside its retention. The sweep decides on status it read earlier, so a loaded session deletes its own expired file (`session.expire_state`), checking again in its actor, where boots start; only sessions with no actor are deleted by the sweep itself.
 
 A state file that belongs to no session the store knows about is an orphan, and is deleted once it is more than a day old by modification time. Startup removes old orphans before sessions open.
 

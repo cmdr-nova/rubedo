@@ -306,6 +306,7 @@ pub type Message {
   Down(process.Down)
   Idle(Subject(Report))
   Release(Subject(Bool))
+  ExpireState(Subject(Bool))
   EvictHistory(Subject(Bool))
   /// Queued behind a handler that dropped a large part of the state. An idle
   /// actor never collects on its own, so without this the dropped history and
@@ -781,6 +782,13 @@ pub fn report(session: Session) -> Report {
 /// Release the kernel if nothing is attached or running. True when one was released.
 pub fn release(session: Session) -> Bool {
   actor.call(session, 40_000, Release)
+}
+
+/// Delete the saved variables unless a kernel, turn or boot uses them now.
+/// True when they were deleted.
+pub fn expire_state(session: Session) -> Bool {
+  actor_call.try_call(session, waiting: 5000, sending: ExpireState)
+  |> result.unwrap(False)
 }
 
 /// Cut an idle session back to before the user message at `checkpoint`, after
@@ -2054,7 +2062,7 @@ fn handle(
         state,
         reply,
         Report(
-          turn.running(state.activity) != None,
+          uses_kernel(state),
           kernel,
           state.history != None,
           clock.monotonic_ms() - state.last_touch,
@@ -2062,6 +2070,16 @@ fn handle(
         ),
       )
     }
+    // Expiry decides on reports taken earlier in its sweep; deciding again
+    // here, where boots start, keeps the file for one begun since.
+    ExpireState(reply) ->
+      case state.kernel, uses_kernel(state) {
+        None, False -> {
+          discard_state(state.home, state.info.id)
+          answer(state, reply, True)
+        }
+        _, _ -> answer(state, reply, False)
+      }
     Release(reply) ->
       case state.kernel, turn.running(state.activity) {
         Some(kernel), None -> {
@@ -2558,6 +2576,11 @@ fn waiting_turn(state: State) -> Bool {
       list.contains(parked, StartQueued) || list.contains(parked, Resume)
     None -> False
   }
+}
+
+/// Running, or booting a kernel that restores the saved state.
+fn uses_kernel(state: State) -> Bool {
+  turn.running(state.activity) != None || state.booting != None
 }
 
 /// Running a turn, or about to once the kernel is up.
