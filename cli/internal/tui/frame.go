@@ -112,8 +112,15 @@ func (f listFrame) view(width, height int) string {
 			lines = append(lines, list[i]+svSep()+pane[i])
 		}
 	} else if stacked {
+		// The pane gets the rows a short list leaves blank.
 		paneH := body * 2 / 5
-		lines = append(lines, f.list(width, body-paneH-1)...)
+		list := f.list(width, body-paneH-1)
+		used := len(list)
+		for used > 1 && strings.TrimSpace(ansi.Strip(list[used-1])) == "" {
+			used--
+		}
+		paneH = body - used - 1
+		lines = append(lines, list[:used]...)
 		lines = append(lines, " "+DefaultStyles.Decor.Render(strings.Repeat("─", max(0, width-2))))
 		for _, line := range f.pane(width-1, paneH) {
 			lines = append(lines, " "+line)
@@ -152,7 +159,8 @@ func footerLine(width int, hints []hint, status string, urgent bool) string {
 		return " " + status
 	}
 	if status != "" {
-		if left := fitHints(hints, width-ansi.StringWidth(status)-3); left != "" {
+		left := fitHints(hints, width-ansi.StringWidth(status)-3)
+		if left != "" && (urgent || left == " "+keyHints(hints...)) {
 			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status
 		}
 	}

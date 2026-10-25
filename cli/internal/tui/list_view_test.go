@@ -46,6 +46,42 @@ func TestShortRowsBesideALongNameKeepTheirEnd(t *testing.T) {
 	}
 }
 
+// The stacked pane used to keep a fixed 2/5 of the body, cutting its own
+// last lines while a two-row list sat above blank rows.
+func TestStackedPaneTakesTheRowsAShortListLeaves(t *testing.T) {
+	l := newListView("")
+	l.setRows([]listEntry{{key: "a", name: "one", detail: func(int) []string {
+		var lines []string
+		for i := range 10 {
+			lines = append(lines, fmt.Sprint("fact ", i))
+		}
+		return lines
+	}}, {key: "b", name: "two"}})
+	got := ansi.Strip(l.frame("t", "", " esc back").view(80, 24))
+	if !strings.Contains(got, "fact 9") {
+		t.Fatalf("the pane lost its last fact:\n%s", got)
+	}
+}
+
+// A window that would end on a heading used to scroll forward past it,
+// pushing the group above the cursor off the screen when backing up one
+// row would do.
+func TestWindowBacksUpRatherThanSkippingAGroup(t *testing.T) {
+	l := newListView("")
+	var rows []listEntry
+	for _, section := range []string{"first", "second", "third"} {
+		for i := range 3 {
+			rows = append(rows, listEntry{key: fmt.Sprint(section, i), section: section, name: fmt.Sprint(section, " row ", i)})
+		}
+	}
+	l.setRows(rows)
+	l.Cursor = 3
+	got := ansi.Strip(strings.Join(l.list(70, 9), "\n"))
+	if !strings.Contains(got, "first row 0") {
+		t.Fatalf("window lost the first group:\n%s", got)
+	}
+}
+
 // Rows with nothing beside them used to be cut at a third of the width.
 func TestNameAloneUsesTheWidth(t *testing.T) {
 	l := newListView("")

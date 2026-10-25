@@ -158,7 +158,11 @@ func (l listView) filterLine() string { return promptLead() + l.input.View() }
 // frame is the screen's layout around this list and the highlighted row's
 // detail.
 func (l listView) frame(title, right, footer string) listFrame {
-	return listFrame{title: title, right: right, filter: l.filterLine(), list: l.list, pane: l.pane, footer: footer}
+	f := listFrame{title: title, right: right, filter: l.filterLine(), list: l.list, footer: footer}
+	if len(l.shown) > 0 {
+		f.pane = l.pane
+	}
+	return f
 }
 
 // list draws the rows under their group headings and section rules at
@@ -174,17 +178,18 @@ func (l listView) list(width, height int) []string {
 		}
 		return scrollWindow(note, -1, width, height)
 	}
-	leadW, nameW, beside := 0, 0, false
+	leadW, nameW, tagW, described := 0, 0, 0, false
 	for _, s := range l.shown {
 		r := l.rows[s.row]
 		leadW = max(leadW, ansi.StringWidth(r.lead))
 		nameW = max(nameW, ansi.StringWidth(r.name))
-		beside = beside || r.desc != "" || r.tag != ""
+		tagW = max(tagW, ansi.StringWidth(r.tag))
+		described = described || r.desc != ""
 	}
-	if beside {
+	if described {
 		nameW = min(nameW, max(12, width/3))
 	} else {
-		nameW = min(nameW, width-leadW-6)
+		nameW = min(nameW, width-leadW-6-tagW)
 	}
 
 	type line struct {
@@ -228,7 +233,11 @@ func (l listView) list(width, height int) []string {
 	// A window never ends on a heading with none of its rows under it, and
 	// one that starts inside a group shows that group's heading on top.
 	start, cut := windowStart(len(all), selectedAt, height), len(all) > height && height >= 3
-	for cut && start < len(all)-height && selectedAt > start+1 && all[start+height-2].shown < 0 {
+	orphan := func() bool { return cut && start < len(all)-height && all[start+height-2].shown < 0 }
+	for orphan() && start > 0 && selectedAt < start+height-3 {
+		start--
+	}
+	for orphan() && selectedAt > start+1 {
 		start++
 	}
 	out := drawFrom(len(all), func(i int) string {

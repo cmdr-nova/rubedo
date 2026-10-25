@@ -27,11 +27,11 @@ a screen keeps the data it draws rather than a copy of it. the session listing i
 - at width >= 96 and height >= 14 the detail pane sits beside the list. below that it stacks under the list when the body has at least 12 rows (the pane gets two fifths of the body), and is dropped otherwise. a screen supplies `pane` and gets all three behaviours; it never decides.
 - the frame clips to the terminal once. screens do not truncate, pad or count rows, and there are no `Height-N` constants.
 - the filter line is hidden only while a form is open over the list.
-- `footerLine(width, hints, status, urgent)` builds the footer: keys on the left, a status on the right. an urgent status (error, notice, work in flight) takes its own row above the keys when it does not fit beside them; any other status (a count, an age) gives way to the labelled keys.
+- `footerLine(width, hints, status, urgent)` builds the footer: keys on the left, a status on the right. an urgent status (error, notice, work in flight) takes its own row above the keys when it does not fit beside them; any other status (a count, an age) shows only when every hint fits beside it.
 - list hints most important first and `esc` last. `fitHints` sheds the least important from the end and keeps `esc`; the keys lose their labels only when not even three labelled hints fit.
 - an empty list says why in `listView.Empty`, wrapped; the pane stays blank rather than repeating it. errors and notices go in the footer status, never into rows. `notice(text, warns)` colours a notice: yellow is for questions and warnings, a save that went through is green.
 - everything starts at column 1, the list's selection bar at 0. rows drawn in the list's place (a form, a guide) go through `inset`, and the frame pads a short body so the footer stays on the last row.
-- a list scrolled into a group shows that group's heading on its top row, and never ends on a heading with none of its rows. the stacked pane at narrow sizes is cut from the bottom, so a pane lists first what the screen's state is about (the url, the scope a confirm changes, a problem).
+- a list scrolled into a group shows that group's heading on its top row, and never ends on a heading with none of its rows. stacked at narrow sizes, the pane takes the rows a short list leaves blank, and is still cut from the bottom, so a pane lists first what the screen's state is about (the url, the scope a confirm changes, a problem). a list with nothing shown has no pane.
 - a pane shows what used to need enter to see (an mcp server's settings, a webhook's url and state, a skill's source). nothing important lives only below the list.
 
 ## keys
