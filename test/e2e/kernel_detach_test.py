@@ -12,6 +12,7 @@ import os
 import signal
 import sqlite3
 import subprocess
+from contextlib import closing
 import time
 import unittest
 
@@ -94,13 +95,13 @@ class KernelDetachTests(unittest.TestCase):
         first = self.cell("import os\nsurvivor = 41\nos.getpid()")
         copy = harness.Daemon("copy")
         with (
-            sqlite3.connect(self.app.home / "albedo.sqlite") as source,
-            sqlite3.connect(copy.home / "albedo.sqlite") as target,
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as source,
+            closing(sqlite3.connect(copy.home / "albedo.sqlite")) as target,
         ):
             source.backup(target)
         copy.boot()
         self.addCleanup(copy._stop, 15)
-        with sqlite3.connect(copy.home / "albedo.sqlite") as db:
+        with closing(sqlite3.connect(copy.home / "albedo.sqlite")) as db:
             (left,) = db.execute("SELECT count(*) FROM kernel_links").fetchone()
         self.assertEqual(left, 0)
         self.assertIn(

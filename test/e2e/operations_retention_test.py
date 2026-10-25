@@ -1,5 +1,6 @@
 """Retention preserves pending and unfinished turns, and deleted identities cannot revive work."""
 
+from contextlib import closing, contextmanager
 import json
 import sqlite3
 import threading
@@ -25,8 +26,13 @@ class OperationRetentionTests(InputScenario):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
+    @contextmanager
     def database(self):
-        return sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
+            db,
+        ):
+            yield db
 
     def wait_expiry(self, session, input_id, status):
         deadline = time.monotonic() + 10

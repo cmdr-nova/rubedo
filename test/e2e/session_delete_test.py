@@ -5,6 +5,7 @@ extension adds is forgotten until someone remembers to add it. The check reads
 the schema, so it covers a table nobody has listed yet.
 """
 
+from contextlib import closing
 import json
 import sqlite3
 import threading
@@ -31,8 +32,8 @@ class SessionDeleteTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
 
     def database(self):
-        return sqlite3.connect(
-            f"file:{self.app.home / 'albedo.sqlite'}?mode=ro", uri=True
+        return closing(
+            sqlite3.connect(f"file:{self.app.home / 'albedo.sqlite'}?mode=ro", uri=True)
         )
 
     def keyed_tables(self, db):

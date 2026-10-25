@@ -3,6 +3,7 @@ archived session, cuts the live one back before a user message, and the next
 turn sees only what is left. E2E because the cut spans the transcript, its
 indexes, the registry and the actor lifecycle."""
 
+from contextlib import closing
 import json
 import sqlite3
 import urllib.error
@@ -255,7 +256,9 @@ class RewindStoredStateTest(IntegrationScenario):
         self.addCleanup(self.provider.close)
 
     def database(self, app):
-        return sqlite3.connect(f"file:{app.home / 'albedo.sqlite'}?mode=ro", uri=True)
+        return closing(
+            sqlite3.connect(f"file:{app.home / 'albedo.sqlite'}?mode=ro", uri=True)
+        )
 
     def positioned_tables(self, db):
         tables = [

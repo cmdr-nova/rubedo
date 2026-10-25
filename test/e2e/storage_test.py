@@ -110,7 +110,7 @@ class StorageTests(unittest.TestCase):
         with Albedo(providers={}) as app:
             backup = self.backup(app)
             pid = app.connection["pid"]
-            with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db, db:
                 db.execute("CREATE TABLE reclaim(data BLOB)")
                 db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
                 db.execute("DELETE FROM reclaim")
@@ -217,8 +217,8 @@ class StorageTests(unittest.TestCase):
                                 [helper_descriptor],
                                 "mutation helper survived CLI",
                             )
-                            with sqlite3.connect(
-                                app.home / "daemon.lock", timeout=0
+                            with closing(
+                                sqlite3.connect(app.home / "daemon.lock", timeout=0)
                             ) as db:
                                 db.execute("BEGIN EXCLUSIVE")
                             self.assertEqual(backup.read_bytes(), b"approved backup")

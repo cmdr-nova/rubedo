@@ -3,6 +3,7 @@ whitelisted DM steers it, a refused one becomes a request the human allows,
 and channel messages follow each channel's delivery, against a fake Discord
 the real bot process connects to."""
 
+from contextlib import closing, contextmanager
 import json
 import re
 import sqlite3
@@ -174,8 +175,13 @@ class DiscordTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
+    @contextmanager
     def database(self):
-        return sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
+            db,
+        ):
+            yield db
 
     def letters(self, bot, *messages):
         ids = [f"discord-{bot}-{message}" for message in messages]

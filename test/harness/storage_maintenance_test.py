@@ -32,7 +32,7 @@ signal.pause()
 
 class MaintenanceLifetimeTests(unittest.TestCase):
     def assert_released(self, home):
-        with sqlite3.connect(home / "daemon.lock", timeout=0) as db:
+        with closing(sqlite3.connect(home / "daemon.lock", timeout=0)) as db:
             db.execute("BEGIN EXCLUSIVE")
 
     def assert_owned(self, home):
@@ -62,10 +62,11 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                     home = Path(directory)
                     candidate = home / "candidate"
                     candidate.write_bytes(b"approved")
-                    with sqlite3.connect(home / "albedo.sqlite") as db:
-                        db.execute("CREATE TABLE reclaim(data BLOB)")
-                        db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
-                        db.execute("DELETE FROM reclaim")
+                    with closing(sqlite3.connect(home / "albedo.sqlite")) as db:
+                        with db:
+                            db.execute("CREATE TABLE reclaim(data BLOB)")
+                            db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
+                            db.execute("DELETE FROM reclaim")
                     before = (home / "albedo.sqlite").read_bytes()
                     worker = subprocess.Popen(
                         maintenance_command(home, operation=operation),
@@ -78,9 +79,12 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                     assert worker.stdin is not None and worker.stdout is not None
                     worker.stdin.write(json.dumps({"paths": [str(candidate)]}) + "\n")
                     worker.stdin.flush()
-                    self.assertEqual(
-                        json.loads(worker.stdout.readline()), {"ready": True}
-                    )
+                    line = worker.stdout.readline()
+                    if not line:
+                        self.fail(
+                            worker.stderr.read() if worker.stderr is not None else ""
+                        )
+                    self.assertEqual(json.loads(line), {"ready": True})
                     worker.stdin.write(
                         json.dumps(
                             {
@@ -93,9 +97,12 @@ class MaintenanceLifetimeTests(unittest.TestCase):
                         + "\n"
                     )
                     worker.stdin.flush()
-                    self.assertEqual(
-                        json.loads(worker.stdout.readline()), {"working": operation}
-                    )
+                    line = worker.stdout.readline()
+                    if not line:
+                        self.fail(
+                            worker.stderr.read() if worker.stderr is not None else ""
+                        )
+                    self.assertEqual(json.loads(line), {"working": operation})
                     self.assert_owned(home)
                     if death == "helper killed":
                         worker.kill()

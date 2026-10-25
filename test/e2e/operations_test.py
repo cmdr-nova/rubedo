@@ -1,6 +1,7 @@
 """Identified inputs retain their admission and deliver once through failure and restart."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import base64
 import json
 import os
@@ -482,7 +483,10 @@ class BlockedOperationsTests(InputScenario):
             (operation_id(), {"kind": "message", "text": f"blocked {index}"})
             for index in range(32)
         ]
-        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
+            database,
+        ):
             database.execute(
                 "CREATE TRIGGER hold_inputs BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
@@ -517,7 +521,10 @@ class BlockedOperationsTests(InputScenario):
         with self.assertRaises(urllib.error.HTTPError) as restored_full:
             self.put_input(session, operation_id(), {"kind": "continue"})
         self.assertEqual(restored_full.exception.code, 429)
-        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
+            database,
+        ):
             database.execute("DROP TRIGGER hold_inputs")
         for input_id, _ in inputs:
             self.committed(session, input_id)

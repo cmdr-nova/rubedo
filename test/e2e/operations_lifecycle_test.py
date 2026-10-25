@@ -1,6 +1,7 @@
 """Admission and consumption failures leave recoverable, atomic identified decisions."""
 
 import base64
+from contextlib import closing, contextmanager
 import json
 import random
 import struct
@@ -17,8 +18,13 @@ SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
 
 class OperationLifecycleTests(InputScenario):
+    @contextmanager
     def database(self):
-        return sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)) as db,
+            db,
+        ):
+            yield db
 
     def create(self, session_id, intent):
         with self.app.api(
