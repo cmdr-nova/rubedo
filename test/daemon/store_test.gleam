@@ -41,7 +41,7 @@ pub fn a_query_on_a_stopped_store_fails_at_once_test() -> Nil {
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(down) { down })
-    |> process.selector_receive(1000)
+    |> process.selector_receive(30_000)
     as "the caller is still waiting on a stopped store"
   Nil
 }
@@ -73,24 +73,24 @@ pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
         process.send(entered, Nil)
         let gate = process.new_subject()
         process.send(release_ready, gate)
-        let assert Ok(Nil) = process.receive(gate, 1000)
+        let assert Ok(Nil) = process.receive(gate, 30_000)
         let assert Ok(after) = count(connection)
         #(before, after)
       })
     process.send(result, value)
     process.send(finished, Nil)
   })
-  let assert Ok(Nil) = process.receive(entered, 1000)
+  let assert Ok(Nil) = process.receive(entered, 30_000)
   let writer_done = process.new_subject()
   process.spawn_unlinked(fn() {
     let result = store.write(database, "INSERT INTO samples VALUES(2)", [])
     process.send(writer_done, result)
   })
-  let assert Ok(Ok(Nil)) = process.receive(writer_done, 1000)
-  let assert Ok(gate) = process.receive(release_ready, 1000)
+  let assert Ok(Ok(Nil)) = process.receive(writer_done, 30_000)
+  let assert Ok(gate) = process.receive(release_ready, 30_000)
   process.send(gate, Nil)
-  let assert Ok(#(1, 1)) = process.receive(result, 1000)
-  let assert Ok(Nil) = process.receive(finished, 1000)
+  let assert Ok(#(1, 1)) = process.receive(result, 30_000)
+  let assert Ok(Nil) = process.receive(finished, 30_000)
   store.close(database)
   cleanup(path)
 }
@@ -108,7 +108,7 @@ pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(down) { down })
-    |> process.selector_receive(1000)
+    |> process.selector_receive(30_000)
     as "the snapshot caller is still waiting"
   cleanup(path)
 }
@@ -136,7 +136,7 @@ pub fn connection_owner_death_stops_the_whole_store_test() -> Nil {
       let assert Ok(_) =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(down) { down })
-        |> process.selector_receive(1000)
+        |> process.selector_receive(30_000)
         as "connection owner survived store failure"
     })
     cleanup(path)

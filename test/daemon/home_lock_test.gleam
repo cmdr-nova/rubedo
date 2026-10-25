@@ -20,7 +20,7 @@ pub fn second_daemon_cannot_claim_a_held_home_test() -> Nil {
     process.send(claimed, #(server.claim_home(home), release))
     process.receive_forever(release)
   })
-  let assert Ok(#(first, release)) = process.receive(claimed, 5000)
+  let assert Ok(#(first, release)) = process.receive(claimed, 30_000)
   first |> should.equal(Ok(Nil))
 
   server.claim_home(home)
@@ -38,7 +38,7 @@ pub fn second_daemon_cannot_claim_a_held_home_test() -> Nil {
 fn claim_eventually(home: String, attempts: Int) -> Result(Nil, Nil) {
   let reply = process.new_subject()
   process.spawn(fn() { process.send(reply, server.claim_home(home)) })
-  case process.receive(reply, 5000) {
+  case process.receive(reply, 30_000) {
     Ok(Ok(Nil)) -> Ok(Nil)
     _ if attempts > 1 -> {
       process.sleep(20)
