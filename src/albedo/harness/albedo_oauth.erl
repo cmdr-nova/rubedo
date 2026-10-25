@@ -10,7 +10,7 @@
 
 -define(OWNER, albedo_oauth).
 -define(FLOW_TIMEOUT_MS, 300000).
--define(CALL_MS, 5000).
+-define(CALL_MS, 60000).
 
 %% Login is the Gleam oauth.Login record:
 %% {login, Provider, Label, Detail, Kind, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange, Account}
@@ -21,7 +21,7 @@ cancel_identified(Home, Id, Logins) -> http_call({cancel_identified, Home, Id, L
 
 http_call(Message) ->
     case call(Message) of
-        {error, Reason} when is_binary(Reason) -> {error, {503, <<"auth_unavailable">>, <<"Provider sign-in service is unavailable.">>}};
+        {error, Reason} when is_binary(Reason) -> {error, {503, <<"auth_unavailable">>, <<"Provider sign-in service is unavailable: ", Reason/binary>>}};
         Reply -> Reply
     end.
 
@@ -29,12 +29,14 @@ call(Message) ->
     Owner = owner(),
     Ref = erlang:monitor(process, Owner),
     Owner ! {self(), Ref, Message},
+    %% The owner serializes durable writes, so on a slow disk a request may
+    %% queue behind them; the bound only keeps a stuck owner from hanging it.
     receive
         {Ref, Reply} -> erlang:demonitor(Ref, [flush]), Reply;
         {'DOWN', Ref, process, _, _} -> {error, <<"sign-in service stopped">>}
     after ?CALL_MS ->
         erlang:demonitor(Ref, [flush]),
-        {error, <<"sign-in service is busy">>}
+        {error, <<"it did not answer within 60 s">>}
     end.
 
 owner() ->
@@ -506,7 +508,8 @@ owner_store(Owner, Id, Home, Store, Credential, Account) ->
         {Ref, {ok, Value}} -> erlang:demonitor(Ref, [flush]), {ok, Value};
         {Ref, {error, _}} -> erlang:demonitor(Ref, [flush]), {error, <<"Could not store provider account.">>};
         {'DOWN', Ref, process, _, _} -> {error, <<"Sign-in owner stopped.">>}
-    after ?CALL_MS -> erlang:demonitor(Ref, [flush]), {error, <<"Provider account storage is busy.">>} end.
+    after ?CALL_MS -> erlang:demonitor(Ref, [flush]), {error, <<"Provider account storage timed out.">>}
+    end.
 
 store_identified(Id, Home, Store, Credential0, Account, Flows) ->
     #{Id := #{home := Home} = Active} = Flows,
