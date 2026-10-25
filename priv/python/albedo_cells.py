@@ -720,7 +720,12 @@ def capture_definitions(
                 DEFINITIONS[key] = segment
 
 
-async def evaluate(source: str, cell_id: str, durable: bool = False) -> object:
+async def evaluate(
+    source: str,
+    cell_id: str,
+    durable: bool = False,
+    on_started: Callable[[], None] | None = None,
+) -> object:
     started = False
     ACTIVE_CAPTURES.add(cell_id)
     try:
@@ -728,6 +733,8 @@ async def evaluate(source: str, cell_id: str, durable: bool = False) -> object:
         if durable:
             _ = await host("cells.started", {"id": cell_id})
         started = True
+        if on_started is not None:
+            on_started()
         value = cast(object, eval(prefix, NAMESPACE))
         if inspect.isawaitable(value):
             _ = await cast(Awaitable[object], value)
@@ -1392,7 +1399,9 @@ async def announce_cells() -> None:
 
 
 async def execute_cell(
-    message: albedo_api.Execute, capture: Capture
+    message: albedo_api.Execute,
+    capture: Capture,
+    on_started: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     token = CELL.set(capture)
     status, value = "ok", ""
@@ -1402,7 +1411,7 @@ async def execute_cell(
         if capture.interruption:
             raise asyncio.CancelledError()
         result = await evaluate(
-            message["code"], capture.id, message.get("durable", False)
+            message["code"], capture.id, message.get("durable", False), on_started
         )
         if result is not None:
             value = show(result)
@@ -1506,6 +1515,7 @@ def cell_timers(
     threading.Lock,
     asyncio.Future[None],
     threading.Timer,
+    Callable[[], None],
 ]:
     detached = threading.Event()
     settled = threading.Event()
@@ -1528,10 +1538,22 @@ def cell_timers(
         args=({"type": "interrupt", "id": capture.id, "reason": "deadline"},),
     )
     background_timer.daemon = deadline_timer.daemon = True
-    background_timer.start()
     deadline_timer.start()
     task.add_done_callback(lambda _: deadline_timer.cancel())
-    return detached, settled, response_lock, released, background_timer
+
+    def start_background() -> None:
+        with response_lock:
+            if not settled.is_set() and not task.done():
+                background_timer.start()
+
+    return (
+        detached,
+        settled,
+        response_lock,
+        released,
+        background_timer,
+        start_background,
+    )
 
 
 async def serve():
@@ -1557,7 +1579,14 @@ async def serve():
             retain_cell_result(capture.id, done)
             send(done)
             continue
-        task = LOOP.create_task(execute_cell(message, capture))
+        arm_background: Callable[[], None] | None = None
+        task = LOOP.create_task(
+            execute_cell(
+                message,
+                capture,
+                lambda: arm_background() if arm_background is not None else None,
+            )
+        )
         CELL_TASKS[capture.id] = task
         CELL_CAPTURES[capture.id] = capture
         CELL_STARTS[capture.id] = albedo_memory.footprint() or 0
@@ -1565,9 +1594,14 @@ async def serve():
         interrupted = INTERRUPTS.pop(capture.id, None)
         if interrupted is not None:
             capture.interruption = interrupted
-        detached, settled, response_lock, released, background_timer = cell_timers(
-            capture, task, message.get("timeout_ms", 300_000)
-        )
+        (
+            detached,
+            settled,
+            response_lock,
+            released,
+            background_timer,
+            arm_background,
+        ) = cell_timers(capture, task, message.get("timeout_ms", 300_000))
         _ = await asyncio.wait({task, released}, return_when=asyncio.FIRST_COMPLETED)
         with response_lock:
             settled.set()
