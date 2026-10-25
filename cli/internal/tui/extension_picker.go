@@ -291,18 +291,12 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 	return m, cmd
 }
 
-// entry is how an extension reads in the list: its global default in front,
-// and this session's own choice at the edge when it differs.
+// entry is how an extension reads in the list: its state in this session in
+// front, daggered when that is the session's own choice.
 func (m ExtensionPickerModel) entry(ext ExtensionItem) listEntry {
-	lead, tag := DefaultStyles.Faint.Render("off"), ""
-	switch {
-	case ext.Quarantined != "":
+	lead, tag := daggered(stateLead(ext.Enabled), ext.Overridden), ""
+	if ext.Quarantined != "" {
 		lead, tag = DefaultStyles.Error.Render("bad"), DefaultStyles.Error.Render("quarantined")
-	case ext.GlobalEnabled:
-		lead = DefaultStyles.Success.Render("on")
-	}
-	if ext.Overridden && ext.Quarantined == "" {
-		tag = DefaultStyles.Muted.Render("this session: " + onOff(ext.Enabled))
 	}
 	return listEntry{
 		key:    ext.Name,
@@ -313,6 +307,29 @@ func (m ExtensionPickerModel) entry(ext ExtensionItem) listEntry {
 		search: append(slices.Clone(ext.Plugins), ext.Requires...),
 		detail: func(width int) []string { return m.details(ext, "", width) },
 	}
+}
+
+func stateLead(on bool) string {
+	if on {
+		return DefaultStyles.Success.Render("on")
+	}
+	return DefaultStyles.Faint.Render("off")
+}
+
+// daggered marks a row's state as this session's own choice.
+func daggered(lead string, overridden bool) string {
+	if overridden {
+		return lead + DefaultStyles.Muted.Render("†")
+	}
+	return lead
+}
+
+// daggerLegend is the title's right end while some row carries a dagger.
+func daggerLegend(marked bool) string {
+	if !marked {
+		return ""
+	}
+	return DefaultStyles.Muted.Render("†") + DefaultStyles.Faint.Render(" session override")
 }
 
 func onOff(on bool) string {
@@ -341,9 +358,13 @@ func (m ExtensionPickerModel) details(ext ExtensionItem, asked string, width int
 		}
 		return lines
 	}
-	lines = append(lines, "")
-	lines = append(lines, paneNote("A global change applies as sessions reload. A session change reloads this session and may lose Python variables that cannot be saved.", width)...)
-	return lines
+	switch asked {
+	case "":
+		return lines
+	case scopeGlobal:
+		return append(append(lines, ""), paneNote("A global change applies as sessions reload.", width)...)
+	}
+	return append(append(lines, ""), paneNote("A session change reloads this session and may lose Python variables that cannot be saved.", width)...)
 }
 
 // scopeRows are the global and session facts, the session's first when a
@@ -412,7 +433,8 @@ func (m ExtensionPickerModel) View() string {
 	case m.Error != "" && len(m.Extensions) == 0:
 		lv.Empty = "Could not load extensions; the reason is in the footer."
 	}
-	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/extensions"), "", m.footer(max(1, m.Width)))
+	marked := slices.ContainsFunc(m.Extensions, func(e ExtensionItem) bool { return e.Overridden && e.Quarantined == "" })
+	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/extensions"), daggerLegend(marked), m.footer(max(1, m.Width)))
 	if ext, ok := m.current(); ok && m.confirm.asking() {
 		frame.pane = detailPane(func(width int) []string { return m.details(ext, m.confirm.what, width) })
 	}

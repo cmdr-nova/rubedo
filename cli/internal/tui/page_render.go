@@ -43,6 +43,7 @@ func pageEntry(row PageRow) listEntry {
 		lead:    toneGlyph(row.Tone),
 		name:    row.Text,
 		tag:     tag,
+		faint:   row.Tone == ToneMuted,
 		search:  []string{row.ID, row.Badge},
 		detail:  func(width int) []string { return pageDetail(row, width) },
 	}

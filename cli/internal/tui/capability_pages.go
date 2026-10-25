@@ -497,14 +497,10 @@ func (m CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
 	return item.Candidate.SessionOverride != nil
 }
 
-// entry is how an item reads in the list: its global state in front, and
-// this session's choice at the edge when it differs.
+// entry is how an item reads in the list: its state in this session in
+// front, daggered when that is the session's own choice.
 func (m CapabilityPageModel) entry(item capabilityItem) listEntry {
-	lead, tag := DefaultStyles.Faint.Render("off"), ""
-	if m.enabledIn(item, scopeGlobal) && !serverDisabled(item) {
-		lead = DefaultStyles.Success.Render("on")
-	}
-	entry := listEntry{key: item.ID, lead: lead, name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
+	entry := listEntry{key: item.ID, lead: stateLead(m.enabledIn(item, scopeSession)), name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
 	if m.Kind == "mcp" {
 		entry.desc = item.Detail
 		entry.search = []string{item.Server.URL, item.Server.Command}
@@ -519,10 +515,7 @@ func (m CapabilityPageModel) entry(item capabilityItem) listEntry {
 			entry.lead = DefaultStyles.Faint.Render("shadowed")
 		}
 	}
-	if m.hasSessionChoice(item) {
-		tag = DefaultStyles.Muted.Render("this session: " + onOff(m.enabledIn(item, scopeSession)))
-	}
-	entry.tag = tag
+	entry.lead = daggered(entry.lead, m.hasSessionChoice(item))
 	return entry
 }
 
@@ -755,7 +748,7 @@ func (m CapabilityPageModel) View() string {
 	case m.Error != "" && len(m.Items) == 0:
 		lv.Empty = "Could not load " + noun + "s; the reason is in the footer."
 	}
-	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/"+m.Kind), "", m.footer(width))
+	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(width))
 	if m.Form != nil {
 		frame.filter, frame.pane, frame.list = "", nil, m.formList
 	} else {

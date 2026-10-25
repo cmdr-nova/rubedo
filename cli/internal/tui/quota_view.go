@@ -186,7 +186,7 @@ func quotaTag(r daemon.QuotaObservation, at time.Time) string {
 		if standing == quotaOld {
 			percentText = DefaultStyles.Faint.Render(percentText)
 		}
-		return quotaBar(percent, standing == quotaFresh) + " " + percentText + "  " + DefaultStyles.Faint.Render(svCell(note, 9, false))
+		return quotaBar(percent, standing == quotaFresh) + " " + percentText + "  " + DefaultStyles.Faint.Render(svCell(note, 9, true))
 	}
 }
 

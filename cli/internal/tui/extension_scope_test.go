@@ -24,8 +24,8 @@ func TestExtensionsShowBothChoicesAndAskBeforeEachScope(t *testing.T) {
 		{Name: "bash", Enabled: true, GlobalEnabled: true},
 	}})
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "off  view") || !strings.Contains(view, "this session: on") || !strings.Contains(view, "follows global") && !strings.Contains(view, "its own choice") {
-		t.Fatalf("the list should show the global default and this session's own choice:\n%s", view)
+	if !strings.Contains(view, "on†  view") || !strings.HasSuffix(strings.SplitN(view, "\n", 2)[0], "† session override") || !strings.Contains(view, "follows global") && !strings.Contains(view, "its own choice") {
+		t.Fatalf("the row should show this session's own choice, daggered, and the title its legend:\n%s", view)
 	}
 
 	// Enter asks about the global default, shift+enter about this session
