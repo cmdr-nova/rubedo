@@ -1278,9 +1278,17 @@ fn handle(
       }
     }
     Resume ->
-      case kernel_or_park(state, Resume) {
-        Error(state) -> actor.continue(state)
-        Ok(state) -> actor.continue(resume(state))
+      case workspace_ready(state) {
+        Error(err) ->
+          actor.continue(failed_queued(
+            session_state.State(..state, activity: turn.Resting),
+            submission_error(err),
+          ))
+        Ok(Nil) ->
+          case kernel_or_park(state, Resume) {
+            Error(state) -> actor.continue(state)
+            Ok(state) -> actor.continue(resume(state))
+          }
       }
     Rewarm ->
       case busy(state) || state.steering != [] {
