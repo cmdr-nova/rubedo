@@ -1,0 +1,153 @@
+// Controlled subprocesses reproduce slow startup, stalls and death without
+// relying on the machine's migration speed or touching a running daemon.
+package localdaemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestStartupHelperProcess(t *testing.T) {
+	mode := os.Getenv("ALBEDO_STARTUP_TEST_HELPER")
+	if mode == "" {
+		return
+	}
+	home := os.Getenv("ALBEDO_HOME")
+	if err := os.WriteFile(filepath.Join(home, "helper.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		panic(err)
+	}
+	if mode == "exit" {
+		fmt.Println("controlled startup failure")
+		os.Exit(42)
+	}
+	if mode == "progress" {
+		for range 62 {
+			fmt.Println("startup: controlled progress")
+			time.Sleep(time.Second)
+		}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
+		if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
+			panic(err)
+		}
+		if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
+			panic(err)
+		}
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = fmt.Fprint(w, readyServer)
+		}))
+	}
+	for {
+		time.Sleep(time.Second)
+	}
+}
+
+func startupHelper(t *testing.T, mode string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("executable wrapper requires Unix")
+	}
+	home := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "daemon")
+	script := fmt.Sprintf("#!/bin/sh\nexec '%s' -test.run='^TestStartupHelperProcess$'\n", strings.ReplaceAll(executable, "'", "'\"'\"'"))
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_DAEMON", wrapper)
+	t.Setenv("ALBEDO_STARTUP_TEST_HELPER", mode)
+	t.Cleanup(func() {
+		data, err := os.ReadFile(filepath.Join(home, "helper.pid"))
+		if err == nil {
+			pid, _ := strconv.Atoi(string(data))
+			if process, err := os.FindProcess(pid); err == nil {
+				_ = process.Kill()
+			}
+		}
+	})
+	return home
+}
+
+func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
+	home := startupHelper(t, "progress")
+	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	defer cancel()
+	finished := make(chan error, 2)
+	for range 2 {
+		go func() {
+			connection, err := Launch(ctx, LocalOptions{HomeDir: home})
+			if err == nil {
+				connection.HTTPClient().CloseIdleConnections()
+			}
+			finished <- err
+		}()
+	}
+	for range 2 {
+		if err := <-finished; err != nil {
+			t.Errorf("healthy progressing daemon did not finish startup: %v", err)
+		}
+	}
+}
+
+func TestLaunchReportsStalledStartup(t *testing.T) {
+	home := startupHelper(t, "stall")
+	_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
+	var local *LocalError
+	if !errors.As(err, &local) || local.Kind != StartupFailed || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stalled startup lost its deadline: %v", err)
+	}
+	if !strings.Contains(err.Error(), "made no log progress") || !strings.Contains(err.Error(), filepath.Join(home, "daemon.log")) {
+		t.Fatalf("stalled startup lost its log diagnostic: %v", err)
+	}
+}
+
+func TestLaunchStartupCancellationAndDeath(t *testing.T) {
+	t.Run("deadline", func(t *testing.T) {
+		home := startupHelper(t, "stall")
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		_, err := Launch(ctx, LocalOptions{HomeDir: home})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("caller deadline lost: %v", err)
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		home := startupHelper(t, "stall")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		timer := time.AfterFunc(100*time.Millisecond, cancel)
+		defer timer.Stop()
+		_, err := Launch(ctx, LocalOptions{HomeDir: home})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller cancellation lost: %v", err)
+		}
+	})
+	t.Run("death", func(t *testing.T) {
+		home := startupHelper(t, "exit")
+		_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
+		var local *LocalError
+		if !errors.As(err, &local) || local.Kind != StartupFailed || !strings.Contains(err.Error(), "controlled startup failure") {
+			t.Fatalf("startup death lost its log: %v", err)
+		}
+	})
+}

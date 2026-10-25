@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	pollInterval   = 10 * time.Millisecond
-	startupTimeout = 30 * time.Second
+	pollInterval       = 10 * time.Millisecond
+	startupTimeout     = 30 * time.Second
+	startupIdleTimeout = time.Minute
+	startupLimit       = 5 * time.Minute
 	// A ready daemon's owner observations may queue behind other work.
 	discoveryProbeTimeout = 5 * time.Second
 )
@@ -234,6 +236,35 @@ func waitForPoll(ctx context.Context) error {
 	}
 }
 
+type startupProgress struct {
+	logPath      string
+	logSize      int64
+	lastProgress time.Time
+	lastCheck    time.Time
+}
+
+func watchStartup(home string) startupProgress {
+	progress := startupProgress{logPath: filepath.Join(home, "daemon.log"), lastProgress: time.Now()}
+	if info, err := os.Stat(progress.logPath); err == nil {
+		progress.logSize = info.Size()
+	}
+	return progress
+}
+
+func (progress *startupProgress) stalled() bool {
+	if time.Since(progress.lastCheck) < 250*time.Millisecond {
+		return false
+	}
+	progress.lastCheck = time.Now()
+	if info, err := os.Stat(progress.logPath); err == nil {
+		if info.Size() > progress.logSize {
+			progress.lastProgress = progress.lastCheck
+		}
+		progress.logSize = info.Size()
+	}
+	return time.Since(progress.lastProgress) >= startupIdleTimeout
+}
+
 func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	// The launcher must create its lock directory before the daemon can start.
 	if err := os.MkdirAll(homeDir, 0700); err != nil {
@@ -243,6 +274,7 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	progress := watchStartup(homeDir)
 	for {
 		if err := ctx.Err(); err != nil {
 			file.Close()
@@ -255,6 +287,10 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 		}
 		if acquired {
 			return file, nil
+		}
+		if progress.stalled() {
+			file.Close()
+			return nil, fmt.Errorf("launcher made no startup log progress for %s; check %s before retrying: %w", startupIdleTimeout, progress.logPath, context.DeadlineExceeded)
 		}
 		if err := waitForPoll(ctx); err != nil {
 			file.Close()
@@ -274,9 +310,9 @@ func Upgrade(parent context.Context, options LocalOptions, approved daemon.Conne
 }
 
 func launchLocal(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
-	ctx, cancel := context.WithTimeout(parent, startupTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
+	lockCtx, cancelLock := context.WithTimeout(parent, startupLimit)
+	defer cancelLock()
+	if err := parent.Err(); err != nil {
 		return nil, err
 	}
 	if options.HomeDir == "" {
@@ -292,11 +328,13 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 	if err != nil {
 		return nil, err
 	}
-	lock, err := acquireLauncher(ctx, home)
+	lock, err := acquireLauncher(lockCtx, home)
 	if err != nil {
 		return nil, &LocalError{Kind: LauncherLockFailure, HomeDir: home, Cause: err}
 	}
 	defer lock.Close() // Closing releases the advisory lock; its inode persists.
+	ctx, cancel := context.WithTimeout(parent, startupTimeout)
+	defer cancel()
 	discovery, discoveryErr := Discover(ctx, home)
 	if approved == nil {
 		if discoveryErr != nil {
@@ -335,10 +373,12 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 			return nil, &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("another daemon started during shutdown")}
 		}
 	}
-	return startLocal(ctx, cmd, options)
+	return startLocal(parent, cmd, options)
 }
 
-func startLocal(ctx context.Context, cmd *exec.Cmd, options LocalOptions) (*daemon.Connection, error) {
+func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*daemon.Connection, error) {
+	ctx, cancel := context.WithTimeout(parent, startupLimit)
+	defer cancel()
 	logPath := filepath.Join(options.HomeDir, "daemon.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
@@ -360,6 +400,8 @@ func startLocal(ctx context.Context, cmd *exec.Cmd, options LocalOptions) (*daem
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	contended := false
+	progress := watchStartup(options.HomeDir)
+	progress.logSize = logStart
 	for {
 		discovery, err := Discover(ctx, options.HomeDir)
 		if err == nil && discovery.Kind == Running {
@@ -384,13 +426,23 @@ func startLocal(ctx context.Context, cmd *exec.Cmd, options LocalOptions) (*daem
 				return nil, &LocalError{Kind: StartupFailed, HomeDir: options.HomeDir, Cause: startupExitError(waitErr, logPath, logStart, options.ProjectRoot)}
 			}
 		case <-ctx.Done():
-			if contended && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, &LocalError{Kind: HomeInUse, HomeDir: options.HomeDir, Cause: fmt.Errorf("home is held by another daemon or maintenance command; wait for it to finish and retry: %w", ctx.Err())}
+			if parent.Err() != nil {
+				return nil, parent.Err()
 			}
-			return nil, ctx.Err()
+			return nil, startupWaitError(options.HomeDir, logPath, contended, "did not finish within "+startupLimit.String())
 		case <-time.After(pollInterval):
+			if progress.stalled() {
+				return nil, startupWaitError(options.HomeDir, logPath, contended, "made no log progress for "+startupIdleTimeout.String())
+			}
 		}
 	}
+}
+
+func startupWaitError(home, logPath string, contended bool, reason string) error {
+	if contended {
+		return &LocalError{Kind: HomeInUse, HomeDir: home, Cause: fmt.Errorf("home is held by another daemon or maintenance command; wait for it to finish and retry: %w", context.DeadlineExceeded)}
+	}
+	return &LocalError{Kind: StartupFailed, HomeDir: home, Cause: fmt.Errorf("daemon startup %s; the process was left running; check %s before retrying: %w", reason, logPath, context.DeadlineExceeded)}
 }
 
 func startupExitError(waitErr error, logPath string, logStart int64, projectRoot string) error {
