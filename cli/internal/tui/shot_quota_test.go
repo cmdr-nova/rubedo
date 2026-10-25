@@ -96,8 +96,32 @@ func quotaShot(model func(width, height int) QuotaModel, keys ...tea.Msg) func(w
 	}
 }
 
+// quotaSingleFixture is one account whose short window began ten minutes ago
+// with nothing used yet, and whose week is all used.
+func quotaSingleFixture(account string) []daemon.QuotaObservation {
+	plan := "Pro"
+	fresh := quotaReading("openai-codex", account, "primary", "5 hour", 0, "5 hour", 5*3600, 4*time.Hour+50*time.Minute, time.Minute)
+	spent := quotaReading("openai-codex", account, "secondary", "7 day", 100, "7 day", 7*24*3600, 2*24*time.Hour+6*time.Hour, time.Minute)
+	fresh.Plan, spent.Plan = &plan, &plan
+	return []daemon.QuotaObservation{fresh, spent}
+}
+
+// quotaReadings is a screen showing these readings, every trail read.
+func quotaReadings(readings []daemon.QuotaObservation) func(width, height int) QuotaModel {
+	return func(width, height int) QuotaModel {
+		m := NewQuotaModel(nil)
+		m.SetSize(width, height)
+		m, _ = m.Update(quotaLoadedMsg{Gen: m.Generation, At: quotaNow, Readings: readings})
+		for _, r := range m.readings {
+			m, _ = m.Update(quotaHistoryMsg{Gen: m.Generation, Key: quotaKey(r), Points: quotaTrailFixture(r)})
+		}
+		return m
+	}
+}
+
 func init() {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	single := quotaReadings(quotaSingleFixture("dawn-chatgpt"))
 	registerShots("quota",
 		shotState{"list", quotaShot(quotaWithTrails)},
 		shotState{"warm", quotaShot(quotaWithTrails, down, down, down, down)},
@@ -107,6 +131,16 @@ func init() {
 		shotState{"history-loading", quotaShot(quotaModel)},
 		shotState{"filtering", quotaShot(quotaWithTrails, shotTyped("hyper")...)},
 		shotState{"no-match", quotaShot(quotaWithTrails, shotTyped("zzz")...)},
+		shotState{"history-failed", func(width, height int) string {
+			m := quotaModel(width, height)
+			r, _ := m.current()
+			m, _ = m.Update(quotaHistoryMsg{Gen: m.Generation, Key: quotaKey(r), Err: errors.New("daemon connection unavailable")})
+			return m.View()
+		}},
+		shotState{"refreshing", quotaShot(quotaWithTrails, down, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
+		shotState{"single-group", quotaShot(single)},
+		shotState{"limit-spent", quotaShot(single, down)},
+		shotState{"long-account", quotaShot(quotaReadings(quotaSingleFixture("dawn.mayer+albedo-quota@research-team.workspace.example.com")))},
 		shotState{"loading", func(width, height int) string {
 			m := NewQuotaModel(nil)
 			m.SetSize(width, height)

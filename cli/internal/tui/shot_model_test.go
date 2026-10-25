@@ -11,6 +11,9 @@ import (
 // capsAnswer is the daemon's reply to the cap change the picker is waiting on.
 type capsAnswer struct{ err error }
 
+// pickerSet is what the app does to the picker from outside, between keys.
+type pickerSet func(*ModelPickerModel)
+
 // The /model picker's screenshot states, centered on the compaction window a
 // model can be given for every session.
 func init() {
@@ -44,6 +47,17 @@ func init() {
 		shotState{"cap-default", pickerShot(down, down, down, down)},
 		shotState{"cap-saving", pickerShot(down, down, down, down, tab)},
 		shotState{"cap-raised", pickerShot(down, down, down, down, tab, saved)},
+		shotState{"filtering", pickerShot(text("mini"))},
+		shotState{"no-match", pickerShot(text("zzz"))},
+		shotState{"catalogs-loading", func(width, height int) string {
+			m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
+			m.SetSize(width, height)
+			return m.View()
+		}},
+		shotState{"switching", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) { m.Saving = true }))},
+		shotState{"switch-failed", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) {
+			m.Error = operationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
+		}))},
 	)
 }
 
@@ -61,6 +75,10 @@ func pickerShot(keys ...tea.Msg) func(int, int) string {
 			{ID: "gpt-5-codex", CapKey: "codex/gpt-5-codex", Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
 		}})
 		for _, k := range keys {
+			if set, ok := k.(pickerSet); ok {
+				set(&m)
+				continue
+			}
 			if answer, ok := k.(capsAnswer); ok {
 				m, _ = m.Update(modelCapsSavedMsg{Generation: m.Generation, ETag: "saved", Err: answer.err})
 				continue

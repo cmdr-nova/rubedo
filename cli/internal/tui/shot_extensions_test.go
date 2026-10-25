@@ -36,6 +36,16 @@ func init() {
 		shotState{"notice", extensionsShot(func(m *ExtensionPickerModel) {
 			m.Notice = "Saved the global default. Reload sessions to apply it."
 		})},
+		shotState{"overridden-quarantined", extensionsShot(func(m *ExtensionPickerModel) {
+			*m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Extensions: append(m.Extensions, ExtensionItem{
+				Name: "discord", Description: "a bot that answers in a channel", Enabled: true, Overridden: true, Quarantined: "token rejected on startup", Plugins: []string{"service"},
+			})})
+		}, down, down, down, down)},
+		shotState{"reload-failed", func(w, h int) string {
+			m := extensionsModel(w, h, nil)
+			m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
+			return m.View()
+		}},
 		shotState{"loading", func(w, h int) string {
 			m := NewExtensionPickerModel(nil, "s")
 			m.SetSize(w, h)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"encoding/json"
 	"errors"
 
 	tea "charm.land/bubbletea/v2"
@@ -55,8 +56,34 @@ func pagesShot(keys ...tea.Msg) func(width, height int) string {
 	}
 }
 
+// pagesDocShot draws a page whose document change made, after keys.
+func pagesDocShot(change func(*PageDocument), keys ...tea.Msg) func(width, height int) string {
+	return func(width, height int) string {
+		doc := pagesDoc()
+		change(doc)
+		m := pagesModel(width, height, doc)
+		for _, key := range keys {
+			m, _ = m.Update(key)
+		}
+		return m.View()
+	}
+}
+
+// pagesStatusField is a choice of four, more than fit on one narrow line.
+func pagesStatusField() daemon.FormField {
+	var field daemon.FormField
+	raw := `{"name": "status", "label": "status", "type": "choice", "required": true, "choices": [
+		{"label": "open", "value": "open"}, {"label": "in progress", "value": "active"},
+		{"label": "blocked", "value": "blocked"}, {"label": "done", "value": "done"}, {"label": "cancelled", "value": "cancelled"}]}`
+	if err := json.Unmarshal([]byte(raw), &field); err != nil {
+		panic(err)
+	}
+	return field
+}
+
 func init() {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	registerShots("pages",
 		shotState{"list", pagesShot()},
 		shotState{"filtering", pagesShot(shotTyped("ruff")...)},
@@ -82,6 +109,17 @@ func init() {
 			m.Error = "daemon refused the change"
 			return m.View()
 		}},
+		shotState{"no-detail", pagesDocShot(func(doc *PageDocument) { doc.Rows[3].Detail = "" })},
+		shotState{"second-field", pagesDocShot(func(doc *PageDocument) {
+			doc.Actions[0].Fields = append(doc.Actions[0].Fields, daemon.FormField{Name: "notes", Label: "notes", Type: "text", Description: "what done looks like"})
+		}, append(append([]tea.Msg{pagesChord('o')}, shotTyped("write the release notes")...), enter)...)},
+		shotState{"choice-many", pagesDocShot(func(doc *PageDocument) {
+			doc.Actions[3].Fields = []daemon.FormField{pagesStatusField()}
+		}, down, pagesChord('t'))},
+		shotState{"long-row", pagesDocShot(func(doc *PageDocument) {
+			doc.Rows[0].Text = "fix the webhook retry so a 502 from the receiver backs off instead of hammering it every second until the queue drains"
+		})},
+		shotState{"prompt-error", pagesShot(pagesChord('o'), enter)},
 		shotState{"empty", func(width, height int) string {
 			doc := pagesDoc()
 			doc.Rows = nil

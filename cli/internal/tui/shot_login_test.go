@@ -90,6 +90,17 @@ func init() {
 			*m, _ = m.Update(loginModelsLoadedMsg{Gen: m.Generation, Note: "No matching models in models.dev. Enter a model ID manually."})
 		})},
 		shotState{"saving", loginShot(func(m *LoginModel) { m.enterStep(StepSaving) })},
+		shotState{"provider-error-long", loginShot(func(m *LoginModel) {
+			m.Error = "Model settings error: the daemon refused the profile because its settings changed while this screen was open; re-read the settings and try again."
+		})},
+		shotState{"api-key-long", loginShot(func(m *LoginModel) { m.askAPIKey() }, typedKeys("sk-proj-Q7vX2mLr9TfKc4NwZ8bHyD1sPaE6gJ3uVo5RiCnW0tMlYxF")...)},
+		shotState{"base-url-long", loginShot(func(m *LoginModel) { m.Name = "work"; m.askEndpoint() }, typedKeys("https://gateway.internal.example.com/openai/deployments/team-research/v1")...)},
+		shotState{"browser-failed", loginShot(func(m *LoginModel) {
+			m.enterStep(StepOAuth)
+			m.LoginID = "login-1"
+			m.SignInURL = "https://login.example/authorize?client_id=albedo&state=7f3c"
+			*m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "failed", Message: "The sign-in was denied in the browser (access_denied)."})
+		})},
 		shotState{"removing", loginShot(func(m *LoginModel) {
 			m.Removing = removal{Kind: "account", Label: "mayer@chernobog"}
 			m.enterStep(StepSaving)

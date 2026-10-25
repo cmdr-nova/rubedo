@@ -4,6 +4,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"errors"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -29,8 +30,27 @@ func init() {
 			return m.View()
 		}
 	}
+	loading := func(kind string) func(int, int) string {
+		return func(w, h int) string {
+			m := NewCapabilityPageModel(nil, "s", kind)
+			m.SetSize(w, h)
+			return m.View()
+		}
+	}
+	loadFailed := func(kind string) func(int, int) string {
+		return func(w, h int) string {
+			m := NewCapabilityPageModel(nil, "s", kind)
+			m.SetSize(w, h)
+			m, _ = m.Update(capabilityLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
+			return m.View()
+		}
+	}
 	skills := capsSkills()
 	servers := capsServers()
+	instructions := capsInstructions()
+	right := tea.KeyPressMsg{Code: tea.KeyRight}
+	up := tea.KeyPressMsg{Code: tea.KeyUp}
+	stdio := slices.Concat([]tea.Msg{chord('o'), up, right, down}, typed("npx -y @modelcontextprotocol/server-filesystem /tmp/notes"), []tea.Msg{down, down}, typed("NOTES_ROOT=/tmp/notes LOG=warn"))
 	registerShots("caps",
 		shotState{"skills-list", capsShot("skills", skills, true, capsDiagnostics)},
 		shotState{"skills-cursor-overridden", capsShot("skills", skills, true, nil, down)},
@@ -50,19 +70,15 @@ func init() {
 			m.Notice = "Saved. Reload the session to apply the selection."
 			return m.View()
 		}},
-		shotState{"skills-loading", func(w, h int) string {
-			m := NewCapabilityPageModel(nil, "s", "skills")
-			m.SetSize(w, h)
-			return m.View()
-		}},
+		shotState{"skills-loading", loading("skills")},
 		shotState{"skills-empty", capsShot("skills", nil, true, nil)},
-		shotState{"skills-load-failed", func(w, h int) string {
-			m := NewCapabilityPageModel(nil, "s", "skills")
-			m.SetSize(w, h)
-			m, _ = m.Update(capabilityLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
-			return m.View()
-		}},
-		shotState{"instructions-list", capsShot("instructions", capsInstructions(), true, nil)},
+		shotState{"skills-load-failed", loadFailed("skills")},
+		shotState{"instructions-list", capsShot("instructions", instructions, true, nil)},
+		shotState{"instructions-no-match", capsShot("instructions", instructions, true, nil, typed("zzz")...)},
+		shotState{"instructions-confirm-session", capsShot("instructions", instructions, true, nil, shiftEnter)},
+		shotState{"instructions-empty", capsShot("instructions", nil, true, nil)},
+		shotState{"instructions-loading", loading("instructions")},
+		shotState{"instructions-load-failed", loadFailed("instructions")},
 		shotState{"mcp-list", capsShot("mcp", servers, true, nil)},
 		shotState{"mcp-cursor-disabled", capsShot("mcp", servers, true, nil, down)},
 		shotState{"mcp-filtering", capsShot("mcp", servers, true, nil, typed("fil")...)},
@@ -84,6 +100,14 @@ func init() {
 		shotState{"mcp-confirm-extension", capsShot("mcp", servers, false, nil, chord('t'))},
 		shotState{"mcp-extension-off", capsShot("mcp", servers, false, nil)},
 		shotState{"mcp-empty", capsShot("mcp", nil, true, nil)},
+		shotState{"mcp-loading", loading("mcp")},
+		shotState{"mcp-load-failed", loadFailed("mcp")},
+		shotState{"mcp-notice", func(w, h int) string {
+			m := capsModel("mcp", w, h, servers, true, nil)
+			m.Notice = "Saved filesystem. Reload the session to connect it."
+			return m.View()
+		}},
+		shotState{"mcp-form-stdio", capsShot("mcp", servers, true, nil, stdio...)},
 	)
 }
 

@@ -96,6 +96,17 @@ func init() {
 		}},
 		shotState{"form-open", configShot(nil, down, enter)},
 		shotState{"form-invalid", configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
+		shotState{"form-saving", configShot(nil, down, enter, enter)},
+		shotState{"form-long-value", configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
+		shotState{"form-changed-elsewhere", func(width, height int) string {
+			m := configModel(width, height, nil)
+			for _, key := range []tea.Msg{down, enter, enter} {
+				m, _ = m.Update(key)
+			}
+			m, _ = m.Update(configSavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 412, Code: "precondition_failed", Message: "settings changed"}})
+			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: gallerySections, ETag: `"settings-b"`}})
+			return m.View()
+		}},
 		shotState{"form-refused", func(width, height int) string {
 			m := configModel(width, height, nil)
 			m, _ = m.Update(down)
