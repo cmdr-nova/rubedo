@@ -40,21 +40,28 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-/// The bot manager lives as long as the daemon: it starts with the storage it
-/// reads, once per VM, under its own supervisor, and idles while no bot is enabled.
+/// The bot manager lives as long as the storage it reads: it starts once per
+/// VM, under its own supervisor, idles while no bot is enabled, and stops when
+/// that storage closes (the daemon stopping, or a test's runtime), so a later
+/// store starts a manager of its own.
 fn initialise(db: store.Store) -> Result(Nil, String) {
   use _ <- result.map(ledger.initialise(db))
   case manager.running() {
     True -> Nil
     False -> {
       process.spawn_unlinked(fn() {
+        let closed = process.monitor(store.owner(db))
         let started =
           supervisor.new(supervisor.OneForOne)
           |> supervisor.restart_tolerance(intensity: 10, period: 60)
           |> supervisor.add(supervision.worker(fn() { manager.start(db) }))
           |> supervisor.start
         case started {
-          Ok(_) -> process.sleep_forever()
+          // Returning ends the linked supervisor and the manager with it.
+          Ok(_) ->
+            process.new_selector()
+            |> process.select_specific_monitor(closed, fn(_) { Nil })
+            |> process.selector_receive_forever
           Error(_) -> Nil
         }
       })
