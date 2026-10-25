@@ -36,6 +36,16 @@ func TestScrolledListKeepsTheGroupHeading(t *testing.T) {
 	}
 }
 
+// Without a cap, a long name padded every short row past the list's edge,
+// and the frame cut each of them with a stray "…".
+func TestShortRowsBesideALongNameKeepTheirEnd(t *testing.T) {
+	l := newListView("")
+	l.setRows([]listEntry{{key: "a", name: strings.Repeat("long ", 20)}, {key: "b", name: "ship it"}})
+	if got := ansi.Strip(l.list(60, 3)[1]); ansi.StringWidth(got) > 60 || strings.Contains(got, "…") {
+		t.Fatalf("short row = %q, want it whole and inside 60 columns", got)
+	}
+}
+
 // Rows with nothing beside them used to be cut at a third of the width.
 func TestNameAloneUsesTheWidth(t *testing.T) {
 	l := newListView("")

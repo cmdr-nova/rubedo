@@ -183,6 +183,8 @@ func (l listView) list(width, height int) []string {
 	}
 	if beside {
 		nameW = min(nameW, max(12, width/3))
+	} else {
+		nameW = min(nameW, width-leadW-6)
 	}
 
 	type line struct {
