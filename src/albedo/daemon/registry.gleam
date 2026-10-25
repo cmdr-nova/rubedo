@@ -103,8 +103,6 @@ pub type Message {
     Option(child_models.Choice),
     Subject(Result(agents.Reply, String)),
   )
-  List(Subject(List(conversation.Info)))
-  Logins(Subject(List(oauth.Login)))
   Host(Subject(Result(runtime.Runtime, String)))
   WorkerDown(process.Down)
   Sweep
@@ -266,15 +264,6 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       )
       actor.continue(state)
     }
-    List(reply) -> {
-      let db = runtime.ledger(state.host)
-      process.send(reply, conversation.list(db) |> result.unwrap([]))
-      actor.continue(state)
-    }
-    Logins(reply) -> {
-      process.send(reply, runtime.logins(state.host))
-      actor.continue(state)
-    }
     Host(reply) -> {
       process.send(reply, Ok(state.host))
       actor.continue(state)
@@ -431,8 +420,6 @@ fn refuse(state: State, message: Message) -> Nil {
     Adopt(_) | Rewarm(_) | RenameProfiles(_) -> Nil
     Existing(_, reply) -> process.send(reply, Error(closed))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
-    List(reply) -> process.send(reply, [])
-    Logins(reply) -> process.send(reply, runtime.logins(state.host))
     Host(reply) -> process.send(reply, Error(closed))
     WorkerDown(_)
     | SessionDeleted(_)
@@ -881,7 +868,6 @@ fn create_peer(
     use #(provider, selected_model) <- result.try(choice)
     let info =
       conversation.Info(
-        ..cached,
         id: new_id(),
         title: name,
         cwd: location.to_string(workspace),
@@ -1423,7 +1409,52 @@ pub fn adopt(registry: Subject(Message), id: String) -> Nil {
   process.send(registry, Adopt(id))
 }
 
-/// Fetch the runtime host with the registry's five-second lookup budget.
+const call_timeout_ms = 15_000
+
+fn call(
+  registry: Subject(Message),
+  make: fn(Subject(Result(a, String))) -> Message,
+) -> Result(a, String) {
+  actor_call.try_call(registry, call_timeout_ms, make)
+  |> result.replace_error("session registry is unavailable")
+  |> result.flatten
+}
+
 pub fn host(registry: Subject(Message)) -> Result(runtime.Runtime, String) {
-  actor.call(registry, 5000, Host)
+  call(registry, Host)
+}
+
+pub fn lookup(
+  registry: Subject(Message),
+  id: String,
+) -> Result(session.Session, String) {
+  call(registry, Lookup(id, _))
+}
+
+pub fn existing(
+  registry: Subject(Message),
+  id: String,
+) -> Result(Option(session.Session), String) {
+  call(registry, Existing(id, _))
+}
+
+pub fn create_session_identified(
+  registry: Subject(Message),
+  id: String,
+  creation: session_creation.Intent,
+  choice: Option(child_models.Choice),
+) -> Result(operations.Receipt, String) {
+  call(registry, CreateIdentified(id, creation, choice, _))
+}
+
+pub fn list(
+  registry: Subject(Message),
+) -> Result(List(conversation.Info), String) {
+  use host <- result.try(host(registry))
+  conversation.list(runtime.ledger(host))
+}
+
+pub fn logins(registry: Subject(Message)) -> Result(List(oauth.Login), String) {
+  use host <- result.try(host(registry))
+  Ok(runtime.logins(host))
 }

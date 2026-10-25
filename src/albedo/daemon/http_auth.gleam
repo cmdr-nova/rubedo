@@ -3,7 +3,7 @@
 import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/http_api
-import albedo/daemon/registry.{type Config, type Message, Logins}
+import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/settings
 import albedo/harness/extension
 import albedo/harness/extension/selection
@@ -24,7 +24,6 @@ import gleam/http/response
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
 import gleam/result
 import mist
 
@@ -80,7 +79,7 @@ pub fn settings(
         use host <- result.try(
           registry.host(registry) |> result.map_error(http_api.failure),
         )
-        let logins = actor.call(registry, 5000, Logins)
+        let logins = runtime.logins(host)
         let providers =
           runtime.installed(host)
           |> list.filter(fn(item) {
@@ -242,7 +241,9 @@ pub fn auth(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    let logins = actor.call(registry, 5000, Logins)
+    use logins <- result.try(
+      registry.logins(registry) |> result.map_error(http_api.failure),
+    )
     use value <- result.try(
       oauth.auth_snapshot(config.home, logins)
       |> result.map_error(http_api.native_failure),
@@ -260,7 +261,9 @@ pub fn login(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    let logins = actor.call(registry, 5000, Logins)
+    use logins <- result.try(
+      registry.logins(registry) |> result.map_error(http_api.failure),
+    )
     case req.method {
       Put -> {
         use submitted <- result.try(
@@ -385,7 +388,9 @@ pub fn account(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_api.empty_body(req))
-    let logins = actor.call(registry, 5000, Logins)
+    use logins <- result.try(
+      registry.logins(registry) |> result.map_error(http_api.failure),
+    )
     use _ <- result.try(
       oauth.remove_account(config.home, logins, id)
       |> result.map_error(http_api.native_failure),

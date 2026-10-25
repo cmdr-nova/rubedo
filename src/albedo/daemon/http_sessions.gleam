@@ -15,9 +15,7 @@ import albedo/daemon/image
 import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/pastes
-import albedo/daemon/registry.{
-  type Config, type Message, CreateIdentified, Existing, Lookup, SessionDeleted,
-}
+import albedo/daemon/registry.{type Config, type Message, SessionDeleted}
 import albedo/daemon/requests
 import albedo/daemon/session
 import albedo/daemon/session/creation as session_creation
@@ -40,7 +38,6 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
 import gleam/result
 import gleam/string
 import mist
@@ -126,9 +123,7 @@ pub fn create(
         |> option.from_result
       _ -> None
     }
-    case
-      actor.call(registry, 15_000, CreateIdentified(id, submitted, choice, _))
-    {
+    case registry.create_session_identified(registry, id, submitted, choice) {
       Error("session_exists") ->
         creation_failure(ledger, id, http_api.failure("session_exists"), None)
       Error("session_deleted") ->
@@ -138,7 +133,7 @@ pub fn create(
         creation_failure(ledger, id, rejection_failure(receipt), Some(receipt))
       Ok(_) -> {
         use worker <- result.try(
-          actor.call(registry, 5000, Lookup(id, _))
+          registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
         )
         use captured <- result.try(
@@ -242,7 +237,7 @@ pub fn read(
             ))
           False -> Ok(Nil)
         })
-        case actor.call(registry, 5000, Lookup(id, _)) {
+        case registry.lookup(registry, id) {
           Error("session not found") ->
             missing_session_decision(runtime.ledger(host), id)
           Error(reason) -> Error(http_api.failure(reason))
@@ -271,7 +266,7 @@ pub fn read(
           200,
         ))
         use after <- result.try(http_session_stream.cursor(parameters, watching))
-        case actor.call(registry, 5000, Lookup(id, _)) {
+        case registry.lookup(registry, id) {
           Error("session not found") ->
             missing_session_decision(runtime.ledger(host), id)
           Error(reason) -> Error(http_api.failure(reason))
@@ -568,7 +563,7 @@ pub fn input(
       Some(_) -> Ok(Nil)
       None -> {
         let prepared = {
-          use worker <- result.try(actor.call(registry, 5000, Lookup(id, _)))
+          use worker <- result.try(registry.lookup(registry, id))
           use prepared <- result.try(prepare_input(
             config,
             host,
@@ -876,7 +871,7 @@ pub fn cancel(
       True -> Ok(session.NotPending)
       False -> {
         use worker <- result.try(
-          actor.call(registry, 5000, Lookup(id, _))
+          registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
         )
         session.cancel_input(worker, input_id)
@@ -910,7 +905,7 @@ pub fn interrupt(
     use _ <- result.try(http_api.json_parameters(req, []))
     use captured <- result.try(http_api.interrupt(req))
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use result <- result.try(
@@ -1048,7 +1043,7 @@ pub fn context(
           },
         )
         use worker <- result.try(
-          actor.call(registry, 5000, Lookup(id, _))
+          registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
         )
         let expected =
@@ -1148,7 +1143,7 @@ pub fn patch(
         observed.family.revision,
       )
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use changed <- result.try(case change {
@@ -1350,7 +1345,7 @@ pub fn context_window(
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use window <- result.try(
@@ -1405,7 +1400,7 @@ pub fn rewind(
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use summary <- result.try(case wanted {
@@ -1463,7 +1458,7 @@ pub fn upgrade(
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use report <- result.try(
@@ -1561,7 +1556,7 @@ pub fn compaction(
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
-      actor.call(registry, 5000, Lookup(id, _))
+      registry.lookup(registry, id)
       |> result.map_error(http_api.failure),
     )
     use compacted <- result.try(
@@ -1643,7 +1638,7 @@ pub fn reload(
       "models" -> Ok(json.null())
       _ -> {
         use worker <- result.try(
-          actor.call(registry, 5000, Lookup(id, _))
+          registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
         )
         let changed = session.reload(worker)
@@ -1774,7 +1769,7 @@ fn apply_move_members(
   let warnings =
     list.fold(members, warnings, fn(warnings, id) {
       let applied = {
-        use existing <- result.try(actor.call(registry, 5000, Existing(id, _)))
+        use existing <- result.try(registry.existing(registry, id))
         case existing {
           None -> Ok(False)
           Some(existing) -> session.apply_workspace(existing)

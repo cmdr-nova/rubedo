@@ -4,7 +4,7 @@ import albedo/clock
 import albedo/daemon/http_api
 import albedo/daemon/http_session_collection as collection
 import albedo/daemon/http_session_stream as stream
-import albedo/daemon/registry.{type Config, type Message, Lookup}
+import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/harness/runtime
 import gleam/bit_array
@@ -17,7 +17,6 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
 import gleam/result
 import gleam/string
 import mist
@@ -318,7 +317,7 @@ fn open(
       ))
       use after <- result.try(stream.cursor(parameters, True))
       use worker <- result.try(
-        actor.call(state.registry, 5000, Lookup(id, _))
+        registry.lookup(state.registry, id)
         |> result.map_error(http_api.failure),
       )
       let watch_key = int.to_string(state.next)

@@ -6,7 +6,7 @@ import albedo/daemon/folders
 import albedo/daemon/hosts
 import albedo/daemon/http_api
 import albedo/daemon/http_wire
-import albedo/daemon/registry.{type Config, type Message, List}
+import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session_provider
 import albedo/daemon/storage_report
 import albedo/daemon/usage
@@ -25,7 +25,6 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -41,7 +40,9 @@ pub fn hosts(
       http_api.json_parameters(req, ["target", "limit", "next"]),
     )
     use limit <- result.try(http_api.limit_parameter(parameters, 50))
-    let sessions = actor.call(registry, 5000, List)
+    use sessions <- result.try(
+      registry.list(registry) |> result.map_error(http_api.failure),
+    )
     let targets = case list.key_find(parameters, "target") {
       Ok(target) -> [target]
       Error(_) -> hosts.targets(sessions)
@@ -132,7 +133,9 @@ pub fn workspaces(
           Error(_) -> Ok(Nil)
           _ -> Error(http_api.invalid("include=preview requires location"))
         })
-        let sessions = actor.call(registry, 5000, List)
+        use sessions <- result.try(
+          registry.list(registry) |> result.map_error(http_api.failure),
+        )
         let workspaces =
           list.fold(sessions, dict.new(), fn(workspaces, info) {
             dict.upsert(workspaces, info.cwd, fn(prior) {

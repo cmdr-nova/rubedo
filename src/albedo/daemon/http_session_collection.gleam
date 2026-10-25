@@ -5,7 +5,7 @@ import albedo/daemon/bus
 import albedo/daemon/http_api
 import albedo/daemon/http_stream
 import albedo/daemon/http_wire
-import albedo/daemon/registry.{type Config, type Message, Existing}
+import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/session_collection
 import albedo/daemon/store
@@ -19,7 +19,6 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
 import gleam/result
 import gleam/string
 import mist
@@ -202,7 +201,7 @@ pub fn read(
         use items <- result.try(
           list.try_map(page.items, fn(durable) {
             use live <- result.try(
-              actor.call(registry, 5000, Existing(durable.info.id, _))
+              registry.existing(registry, durable.info.id)
               |> result.map_error(http_api.failure),
             )
             use live <- result.try(case live {

@@ -13,7 +13,7 @@ import albedo/daemon/http_transcript
 import albedo/daemon/http_wire
 import albedo/daemon/listener
 import albedo/daemon/quota
-import albedo/daemon/registry.{type Config, type Message, Config, List, Shutdown}
+import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
 import albedo/daemon/settings
 import albedo/daemon/webhook_intake
 import albedo/harness/credentials
@@ -602,7 +602,7 @@ fn daemon(
       )
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
-    fn() { actor.call(registry, 5000, List) },
+    fn() { registry.list(registry) |> result.unwrap([]) },
     fn() { runtime.global(host) |> result.map(extension.searches) },
   )
 }
