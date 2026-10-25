@@ -44,7 +44,7 @@ pub fn resolve(
     })
   case qualified {
     Ok(#(profile, model)) ->
-      case list.contains(listed(host, home, profile), model) {
+      case offers(host, home, profile, model) {
         True -> Ok(#(profile, model))
         False -> Error("model is not available from provider " <> profile.name)
       }
@@ -54,13 +54,12 @@ pub fn resolve(
         "" -> parent.model
         _ -> requested
       }
-      case list.contains(listed(host, home, current), model) {
+      case offers(host, home, current, model) {
         True -> Ok(#(current, model))
         False ->
           case
             list.filter(profiles, fn(profile) {
-              profile.name != current.name
-              && list.contains(listed(host, home, profile), model)
+              profile.name != current.name && offers(host, home, profile, model)
             })
           {
             [profile] -> Ok(#(profile, model))
@@ -92,6 +91,15 @@ pub fn available(
       |> list.map(fn(model) { profile.name <> "/" <> model })
     })
   list.unique([info.model, ..list.append(same_models, other_models)])
+}
+
+fn offers(
+  host: runtime.Runtime,
+  home: String,
+  provider: configuration.Provider,
+  model: String,
+) -> Bool {
+  provider.model == model || list.contains(listed(host, home, provider), model)
 }
 
 fn listed(
