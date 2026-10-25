@@ -82,21 +82,22 @@ CACHE_TTL = {
 }
 
 
-# Long enough to outlast a slow daemon restart: pings 10s apart, the latest 5s
-# past that, and floor(1.0 / 0.1) - 1 = 9 of them. A 1s idle or unload sweep
-# comes well before the first one.
+# At TIME_SCALE=5, this leaves 20 real seconds for a slow daemon restart:
+# pings are due after 18s and dropped after 20s. The ordinary 20s logical
+# TTL would expire after only 4 real seconds. The 1s idle and unload sweeps
+# run before the first ping. The budget is floor(1.0 / 0.1) - 1 = 9 pings.
 RESTART_TTL = {
     **CACHE_TTL,
     "entries": [
         {
             **CACHE_TTL["entries"][0],
-            "tiers": [{"seconds": 20, "write": 1.0}],
+            "tiers": [{"seconds": 100, "write": 1.0}],
             "read": 0.1,
         }
     ],
 }
 # Past a restarted session's first ping, had there been one.
-RESTART_QUIET_SECONDS = 12
+RESTART_QUIET_SECONDS = 100
 TIME_SCALE = 5
 
 
