@@ -1186,7 +1186,18 @@ fn model_info(
 
 /// The extensions enabled with no session override: what services run with.
 pub fn global(runtime: Runtime) -> Result(List(extension.Extension), String) {
-  enabled_for(runtime, "")
+  let installed = shared.read(runtime.installed)
+  let selected =
+    selection.select(
+      installed.extensions,
+      selection.resolved_defaults(
+        installed.extensions,
+        installed.default_enabled,
+      ),
+      [],
+    )
+  use _ <- result.try(selection.validate_selection(selected))
+  Ok(selected)
 }
 
 /// The extensions a session runs: its saved selection over the installed set.

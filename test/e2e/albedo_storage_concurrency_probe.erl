@@ -1,8 +1,9 @@
 %% Hold a real connection until the HTTP scenario explicitly releases it.
 -module(albedo_storage_concurrency_probe).
--export([hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0]).
+-export([hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1]).
 
 hold_snapshot(Path) -> start(snapshot, Path).
+hold_readers(Path) -> start(readers, Path).
 hold_writer(Path) -> start(writer, Path).
 
 start(Kind, Path) ->
@@ -30,22 +31,24 @@ gate(Kind, Path, Parent) ->
         Gate ! {entered, self()},
         receive {release, Ref} -> nil after 60000 -> error(gate_timeout) end
     end,
-    {Worker, Monitor} = spawn_monitor(fun() ->
-        run(Kind, Ledger, Callback)
-    end),
-    receive
-        {entered, Owner} ->
-            ok = file:write_file(Path, <<"ready\n">>),
-            Parent ! {ready, self()},
-            receive release -> Owner ! {release, Ref} end;
-        {'DOWN', Monitor, process, Worker, Reason} -> error({callback_failed, Reason})
-    end,
-    receive
+    Count = case Kind of readers -> 4; _ -> 1 end,
+    Workers = [spawn_monitor(fun() -> run(Kind, Ledger, Callback) end)
+        || _ <- lists:seq(1, Count)],
+    Owners = [receive
+        {entered, Owner} -> Owner;
+        {'DOWN', _, process, _, Reason} -> error({callback_failed, Reason})
+    end || _ <- Workers],
+    ok = file:write_file(Path, <<"ready\n">>),
+    Parent ! {ready, self()},
+    receive release -> [Owner ! {release, Ref} || Owner <- Owners] end,
+    [receive
         {'DOWN', Monitor, process, Worker, normal} -> ok;
         {'DOWN', Monitor, process, Worker, Reason1} -> error({callback_failed, Reason1})
-    end,
+    end || {Worker, Monitor} <- Workers],
     file:delete(Path).
 
+run(readers, Ledger, Callback) ->
+    'albedo@daemon@store':snapshot(Ledger, Callback);
 run(snapshot, Ledger, Callback) ->
     'albedo@daemon@store':snapshot(Ledger, Callback);
 run(writer, Ledger, Callback) ->
@@ -75,6 +78,14 @@ reader_cache_growth() ->
     end || _ <- lists:seq(1, 12)],
     #{pagecache_overflow := #{used := After}} = esqlite3:status(),
     json:encode(#{before => Before, after_read => After, growth => After-Before}).
+
+hold_writer_tick(Path) ->
+    _ = hold_writer(Path),
+    [Name] = [Candidate || Candidate <- registered(),
+        lists:prefix("albedo_registry", atom_to_list(Candidate))],
+    Subject = 'gleam@erlang@process':named_subject(Name),
+    'gleam@erlang@process':send(Subject, schedule_tick),
+    <<"queued">>.
 
 ledger() ->
     [Name] = [Candidate || Candidate <- registered(),

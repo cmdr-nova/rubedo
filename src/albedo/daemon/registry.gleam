@@ -343,8 +343,6 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     SessionDeleted(id) ->
       actor.continue(State(..state, sessions: dict.delete(state.sessions, id)))
     ScheduleTick -> {
-      let _ = operations.prune(runtime.ledger(state.host))
-      let _ = conversation.prune_creation(runtime.ledger(state.host))
       let _ = clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
       case state.scheduling {
         Some(_) -> actor.continue(state)
@@ -683,7 +681,11 @@ fn dispatch(state: State, schedules: Bool) -> State {
   let worker =
     process.spawn_unlinked(fn() {
       case schedules {
-        True -> dispatch_schedules(db, registry)
+        True -> {
+          let _ = operations.prune(db)
+          let _ = conversation.prune_creation(db)
+          dispatch_schedules(db, registry)
+        }
         False -> Nil
       }
       dispatch_mail(db, registry)

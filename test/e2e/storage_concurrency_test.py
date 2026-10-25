@@ -2,6 +2,7 @@
 
 import json
 import unittest
+import urllib.error
 
 from harness import Albedo, Provider, ROOT, exclusive, text, wait_until
 from inspect_support import Inspection
@@ -74,6 +75,68 @@ class StorageConcurrencyTest(unittest.TestCase):
             finally:
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
+
+    def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            probe = Inspection(
+                app, ROOT / "test/e2e/albedo_storage_concurrency_probe.erl"
+            )
+            app.session()
+            route = "/settings?group=ui"
+            with app.api(route) as response:
+                tools = json.load(response)["tools"]
+                etag = response.headers["ETag"]
+            ready = app.home / "writer-ready"
+            try:
+                probe.call("hold_writer_tick", f"[<<{json.dumps(str(ready))}>>]")
+                # The registry used to wait on the tick's prune write, and a
+                # successful settings save queried SQLite for a fake session.
+                with app.api(
+                    route,
+                    {"tools": not tools},
+                    method="PATCH",
+                    headers={"If-Match": etag},
+                ) as response:
+                    self.assertEqual(
+                        json.load(response)["resource"]["value"]["tools"], not tools
+                    )
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    app.api("/events")
+                self.assertEqual(refused.exception.code, 400)
+            finally:
+                probe.call("release")
+                wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
+
+    def test_saving_settings_does_not_need_a_sqlite_reader(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            probe = Inspection(
+                app, ROOT / "test/e2e/albedo_storage_concurrency_probe.erl"
+            )
+            route = "/settings?group=ui"
+            with app.api(route) as response:
+                tools = json.load(response)["tools"]
+                etag = response.headers["ETag"]
+            ready = app.home / "readers-ready"
+            try:
+                probe.call("hold_readers", f"[<<{json.dumps(str(ready))}>>]")
+                with app.api(
+                    route,
+                    {"tools": not tools},
+                    method="PATCH",
+                    headers={"If-Match": etag},
+                ) as response:
+                    self.assertEqual(
+                        json.load(response)["resource"]["value"]["tools"], not tools
+                    )
+            finally:
+                probe.call("release")
+                wait_until(lambda: not ready.exists(), 10, "readers gate did not close")
 
     def test_large_scans_do_not_fill_four_default_sqlite_caches(self):
         def prepare(app):
