@@ -26,8 +26,9 @@
   // over something that scrolls sideways (a diff's code, a wide table)
   // scrolls that, a menu floating over the canvas, or a view that pans and
   // zooms itself, keeps every scroll over it, and every other scroll pans the
-  // canvas freely. Holding space, or the middle button, drags the canvas from
-  // anywhere, over windows too; holding alt (option) drags a window by any
+  // canvas freely. Holding space drags the canvas from anywhere, over windows
+  // too; the middle button drags it from the empty canvas, and over a card it
+  // stays the browser's middle click; holding alt (option) drags a window by any
   // part of it, not only its title bar.
   let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
 
@@ -92,6 +93,9 @@
   function grab(event: PointerEvent) {
     const frame = event.button === 0 && event.altKey && !hand ? (event.target as Element).closest<HTMLElement>('.svelte-flow__node') : null;
     const node = frame && board.nodes.find((candidate) => candidate.id === frame.dataset.id);
+    // The middle button over a card belongs to the card (its links, the
+    // browser's autoscroll), so only the empty canvas pans from it.
+    if (event.button === 1 && (event.target as Element).closest('.svelte-flow__node')) return;
     if (!(event.button === 1 || (hand && event.button === 0) || node)) return;
     // Taken before Svelte Flow or a window sees it, so nothing drags, selects or autoscrolls.
     event.preventDefault();
