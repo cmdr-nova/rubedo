@@ -19,6 +19,7 @@ _: {
           cargo
           rustc
           nodejs
+          ripgrep
         ])
         ++ [
           gleam
