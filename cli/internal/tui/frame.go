@@ -34,6 +34,16 @@ const (
 	stackMinBody  = 12
 )
 
+// inset moves rows drawn in the list's place, a form or a guide, to the
+// frame's one-cell edge.
+func inset(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = " " + l
+	}
+	return out
+}
+
 // sidePane is a narrow detail column for facts about the highlighted row.
 func sidePane(width int) int { return min(max(width/3, 34), 48) }
 
@@ -88,7 +98,9 @@ func (f listFrame) view(width, height int) string {
 			lines = append(lines, " "+line)
 		}
 	} else {
-		lines = append(lines, f.list(width, body)...)
+		list := f.list(width, body)
+		lines = append(lines, list...)
+		lines = append(lines, make([]string, max(0, body-len(list)))...)
 	}
 	lines = append(lines, tail...)
 
@@ -101,27 +113,38 @@ func (f listFrame) view(width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
+// notice is a notice in the colour of what it reports: a warning, or a save
+// that went through.
+func notice(text string, warns bool) string {
+	if warns {
+		return DefaultStyles.Warning.Render(text)
+	}
+	return DefaultStyles.Success.Render(text)
+}
+
 // footerLine is the keys on the left and a status on the right. When both
 // do not fit, an urgent status (an error, a notice, work in flight) takes
 // a row of its own above the keys, and any other status gives way to them.
+// The keys lose their labels only when no three labelled hints fit at all.
 func footerLine(width int, hints []hint, status string, urgent bool) string {
 	if len(hints) == 0 {
 		return " " + status
 	}
-	room := width - 1
 	if status != "" {
-		room = width - ansi.StringWidth(status) - 3
-	}
-	left := fitHints(hints, room)
-	switch {
-	case left != "" && status != "":
-		return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status
-	case left != "":
-		return left
+		if left := fitHints(hints, width-ansi.StringWidth(status)-3); left != "" {
+			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status
+		}
 	}
 	keys := fitHints(hints, width-1)
 	if keys == "" {
-		keys = " " + ansi.Truncate(keyHints(hints...), max(1, width-2), "…")
+		bare := make([]hint, len(hints))
+		for i, h := range hints {
+			bare[i] = hint{key: h.key}
+			if h.key == "" {
+				bare[i].does = h.does
+			}
+		}
+		keys = " " + ansi.Truncate(keyHints(bare...), max(1, width-2), "…")
 	}
 	if urgent && status != "" {
 		return " " + ansi.Truncate(status, max(1, width-2), "…") + "\n" + keys

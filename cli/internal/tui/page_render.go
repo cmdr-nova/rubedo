@@ -122,20 +122,20 @@ func pageNotice(msg pageActionExecutedMsg) string {
 }
 
 // View draws the rows beside the highlighted row's detail; a prompt or a
-// question takes the footer, and the filter steps aside while one is open.
+// question takes the footer, and the filter rests while one is open.
 func (m PageViewModel) View() string {
 	width := cmp.Or(m.Width, 80)
 	lv := m.listView
 	lv.Empty = m.emptyText()
+	if m.Mode != modeBrowse {
+		lv.input.Blur()
+	}
 	right := ""
 	if m.Doc != nil {
 		right = DefaultStyles.Faint.Render(m.Doc.Summary)
 	}
 	f := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render(m.Command), right, m.footer(width))
-	if m.Mode != modeBrowse {
-		f.filter = ""
-	}
-	if !m.hasDetail() {
+	if m.Doc != nil && len(m.Doc.Rows) > 0 && !m.hasDetail() {
 		f.pane = nil
 	}
 	return f.view(m.Width, m.Height)
@@ -154,15 +154,8 @@ func (m PageViewModel) prompt() string {
 		}
 		return " Actions: " + strings.Join(labels, " · ")
 	}
-	act := m.CurrentAction
-	if act == nil {
+	if m.CurrentAction == nil {
 		return ""
-	}
-	target := ""
-	if row := m.currentRow(); act.Row && row != nil {
-		if id := rowID(*row); id != "" {
-			target = " " + id
-		}
 	}
 	switch m.Mode {
 	case modeChoice:
@@ -174,12 +167,31 @@ func (m PageViewModel) prompt() string {
 			}
 			options = append(options, label)
 		}
-		return " " + DefaultStyles.Prompt.Render(act.Label+target) + " " + promptLead() + strings.Join(options, "")
+		return " " + DefaultStyles.Prompt.Render(m.actionTitle()) + " " + promptLead() + strings.Join(options, "")
 	case modeText:
-		field := cmp.Or(m.currentField().Label, act.Label)
-		return " " + DefaultStyles.Prompt.Render(act.Label+target+" · "+field) + " " + promptLead() + m.TextInput.View()
+		return m.textLead() + m.TextInput.View()
 	}
 	return ""
+}
+
+// actionTitle is the open action's label and the #id of the row it acts on.
+func (m PageViewModel) actionTitle() string {
+	act := m.CurrentAction
+	if row := m.currentRow(); act.Row && row != nil {
+		if id := rowID(*row); id != "" {
+			return act.Label + " " + id
+		}
+	}
+	return act.Label
+}
+
+// textLead is what a text prompt says before its field.
+func (m PageViewModel) textLead() string {
+	if m.CurrentAction == nil {
+		return ""
+	}
+	field := cmp.Or(m.currentField().Label, m.CurrentAction.Label)
+	return " " + DefaultStyles.Prompt.Render(m.actionTitle()+" · "+field) + " " + promptLead()
 }
 
 // footer is the prompt or question above the keys and one status: a failure,
@@ -205,7 +217,7 @@ func (m PageViewModel) status() (string, bool) {
 	case m.Busy:
 		return DefaultStyles.Busy.Render("working…"), true
 	case m.Notice != "":
-		return DefaultStyles.Warning.Render(m.Notice), true
+		return DefaultStyles.Success.Render(m.Notice), true
 	}
 	return "", false
 }
@@ -227,37 +239,32 @@ func (m PageViewModel) hints() []hint {
 	return m.browseHints()
 }
 
-// browseHints lists the row's chords with their labels, then the menu,
-// refresh, and esc last.
+// browseHints lists the first two of the row's chords, the menu that lists
+// them all, the rest of the chords, then refresh, and esc last.
 func (m PageViewModel) browseHints() []hint {
-	var hints []hint
+	var hints, chords []hint
 	if len(m.rows) > 1 {
 		hints = append(hints, hint{"↑↓", "move"})
 	}
 	for _, act := range m.Doc.Actions {
 		if act.Key != "" && (!act.Row || m.currentRow() != nil) {
-			hints = append(hints, hint{act.Key, act.Label})
+			chords = append(chords, hint{act.Key, act.Label})
 		}
 	}
+	first := min(2, len(chords))
+	hints = append(hints, chords[:first]...)
 	if len(m.Doc.Actions) > 0 {
 		hints = append(hints, hint{"ctrl+a", "actions"})
 	}
+	hints = append(hints, chords[first:]...)
 	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
 }
 
-// fitHints is " " and the hints in room columns. A screen lists its hints
-// most important first and esc last. What the screen already says goes
+// fitHints is " " and the labelled hints in room columns. A screen lists its
+// hints most important first and esc last. What the screen already says goes
 // first: moving, then the least important hints one at a time from the end,
-// always keeping esc, and only when three labelled hints no longer fit,
-// every label but the keys. Empty when not even the keys fit.
+// always keeping esc. Empty when not even three of them fit.
 func fitHints(hints []hint, room int) string {
-	keysOnly := make([]hint, len(hints))
-	for i, h := range hints {
-		keysOnly[i] = hint{key: h.key}
-		if h.key == "" {
-			keysOnly[i].does = h.does
-		}
-	}
 	still := slices.DeleteFunc(slices.Clone(hints), func(h hint) bool { return h.key == "↑↓" })
 	candidates := [][]hint{hints, still}
 	leaving := slices.IndexFunc(still, func(h hint) bool { return h.key == "esc" })
@@ -267,7 +274,6 @@ func fitHints(hints []hint, room int) string {
 			candidates = append(candidates, append(slices.Clone(staying[:n]), still[leaving]))
 		}
 	}
-	candidates = append(candidates, keysOnly)
 	for _, candidate := range candidates {
 		if line := " " + keyHints(candidate...); len(candidate) > 0 && ansi.StringWidth(line) <= room {
 			return line

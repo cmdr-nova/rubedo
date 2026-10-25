@@ -165,19 +165,25 @@ func (l listView) frame(title, right, footer string) listFrame {
 // exactly width × height.
 func (l listView) list(width, height int) []string {
 	if len(l.shown) == 0 {
-		note := "  no matches"
+		note := []string{"no matches"}
 		if len(l.rows) == 0 {
-			note = "  " + l.Empty
+			note = svWrap(l.Empty, max(1, width-3), height)
 		}
-		return scrollWindow([]string{DefaultStyles.Faint.Render(note)}, -1, width, height)
+		for i, line := range note {
+			note[i] = DefaultStyles.Faint.Render("  " + line)
+		}
+		return scrollWindow(note, -1, width, height)
 	}
-	leadW, nameW := 0, 0
+	leadW, nameW, beside := 0, 0, false
 	for _, s := range l.shown {
 		r := l.rows[s.row]
 		leadW = max(leadW, ansi.StringWidth(r.lead))
 		nameW = max(nameW, ansi.StringWidth(r.name))
+		beside = beside || r.desc != "" || r.tag != ""
 	}
-	nameW = min(nameW, max(12, width/3))
+	if beside {
+		nameW = min(nameW, max(12, width/3))
+	}
 
 	type line struct {
 		text  string
@@ -217,12 +223,27 @@ func (l listView) list(width, height int) []string {
 		}
 		all = append(all, line{shown: i})
 	}
-	return drawWindow(len(all), func(i int) string {
+	// A window never ends on a heading with none of its rows under it, and
+	// one that starts inside a group shows that group's heading on top.
+	start, cut := windowStart(len(all), selectedAt, height), len(all) > height && height >= 3
+	for cut && start < len(all)-height && selectedAt > start+1 && all[start+height-2].shown < 0 {
+		start++
+	}
+	out := drawFrom(len(all), func(i int) string {
 		if all[i].shown < 0 {
 			return all[i].text
 		}
 		return l.row(l.shown[all[i].shown], all[i].shown == l.Cursor, width, leadW, nameW)
-	}, selectedAt, width, height)
+	}, start, width, height)
+	if cut && start > 0 && all[start+1].shown >= 0 {
+		for i := start; i >= 0; i-- {
+			if all[i].shown < 0 && all[i].text != "" {
+				out[0] = svFit(all[i].text, width)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (l listView) row(s listShown, selected bool, width, leadW, nameW int) string {
@@ -254,17 +275,18 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 
 // pane is the highlighted row's detail at exactly width × height.
 func (l listView) pane(width, height int) []string {
-	inner := max(1, width-2)
-	r, ok := l.highlighted()
-	switch {
-	case !ok && len(l.rows) == 0:
-		return paneBox(nil, inner, width, height)
-	case !ok:
-		return paneBox([]string{"", DefaultStyles.Muted.Render("nothing matches"), DefaultStyles.Faint.Render("Try fewer search terms")}, inner, width, height)
-	case r.detail == nil:
-		return paneBox(nil, inner, width, height)
+	if r, ok := l.highlighted(); ok && r.detail != nil {
+		return detailPane(r.detail)(width, height)
 	}
-	return paneBox(r.detail(inner), inner, width, height)
+	return paneBox(nil, max(1, width-2), width, height)
+}
+
+// detailPane draws detail lines as a pane at exactly width × height.
+func detailPane(detail func(width int) []string) func(width, height int) []string {
+	return func(width, height int) []string {
+		inner := max(1, width-2)
+		return paneBox(detail(inner), inner, width, height)
+	}
 }
 
 // paneTitle opens a detail pane: the name in bold, a description under it,
