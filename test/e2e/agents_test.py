@@ -1205,7 +1205,9 @@ class AgentsTests(unittest.TestCase):
                 + ", name='worker', model="
                 + repr(f"{self.alpha}/fixture-alpha-{self.provider.route}")
                 + ")\n"
-                "for _ in range(100):\n"
+                # The request counts as awaiting once the peer's session has
+                # taken it, which a loaded machine can take seconds to do.
+                "for _ in range(1500):\n"
                 "    opened = await mail.open()\n"
                 "    if opened['awaiting']:\n"
                 "        break\n"

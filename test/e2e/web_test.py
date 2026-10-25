@@ -151,7 +151,9 @@ class WebTest(unittest.TestCase):
     def test_tailnet_https_refuses_without_changing_tailscale(self):
         with self.subTest("no certificate, as on Headscale"):
             root = self.tailnet(certs=None)
-            self.assertIn("issues no certificate", self.refused("--tailnet-https"))
+            self.assertIn(
+                "issues no certificate", self.refused("--tailnet-https", "--port", "0")
+            )
             self.assertNotIn("serve", (root / "calls").read_text())
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))

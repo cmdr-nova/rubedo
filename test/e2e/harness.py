@@ -679,7 +679,9 @@ def wait_until(condition, seconds, message):
 def release_fifo(path):
     """Let a job blocked reading one byte from the fifo at `path` go on. True
     once a reader had it open and got its byte; False while none has it open
-    yet, so callers retry: `wait_until(lambda: release_fifo(gate), ...)`."""
+    yet, so callers retry: `wait_until(lambda: release_fifo(gate), ...)`.
+    A reader that closes between the open and the write (a released job
+    exiting while a cleanup releases it again) got no byte either."""
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
     except OSError as error:
@@ -688,6 +690,8 @@ def release_fifo(path):
         raise
     try:
         os.write(descriptor, b"x")
+    except BrokenPipeError:
+        return False
     finally:
         os.close(descriptor)
     return True
