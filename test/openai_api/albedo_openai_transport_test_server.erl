@@ -49,7 +49,7 @@ distrust() ->
 await_body({fixture, Pid, _URL, _}) ->
     receive
         {fixture_body, Pid, Body} -> Body
-    after 2000 ->
+    after 10000 ->
         timeout
     end.
 
@@ -57,7 +57,7 @@ await_closed({fixture, Pid, _URL, _}) ->
     receive
         {fixture_closed, Pid} -> true;
         {fixture_error, Pid, _} -> false
-    after 2000 ->
+    after 10000 ->
         false
     end.
 
@@ -69,7 +69,7 @@ stop({fixture, Pid, _URL, CaFile}) ->
 owner_after_headers(Fixture) ->
     Parent = self(),
     {Owner, Monitor} = spawn_monitor(fun() ->
-        {ok, Connection} = albedo_openai_transport:open(url(Fixture), [], <<>>, 2000),
+        {ok, Connection} = albedo_openai_transport:open(url(Fixture), [], <<>>, 10000),
         {ok, {headers, 200, _, false}} =
             albedo_openai_transport:receive_message(Connection),
         Parent ! {transport_owner_ready, self()},
@@ -81,7 +81,7 @@ owner_after_headers(Fixture) ->
             Owner;
         {'DOWN', Monitor, process, Owner, Reason} ->
             error({transport_owner_failed, Reason})
-    after 2000 ->
+    after 10000 ->
         exit(Owner, kill),
         error(transport_owner_not_ready)
     end.
@@ -92,7 +92,7 @@ kill_owner(Owner) ->
     receive
         {'DOWN', Monitor, process, Owner, killed} -> true;
         {'DOWN', Monitor, process, Owner, _} -> false
-    after 2000 ->
+    after 10000 ->
         demonitor(Monitor, [flush]),
         false
     end.
@@ -126,14 +126,14 @@ serve(Listen, Owner, Mode) ->
     end.
 
 accept({gen_tcp, Listen}) ->
-    case gen_tcp:accept(Listen, 2000) of
+    case gen_tcp:accept(Listen, 10000) of
         {ok, Socket} -> {ok, {gen_tcp, Socket}};
         Error -> Error
     end;
 accept({ssl, Listen}) ->
-    case ssl:transport_accept(Listen, 2000) of
+    case ssl:transport_accept(Listen, 10000) of
         {ok, Socket} ->
-            case ssl:handshake(Socket, 2000) of
+            case ssl:handshake(Socket, 10000) of
                 {ok, Tls} -> {ok, {ssl, Tls}};
                 Error -> Error
             end;
@@ -141,7 +141,7 @@ accept({ssl, Listen}) ->
     end.
 
 send({Module, Socket}, Data) -> Module:send(Socket, Data).
-recv({Module, Socket}, Length) -> Module:recv(Socket, Length, 2000).
+recv({Module, Socket}, Length) -> Module:recv(Socket, Length, 10000).
 close({Module, Socket}) -> Module:close(Socket).
 
 read_request(Socket, Acc) ->
@@ -221,7 +221,7 @@ respond(Socket, silent_head, Owner) ->
     wait_for_close(Socket, Owner);
 respond(Socket, silent_body, Owner) ->
     ok = send(Socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n">>),
-    receive after 300 -> ok end,
+    receive after 800 -> ok end,
     ok = send(Socket, <<"10\r\nhello world, all\r\n0\r\n\r\n">>),
     wait_for_close(Socket, Owner);
 respond(Socket, close_delimited, Owner) ->

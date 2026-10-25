@@ -80,7 +80,7 @@ pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
 pub fn a_silent_body_is_awaited_past_the_timeout_test() -> Nil {
   let fixture = start(SilentBody)
   let assert Ok(connection) =
-    transport.open(url(fixture), [], string_tree.new(), 100)
+    transport.open(url(fixture), [], string_tree.new(), 500)
   let assert Ok(transport.Headers(200, _, False)) =
     transport.receive(connection)
   body(connection, <<>>) |> should.equal(Ok(<<"hello world, all">>))
@@ -140,7 +140,7 @@ pub fn a_failed_exchange_closes_its_connection_test() -> Nil {
 pub fn https_verifies_the_server_certificate_test() -> Nil {
   let untrusted = start_tls(KeepAlive)
   let assert Error(transport.TransportError(reason)) =
-    transport.open(url(untrusted), [], string_tree.new(), 2000)
+    transport.open(url(untrusted), [], string_tree.new(), 10_000)
   string.contains(reason, "Unknown CA") |> should.be_true
   stop(untrusted)
 

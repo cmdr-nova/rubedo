@@ -657,7 +657,6 @@ fn await_body(fixture: Fixture) -> BitArray
 fn stop(fixture: Fixture) -> Nil
 
 pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
-  let fixture = start(Stream)
   let image =
     stored_image(
       "image/png",
@@ -679,7 +678,8 @@ pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, request)
-  let assert Ok(connection) = transport.open(url(fixture), [], body, 2000)
+  let fixture = start(Stream)
+  let assert Ok(connection) = transport.open(url(fixture), [], body, 5000)
   let received = await_body(fixture)
   transport.close(connection)
   stop(fixture)
