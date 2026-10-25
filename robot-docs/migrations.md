@@ -35,9 +35,12 @@ before it revalidates candidates. Its Gleam helper holds ownership through file
 deletion and vacuum. Daemon startup refuses while maintenance owns the home,
 before it touches application storage. Neither owner commits the lock transaction,
 changes its journal mode, or replaces the lock file. Cleanup checks health for
-diagnostics; only exclusive ownership permits offline mutation. CLI cancellation
-or death stops the helper and releases ownership. Completed deletions remain
-deleted if later deletion or vacuum fails.
+diagnostics; only exclusive ownership permits offline mutation. The CLI checks
+cancellation before sending authorization; it does not rely on asynchronous
+helper termination to prevent an already-cancelled cleanup from starting.
+Cancellation or death stops the helper and releases ownership. Deletions already
+completed after authorization remain deleted if cancellation, later deletion,
+or vacuum fails.
 
 The client invokes `albedo-daemon storage inspect <database> <scratch-directory>`
 and `albedo-daemon storage maintain <home>` through the same local executable

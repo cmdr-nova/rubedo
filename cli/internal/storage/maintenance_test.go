@@ -7,13 +7,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestMaintenanceOwnershipAndRelease(t *testing.T) {
-	for _, ending := range []string{"success", "cancel", "helper killed", "input EOF", "replacement", "vacuum failure", "deletion failure", "no free pages"} {
+	for _, ending := range []string{"success", "cancel", "cancel before helper kill", "helper killed", "input EOF", "replacement", "vacuum failure", "deletion failure", "no free pages"} {
 		t.Run(ending, func(t *testing.T) {
 			if ending == "deletion failure" && os.Geteuid() == 0 {
 				t.Skip("root can unlink files in a directory without write permission")
@@ -29,7 +30,18 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			helper, err := testService(home).startMaintenance(ctx, []daemon.StorageFile{{Path: path, Bytes: 4}})
+			service := testService(home)
+			if ending == "cancel before helper kill" {
+				service.Command = func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+					command, err := testCommand(ctx, args...)
+					if err == nil {
+						// A busy OS may not run CommandContext's kill before apply.
+						command.Cancel = func() error { return nil }
+					}
+					return command, err
+				}
+			}
+			helper, err := service.startMaintenance(ctx, []daemon.StorageFile{{Path: path, Bytes: 4}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,7 +55,7 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 			switch ending {
 			case "success":
 				_, err = helper.apply(ctx, false, daemon.StorageReport{})
-			case "cancel":
+			case "cancel", "cancel before helper kill":
 				cancel()
 				_, err = helper.apply(ctx, false, daemon.StorageReport{})
 				if !errors.Is(err, context.Canceled) {
@@ -84,7 +96,7 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 					t.Fatalf("unexpected vacuum result: %+v", result)
 				}
 			}
-			wantFailure := ending == "cancel" || ending == "helper killed" || ending == "replacement" || ending == "vacuum failure" || ending == "deletion failure"
+			wantFailure := ending == "cancel" || ending == "cancel before helper kill" || ending == "helper killed" || ending == "replacement" || ending == "vacuum failure" || ending == "deletion failure"
 			if (err != nil) != wantFailure {
 				t.Fatalf("%s: %v", ending, err)
 			}

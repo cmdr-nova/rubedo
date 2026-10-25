@@ -90,6 +90,10 @@ func (m *maintenance) failure(ctx context.Context, err error) error {
 
 func (m *maintenance) apply(ctx context.Context, vacuum bool, fresh daemon.StorageReport) (CleanupResult, error) {
 	var result CleanupResult
+	if err := ctx.Err(); err != nil {
+		m.close()
+		return result, err
+	}
 	err := json.NewEncoder(m.input).Encode(struct {
 		Apply     bool  `json:"apply"`
 		Vacuum    bool  `json:"vacuum"`
