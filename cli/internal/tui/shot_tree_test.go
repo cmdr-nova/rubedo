@@ -42,15 +42,17 @@ func treeShot(keys ...tea.Msg) func(width, height int) string {
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	branch := tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl}
 	registerShots("tree",
 		shotState{"list", treeShot(down)},
 		shotState{"filtering", treeShot(shotTyped("retry")...)},
 		shotState{"no-match", treeShot(shotTyped("zzz")...)},
-		shotState{"confirm-branch", treeShot(enter)},
-		shotState{"branching", treeShot(enter, enter)},
+		shotState{"confirm-rewind", treeShot(enter)},
+		shotState{"confirm-branch", treeShot(branch)},
+		shotState{"branching", treeShot(branch, enter)},
 		shotState{"branch-failed", func(width, height int) string {
 			m := treeModel(width, height)
-			m, _ = m.Update(enter)
+			m, _ = m.Update(branch)
 			m, _ = m.Update(enter)
 			m, _ = m.Update(treeForkedMsg{Gen: m.Generation, Err: errors.New("the daemon refused the branch")})
 			return m.View()
