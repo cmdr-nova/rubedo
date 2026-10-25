@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // View draws the bot list beside the highlighted bot, or the open bot's
@@ -292,7 +293,7 @@ func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string 
 		dms += " · " + plural(bot.Requests, "request") + " waiting"
 	}
 	lines = append(lines, factRows("dms", dms, width)...)
-	lines = append(lines, factRows("invite", cmp.Or(bot.Invite, "appears once the bot has connected"), width)...)
+	lines = append(lines, factRows("invite", ansi.Truncate(cmp.Or(bot.Invite, "once the bot connects"), max(1, width-10), "…"), width)...)
 	lines = append(lines, "")
 	return append(lines, paneNote("Enter chooses its channels and who may DM it.", width)...)
 }
@@ -432,7 +433,7 @@ func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
 	lines = append(lines, factRows("user id", r.UserID, width)...)
 	lines = append(lines, factRows("sent", plural(r.Count, "message")+" · last "+ago(now, r.LastAt), width)...)
 	lines = append(lines, "", DefaultStyles.Muted.Render("latest"))
-	for _, l := range svWrap(r.Preview, width, 6) {
+	for _, l := range svWrap(r.Preview, max(1, width-2), 6) {
 		lines = append(lines, "  "+l)
 	}
 	return append(append(lines, ""), paneNote("Refused DMs never reach the session. enter allows them from now on; ctrl+x dismisses.", width)...)

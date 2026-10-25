@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -12,7 +13,7 @@ import (
 // View draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
 func (m WebhooksPageModel) View() string {
-	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("all sessions"), m.footer(max(1, m.Width)))
+	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("all sessions · agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
 		frame.filter, frame.pane, frame.list = "", nil, m.revealRows
@@ -87,7 +88,8 @@ func (m WebhooksPageModel) status() (string, bool) {
 	return "", false
 }
 
-// browseHints keeps the main hook action and session agent access visible first.
+// browseHints keeps the main hook action and session agent access visible
+// first, then the hook's own actions.
 func (m WebhooksPageModel) browseHints() []hint {
 	if !m.Loaded {
 		return []hint{{"ctrl+r", "retry"}, {"esc", "back"}}
@@ -97,9 +99,9 @@ func (m WebhooksPageModel) browseHints() []hint {
 	if selected {
 		hints = append(hints, hint{"enter", "on/off"})
 	}
-	hints = append(hints, hint{"ctrl+t", "agent access " + onOff(m.AgentManagement)}, hint{"ctrl+o", "add hook"})
+	hints = append(hints, hint{"ctrl+t", "agent access"}, hint{"ctrl+o", "add hook"})
 	if selected {
-		hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+d", "delete"}, hint{"ctrl+g", "new secret"}, hint{"ctrl+l", "copy url"})
+		hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+l", "copy url"}, hint{"ctrl+d", "delete"}, hint{"ctrl+g", "new secret"})
 	}
 	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
 }
@@ -109,7 +111,11 @@ func (m WebhooksPageModel) formFooter(width int) string {
 	line := m.Form.footer(width)
 	switch {
 	case m.Error != "":
-		return footerLine(width, nil, DefaultStyles.Error.Render(m.Error), true) + "\n" + line
+		var rows []string
+		for _, l := range svWrap(m.Error, max(1, width-2), 2) {
+			rows = append(rows, " "+DefaultStyles.Error.Render(l))
+		}
+		return strings.Join(append(rows, line), "\n")
 	case m.Saving:
 		return footerLine(width, nil, DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
 	}

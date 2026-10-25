@@ -221,6 +221,9 @@ func TestWebhookListAndCopyUseTheIntakeAddress(t *testing.T) {
 	if plain := ansi.Strip(m.View()); !strings.Contains(plain, address) {
 		t.Fatalf("list did not show the intake address:\n%s", plain)
 	}
+	if footer := ansi.Strip(m.footer(120)); !strings.Contains(footer, "ctrl+l copy url") {
+		t.Fatalf("the footer dropped ctrl+l before the session's chords: %q", footer)
+	}
 	m.SetSize(70, 20)
 	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "url       POST http://127.0.0.1") {
 		t.Fatalf("a narrow pane lost the url:\n%s", plain)

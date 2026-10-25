@@ -244,7 +244,7 @@ func TestPickerBrowsesAHostFoldingUnderItsHome(t *testing.T) {
 	// back among the recent folders, the remote one reads like the preview's rule
 	m.setQuery("")
 	m.cursor = slices.IndexFunc(m.rows, func(r folderRow) bool { return r.hostKey != "" })
-	if row := m.row(m.rows[m.cursor], false, false, false, 60, time.Now()); !strings.Contains(ansi.Strip(row), "chernobog:proj") {
+	if row := m.row(m.rows[m.cursor], false, false, false, 60, 12, time.Now()); !strings.Contains(ansi.Strip(row), "chernobog:proj") {
 		t.Fatalf("a recent remote folder's where should read host:path under its home: %q", ansi.Strip(row))
 	}
 	if len(src.warmed) != 1 {
@@ -355,6 +355,14 @@ func TestFolderFooterKeepsRetryWhenSessionsFail(t *testing.T) {
 	footer := ansi.Strip(m.footer(40))
 	if !strings.Contains(footer, "ctrl+r") || strings.Contains(footer, "move") {
 		t.Fatalf("narrow footer should keep only the retry: %q", footer)
+	}
+}
+
+func TestFolderFooterKeepsAMissingFolderWhole(t *testing.T) {
+	m := NewFolderPicker(remoteFolders("ready", ""), daemon.Session{ID: "a", Workspace: "/srv/here"}, &WorkspaceRetry{Missing: "/srv/proj/gone"})
+	m.SetSize(100, 24)
+	if footer := ansi.Strip(m.footer(100)); !strings.Contains(footer, "Folder not found: /srv/proj/gone") {
+		t.Fatalf("the footer cut the missing folder: %q", footer)
 	}
 }
 

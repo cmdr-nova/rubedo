@@ -72,9 +72,10 @@ func (c sessionChoice) rows(query, indent string, width int) []string {
 	}
 	chosen := max(0, c.chosenIndex(matches))
 	start := max(0, min(chosen-sessionChoices/2, len(matches)-sessionChoices))
+	end := min(len(matches), start+sessionChoices)
 	var rows []string
 	w := width - len(indent)
-	for i := start; i < min(len(matches), start+sessionChoices); i++ {
+	for i := start; i < end; i++ {
 		label := sessionLabel(c.Sessions, matches[i].ID, c.Current)
 		if i == chosen {
 			rows = append(rows, indent+selectedLine(ansi.Truncate(selectBar()+" "+label, w, "…"), w))
@@ -82,8 +83,15 @@ func (c sessionChoice) rows(query, indent string, width int) []string {
 			rows = append(rows, indent+DefaultStyles.Faint.Render(ansi.Truncate("  "+label, w, "…")))
 		}
 	}
-	if more := len(matches) - sessionChoices; more > 0 {
-		rows = append(rows, indent+DefaultStyles.Faint.Render(fmt.Sprintf("  %d more · type to filter", more)))
+	var hidden []string
+	if start > 0 {
+		hidden = append(hidden, fmt.Sprintf("%d above", start))
+	}
+	if end < len(matches) {
+		hidden = append(hidden, fmt.Sprintf("%d below", len(matches)-end))
+	}
+	if len(hidden) > 0 {
+		rows = append(rows, indent+DefaultStyles.Faint.Render("  "+strings.Join(append(hidden, "type to filter"), " · ")))
 	}
 	return rows
 }

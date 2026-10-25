@@ -53,15 +53,12 @@ func (m FolderPicker) View() string {
 }
 
 // narrowKeys is the width the full keys need beside a status; less than that
-// and a failed session list keeps only its retry. minStatusRoom is the least
-// a status can have beside the keys.
-const (
-	narrowKeys    = 28
-	minStatusRoom = 16
-)
+// and a failed session list keeps only its retry.
+const narrowKeys = 28
 
 // footer is the keys on the left and the most pressing thing to say on the
-// right, which takes what the keys leave.
+// right: an urgent one whole, for footerLine to place, a quiet one in what
+// the keys leave.
 func (m FolderPicker) footer(width int) string {
 	hints := m.hints()
 	keys := " " + keyHints(hints...)
@@ -69,11 +66,10 @@ func (m FolderPicker) footer(width int) string {
 		hints = []hint{m.retryHint()}
 		keys = " " + keyHints(hints...)
 	}
-	room := width - ansi.StringWidth(keys) - 3
-	if room < minStatusRoom {
-		room = width - 2 // too little beside the keys: an urgent status takes a row of its own
+	status, urgent := m.status(width - 2)
+	if !urgent {
+		status, _ = m.status(width - ansi.StringWidth(keys) - 3)
 	}
-	status, urgent := m.status(room)
 	return footerLine(width, hints, status, urgent)
 }
 
@@ -152,13 +148,17 @@ func (m FolderPicker) list(width, height int) []string {
 		return scrollWindow([]string{sectionRule(m.section, 0, width), DefaultStyles.Faint.Render("   " + m.emptyNote())}, 1, width, height)
 	}
 	here, latest := m.workspace(), m.latestOther()
+	tagW := 0
+	if slices.ContainsFunc(m.rows, func(r folderRow) bool { return repoTag(m.repos[r.path]) != "" }) {
+		tagW = 12
+	}
 	now := time.Now()
 	return drawWindow(len(m.rows)+1, func(i int) string {
 		if i == 0 {
 			return sectionRule(m.section, len(m.rows), width)
 		}
 		row := m.rows[i-1]
-		return m.row(row, i-1 == m.cursor, row.path == here, row.path == latest, width, now)
+		return m.row(row, i-1 == m.cursor, row.path == here, row.path == latest, width, tagW, now)
 	}, m.cursor+1, width, height)
 }
 
@@ -238,8 +238,10 @@ func (m FolderPicker) reach(row folderRow) (note string, style lipgloss.Style, d
 }
 
 // row is a folder in the sessions view's grammar: bar, glyph, name with
-// the matched letters lit, then quiet columns for where, head and age.
-func (m FolderPicker) row(row folderRow, selected, here, latest bool, width int, now time.Time) string {
+// the matched letters lit, then quiet columns for where, head and age. The
+// head column is tagW wide, none when no row has a head, and where takes
+// what the others leave.
+func (m FolderPicker) row(row folderRow, selected, here, latest bool, width, tagW int, now time.Time) string {
 	glyph, glyphStyle := "· ", DefaultStyles.Faint
 	switch {
 	case selected:
@@ -249,11 +251,15 @@ func (m FolderPicker) row(row folderRow, selected, here, latest bool, width int,
 	case latest:
 		glyph, glyphStyle = "● ", DefaultStyles.Success
 	}
-	whereW, tagW, ageW := 0, 12, 4
-	if (row.recent || row.hostRow) && width >= 48 {
-		whereW = 16
+	ageW, tail := 4, 6
+	if tagW > 0 {
+		tail += tagW + 2
 	}
-	nameW := min(18, max(4, width-4-(whereW+2)-(tagW+2)-(ageW+2)))
+	nameW, whereW, noteW := min(18, max(4, width-4-tail)), 0, max(tail-2, 18)
+	if (row.recent || row.hostRow) && width >= 48 {
+		nameW = min(18, max(4, width-4-tail-14))
+		whereW = width - 4 - nameW - 2 - tail
+	}
 	bar := " "
 	if selected {
 		bar = selectBar()
@@ -267,17 +273,24 @@ func (m FolderPicker) row(row folderRow, selected, here, latest bool, width int,
 		base = DefaultStyles.Bold
 	}
 	line := bar + glyphStyle.Render(glyph) + " " + litName(row.name, row.matched, nameW, base)
+	if note != "" {
+		if whereW -= noteW - (tail - 2); whereW < 8 {
+			whereW, noteW = 0, width-6-nameW
+		}
+	}
 	if whereW > 0 {
 		line += "  " + DefaultStyles.Faint.Render(svCell(m.where(row), whereW, false))
 	}
 	if note != "" {
-		line += "  " + noteStyle.Render(svCell(note, tagW+2+ageW, false))
+		line += "  " + noteStyle.Render(svCell(note, noteW, false))
 		if selected {
 			return selectedLine(line, width)
 		}
 		return line
 	}
-	line += "  " + DefaultStyles.Faint.Render(svCell(repoTag(m.repos[row.path]), tagW, false))
+	if tagW > 0 {
+		line += "  " + DefaultStyles.Faint.Render(svCell(repoTag(m.repos[row.path]), tagW, false))
+	}
 	age := ""
 	if here {
 		age = "here"
