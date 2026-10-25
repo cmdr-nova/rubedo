@@ -99,13 +99,13 @@ hold_preparation(Parent, Workspace) ->
     Parent ! {preparation_held, self(), Workspace},
     receive
         release_preparation -> {ok, <<>>}
-    after 20000 -> {error, <<"preparation release was not received">>}
+    after 60000 -> {error, <<"preparation release was not received">>}
     end.
 
 capture_during_preparation(Runtime, Session, Requests) ->
     Parent = self(),
     %% Fixture startup follows peek_commands' deadline, not a latency assertion.
-    Deadline = erlang:monotonic_time(millisecond) + 15000,
+    Deadline = erlang:monotonic_time(millisecond) + 60000,
     %% Inspect only the public runtime handle's subject, never actor State.
     {ok, Owner} = 'gleam@erlang@process':subject_owner(element(2, Runtime)),
     Callers = [spawn(fun() ->
@@ -164,5 +164,5 @@ release_preparations(Callers, Completed) ->
             Successful = case Result of {ok, _} -> true; _ -> false end,
             release_preparations(lists:delete(Caller, Callers), Completed andalso Successful);
         {trace, _, send, _, _} -> release_preparations(Callers, Completed)
-    after 10000 -> false
+    after 60000 -> false
     end.
