@@ -27,10 +27,10 @@ func (m DiscordPageModel) View() string {
 	switch {
 	case m.Form != nil:
 		frame.filter, frame.pane = "", nil
-		frame.list = func(width, height int) []string { return scrolled(m.Form.view(width), 1+m.Form.Focus, height) }
+		frame.list = func(width, height int) []string { return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height)) }
 	case m.Person != nil:
 		frame.filter, frame.pane = "", nil
-		frame.list = func(width, height int) []string { return m.Person.view(width) }
+		frame.list = func(width, height int) []string { return inset(m.Person.view(width - 1)) }
 	case !m.Loaded || !m.Mounted || (!open && len(m.Bots) == 0):
 		frame.filter, frame.pane = "", nil
 		frame.list = func(width, _ int) []string { return m.guide(width) }
@@ -208,7 +208,7 @@ func (m DiscordPageModel) status() (string, bool) {
 	case m.Loading:
 		return DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
-		return DefaultStyles.Warning.Render(m.Notice), true
+		return DefaultStyles.Success.Render(m.Notice), true
 	case m.SessionOff && m.Mounted:
 		return DefaultStyles.Warning.Render("discord is off for this session · /extensions"), false
 	}

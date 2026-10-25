@@ -155,7 +155,7 @@ func (m AgentsViewModel) View() string {
 		tokens += n.chars / 4
 	}
 	right := DefaultStyles.Faint.Render(fmt.Sprintf("%d agents · %d running · ▴%s tok", len(m.nodes)-1, live, compactCount(tokens)))
-	out := []string{titleRule(m.Width, brand("albedo")+" "+DefaultStyles.Muted.Render("/agents"), right)}
+	out := []string{" " + titleRule(m.Width-1, brand("albedo")+" "+DefaultStyles.Muted.Render("/agents"), right)}
 
 	var confirmRows []string
 	if m.confirm.asking() {
@@ -192,7 +192,7 @@ func (m AgentsViewModel) View() string {
 			}
 			row += divider + " " + ansi.Truncate(side, pw-1, "…")
 		}
-		out = append(out, row)
+		out = append(out, " "+row)
 	}
 
 	if stacked > 0 {
@@ -202,7 +202,7 @@ func (m AgentsViewModel) View() string {
 			if i < len(rows) {
 				row = rows[i]
 			}
-			out = append(out, ansi.Truncate(row, max(1, m.Width), "…"))
+			out = append(out, " "+ansi.Truncate(row, max(1, m.Width-1), "…"))
 		}
 	}
 
@@ -224,7 +224,7 @@ func (m AgentsViewModel) View() string {
 	if len(confirmRows) > 0 {
 		out = append(out, confirmRows...)
 	} else {
-		out = append(out, status)
+		out = append(out, " "+status)
 	}
 	target := m.label(m.selected, "agent")
 	input := m.input.View()
@@ -232,9 +232,9 @@ func (m AgentsViewModel) View() string {
 		input = DefaultStyles.Faint.Render("message " + target + "…  or /spawn <name> <task>")
 	}
 	if n := m.nodes[m.rename.id]; n != nil && m.rename.active() {
-		out = append(out, DefaultStyles.Prompt.Render("✎ ")+m.rename.view(m.Width-promptMarkWidth), renameHints("restores "+renameBlank(n)))
+		out = append(out, " "+DefaultStyles.Prompt.Render("✎ ")+m.rename.view(m.Width-promptMarkWidth-1), " "+renameHints("restores "+renameBlank(n)))
 	} else {
-		out = append(out, promptLead()+input, keyHints(hint{"tab", "next agent"}, hint{"enter", "open or send"}, hint{"ctrl+r", "rename"}, hint{"ctrl+x", "delete"}, hint{"esc", "back"}))
+		out = append(out, " "+promptLead()+input, footerLine(m.Width, []hint{{"tab", "next agent"}, {"enter", "open or send"}, {"ctrl+r", "rename"}, {"ctrl+x", "delete"}, {"esc", "back"}}, "", false))
 	}
 	return strings.Join(out, "\n")
 }

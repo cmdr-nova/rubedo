@@ -3,6 +3,8 @@ package tui
 import (
 	"cmp"
 	"fmt"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // View draws the list beside the highlighted hook's detail. The form and the
@@ -53,7 +55,7 @@ func (m WebhooksPageModel) status() (string, bool) {
 	case m.Loading:
 		return DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
-		return DefaultStyles.Warning.Render(m.Notice), true
+		return DefaultStyles.Success.Render(m.Notice), true
 	case !m.Mounted:
 		return DefaultStyles.Warning.Render("Webhooks are not listening · enable them in /extensions"), true
 	}
@@ -91,20 +93,20 @@ func (m WebhooksPageModel) formFooter(width int) string {
 
 // formRows is the form in the list's place, scrolled to keep its focused field in view.
 func (m WebhooksPageModel) formRows(width, height int) []string {
-	return scrolled(m.Form.view(width), 1+m.Form.Focus, height)
+	return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height))
 }
 
 // revealRows is the generated secret, shown once, in the list's place. Its
 // session and warning sit on rows of their own so a narrow terminal keeps them.
 func (m WebhooksPageModel) revealRows(_, _ int) []string {
 	r := m.Reveal
-	return []string{
+	return inset([]string{
 		DefaultStyles.Bold.Render("signing secret for " + r.Hook),
 		DefaultStyles.Faint.Render("→ " + sessionLabel(m.Sessions, r.Session, m.SessionID)),
 		DefaultStyles.Warning.Render("shown only once; copy it now"),
 		"",
 		"  " + DefaultStyles.Prompt.Render(r.Secret),
-	}
+	})
 }
 
 // intakeStopped stands in for a hook's URL once the daemon's webhook intake
@@ -134,20 +136,20 @@ func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
 	}
 }
 
-// details is the pane: the state, where deliveries go, how they are signed,
-// and what is waiting for the session.
+// details is the pane: the url first, so a short stacked pane keeps it, then
+// the session it wakes, how deliveries are signed, and what is waiting.
 func (m WebhooksPageModel) details(hook webhookEntry, width int) []string {
 	state := "off · new deliveries answer 404"
 	if hook.Enabled {
 		state = "on · accepting signed deliveries"
 	}
 	lines := paneTitle(hook.Name, state, width)
-	lines = append(lines, factRows("wakes", sessionLabel(m.Sessions, hook.Session, m.SessionID), width)...)
 	url := intakeStopped
 	if address := cmp.Or(hook.Address, hook.URL); address != "" {
 		url = "POST " + address
 	}
-	lines = append(lines, factRows("url", url, width)...)
+	lines = append(lines, factRows("url", ansi.Truncate(url, max(1, width-10), "…"), width)...)
+	lines = append(lines, factRows("wakes", sessionLabel(m.Sessions, hook.Session, m.SessionID), width)...)
 	lines = append(lines, factRows("signature", hook.Header+": "+hook.Prefix+"<hex HMAC-SHA256 of the body>", width)...)
 	lines = append(lines, factRows("secret", "stored · ctrl+g makes a new one", width)...)
 	inbox := "empty"

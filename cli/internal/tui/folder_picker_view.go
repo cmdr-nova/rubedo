@@ -78,17 +78,14 @@ func (m FolderPicker) footer(width int) string {
 }
 
 // status is the most pressing thing to say in room columns: a move in
-// flight, a refusal, a dead host, a failed listing, a folder that went
-// missing, or else where the session is.
+// flight, a refusal, a failed listing, a folder that went missing, or else
+// where the session is.
 func (m FolderPicker) status(room int) (string, bool) {
-	dead := m.deadHighlighted()
 	switch {
 	case m.moving:
 		return DefaultStyles.Faint.Render("moving…"), true
 	case m.notice != "":
 		return DefaultStyles.Warning.Render(tailFit(m.notice, room)), true
-	case dead != "":
-		return DefaultStyles.Error.Render(ansi.Truncate(dead, room, "…")), true
 	case m.sessionsError != "":
 		return DefaultStyles.Warning.Render(ansi.Truncate("Recent sessions: "+m.sessionsError, room, "…")), true
 	case m.retry != nil:
@@ -115,7 +112,7 @@ func (m FolderPicker) hints() []hint {
 	if m.inSessions {
 		return append(hints, hint{"↑↓", "move"}, hint{"enter", "open"}, hint{"←", "folders"})
 	}
-	hints = append(hints, hint{"↑↓", "move"}, hint{"tab", "open"}, hint{"⇧tab", "up"})
+	hints = append(hints, hint{"↑↓", "move"}, hint{"tab", "open"}, hint{"shift+tab", "up"})
 	row, ok := m.highlighted()
 	if ok && len(m.sessionsIn(row.path)) > 0 {
 		hints = append(hints, hint{"→", "sessions"})
@@ -171,19 +168,6 @@ func (m FolderPicker) typedHost() folderRow {
 		return folderRow{hostKey: m.canonical(host), hostRow: true}
 	}
 	return folderRow{}
-}
-
-// deadHighlighted is why the highlighted row's host cannot be reached, in
-// full, or empty when it can.
-func (m FolderPicker) deadHighlighted() string {
-	row, _ := m.highlighted()
-	if row.hostKey == "" {
-		row = m.typedHost()
-	}
-	if p := m.probe(row.hostKey); p.State == "unreachable" || p.State == "unsupported" {
-		return m.labelOf(row.hostKey) + ": " + cmp.Or(p.Detail, p.State)
-	}
-	return ""
 }
 
 func (m FolderPicker) emptyNote() string {
@@ -394,11 +378,21 @@ func (m FolderPicker) preview(width, height int) []string {
 		body = append(body, fitTree(*tree, height-2-len(body)-kept)...)
 	}
 	lines := []string{m.paneRule(row.path, languages, width), ""}
+	if m.inSessions && height-len(lines)-len(body)-sessionHead < min(3, len(sessions)) {
+		lines = append(lines[:1], m.sessionRows(sessions, width, height-1)...)
+		return append(lines, make([]string, max(0, height-len(lines)))...)[:height]
+	}
 	for _, l := range body {
 		lines = append(lines, "  "+l)
 	}
 	lines = append(lines, m.sessionBlock(sessions, width, height-len(lines)-sessionHead)...)
 	return append(lines, make([]string, max(0, height-len(lines)))...)[:height]
+}
+
+// stacked is whether the frame draws the pane under the list, below its own
+// divider, so the pane's heading needs no rule of its own.
+func (m FolderPicker) stacked() bool {
+	return cmp.Or(m.Width, 80) < paneMinWidth || cmp.Or(m.Height, 24) < paneMinHeight
 }
 
 // hostPane is a host, or a folder on a host not reached yet: how the host
@@ -422,7 +416,11 @@ func (m FolderPicker) hostPane(row folderRow, width, height int) []string {
 	default:
 		body = []string{DefaultStyles.Error.Render(cmp.Or(p.Detail, p.State))}
 	}
-	lines := []string{DefaultStyles.Decor.Render("─ ") + hostStyle(label).Render(label) + " " + DefaultStyles.Decor.Render(strings.Repeat("─", max(0, width-3-ansi.StringWidth(label)))), ""}
+	head := DefaultStyles.Decor.Render("─ ") + hostStyle(label).Render(label) + " " + DefaultStyles.Decor.Render(strings.Repeat("─", max(0, width-3-ansi.StringWidth(label))))
+	if m.stacked() {
+		head = hostStyle(label).Bold(true).Render(label)
+	}
+	lines := []string{head, ""}
 	for _, l := range body {
 		lines = append(lines, "  "+ansi.Truncate(l, max(0, width-2), "…"))
 	}
@@ -441,6 +439,11 @@ func (m FolderPicker) sessionBlock(sessions []daemon.Session, width, room int) [
 	if len(sessions) == 0 || room <= 0 {
 		return nil
 	}
+	return append([]string{"", plainRule("sessions", width), ""}, m.sessionRows(sessions, width, room)...)
+}
+
+// sessionRows are the sessions in at most room rows, without their rule.
+func (m FolderPicker) sessionRows(sessions []daemon.Session, width, room int) []string {
 	now := time.Now()
 	rows := make([]string, len(sessions))
 	for i, s := range sessions {
@@ -471,7 +474,7 @@ func (m FolderPicker) sessionBlock(sessions []daemon.Session, width, room int) [
 	if len(rows) > room && !m.inSessions {
 		rows = append(rows[:room-1], DefaultStyles.Faint.Render(fmt.Sprintf("   … %d more", len(sessions)-room+1)))
 	}
-	return append([]string{"", plainRule("sessions", width), ""}, scrollWindow(rows, m.sessionCursor, width, min(room, len(rows)))...)
+	return scrollWindow(rows, m.sessionCursor, width, min(room, len(rows)))
 }
 
 func (m FolderPicker) sessionsIn(p string) []daemon.Session {
@@ -490,6 +493,9 @@ func (m FolderPicker) paneRule(p string, languages []daemon.LanguageShare, w int
 	}
 	for len(parts) > 2 && ansi.StringWidth(lead()+tail) > w-8 {
 		parts = append([]string{"…"}, parts[2:]...)
+	}
+	if m.stacked() {
+		return crumbs(parts) + tail
 	}
 	n := max(0, w-ansi.StringWidth(lead())-ansi.StringWidth(tail))
 	var rule strings.Builder

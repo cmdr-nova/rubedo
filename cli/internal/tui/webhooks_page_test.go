@@ -221,6 +221,10 @@ func TestWebhookListAndCopyUseTheIntakeAddress(t *testing.T) {
 	if plain := ansi.Strip(m.View()); !strings.Contains(plain, address) {
 		t.Fatalf("list did not show the intake address:\n%s", plain)
 	}
+	m.SetSize(70, 20)
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "url       POST http://127.0.0.1") {
+		t.Fatalf("a narrow pane lost the url:\n%s", plain)
+	}
 	m, cmd := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
 	if cmd == nil || m.Notice != "URL copied." {
 		t.Fatalf("ctrl+l did not copy: notice %q", m.Notice)

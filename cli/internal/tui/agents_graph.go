@@ -30,9 +30,9 @@ type agentFloat struct {
 func (m *AgentsViewModel) dagWidth() int {
 	w := m.paneWidth()
 	if w > 0 {
-		return m.Width - w - 1
+		return m.Width - w - 2
 	}
-	return m.Width
+	return m.Width - 1
 }
 
 func (m *AgentsViewModel) paneWidth() int {

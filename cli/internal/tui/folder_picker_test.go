@@ -369,3 +369,14 @@ func TestFolderPickerCtrlDGoesBack(t *testing.T) {
 		t.Fatal("ctrl+d did not go back like esc")
 	}
 }
+
+// Stepped into a folder's sessions on a short stacked pane, the session rows
+// still show.
+func TestSteppedSessionsShowOnANarrowPane(t *testing.T) {
+	view := folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
+		*m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	})(70, 20)
+	if plain := ansi.Strip(view); !strings.Contains(plain, "◆ Untitled session") {
+		t.Fatalf("the stepped-into session is not on screen:\n%s", plain)
+	}
+}
