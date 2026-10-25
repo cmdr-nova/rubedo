@@ -12,7 +12,7 @@
 %% ALBEDO_INSPECT_EVERY=N also appends a report to $ALBEDO_HOME/inspect.log
 %% every N seconds. Unset, start/1 does nothing and nothing here runs.
 -module(albedo_inspect).
--export([start/1, label/2, report/0, report/1, anatomy/1, peak/1, sharing/0, cpu/1, stacks/0]).
+-export([start/1, label/2, report/0, report/1, anatomy/1, peak/1, sharing/0, cpu/1, stacks/0, callback_name/1]).
 
 -define(MB(B), io_lib:format("~.1f MB", [(B) / 1048576])).
 -define(WORD, erlang:system_info(wordsize)).
@@ -58,6 +58,12 @@ periodic(Log, Every) ->
 
 %% Names a process in reports. Cheap enough to call unconditionally.
 label(Kind, Id) -> proc_lib:set_label({binary_to_atom(Kind), Id}), nil.
+
+%% Function metadata only: never print a closure environment (it may hold secrets).
+callback_name(Callback) ->
+    {module, Module} = erlang:fun_info(Callback, module),
+    {name, Name} = erlang:fun_info(Callback, name),
+    <<(atom_to_binary(Module))/binary, ":", (atom_to_binary(Name))/binary>>.
 
 report() -> report(15).
 

@@ -122,6 +122,8 @@ an idle-memory saving. The pool remains finite: slow calls still queue at ten.
 
 A snapshot sees committed data from its first read. All related reads, including image payload lookups, use the supplied connection. Snapshot callbacks must not call Store-level APIs, retain their connection, or write. Read-modify-write operations and mutations with `RETURNING` use `query` and stay on the writer. A read after an acknowledged write sees that commit; a read concurrent with an uncommitted write can see the previous committed state.
 
+Writer callbacks held for at least one second are logged once with their duration, caller label, and generated callback module/function name. Only function metadata is logged, never closure environments or SQL parameter values.
+
 Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O scheduler queues, matching runtime initialisation. Startup errors preserve the underlying actor or SQLite reason.
 
 Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
@@ -142,7 +144,7 @@ These lifetime protocols need more than a finite request/reply call.
 
 `daemon/registry.host` owns the five-second runtime-host lookup. Callers retain
 `Result(Runtime, String)` and map failures at the HTTP boundary. Reuse this
-function rather than sending `Host` with a local copy of its timeout. Page
+function rather than sending `Host` with a local copy of its timeout. Timer-driven operation and creation-receipt pruning runs on the single scheduling worker, not on the registry, so pruning behind a writer does not block host and loaded-session lookups. Session activation still registers its live owner on the writer, serialized with deletion claims, and can delay registry requests while that writer is busy. Page
 contributors construct `page.Row` directly; forwarding constructors add no policy.
 
 ## closure registry tables

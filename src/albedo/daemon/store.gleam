@@ -17,14 +17,14 @@ import gleam/uri
 import sqlight
 
 /// Logs callbacks that hold a connection this long, with their caller.
-const slow_ms = 2000
+const slow_ms = 1000
 
 pub opaque type Store {
   Store(writer: Subject(Message), readers: Option(readers.Pool))
 }
 
 type Message {
-  Run(caller: process.Pid, run: fn(sqlight.Connection) -> Nil)
+  Run(caller: process.Pid, callback: String, run: fn(sqlight.Connection) -> Nil)
   Close(Subject(Nil))
   ReaderStopped
 }
@@ -64,10 +64,10 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   |> actor.on_message(fn(state, message) {
     let #(db, readers) = state
     case message {
-      Run(caller, run) -> {
+      Run(caller, callback, run) -> {
         let began = clock.monotonic_ms()
         run(db)
-        log_duration(caller, began)
+        log_duration(caller, callback, began)
         collect_over(131_072)
         actor.continue(state)
       }
@@ -116,7 +116,7 @@ fn open_readers(
   }
 }
 
-fn log_duration(caller: process.Pid, began: Int) -> Nil {
+fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
   let held = clock.monotonic_ms() - began
   case held >= slow_ms {
     True ->
@@ -124,7 +124,9 @@ fn log_duration(caller: process.Pid, began: Int) -> Nil {
         "store: one query held the store "
         <> int.to_string(held)
         <> " ms for "
-        <> string.inspect(caller_label(caller)),
+        <> string.inspect(caller_label(caller))
+        <> " in "
+        <> callback,
       )
     False -> Nil
   }
@@ -147,7 +149,9 @@ pub fn close(store: Store) -> Nil {
 pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
   let Store(writer, _) = store
   call_subject(writer, fn(reply) {
-    Run(process.self(), fn(db) { process.send(reply, run(db)) })
+    Run(process.self(), callback_name(run), fn(db) {
+      process.send(reply, run(db))
+    })
   })
 }
 
@@ -157,7 +161,7 @@ pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
   case pool {
     None ->
       call_subject(writer, fn(reply) {
-        Run(process.self(), fn(db) {
+        Run(process.self(), callback_name(run), fn(db) {
           let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
           let value = run(db)
           let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
@@ -357,6 +361,9 @@ fn label(kind: String, id: String) -> Nil
 
 @external(erlang, "albedo_session", "collect_over")
 fn collect_over(words: Int) -> Nil
+
+@external(erlang, "albedo_inspect", "callback_name")
+fn callback_name(callback: fn(sqlight.Connection) -> a) -> String
 
 @external(erlang, "proc_lib", "get_label")
 fn caller_label(pid: process.Pid) -> dynamic.Dynamic
