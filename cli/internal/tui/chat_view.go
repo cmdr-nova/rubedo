@@ -54,14 +54,11 @@ func formatTokens(val int) string {
 	}
 }
 
-func (m ChatModel) padding() int {
-	if m.Width >= 50 {
-		return 2
-	}
-	return 1
-}
+// chatMargin is the chat's edge on either side, the same cell every screen
+// keeps.
+const chatMargin = 1
 
-func (m ChatModel) chatWidth() int { return max(1, m.Width-2*m.padding()) }
+func (m ChatModel) chatWidth() int { return max(1, m.Width-2*chatMargin) }
 
 // sidebarWidth is 0 without glances or room for them. The transcript keeps at
 // least 72 columns beside a sidebar of 20 to 32.
@@ -313,7 +310,7 @@ func (m *ChatModel) View() string {
 		m.frame = &frameCache{}
 	}
 	width := m.chatWidth()
-	pad := strings.Repeat(" ", m.padding())
+	pad := strings.Repeat(" ", chatMargin)
 	rows := m.frame.scratch[:0]
 	rows = append(rows, m.header(width), "")
 	for _, n := range m.Notices {

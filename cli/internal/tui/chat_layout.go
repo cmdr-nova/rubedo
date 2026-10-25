@@ -163,7 +163,7 @@ func (m *ChatModel) SetSize(width, height int) {
 	}
 	m.Width, m.Height = max(1, width), max(1, height)
 
-	available := max(1, m.Width-2*m.padding())
+	available := m.chatWidth()
 	transcriptWidth := available
 	m.layoutSidebar = m.sidebarWidth()
 	if m.layoutSidebar > 0 {
