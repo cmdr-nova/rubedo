@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -42,6 +43,26 @@ func inset(lines []string) []string {
 		out[i] = " " + l
 	}
 	return out
+}
+
+// guideText is a guide's paragraph wrapped to width in style, indented like
+// list rows.
+func guideText(width int, style lipgloss.Style, text string) []string {
+	var out []string
+	for _, l := range svWrap(text, max(1, width-6), 4) {
+		out = append(out, "  "+style.Render(l))
+	}
+	return out
+}
+
+// guideStep is one numbered step of a guide: its title, then its detail
+// faint and hung under the title.
+func guideStep(width int, n, title, detail string) []string {
+	lines := []string{"  " + DefaultStyles.Prompt.Render(n) + "  " + title}
+	for _, l := range svWrap(detail, max(1, width-9), 3) {
+		lines = append(lines, "     "+DefaultStyles.Faint.Render(l))
+	}
+	return append(lines, "")
 }
 
 // sidePane is a narrow detail column for facts about the highlighted row.

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"charm.land/lipgloss/v2"
 )
 
 // View draws the bot list beside the highlighted bot, or the open bot's
@@ -74,15 +76,6 @@ func (m DiscordPageModel) tabs() string {
 // guide stands in for the list while there is nothing to list: loading,
 // a failed load, the extension off, or no bots yet.
 func (m DiscordPageModel) guide(width int) []string {
-	text := func(lines ...string) []string {
-		var out []string
-		for _, line := range lines {
-			for _, l := range svWrap(line, max(1, width-6), 4) {
-				out = append(out, "  "+l)
-			}
-		}
-		return out
-	}
 	faint := DefaultStyles.Faint.Render
 	switch {
 	case m.Loading && !m.Loaded:
@@ -90,30 +83,26 @@ func (m DiscordPageModel) guide(width int) []string {
 	case !m.Loaded:
 		return []string{faint("  discord bots did not load · ctrl+r retries")}
 	case m.Missing:
-		return text(DefaultStyles.Bold.Render("This daemon has no discord extension."), faint("Update albedo, restart the daemon, and come back."))
+		return slices.Concat(
+			guideText(width, DefaultStyles.Bold, "This daemon has no discord extension."),
+			guideText(width, DefaultStyles.Faint, "Update albedo, restart the daemon, and come back."),
+		)
 	case !m.Mounted:
-		return text(
-			DefaultStyles.Bold.Render("Discord bots are off."),
-			"",
-			"Open /extensions, select discord and press enter to turn it on for every session.",
-			faint("Bots connect as soon as it is on; come back here to add one."),
+		return slices.Concat(
+			guideText(width, DefaultStyles.Bold, "Discord bots are off."),
+			[]string{""},
+			guideText(width, lipgloss.NewStyle(), "Open /extensions, select discord and press enter to turn it on for every session."),
+			guideText(width, DefaultStyles.Faint, "Bots connect as soon as it is on; come back here to add one."),
 		)
 	}
-	step := func(n, title, detail string) []string {
-		lines := []string{"  " + DefaultStyles.Prompt.Render(n) + "  " + title}
-		for _, l := range svWrap(detail, max(1, width-9), 3) {
-			lines = append(lines, "     "+faint(l))
-		}
-		return append(lines, "")
-	}
-	rows := []string{"  " + DefaultStyles.Bold.Render("Give a session its own Discord bot")}
-	for _, l := range svWrap("It reads the channels you pick and DMs from people you allow, and replies as the session.", max(1, width-4), 2) {
-		rows = append(rows, "  "+faint(l))
-	}
-	rows = append(rows, "")
-	rows = append(rows, step("1", "Create the bot in Discord", "discord.com/developers/applications → New Application → Bot → Reset Token, and turn on Message Content Intent on the same page.")...)
-	rows = append(rows, step("2", "Add it here with ctrl+o", "Paste the token and your Discord user ID (Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID). You can always DM it.")...)
-	rows = append(rows, step("3", "Invite it with ctrl+l", "Copy the invite link, open it, pick a server; then press enter on the bot to choose the channels it reads.")...)
+	rows := slices.Concat(
+		guideText(width, DefaultStyles.Bold, "Give a session its own Discord bot"),
+		guideText(width, DefaultStyles.Faint, "It reads the channels you pick and DMs from people you allow, and replies as the session."),
+		[]string{""},
+	)
+	rows = append(rows, guideStep(width, "1", "Create the bot in Discord", "discord.com/developers/applications → New Application → Bot → Reset Token, and turn on Message Content Intent on the same page.")...)
+	rows = append(rows, guideStep(width, "2", "Add it here with ctrl+o", "Paste the token and your Discord user ID (Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID). You can always DM it.")...)
+	rows = append(rows, guideStep(width, "3", "Invite it with ctrl+l", "Copy the invite link, open it, pick a server; then press enter on the bot to choose the channels it reads.")...)
 	return rows
 }
 

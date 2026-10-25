@@ -3,29 +3,54 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"slices"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // View draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
 func (m WebhooksPageModel) View() string {
-	lv := m.listView
-	lv.Empty = "No webhooks yet. Add one to wake a session with a signed request."
-	switch {
-	case m.Loading:
-		lv.Empty = "loading webhooks…"
-	case !m.Loaded:
-		lv.Empty = "webhooks did not load"
-	}
-	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("all sessions"), m.footer(max(1, m.Width)))
+	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("all sessions"), m.footer(max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
 		frame.filter, frame.pane, frame.list = "", nil, m.revealRows
 	case m.Form != nil:
 		frame.filter, frame.pane, frame.list = "", nil, m.formRows
+	case !m.Loaded || len(m.Hooks) == 0:
+		frame.filter, frame.pane = "", nil
+		frame.list = func(width, _ int) []string { return m.guide(width) }
 	}
 	return frame.view(m.Width, m.Height)
+}
+
+// guide stands in for the list while there is nothing to list: loading, a
+// failed load, the extension off, or no hooks yet.
+func (m WebhooksPageModel) guide(width int) []string {
+	faint := DefaultStyles.Faint.Render
+	switch {
+	case m.Loading && !m.Loaded:
+		return []string{faint("  loading webhooks…")}
+	case !m.Loaded:
+		return []string{faint("  webhooks did not load · ctrl+r retries")}
+	case !m.Mounted:
+		return slices.Concat(
+			guideText(width, DefaultStyles.Bold, "Webhooks are off."),
+			[]string{""},
+			guideText(width, lipgloss.NewStyle(), "Open /extensions, select webhooks and press enter to turn it on for every session."),
+			guideText(width, DefaultStyles.Faint, "The daemon listens for deliveries as soon as it is on; come back here to add a hook."),
+		)
+	}
+	rows := slices.Concat(
+		guideText(width, DefaultStyles.Bold, "Wake a session with a signed request"),
+		guideText(width, DefaultStyles.Faint, "Each hook has its own URL and secret; a delivery it accepts wakes the session it belongs to."),
+		[]string{""},
+	)
+	rows = append(rows, guideStep(width, "1", "Add a hook with ctrl+o", "Name it and pick the session it wakes. A generated secret is shown once, right after you add it.")...)
+	rows = append(rows, guideStep(width, "2", "Copy its URL with ctrl+l", "The intake listens on 127.0.0.1; put a tunnel or proxy in front of it for a sender elsewhere.")...)
+	rows = append(rows, guideStep(width, "3", "Sign every POST", "X-Albedo-Signature: sha256=<HMAC-SHA256 of the exact body, hex>, keyed with the secret.")...)
+	return rows
 }
 
 // footer is the keys for what is open and one status: a failure, a notice,
@@ -56,7 +81,7 @@ func (m WebhooksPageModel) status() (string, bool) {
 		return DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
 		return DefaultStyles.Success.Render(m.Notice), true
-	case !m.Mounted:
+	case !m.Mounted && len(m.Hooks) > 0:
 		return DefaultStyles.Warning.Render("Webhooks are not listening · enable them in /extensions"), true
 	}
 	return "", false
