@@ -1,34 +1,23 @@
 #!/usr/bin/env bash
 # Every check that must pass before a commit.
 #
-# The quick checks run first, in order. Then the daemon is compiled once and
-# every suite runs at the same time, each into its own log, which is printed
-# only if that suite fails. The e2e suites boot their daemons from that one
-# snapshot (ALBEDO_TEST_DAEMON) instead of through gleam, so none of them waits
-# on the build lock `gleam test` holds for its whole run. test/manual is opt-in
-# and not run here; those harnesses need a provider, a PTY, or artifacts from
-# an earlier benchmark run.
+# test/quick.sh runs first, then the other quick checks. Then the daemon is
+# compiled once and every suite runs at the same time, each into its own log,
+# which is printed only if that suite fails. The e2e suites boot their daemons
+# from that one snapshot (ALBEDO_TEST_DAEMON) instead of through gleam, so none
+# of them waits on the build lock `gleam test` holds for its whole run.
+# test/manual is opt-in and not run here; those harnesses need a provider, a
+# PTY, or artifacts from an earlier benchmark run.
 set -euo pipefail
 cd "$(dirname "$0")"
 export ALBEDO_NO_BROWSER=1
 # a detached kernel a suite left behind ends soon after, not in an hour
 export ALBEDO_KERNEL_GRACE_SECONDS=20
 
-# treefmt (Go, Nix and the other formatters CI runs); it rewrites what it fixes
-# and fails when it had to, so commit the result
-nix fmt -- --fail-on-change --no-cache
-ruff check
-ruff format --check priv/python test
-ty check
-gleam format --check src test
-test/gleam-lint.sh
+test/quick.sh
 cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml
 native/render/install.sh
-go -C cli/tools/apigen run . -check
-test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
-npm --prefix web run generate:check
 npm --prefix web test
-go -C cli vet ./...
 # the Python e2e suite drives the CLI through this binary
 go -C cli build -o bin/albedo ./cmd/albedo
 

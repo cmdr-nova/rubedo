@@ -142,6 +142,7 @@ formatting
 nix fmt                         # treefmt: Nix, Gleam, Go, Python, and shell files
 pre-commit install              # once per checkout; available in `nix develop`
 pre-commit run --all-files       # format, lint Python, and type-check Python
+test/quick.sh                   # every static check, without a hook
 gleam format src test           # fix Gleam formatting
 ruff format priv/python test    # fix Python formatting
 ruff check                      # lint Python
@@ -149,7 +150,8 @@ ty check                        # type-check the kernel, plugins, and tests
 ```
 
 The commit hook formats staged files and runs the Python checks; it needs
-`gleam` on PATH.
+`gleam` on PATH. `jj` runs no git hooks, so with `jj` run `test/quick.sh` before
+each commit.
 
 tests
 
