@@ -586,6 +586,7 @@ class RemoteConnection:
         self._stdout = None
         self._write_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._placeholders: dict[str, RemoteRef] = {}
         self._refs: dict[str, RemoteRef] = {}
         self._mirrors: dict[str, dict[str, Any]] = {}
         self._handshake: asyncio.Future[dict[str, Any]] | None = None
@@ -684,6 +685,19 @@ class RemoteConnection:
             or frame["type"] == "introspected"
             or frame["type"] == "job_stop"
         ):
+            if (
+                frame["type"] == "invoked"
+                and frame.get("ok") is True
+                and "handle" in frame
+            ):
+                handle = str(frame["handle"])
+                state = frame.get("state")
+                if isinstance(state, dict):
+                    self._mirrors[handle] = dict(state)
+                placeholder = self._placeholders.get(frame["id"])
+                if placeholder is not None:
+                    placeholder._handle = handle
+                    self._refs[handle] = placeholder
             future = self._pending.get(frame["id"])
             if future is not None and not future.done():
                 future.set_result(dict(frame))
@@ -877,6 +891,8 @@ class RemoteConnection:
             frame["await"] = True
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[call_id] = future
+        if placeholder is not None:
+            self._placeholders[call_id] = placeholder
         await self._send(frame)
         try:
             reply = await asyncio.wait_for(future, timeout)
@@ -891,6 +907,7 @@ class RemoteConnection:
             raise
         finally:
             self._pending.pop(call_id, None)
+            self._placeholders.pop(call_id, None)
         return self._result(reply, placeholder)
 
     def _result(
@@ -912,9 +929,6 @@ class RemoteConnection:
             raise RemoteError(str(error)) from error
         if "handle" in reply:
             handle = str(reply["handle"])
-            state = reply.get("state")
-            if state is not None:
-                self._mirrors[handle] = state
             reference = (
                 placeholder if placeholder is not None else self._refs.get(handle)
             )
