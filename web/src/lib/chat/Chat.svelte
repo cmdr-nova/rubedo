@@ -794,6 +794,7 @@
     color: var(--muted);
     font-size: 12px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .live {
     display: flex;
