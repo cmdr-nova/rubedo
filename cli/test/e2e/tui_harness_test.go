@@ -7,10 +7,12 @@ package e2e
 import (
 	"context"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/tui"
@@ -18,6 +20,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
+
+// immediateTick delivers a timer's message at once, so a scenario sees a
+// recovery or debounce step without waiting out its delay.
+func immediateTick(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
+	return func() tea.Msg { return fn(time.Now()) }
+}
 
 // tuiDriver drives a full tui.AppModel against the suite's real daemon,
 // stepping Bubble Tea commands synchronously in place of the event loop.
@@ -54,6 +62,8 @@ func driveTUIWithConnection(t *testing.T, session *daemon.Session, connection *d
 		t.Fatal(err)
 	}
 	d := &tuiDriver{t: t, App: tui.NewAppModel(connection, tui.Bootstrap{Sessions: sessions, Settings: settings}, session, workspace, false, nil)}
+	d.App.Tick = immediateTick
+	d.App.FolderPicker.Tick = immediateTick
 	d.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
 	return d
 }
@@ -141,6 +151,11 @@ func (d *tuiDriver) settle(queue []tea.Msg) {
 // event loop does, and returns what they produced in batch order.
 func (d *tuiDriver) results(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
+		return nil
+	}
+	// tea.Tick commands block until their timer fires; the real event loop runs
+	// them asynchronously, so the synchronous fixture must leave them queued.
+	if fn := runtime.FuncForPC(reflect.ValueOf(cmd).Pointer()); fn != nil && strings.Contains(fn.Name(), "bubbletea/v2.Tick.func") {
 		return nil
 	}
 	switch msg := cmd().(type) {

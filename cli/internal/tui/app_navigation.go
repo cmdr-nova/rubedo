@@ -106,6 +106,7 @@ func (m *AppModel) openFolderPicker(retry *WorkspaceRetry) tea.Cmd {
 	}
 	m.FolderPicker.Close()
 	m.FolderPicker = NewFolderPicker(daemonFolders{conn: m.Conn, condition: m.sessionCondition}, *m.ActiveSession, retry)
+	m.FolderPicker.Tick = m.Tick
 	m.folderReturn = AppStateChat
 	return m.openScreen(AppStateFolderPicker, &m.FolderPicker)
 }
@@ -114,6 +115,7 @@ func (m *AppModel) openFolderPicker(retry *WorkspaceRetry) tea.Cmd {
 func (m *AppModel) openFolderBrowser(query string) tea.Cmd {
 	m.FolderPicker.Close()
 	m.FolderPicker = NewFolderBrowser(daemonFolders{conn: m.Conn}, m.Workspace, query)
+	m.FolderPicker.Tick = m.Tick
 	m.folderReturn = AppStateSessionPicker
 	return m.openScreen(AppStateFolderPicker, &m.FolderPicker)
 }

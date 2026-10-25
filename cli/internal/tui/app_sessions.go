@@ -124,10 +124,10 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.Err != nil && msg.Handle != nil {
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
 				m.AddError("Session admission is uncertain. Checking operation " + msg.Handle.ID() + ".")
-				return creationRecoveryCmd(msg.Handle, msg.Gen), true
+				return creationRecoveryCmd(m.Tick, msg.Handle, msg.Gen), true
 			}
 			if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && (api.Code == "operation_unknown" || api.StatusCode >= 500) {
-				return creationRecoveryCmd(msg.Handle, msg.Gen), true
+				return creationRecoveryCmd(m.Tick, msg.Handle, msg.Gen), true
 			}
 		}
 		if msg.Handle != nil {
@@ -247,8 +247,8 @@ func (m *AppModel) createSessionCmd(gen int, workspace string) tea.Cmd {
 	}
 }
 
-func creationRecoveryCmd(handle *daemon.OperationHandle, gen int) tea.Cmd {
-	return tea.Tick(15*time.Second, func(time.Time) tea.Msg { return sessionCreationRecoveryMsg{Handle: handle, Gen: gen} })
+func creationRecoveryCmd(tick TickFunc, handle *daemon.OperationHandle, gen int) tea.Cmd {
+	return useTick(tick, 15*time.Second, func(time.Time) tea.Msg { return sessionCreationRecoveryMsg{Handle: handle, Gen: gen} })
 }
 
 // updateSessionPickerItems hands the sessions screen the listing it draws. The

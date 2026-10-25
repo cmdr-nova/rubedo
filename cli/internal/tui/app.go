@@ -96,6 +96,7 @@ type AppModel struct {
 
 	// Graphemes says the terminal measures grapheme clusters; see ChatModel.
 	Graphemes bool
+	Tick      TickFunc
 }
 
 func (m *AppModel) newChatModel(session *daemon.Session) ChatModel {
@@ -126,6 +127,7 @@ func NewAppModel(conn *daemon.Connection, bootstrap Bootstrap, initialSession *d
 		ActiveSession: initialSession,
 		Workspace:     workspace,
 		openBrowser:   openBrowser,
+		Tick:          tea.Tick,
 	}
 
 	// Seed the shared owner before constructing a screen that reads preferences.

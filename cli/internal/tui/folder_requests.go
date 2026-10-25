@@ -232,7 +232,7 @@ func (m FolderPicker) previewCmd() tea.Cmd {
 		return nil
 	}
 	p, gen := row.path, m.sessionsGeneration
-	return tea.Tick(previewDebounce, func(time.Time) tea.Msg { return folderPreviewTickMsg{Gen: gen, Path: p} })
+	return useTick(m.Tick, previewDebounce, func(time.Time) tea.Msg { return folderPreviewTickMsg{Gen: gen, Path: p} })
 }
 
 func (m *FolderPicker) fetchPreview(p string) tea.Cmd {
