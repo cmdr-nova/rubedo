@@ -424,6 +424,7 @@ class Files:
                 literal,
                 case_sensitive,
                 hidden,
+                ignored,
             )
         flags = []
         if literal:
@@ -682,19 +683,31 @@ def _fallback_find(
     literal,
     case_sensitive,
     hidden,
+    ignored,
 ) -> Rows:
     rows, searched = _fallback_scan(
-        pattern, targets, glob, context, max_results, literal, case_sensitive, hidden
+        pattern,
+        targets,
+        glob,
+        context,
+        max_results,
+        literal,
+        case_sensitive,
+        hidden,
+        ignored,
     )
     if rows:
         return rows
     withheld = []
-    if not hidden:
+    if not (hidden and ignored):
         everything, _ = _fallback_scan(
-            pattern, targets, glob, 0, WITHHELD, literal, case_sensitive, True
+            pattern, targets, glob, 0, WITHHELD, literal, case_sensitive, True, True
         )
         withheld = [match.path for match in everything]
-    skipped = [] if hidden else ["hidden files"]
+    skipped = [
+        *([] if hidden else ["hidden files"]),
+        *([] if ignored else [".gitignore/.ignore rules"]),
+    ]
     return Rows(note=_empty_note(pattern, targets, searched, skipped, glob, withheld))
 
 
@@ -707,13 +720,14 @@ def _fallback_scan(
     literal,
     case_sensitive,
     hidden,
+    ignored,
 ) -> tuple[Rows, int]:
     flags = 0 if case_sensitive else re.IGNORECASE
     matcher = re.compile(re.escape(pattern) if literal else pattern, flags)
     globs = _globs(glob)
     results, matched, searched = [], 0, 0
     for target in targets:
-        for file in _walk(target, hidden):
+        for file in _walk(target, hidden, ignored):
             if not _globbed(file, globs):
                 continue
             try:
@@ -785,22 +799,75 @@ def _fallback_paths(
     found = [
         str(file)
         for target in targets
-        for file in _walk(target, hidden)
+        for file in _walk(target, hidden, ignored=False)
         if _globbed(file, globs) and matches(str(file))
     ]
     return Rows(found[:max_results], truncated=len(found) > max_results)
 
 
-def _walk(path: Path, hidden: bool):
+def _walk(path: Path, hidden: bool, ignored: bool):
+    """Files under `path` as ripgrep would search them without ripgrep: hidden
+    names and, unless `ignored`, what each directory's .gitignore and .ignore
+    leave out (plain patterns; negations are not supported)."""
     if path.is_file():
         yield path
         return
+    # ripgrep also honours the ignore files of the directories above the root.
+    rules = {
+        os.path.dirname(path): [
+            rule
+            for ancestor in reversed(path.absolute().parents)
+            for rule in _ignore_rules(str(ancestor))
+        ]
+    }
     for root, directories, names in os.walk(path):
         if not hidden:
             directories[:] = [name for name in directories if not name.startswith(".")]
             names = [name for name in names if not name.startswith(".")]
+        if not ignored:
+            rules[root] = rules[os.path.dirname(root)] + _ignore_rules(root)
+            directories[:] = [
+                name
+                for name in directories
+                if not _ignores(rules[root], os.path.join(root, name), True)
+            ]
+            names = [
+                name
+                for name in names
+                if not _ignores(rules[root], os.path.join(root, name), False)
+            ]
         for name in sorted(names):
             yield Path(root) / name
+
+
+def _ignore_rules(directory: str) -> list[tuple[str, str, bool]]:
+    """(base, pattern, directories only) for each rule in a directory's
+    .gitignore and .ignore."""
+    found = []
+    for source in (".gitignore", ".ignore"):
+        try:
+            lines = Path(directory, source).read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith(("#", "!")):
+                continue
+            found.append((directory, line.rstrip("/"), line.endswith("/")))
+    return found
+
+
+def _ignores(rules: list[tuple[str, str, bool]], path: str, directory: bool) -> bool:
+    for base, pattern, directories_only in rules:
+        if directories_only and not directory:
+            continue
+        relative = os.path.relpath(path, base)
+        if "/" in pattern:
+            if fnmatch.fnmatch(relative, pattern.lstrip("/")):
+                return True
+        elif fnmatch.fnmatch(os.path.basename(path), pattern):
+            return True
+    return False
 
 
 def _snapshot(target: Path) -> tuple[bytes, tuple[int, int, int, int, int]]:
