@@ -3,6 +3,7 @@ reloads, and every skill a session loads stays recorded for it."""
 
 import json
 import os
+from pathlib import Path
 import shutil
 import unittest
 
@@ -61,6 +62,26 @@ class SkillSymlinkTests(unittest.TestCase):
         )
         self.assertIn("SKILL_PROBE_OK", output, output)
         return requests[0]
+
+    def test_imagegen_skill_activates_and_keeps_its_attributed_resources(self):
+        source = Path(__file__).resolve().parents[2] / "priv/skills/imagegen"
+        shutil.copytree(source, self.installed / "imagegen")
+        self.reload()
+        request = self.probe(
+            "activation = await commands.invoke('/imagegen')\n"
+            "assert 'imagegen.generate' in activation['instructions'], activation\n"
+            "skill_resources = (await skills.resources('imagegen')).resources\n"
+            "for path in ['SKILL.md', 'SOURCES.md', 'LICENSE.txt', 'references/art-direction.md']:\n"
+            "    assert path in skill_resources, skill_resources\n"
+            "direction = await skills.read('imagegen', resource='references/art-direction.md')\n"
+            "assert 'Diagnose before revising' in direction.content\n"
+            "sources = await skills.read('imagegen', resource='SOURCES.md')\n"
+            "assert '49f948faa9258a0c61caceaf225e179651397431' in sources.content\n"
+            "assert '2c5958ecac7cee2b583967a2c4981d0f4a75c579' in sources.content\n"
+            "licence = await skills.read('imagegen', resource='LICENSE.txt')\n"
+            "assert 'Apache License' in licence.content"
+        )
+        self.assertIn("imagegen", request["instructions"])
 
     def test_external_directory_links_discover_activate_and_read_resources(self):
         for name, relative in [("absolute", False), ("relative", True)]:

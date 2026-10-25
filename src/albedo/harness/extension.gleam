@@ -12,6 +12,7 @@ import albedo/harness/context_limits
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/hook
 import albedo/harness/host
+import albedo/harness/imagegen
 import albedo/harness/model_lists
 import albedo/harness/oauth
 import albedo/harness/page
@@ -501,6 +502,8 @@ pub type Plugin {
   /// A web search this extension answers with its own sign-in.
   SearchPlugin(provider: web_search.Provider)
   WorktreePlugin(provider: worktree.Provider)
+  /// An image-generation driver using this extension's own credentials.
+  ImagegenPlugin(provider: imagegen.Provider)
   /// The settings this extension reads from its own section of
   /// extensions.json, which the daemon lists and saves for it.
   SettingsPlugin(declaration: settings.Declaration)
@@ -1322,6 +1325,16 @@ pub fn worktrees(installed: List(Extension)) -> List(worktree.Provider) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       WorktreePlugin(provider) -> Ok(provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Image-generation drivers from the applicable active selection, in registry order.
+pub fn imagegens(installed: List(Extension)) -> List(imagegen.Provider) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      ImagegenPlugin(provider) -> Ok(provider)
       _ -> Error(Nil)
     }
   })

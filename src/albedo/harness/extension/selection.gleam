@@ -581,6 +581,7 @@ pub fn summaries(
             extension.CleanPlugin(_) -> "clean"
             extension.SearchPlugin(_) -> "search"
             extension.WorktreePlugin(_) -> "worktree"
+            extension.ImagegenPlugin(_) -> "imagegen"
             extension.SettingsPlugin(_) -> "settings"
             extension.TransferPlugin(_) -> "transfer"
           }

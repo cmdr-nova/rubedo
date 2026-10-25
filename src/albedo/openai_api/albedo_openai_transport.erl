@@ -11,7 +11,7 @@
 %% The socket closes when its owner exits.
 
 -export([
-    open/4, open/5,
+    open/4, open/5, open_once/4,
     receive_message/1, receive_message/2,
     receive_until/2,
     close/1,
@@ -118,6 +118,30 @@ with_request_guard(Guard, Run) when is_function(Guard, 0), is_function(Run, 0) -
             undefined -> erase(Key);
             _ -> put(Key, Previous)
         end
+    end.
+
+%% A side-effecting request always uses a fresh connection. No pooled send or
+%% early-close retry is possible; the socket still belongs to the caller.
+open_once(URL, Headers, Body, Timeout)
+        when is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
+    case valid_headers(Headers) of
+        true -> open_once_valid_headers(URL, Headers, Body, Timeout);
+        false -> {error, invalid_headers}
+    end;
+open_once(_, _, _, _) -> {error, invalid_url}.
+
+open_once_valid_headers(URL, Headers, Body, Timeout) ->
+    case parse_url(URL) of
+        {ok, Request} ->
+            Guard = get({?MODULE, request_guard}),
+            case fresh(Request#{guard => Guard, method => <<"POST">>}, Headers, Body, Timeout) of
+                {ok, State} ->
+                    Ref = make_ref(),
+                    put({?MODULE, Ref}, State),
+                    {ok, {albedo_http, self(), Ref}};
+                {error, _} = Error -> Error
+            end;
+        error -> {error, invalid_url}
     end.
 
 %% The ms ALBEDO_PROVIDER_TIMEOUT_MS holds every provider budget to, or 0.

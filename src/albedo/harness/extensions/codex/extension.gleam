@@ -3,6 +3,8 @@
 import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
+import albedo/harness/extensions/codex/imagegen
+import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/search as codex_search
 import albedo/harness/extensions/codex/wire
 import albedo/harness/extensions/models/extension as models
@@ -47,14 +49,16 @@ pub fn extension() -> extension.Extension {
       extension.LoginPlugin(login()),
       extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.SearchPlugin(web_search.Provider("codex", "ChatGPT", search)),
-      extension.SettingsPlugin(settings.declaration(search_settings())),
+      extension.SettingsPlugin(settings.declaration(imagegen_config.section())),
+      extension.ImagegenPlugin(
+        imagegen.provider(fn(home, session, profile) {
+          account(home, session, profile)
+          |> result.map(fn(access) { #(access.token, access.account_id) })
+        }),
+      ),
     ],
     extension.no_initialise,
   )
-}
-
-fn search_settings() -> settings.Section(Option(String)) {
-  web_search.model_settings("codex", "ChatGPT provider (Codex)")
 }
 
 /// What the ChatGPT backend reports about a model a Codex session uses;
@@ -111,9 +115,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 }
 
 fn search_model(home: String, access: Access) -> Result(String, String) {
-  use <- option.lazy_unwrap(
-    web_search.configured_model(search_settings()) |> option.map(Ok),
-  )
+  use <- option.lazy_unwrap(imagegen_config.search_model() |> option.map(Ok))
   let _ = catalog.refresh(home, access.token, access.account_id)
   catalog.listed(home)
   |> list.first

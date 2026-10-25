@@ -166,3 +166,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
+
+## Imagegen skill
+
+`priv/skills/imagegen/` adapts the Apache-2.0 licensed OpenAI imagegen skill and Anthropic frontend-design principles. Exact source revisions, links, attribution and adaptation notes are in `priv/skills/imagegen/SOURCES.md`; the licence is included as `priv/skills/imagegen/LICENSE.txt`. These files retain their Apache-2.0 licence.

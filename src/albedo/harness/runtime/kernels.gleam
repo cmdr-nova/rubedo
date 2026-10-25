@@ -62,6 +62,7 @@ pub fn kernel_routes(
       workspace,
       extension.searches(composition.extensions(composed)),
       extension.worktrees(composition.extensions(composed)),
+      extension.imagegens(composition.extensions(composed)),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

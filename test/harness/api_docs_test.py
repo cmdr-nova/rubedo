@@ -75,6 +75,7 @@ def namespace() -> dict[str, object]:
         "browser",
         "cua",
         "discord",
+        "imagegen",
     ]:
         result = importlib.import_module("albedo_plugins." + name).setup(api)
         bindings.update(
