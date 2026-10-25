@@ -50,6 +50,21 @@ suite() {
   names+=("$name")
   pids+=("$!")
 }
+failed=0
+# Waits for every suite started so far, printing each one's log if it failed.
+settle() {
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then
+      echo "ok      ${names[$i]}"
+    else
+      failed=1
+      echo "FAILED  ${names[$i]}"
+      cat "$(log "${names[$i]}")"
+    fi
+  done
+  names=()
+  pids=()
+}
 
 suite "gleam test" gleam test
 for test in test/harness/*_test.py; do
@@ -60,6 +75,9 @@ suite "go test" go -C cli test ./internal/... ./cmd/...
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$(python3 -c 'import os; print(max(1, min(4, (os.cpu_count() or 1) // 4)))')"
 if $full; then
+  # On a machine with fewer cores (CI's VM) the e2e suites' daemon boots starve
+  # the unit suites' startup timeouts, so they run after them.
+  settle
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
   suite "python e2e" python3 test/e2e/run.py
 else
@@ -73,15 +91,5 @@ else
   mapfile -t selected < <(python3 test/e2e/e2e_select.py --print-reasons)
   suite "python e2e" python3 test/e2e/run.py "${selected[@]}"
 fi
-
-failed=0
-for i in "${!pids[@]}"; do
-  if wait "${pids[$i]}"; then
-    echo "ok      ${names[$i]}"
-  else
-    failed=1
-    echo "FAILED  ${names[$i]}"
-    cat "$(log "${names[$i]}")"
-  fi
-done
+settle
 exit "$failed"
