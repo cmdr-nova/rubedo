@@ -11,6 +11,11 @@ For a directory it also makes contact sheets per screen, sheet-<screen>-<page>.p
 six states to a sheet so a model can read them (images over 2000px a side are
 refused). The screen is the file name up to the first "-". Screens register
 their states with registerShots in the tests.
+
+--blockout draws text as flat bars, the way the Flow Block wireframe font does,
+so a screen's layout can be judged without reading it. Box drawing, bars,
+arrows and separators stay as glyphs. It writes <name>.blockout.png and
+sheet-<screen>-blockout-<page>.png beside the plain ones.
 """
 
 import html
@@ -99,7 +104,19 @@ def width_of(char: str) -> int:
     return 2 if unicodedata.east_asian_width(char) in "WF" else 1
 
 
-def to_svg(text: str, cw: int = 9, ch: int = 19, pad: int = 18, size: int = 15) -> str:
+def is_text(char: str) -> bool:
+    kind = unicodedata.category(char)[0]
+    return kind in "LN" or (char.isascii() and kind in "PS")
+
+
+def to_svg(
+    text: str,
+    cw: int = 9,
+    ch: int = 19,
+    pad: int = 18,
+    size: int = 15,
+    blockout: bool = False,
+) -> str:
     cells: list[tuple[int, int, str, Style, int]] = []
     lines = text.rstrip("\n").split("\n")
     columns = 0
@@ -134,9 +151,14 @@ def to_svg(text: str, cw: int = 9, ch: int = 19, pad: int = 18, size: int = 15) 
             )
         if char == " ":
             continue
-        extra = (' font-weight="bold"' if style["bold"] else "") + (
-            ' opacity="0.6"' if style["faint"] else ""
-        )
+        faint = ' opacity="0.6"' if style["faint"] else ""
+        if blockout and is_text(char):
+            top, bottom = (0.42, 0.70) if style["bold"] else (0.45, 0.68)
+            out.append(
+                f'<rect x="{pad + x * cw}" y="{pad + y * ch + ch * top:.1f}" width="{cw * w + 0.3}" height="{ch * (bottom - top):.1f}" fill="{fg}"{faint}/>'
+            )
+            continue
+        extra = (' font-weight="bold"' if style["bold"] else "") + faint
         extra += ' text-decoration="underline"' if style["under"] else ""
         out.append(
             f'<text x="{pad + x * cw + cw * w / 2}" y="{pad + y * ch + ch * 0.75}" text-anchor="middle" fill="{fg}"{extra}>{html.escape(char)}</text>'
@@ -146,6 +168,9 @@ def to_svg(text: str, cw: int = 9, ch: int = 19, pad: int = 18, size: int = 15) 
 
 
 def main(args: list[str]) -> int:
+    blockout = "--blockout" in args
+    args = [a for a in args if a != "--blockout"]
+    suffix = ".blockout" if blockout else ""
     sources = [
         p
         for a in args
@@ -156,11 +181,13 @@ def main(args: list[str]) -> int:
         return 2
     sheets: dict[tuple[Path, str], list[Path]] = {}
     for source in sources:
-        svg, png = source.with_suffix(".svg"), source.with_suffix(".png")
+        svg = source.with_suffix(suffix + ".svg")
+        png = source.with_suffix(suffix + ".png")
         if not png.exists() or png.stat().st_mtime < source.stat().st_mtime:
-            svg.write_text(to_svg(source.read_text(encoding="utf-8")), encoding="utf-8")
+            drawn = to_svg(source.read_text(encoding="utf-8"), blockout=blockout)
+            svg.write_text(drawn, encoding="utf-8")
             subprocess.run(["rsvg-convert", str(svg), "-o", str(png)], check=True)
-        screen = re.split("-", source.stem, maxsplit=1)[0]
+        screen = re.split("-", source.stem, maxsplit=1)[0] + suffix.replace(".", "-")
         sheets.setdefault((source.parent, screen), []).append(png)
     for (folder, screen), pngs in sheets.items():
         font = next((f for f in FONTS if Path(f).exists()), None)
