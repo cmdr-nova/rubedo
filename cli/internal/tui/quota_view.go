@@ -390,17 +390,27 @@ func (m QuotaModel) footer(width int) string {
 	case m.Error != "":
 		status = DefaultStyles.Error.Render(m.Error)
 	case len(m.readings) > 0:
-		status, urgent = DefaultStyles.Faint.Render(m.counts()), false
+		status, urgent = DefaultStyles.Faint.Render(m.polled()), false
 	}
 	return footerLine(width, hints, status, urgent)
 }
 
-func (m QuotaModel) counts() string {
-	accounts := map[string]bool{}
+// polled is how long before the fetch the daemon last polled any account.
+func (m QuotaModel) polled() string {
+	var newest time.Time
 	for _, r := range m.readings {
-		accounts[quotaSection(r)] = true
+		if seen, ok := parseStamp(r.ObservedAt); ok && seen.After(newest) {
+			newest = seen
+		}
 	}
-	return counted(len(accounts), "account") + DefaultStyles.Decor.Render(" · ") + counted(len(m.readings), "limit")
+	switch age := m.at.Sub(newest); {
+	case newest.IsZero():
+		return ""
+	case age < time.Minute:
+		return "polled just now"
+	default:
+		return "polled " + quotaSpan(age) + " ago"
+	}
 }
 
 func (m QuotaModel) View() string {
