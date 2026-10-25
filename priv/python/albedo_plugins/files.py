@@ -435,8 +435,8 @@ class Files:
         for value in _globs(glob):
             flags += ["-g", value]
         visible = [
-            *(["--hidden"] if hidden else []),
-            *(["--no-ignore"] if ignored else []),
+            "--hidden" if hidden else "--no-hidden",
+            "--no-ignore" if ignored else "--ignore",
         ]
 
         def search(*extra: str) -> str:
