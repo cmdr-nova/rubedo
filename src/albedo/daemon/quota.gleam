@@ -270,7 +270,7 @@ pub type Message {
   Enumerated(List(Target))
   /// One poll finished: the account key, whether it failed, and whether it
   /// is busy.
-  Polled(key: String, failed: Bool, busy: Bool)
+  Polled(key: String, failed: Bool, busy: Bool, attempted_at: Int)
   Down(process.Down)
 }
 
@@ -345,7 +345,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         targets,
         clock.system_ms(),
       ))
-    Polled(key, failed, busy) -> retick(finished(state, key, failed, busy))
+    Polled(key, failed, busy, attempted_at) ->
+      retick(finished(state, key, failed, busy, attempted_at))
     Down(process.ProcessDown(_, pid, _)) -> retick(fell(state, pid))
     // The poller monitors processes only; a port is never one of them.
     Down(process.PortDown(_, _, _)) -> actor.continue(state)
@@ -418,7 +419,7 @@ fn start_due(state: State, now: Int) -> State {
         let pid =
           process.spawn_unlinked(fn() {
             let #(failed, busy) = run(fetch, database, target, home)
-            process.send(self, Polled(key, failed, busy))
+            process.send(self, Polled(key, failed, busy, now))
           })
         let _ = process.monitor(pid)
         State(
@@ -449,7 +450,13 @@ pub fn wait_seconds(settings: Settings, failures: Int, busy: Bool) -> Int {
   }
 }
 
-fn finished(state: State, key: String, failed: Bool, busy: Bool) -> State {
+fn finished(
+  state: State,
+  key: String,
+  failed: Bool,
+  busy: Bool,
+  attempted_at: Int,
+) -> State {
   case dict.get(state.accounts, key) {
     Error(_) -> state
     Ok(account) -> {
@@ -467,7 +474,7 @@ fn finished(state: State, key: String, failed: Bool, busy: Bool) -> State {
             ..account,
             failures: failures,
             polling: None,
-            next_due: clock.system_ms() + wait * 1000,
+            next_due: attempted_at + wait * 1000,
           ),
         ),
       )
@@ -486,7 +493,7 @@ fn fell(state: State, pid: process.Pid) -> State {
         |> list.find(fn(entry) { entry.1.polling == Some(pid) })
       {
         Error(_) -> state
-        Ok(#(key, _)) -> finished(state, key, True, False)
+        Ok(#(key, _)) -> finished(state, key, True, False, clock.system_ms())
       }
   }
 }
