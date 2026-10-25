@@ -564,11 +564,15 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, "import os\nsurvivor = 41\nos.getpid()")
         self.down.touch()
-        # Back a few seconds after the daemon came up, while its startup
-        # attach and the turn's are still failing.
-        threading.Timer(4, self.down.unlink).start()
         self.app.restart(crash=True)
-        after = self.cell(session, "survivor += 1\n(survivor, os.getpid())")
+        # Back shortly after the turn starts, while the startup attach and
+        # the turn's own attach are still retrying.
+        after = self.cell(
+            session,
+            "survivor += 1\n(survivor, os.getpid())",
+            during=lambda: threading.Timer(1, self.down.unlink).start(),
+        )
+        self.assertEqual(after.get("status"), "ok", after)
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
     def test_a_remote_sessions_memory_is_the_daemons_and_links_with_a_local_one(self):

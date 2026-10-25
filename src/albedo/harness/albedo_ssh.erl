@@ -35,14 +35,14 @@ step(Target) -> gen_server:call(ensure(), {step, Target}).
 
 %% The Host names of ~/.ssh/config and its includes, as a JSON list.
 config_hosts() ->
-    case helper([<<"hosts">>], 5000) of
+    case helper([<<"hosts">>], 15000) of
         {ok, Json} -> {ok, Json};
         {error, _} -> {error, nil}
     end.
 
 %% The commands for a host whose home is known, built locally (no network).
 commands(Target, Home) ->
-    case helper([<<"commands">>, Target, Home], 10000) of
+    case helper([<<"commands">>, Target, Home], 30000) of
         {ok, Json} -> {ok, Json};
         {error, _} -> {error, nil}
     end.
