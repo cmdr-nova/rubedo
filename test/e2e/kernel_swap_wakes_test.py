@@ -33,7 +33,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
             user = latest_user(request)
             if "background python cells finished" in user:
                 return text("wake seen")
-            if user.endswith("hold"):
+            if user.startswith("hold"):
                 return text("holding", delay=4.0)
             if request["input"][-1].get("role") == "user" and self.cells:
                 return python(self.cells.pop(0))
@@ -103,7 +103,14 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         # in the incident; the spurious park used to fire when this turn
         # ended, starting a swap that killed the wake with the old kernel.
         self.app.prompt(self.session, "hold").close()
-        time.sleep(0.8)
+        harness.wait_until(
+            lambda: any(
+                harness.latest_user(r["request"]).startswith("hold")
+                for r in self.provider.requests
+            ),
+            30,
+            "hold turn never started",
+        )
         harness.wait_until(
             lambda: harness.release_fifo(gate), 10, "the held job never opened its gate"
         )
