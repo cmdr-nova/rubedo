@@ -399,21 +399,30 @@ class StorageTests(unittest.TestCase):
     def test_online_report_uses_daemon_storage_without_client_disk_or_python(self):
         with Albedo() as app:
             session = app.session()
-            # The daemon reclaims unknown state files a day old on its first
-            # sweep after a start, then only daily. Let a restart's first
-            # sweep run, seen through a sentinel it removes, so the orphan the
-            # report must list is not reclaimed underneath it. Restart before
-            # the rows below are written: they are not a transcript a daemon
-            # would boot on.
+            # Unknown state files a day old go at startup and again on the
+            # first periodic expiry, a sweep interval later, then only daily.
+            # The orphan the report must list is aged after that sweep: this
+            # session's state, expired a month ago, goes only in that sweep
+            # (startup keeps every known session's state), so its removal says
+            # the sweep is done. Restart before the rows below are written:
+            # they are not a transcript a daemon would boot on.
             kernels = app.home / "kernels"
-            kernels.mkdir(exist_ok=True)
             old = time.time() - 31 * 24 * 60 * 60
-            sentinel = kernels / "sweep-sentinel.state"
-            sentinel.write_bytes(b"sentinel")
-            os.utime(sentinel, (old, old))
-            app.restart()
+            expired = kernels / f"{session}.state"
+
+            def expire_session(app):
+                kernels.mkdir(exist_ok=True)
+                expired.write_bytes(b"expired")
+                with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
+                    db.execute(
+                        "UPDATE sessions SET last_assistant_at=? WHERE id=?",
+                        (int(old), session),
+                    )
+                    db.commit()
+
+            app.restart(prepare=expire_session)
             wait_until(
-                lambda: not sentinel.exists(), 30, "the first expiry sweep never ran"
+                lambda: not expired.exists(), 30, "the first expiry sweep never ran"
             )
             image_reference = b'{"image_hash":"storage-report-image"}'
             source = "é🐈"
