@@ -1,11 +1,14 @@
 /// A slow first start and a bounded restart are timing races E2E cannot
 /// set up on demand.
+import albedo/clock
 import albedo/daemon/listener
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/list
 import gleam/otp/actor
 import gleam/otp/static_supervisor
+import gleam/string
 import gleeunit/should
 
 pub fn a_start_that_outlives_its_wait_never_comes_up_test() -> Nil {
@@ -32,7 +35,7 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
   let start = fn() {
     // The start runs in the keeper, so its process dictionary counts calls.
     let call = count("listener_test_calls")
-    process.send(calls, call)
+    process.send(calls, #(call, clock.monotonic_ms()))
     case call {
       1 -> {
         let assert Ok(tree) =
@@ -52,15 +55,30 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
   )
   |> should.equal(Ok(Nil))
   let assert Ok(tree) = process.receive(trees, 100)
+  let killed = clock.monotonic_ms()
   process.kill(tree)
-  process.receive(stopped, 3000) |> should.equal(Ok(Nil))
-  [
-    process.receive(calls, 0),
-    process.receive(calls, 0),
-    process.receive(calls, 0),
-    process.receive(calls, 0),
-  ]
-  |> should.equal([Ok(1), Ok(2), Ok(3), Error(Nil)])
+  // The keeper pauses 750 ms in all; a miss says when each start ran.
+  let gave_up = process.receive(stopped, 3000)
+  let starts = drain(calls, [])
+  case gave_up {
+    Ok(Nil) -> Nil
+    Error(Nil) ->
+      panic as {
+        "no give-up 3 s after the kill; starts at ms after it: "
+        <> string.inspect(list.map(starts, fn(start) { start.1 - killed }))
+      }
+  }
+  list.map(starts, fn(start) { start.0 }) |> should.equal([1, 2, 3])
+}
+
+fn drain(
+  calls: process.Subject(#(Int, Int)),
+  seen: List(#(Int, Int)),
+) -> List(#(Int, Int)) {
+  case process.receive(calls, 0) {
+    Ok(call) -> drain(calls, [call, ..seen])
+    Error(Nil) -> list.reverse(seen)
+  }
 }
 
 fn count(key: String) -> Int {
