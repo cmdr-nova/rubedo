@@ -2,6 +2,7 @@
 
 import albedo/clock
 import albedo/daemon/store/readers
+import albedo/harness/protect
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -29,9 +30,9 @@ type Message {
 }
 
 pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
-  actor.new_with_initialiser(5000, fn(subject) {
+  actor.new_with_initialiser(60_000, fn(subject) {
     label("albedo_store", path)
-    use db <- result.try(sqlight.open(path) |> result.map_error(message))
+    use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     let prepared = {
       use _ <- result.try(exec(db, schema))
       open_readers(db)
@@ -262,28 +263,67 @@ pub fn one(
   list.first(found) |> result.replace_error(missing)
 }
 
-/// Runs `body` in one immediate transaction: committed when it succeeds,
-/// rolled back when it fails.
+/// Commits `body` on success and rolls it back on failure. Nested calls use
+/// a savepoint; an outer transaction acquires the write lock immediately.
 pub fn transaction(
   db: sqlight.Connection,
   body: fn() -> Result(a, String),
 ) -> Result(a, String) {
-  use _ <- result.try(exec(db, "BEGIN IMMEDIATE"))
+  let #(begin, commit, rollback) = case autocommit(db) {
+    True -> #("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
+    False -> #(
+      "SAVEPOINT albedo_transaction",
+      "RELEASE albedo_transaction",
+      "ROLLBACK TO albedo_transaction; RELEASE albedo_transaction",
+    )
+  }
+  use _ <- result.try(exec(db, begin))
   case body() {
     Ok(value) ->
-      case exec(db, "COMMIT") {
+      case exec(db, commit) {
         Ok(_) -> Ok(value)
         Error(error) -> {
-          let _ = sqlight.exec("ROLLBACK", db)
+          let _ = sqlight.exec(rollback, db)
           Error(error)
         }
       }
     Error(error) -> {
-      let _ = sqlight.exec("ROLLBACK", db)
+      let _ = sqlight.exec(rollback, db)
       Error(error)
     }
   }
 }
+
+/// Batches schema before normal writers start. The callback uses writer queries;
+/// an in-memory store must not admit snapshots until this returns.
+pub fn initialise(
+  store: Store,
+  body: fn() -> Result(a, String),
+) -> Result(a, String) {
+  use _ <- result.try(query(store, exec(_, "SAVEPOINT albedo_schema")))
+  case protect.guarded(body) {
+    Ok(value) ->
+      case query(store, exec(_, "RELEASE albedo_schema")) {
+        Ok(_) -> Ok(value)
+        Error(error) -> {
+          let _ =
+            query(store, exec(
+              _,
+              "ROLLBACK TO albedo_schema; RELEASE albedo_schema",
+            ))
+          Error(error)
+        }
+      }
+    Error(error) -> {
+      let _ =
+        query(store, exec(_, "ROLLBACK TO albedo_schema; RELEASE albedo_schema"))
+      Error(error)
+    }
+  }
+}
+
+@external(erlang, "esqlite3", "get_autocommit")
+fn autocommit(db: sqlight.Connection) -> Bool
 
 /// Adds each `#(name, type)` column the table lacks: the only migration
 /// these tables need.

@@ -53,11 +53,22 @@ pub fn start(
 ) -> Result(#(Int, Int), String) {
   // Storage is the one thing this daemon cannot run without, so the runtime
   // that owns it stays linked to the daemon; everything above it is supervised.
+  io.println("startup: opening storage and installing extensions")
   use host <- result.try(
     runtime.start(config.home <> "/albedo.sqlite")
-    |> result.replace_error("could not start runtime"),
+    |> result.map_error(fn(error) {
+      case error {
+        actor.InitFailed(reason) -> "could not start runtime: " <> reason
+        actor.InitTimeout -> "could not start runtime: initialisation timed out"
+        actor.InitExited(reason) ->
+          "could not start runtime: initialiser exited: "
+          <> string.inspect(reason)
+      }
+    }),
   )
+  io.println("startup: preparing core storage")
   use _ <- result.try(registry.prepare_storage(config, host))
+  io.println("startup: starting services")
   active_output.maintenance(config.home)
   let name = process.new_name("albedo_registry")
   use _ <- result.try(

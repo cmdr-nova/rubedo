@@ -3,6 +3,13 @@
 Persisted preferences are owned by the daemon and changed through the [settings API](settings.md). The CLI refreshes them on use and never writes settings files.
 
 
+`StartupPlugin` starts extension-owned workers after installation's schema batch
+commits. Table initialisers and schema migrations must use writer queries and not
+start readers or publish the store. A failed startup callback quarantines its
+extension and dependents; its committed schema remains for the next startup.
+A startup callback releases any partially started resources before returning an error.
+Discord uses this callback for its manager, which must not read uncommitted tables.
+
 an extension is a named bundle of plugins. it can contribute any number of context, tool, command, managed (with an optional [hook](hooks.md)), models, provider, login, service, migration, compaction, notes, clean, fold, or [search](web-search.md) plugins, and one settings plugin. `python`, `run`, `work`, `mail`, `agents`, `schedule`, `paperclips`, [`artifacts`](artifacts.md), `files`, `memory`, `links`, `instructions`, `commands`, `skills`, `models`, `openai`, `codex`, `antigravity`, `alibaba`, `opencode-go`, `opencode-zen`, `bedrock`, `claude`, `vertex`, `rolling`, `snapcompact-memory`, `lcm-memory`, `notes`, `remote`, `browser`, [`warm`](cache-warming.md), `exa`, and [`web-search`](web-search.md) are enabled by default; `cua` ([`cua.md`](cua.md)), `mcp`, `view`, [`proxy`](proxy.md), `webhooks`, [`discord`](discord.md), [`hooks`](hooks.md), and the `snapcompact` and `lcm` compaction strategies are installed and disabled until enabled. plugin contributions compose inside them.
 
 most extensions contribute a Python module: their capabilities are names in the kernel namespace, called inside a python cell (`await vent(...)`, `await view_diff(...)`), not tool calls. an extension may also contribute tools. a call that names no tool but reads as a binding (a dotted Python name such as `files.find` or `web_search`) runs as the python cell that calls it with the call's arguments as keywords, awaited when it returns an awaitable; models trained on native tools call bindings this way. the rewrite (`runtime.as_cell`) happens before the hooks, so they judge the cell that runs. any other unknown name is refused with the answer `no such tool; every capability is exposed through the python kernel, so call it inside a python cell`.

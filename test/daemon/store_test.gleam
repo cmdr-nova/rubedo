@@ -5,6 +5,7 @@ import albedo/daemon/store
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
+import gleam/result
 import gleam/uri
 import gleeunit/should
 import sqlight
@@ -168,4 +169,37 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
   |> should.equal(Ok([1]))
   store.close(database)
   cleanup(path)
+}
+
+/// A schema batch spans writer calls; HTTP cannot install synthetic failing DDL.
+pub fn schema_batch_rolls_back_a_failed_owner_and_nested_transaction_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(_) =
+    store.initialise(database, fn() {
+      use _ <- result.try(
+        store.query(database, fn(db) {
+          store.transaction(db, fn() {
+            store.exec(db, "INSERT INTO samples VALUES(2)")
+          })
+        }),
+      )
+      let assert Error(_) =
+        store.initialise(database, fn() {
+          use _ <- result.try(
+            store.query(database, store.exec(_, "INSERT INTO samples VALUES(3)")),
+          )
+          Error("owner failed")
+        })
+      Ok(Nil)
+    })
+  store.query(database, count) |> should.equal(Ok(2))
+  let assert Error(_) =
+    store.initialise(database, fn() {
+      use _ <- result.try(
+        store.query(database, store.exec(_, "INSERT INTO samples VALUES(4)")),
+      )
+      Error("batch failed")
+    })
+  store.query(database, count) |> should.equal(Ok(2))
+  store.close(database)
 }

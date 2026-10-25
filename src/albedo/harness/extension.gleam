@@ -308,6 +308,8 @@ pub type Plugin {
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
   /// is enabled globally.
   ServicePlugin(service: Service)
+  /// Starts extension-owned workers after all installed schemas commit.
+  StartupPlugin(start: fn(store.Store) -> Result(Nil, String))
   /// A bounded read-only sidebar, independent of command invocation.
   GlancePlugin(
     read: fn(store.Store, String, String) -> Result(page.Glance, String),
@@ -449,23 +451,40 @@ pub fn install(
   default_enabled: List(String),
   ledger: store.Store,
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
-  use _ <- result.try(
-    store.query(ledger, fn(db) {
-      store.exec(
-        db,
-        "CREATE TABLE IF NOT EXISTS session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),PRIMARY KEY(session,name));",
+  use #(installed, rejected) <- result.map(
+    store.initialise(ledger, fn() {
+      use _ <- result.try(
+        store.query(ledger, fn(db) {
+          store.exec(
+            db,
+            "CREATE TABLE IF NOT EXISTS session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),PRIMARY KEY(session,name));",
+          )
+        }),
       )
+      let #(installed, unnamed) = distinctly_named(installed)
+      let #(installed, unstarted) = started(installed, ledger)
+      let #(installed, unmet) = satisfied(installed)
+      let #(installed, conflicting) = agreeable(installed, default_enabled)
+      let #(installed, dependents) = satisfied(installed)
+      Ok(#(
+        installed,
+        list.flatten([unnamed, unstarted, unmet, conflicting, dependents]),
+      ))
     }),
   )
-  let #(installed, unnamed) = distinctly_named(installed)
-  let #(installed, unstarted) = started(installed, ledger)
-  let #(installed, unmet) = satisfied(installed)
-  let #(installed, conflicting) = agreeable(installed, default_enabled)
+  let #(installed, failed) =
+    sift(installed, fn(_, extension) {
+      protect.guarded(fn() {
+        list.try_each(extension.plugins, fn(plugin) {
+          case plugin {
+            StartupPlugin(start) -> start(ledger)
+            _ -> Ok(Nil)
+          }
+        })
+      })
+    })
   let #(installed, dependents) = satisfied(installed)
-  Ok(#(
-    installed,
-    list.flatten([unnamed, unstarted, unmet, conflicting, dependents]),
-  ))
+  #(installed, list.flatten([rejected, failed, dependents]))
 }
 
 fn quarantined(extension: Extension, reason: String) -> Quarantined {
@@ -519,7 +538,7 @@ fn started(
   ledger: store.Store,
 ) -> #(List(Extension), List(Quarantined)) {
   sift(installed, fn(_, extension) {
-    protect.guarded(fn() {
+    store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
       use _ <- result.try(extension.initialise(ledger))
       list.try_each(extension.plugins, fn(plugin) {

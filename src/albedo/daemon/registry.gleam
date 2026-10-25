@@ -33,6 +33,7 @@ import albedo/harness/location
 import albedo/harness/oauth
 import albedo/harness/runtime
 import gleam/dict.{type Dict}
+import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -454,10 +455,29 @@ pub fn prepare_storage(
   config: Config,
   host: runtime.Runtime,
 ) -> Result(Nil, String) {
-  use _ <- result.try(conversation.initialise(runtime.ledger(host)))
-  use _ <- result.try(quota.initialise(runtime.ledger(host)))
-  use _ <- result.try(mail.initialise(runtime.ledger(host)))
-  use _ <- result.try(family.initialise(runtime.ledger(host)))
+  let ledger = runtime.ledger(host)
+  use existing <- result.try(
+    store.query(ledger, fn(db) {
+      store.one(
+        db,
+        "SELECT COUNT(*) FROM sqlite_master WHERE name='sessions'",
+        [],
+        decode.field(0, decode.int, decode.success),
+        "schema unavailable",
+      )
+    }),
+  )
+  let initialise = fn() {
+    use _ <- result.try(conversation.initialise(ledger))
+    use _ <- result.try(quota.initialise(ledger))
+    use _ <- result.try(mail.initialise(ledger))
+    family.initialise(ledger)
+  }
+  // Existing transcript recovery keeps its bounded commits and resumes after interruption.
+  use _ <- result.try(case existing {
+    0 -> store.initialise(ledger, initialise)
+    _ -> initialise()
+  })
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"

@@ -57,6 +57,15 @@ helper exits and accepts a result only with a successful exit. These helper
 modes do not require Python or create a daemon discovery record.
 
 `runtime.start` installs the extension registry before `server.prepare_storage`.
+Installation batches the owners' initialisers and schema migrations into one
+transaction on the unpublished store. Each extension has a savepoint: an error
+or raised initialiser rolls back that extension before quarantine, without
+undoing successful owners. Initialisers use writer queries, not reader snapshots,
+and must not publish the store or commit its transaction. Fresh core schema preparation
+uses a second batch before data migrations. Existing core stores keep their
+bounded transcript-recovery commits. Those migrations retain their own
+transaction and backup boundaries. `store.transaction` uses a savepoint inside an
+existing schema batch and keeps `BEGIN IMMEDIATE` outside one.
 for each installed extension, `extension.install` first calls its table
 initialiser, then applies its contributed `SchemaMigration` callbacks on the
 store-owned SQLite connection, in plugin order. work contributes `cwd.apply`;

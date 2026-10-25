@@ -182,14 +182,18 @@ pub fn start_with_config(
 ) -> Result(Runtime, actor.StartError) {
   let installed = config.extensions
   let default_enabled = config.default_enabled
-  actor.new_with_initialiser(10_000, fn(subject) {
+  // Extension setup includes schema creation and may wait on a busy disk.
+  // Keep startup finite, but allow slow machines enough time to finish.
+  actor.new_with_initialiser(60_000, fn(subject) {
     runtime_state.label("albedo_runtime", database)
     use ledger <- result.try(
       store.start(
         database,
-        "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
+        "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
       )
-      |> result.replace_error("could not open storage"),
+      |> result.map_error(fn(error) {
+        "could not open storage: " <> string.inspect(error)
+      }),
     )
     // A failed install still owns the ledger: close it before the error escapes.
     use installation <- result.try(

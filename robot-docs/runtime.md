@@ -54,6 +54,16 @@ exits restart it after a doubling pause: `Always` for the daemon's own port,
 `Bounded(attempts, stopped)` for the webhook intake, which stops and runs
 `stopped` after that many failed starts in a row.
 
+## local CLI startup
+
+`cli/internal/localdaemon` serializes launchers with `launcher.lock`; the daemon
+still owns `daemon.lock`. Launcher acquisition and the replacement's startup
+each wait up to five minutes, renewing a 60-second idle budget when `daemon.log`
+grows. Discovery and an approved daemon shutdown retain a 30-second budget.
+A live PID alone is not progress. A caller's cancellation or earlier deadline still wins.
+A stalled startup reports the log path and leaves the detached process running;
+check that log before retrying. A child exit reports its startup log immediately.
+
 ## code loading
 
 Erlang loads a module on its first call, and a package upgrade (Homebrew's
@@ -96,11 +106,23 @@ instead of indexing the state tuple or searching its fields by constructor tag.
 The memory inspector reports numbered fields and sizes; it must not mirror
 Gleam record names or create atoms for field labels.
 
+## dirty I/O schedulers
+
+The launcher keeps OTP's ten dirty-I/O threads, independently of the two normal
+and two dirty-CPU schedulers. SQLite busy waits, fsync and file reads all share
+this pool. Two blocked SQLite calls with a two-thread pool delayed `/server` and
+session collection reads by 4.6–4.8 seconds; ten threads kept them below 9 ms.
+Three isolated idle boots per setting had the same 51.2 MiB median physical
+footprint on macOS (overlapping ranges), so reducing this pool did not establish
+an idle-memory saving. The pool remains finite: slow calls still queue at ten.
+
 ## storage concurrency
 
-`daemon/store.gleam` owns one ordered writer connection and four read-only connections for a file-backed database. `query` and `write` run on the writer. `read` uses SQLite's statement snapshot without opening an explicit transaction; `snapshot` runs a read-only callback in one deferred transaction on a reader. `store/readers.gleam` admits reads to idle connections on a separate actor, so a queued writer or one slow reader does not delay reads when another connection is free. Waiting reads use a FIFO queue. SQLite WAL permits readers and the writer to run together. Writes still serialize, and a session actor waiting for its own durable write cannot handle another message until that write returns.
+`daemon/store.gleam` owns one ordered writer connection and four read-only connections for a file-backed database. `query` and `write` run on the writer. `read` uses SQLite's statement snapshot without opening an explicit transaction; `snapshot` runs a read-only callback in one deferred transaction on a reader. `store/readers.gleam` admits reads to idle connections on a separate actor, so a queued writer or one slow reader does not delay reads when another connection is free. Waiting reads use a FIFO queue. SQLite WAL permits readers and the writer to run together. Writes still serialize, and a session actor waiting for its own durable write cannot handle another message until that write returns. File-backed stores use WAL with `synchronous=NORMAL`: SQLite preserves database consistency after a power loss, while the most recent committed transactions may be lost. This avoids a full fsync for every schema and durable write; the tradeoff is intentional for startup and normal operation.
 
 A snapshot sees committed data from its first read. All related reads, including image payload lookups, use the supplied connection. Snapshot callbacks must not call Store-level APIs, retain their connection, or write. Read-modify-write operations and mutations with `RETURNING` use `query` and stay on the writer. A read after an acknowledged write sees that commit; a read concurrent with an uncommitted write can see the previous committed state.
+
+Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O scheduler queues, matching runtime initialisation. Startup errors preserve the underlying actor or SQLite reason.
 
 Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
 

@@ -40,7 +40,7 @@ type State {
 
 pub fn start(path: String) -> Result(Pool, String) {
   let writer = process.self()
-  actor.new_with_initialiser(5000, fn(self) {
+  actor.new_with_initialiser(60_000, fn(self) {
     use readers <- result.try(open(path, connection_count, []))
     let selector =
       list.fold(
@@ -175,10 +175,8 @@ fn open(
 }
 
 fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
-  actor.new_with_initialiser(5000, fn(subject) {
-    use db <- result.try(
-      sqlight.open(path) |> result.map_error(fn(error) { error.message }),
-    )
+  actor.new_with_initialiser(60_000, fn(subject) {
+    use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     case sqlight.exec("PRAGMA query_only=ON; PRAGMA cache_size=-128", db) {
       Ok(_) -> Ok(actor.initialised(db) |> actor.returning(subject))
       Error(error) -> {

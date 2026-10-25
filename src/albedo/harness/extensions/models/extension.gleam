@@ -83,9 +83,8 @@ pub fn extension() -> extension.Extension {
 
 fn initialise(_ledger: store.Store) -> Result(Nil, String) {
   // The warm is opportunistic, so it runs beside the initialiser rather than
-  // inside its ack: its settings read may wait 20s for the home lock, and
-  // runtime.start gives installation 10s. It starts at boot exactly as it
-  // did synchronously, and every lookup, list and reload refreshes again.
+  // inside its ack: its settings read may wait on the home lock. It never
+  // uses the store; every lookup, list and reload refreshes again.
   let _ = process.spawn_unlinked(refresh)
   Ok(Nil)
 }

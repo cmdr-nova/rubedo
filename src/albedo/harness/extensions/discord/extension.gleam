@@ -8,7 +8,6 @@ import albedo/harness/host
 import gleam/erlang/process
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
-import gleam/result
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -16,6 +15,7 @@ pub fn extension() -> extension.Extension {
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
     [
+      extension.StartupPlugin(start_manager),
       extension.ServicePlugin(extension.Service(
         service.admission,
         service.handle,
@@ -36,7 +36,7 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    initialise,
+    ledger.initialise,
   )
 }
 
@@ -44,8 +44,7 @@ pub fn extension() -> extension.Extension {
 /// VM, under its own supervisor, idles while no bot is enabled, and stops when
 /// that storage closes (the daemon stopping, or a test's runtime), so a later
 /// store starts a manager of its own.
-fn initialise(db: store.Store) -> Result(Nil, String) {
-  use _ <- result.map(ledger.initialise(db))
+fn start_manager(db: store.Store) -> Result(Nil, String) {
   case manager.running() {
     True -> Nil
     False -> {
@@ -68,4 +67,5 @@ fn initialise(db: store.Store) -> Result(Nil, String) {
       Nil
     }
   }
+  Ok(Nil)
 }

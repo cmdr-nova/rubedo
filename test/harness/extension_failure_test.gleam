@@ -515,3 +515,57 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
   process.receive(closed, 0) |> should.equal(Error(Nil))
   store.close(ledger)
 }
+
+pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let worker =
+    extension.Extension(
+      "worker",
+      "reads committed schemas",
+      [],
+      [
+        extension.StartupPlugin(fn(ledger) {
+          store.snapshot(ledger, fn(db) {
+            store.one(
+              db,
+              "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('worker_schema','later_schema')",
+              [],
+              decode.field(0, decode.int, decode.success),
+              "missing",
+            )
+          })
+          |> should.equal(Ok(2))
+          Ok(Nil)
+        }),
+      ],
+      fn(ledger) {
+        store.query(ledger, store.exec(_, "CREATE TABLE worker_schema(value)"))
+      },
+    )
+  let failed =
+    extension.Extension("failed", "partial DDL", [], [], fn(ledger) {
+      let assert Ok(_) =
+        store.query(ledger, store.exec(_, "CREATE TABLE partial_schema(value)"))
+      Error("schema failed")
+    })
+  let later =
+    extension.Extension("later", "later schema", [], [], fn(ledger) {
+      store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
+    })
+  let assert Ok(#(installed, quarantined)) =
+    extension.install([worker, failed, later], [], ledger)
+  list.map(installed, fn(extension) { extension.name })
+  |> should.equal(["worker", "later"])
+  list.length(quarantined) |> should.equal(1)
+  store.query(ledger, fn(db) {
+    store.one(
+      db,
+      "SELECT COUNT(*) FROM sqlite_master WHERE name='partial_schema'",
+      [],
+      decode.field(0, decode.int, decode.success),
+      "missing",
+    )
+  })
+  |> should.equal(Ok(0))
+  store.close(ledger)
+}
