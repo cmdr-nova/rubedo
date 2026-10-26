@@ -361,6 +361,8 @@ class ExtensionTests(unittest.TestCase):
         self.assertLess(prompt.index("## Global user preferences"), positions[5])
         self.assertIn(".agents/a.MD", prompt)
         self.assertIn("~/.agents/a.md", prompt)
+        self.assertLess(positions[-1], prompt.index("### albedo/python-cells.md"))
+        self.assertEqual(prompt.count("### albedo/python-cells.md"), 1)
 
     def test_system_replacement_reads_only_highest_priority_match(self):
         root = self.app.workspace / "SYSTEM.md"

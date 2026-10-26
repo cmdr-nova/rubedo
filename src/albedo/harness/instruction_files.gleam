@@ -20,6 +20,7 @@ type Location {
   ProjectAlbedo
   GlobalAgents
   GlobalAlbedo
+  Builtin
 }
 
 type Candidate {
@@ -124,7 +125,14 @@ fn project(workspace: String) -> #(String, List(String)) {
 fn ordered(files: List(Candidate)) -> List(Candidate) {
   // Native discovery sorts within each directory; policy orders the locations.
   list.flat_map(
-    [ProjectRoot, ProjectAgents, ProjectAlbedo, GlobalAgents, GlobalAlbedo],
+    [
+      ProjectRoot,
+      ProjectAgents,
+      ProjectAlbedo,
+      GlobalAgents,
+      GlobalAlbedo,
+      Builtin,
+    ],
     fn(location) {
       list.filter(files, fn(file) {
         let Candidate(candidate_location, _, _) = file
@@ -137,7 +145,7 @@ fn ordered(files: List(Candidate)) -> List(Candidate) {
 fn scope(location: Location) -> String {
   case location {
     ProjectRoot | ProjectAgents | ProjectAlbedo -> "project"
-    GlobalAgents | GlobalAlbedo -> "global"
+    GlobalAgents | GlobalAlbedo | Builtin -> "global"
   }
 }
 

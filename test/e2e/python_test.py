@@ -524,6 +524,31 @@ class PythonToolsTests(unittest.TestCase):
         self.run_cell(f"await cells.run({rejected['cell_id']!r})", session)
         self.assertEqual((self.app.workspace / "made.txt").read_text(), "hi")
 
+    def test_a_failed_cell_names_its_repair(self):
+        session = self.app.session()
+        code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(x11)"
+        long = self.call({"code": code}, session)
+        repair = f"await cells.run({long['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
+        self.assertIn(
+            f"it is 12 lines. if the fix is small, repair it in place instead of resending it: {repair}",
+            long["output"],
+        )
+        fixed = self.run_cell(
+            f"await cells.run({long['cell_id']!r}, replacements=[('print(x11)', 'print(x10)')], allow_partial=True)",
+            session,
+        )
+        self.assertEqual(fixed["output"].splitlines()[-1], "10")
+        short = self.call({"code": "print(missing)"}, session)
+        self.assertIn(
+            f"repair with await cells.run({short['cell_id']!r}, replacements=[(old, new)], allow_partial=True)]",
+            short["output"],
+        )
+        unstarted = self.call({"code": "print(("}, session)
+        self.assertIn(
+            f"repair with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])]",
+            unstarted["output"],
+        )
+
     def test_cell_title_on_settled_entry_and_long_cell_progress(self):
         session = self.app.session()
         # Code longer than 512 codepoints so the title comment scrolls off the preview tail.

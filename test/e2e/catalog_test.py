@@ -230,6 +230,41 @@ class CatalogTest(unittest.TestCase):
             "LINKED_INSTRUCTION", self.provider.requests[-1]["request"]["instructions"]
         )
 
+    def test_a_builtin_instruction_loads_unless_turned_off(self):
+        def builtin(catalog):
+            return next(
+                row
+                for row in catalog["candidates"]
+                if row["kind"] == "instruction"
+                and row["title"] == "albedo/python-cells.md"
+            )
+
+        def instructions(session, prompt):
+            self.app.prompt(session, prompt).close()
+            self.app.idle(session)
+            return self.provider.requests[-1]["request"]["instructions"]
+
+        row = builtin(self.discovery())
+        self.assertEqual(row["preference_key"], "global:albedo/python-cells.md")
+        self.assertTrue(row["eligible"])
+        self.assertIn(
+            "### albedo/python-cells.md",
+            instructions(self.session, "with the built-in"),
+        )
+        other = self.app.session()
+        catalog = self.discovery(other)
+        self.change(
+            {
+                "catalog_revision": catalog["revision"],
+                "selection": {"instructions": {builtin(catalog)["id"]: False}},
+            },
+            other,
+        )
+        self.assertFalse(builtin(self.discovery(other))["eligible"])
+        self.assertNotIn(
+            "albedo/python-cells.md", instructions(other, "without the built-in")
+        )
+
     # exclusive: GET /settings validates every profile, so it fails while any concurrent test holds an invalid one
     @exclusive
     def test_workspace_move_changes_catalog_without_using_client_workspace(self):

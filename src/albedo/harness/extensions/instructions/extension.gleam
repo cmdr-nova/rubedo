@@ -12,7 +12,7 @@ pub fn extension() -> harness_extension.Extension {
 pub fn extension_at(home: String) -> harness_extension.Extension {
   harness_extension.Extension(
     "instructions",
-    "Autoload AGENTS.md, CLAUDE.md, and Markdown instructions from project and user agent directories.",
+    "Autoload AGENTS.md, CLAUDE.md, and Markdown instructions from project and user agent directories, then albedo's built-in ones.",
     [],
     [
       harness_extension.ManagedPlugin(fn(ledger, session, workspace) {

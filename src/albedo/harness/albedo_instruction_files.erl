@@ -20,8 +20,11 @@ discover_named(Workspace0, Home0, Name) ->
 
 discover_instructions(Workspace0, Home0) ->
     try
-        discover_checked(Workspace0, Home0, fun instruction_name/1,
-                         fun markdown/1, <<"instruction">>)
+        case discover_checked(Workspace0, Home0, fun instruction_name/1,
+                              fun markdown/1, <<"instruction">>) of
+            {ok, Files} -> {ok, Files ++ builtin_files()};
+            Error -> Error
+        end
     catch
         _:_ -> {error, <<"instruction file discovery failed">>}
     end.
@@ -85,6 +88,7 @@ inspect_file({candidate, Location, Display, Path}) ->
     Scope = case Location of
         global_agents -> <<"global:">>;
         global_albedo -> <<"global:">>;
+        builtin -> <<"global:">>;
         _ -> <<"project:">>
     end,
     Key = <<Scope/binary, Display/binary>>,
@@ -125,6 +129,13 @@ discover(Workspace, Home, RootMatch, DirectoryMatch) ->
     end,
     Project ++ Global.
 
+%% Instructions shipped with albedo live in priv/instructions and rank last.
+builtin_files() ->
+    case code:priv_dir(albedo) of
+        {error, _} -> [];
+        Priv -> directory_files(builtin, Priv, "instructions", fun markdown/1)
+    end.
+
 root_files(Workspace, Match) ->
     listed(project_root, Workspace, fun unicode:characters_to_binary/1, Match).
 
@@ -159,7 +170,9 @@ directory_display(Location, Directory, Entry)
     unicode:characters_to_binary(filename:join(Directory, Entry));
 directory_display(Location, Directory, Entry)
   when Location =:= global_agents; Location =:= global_albedo ->
-    unicode:characters_to_binary(filename:join(["~", Directory, Entry])).
+    unicode:characters_to_binary(filename:join(["~", Directory, Entry]));
+directory_display(builtin, _Directory, Entry) ->
+    unicode:characters_to_binary(filename:join("albedo", Entry)).
 
 read(Files, instructions) -> read_files(Files, ?MAX_FILE_BYTES, <<"instruction">>);
 read(Files, prompts) -> read_files(Files, unlimited, <<"prompt">>).
