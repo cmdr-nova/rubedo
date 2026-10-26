@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The gate before a commit. ./test.sh runs every check but only the e2e tests
 # the change touches (test/e2e/e2e_select.py picks them, and Go e2e only for a
-# cli/ change); ./test.sh --full runs everything, as CI does on every push.
+# cli/ change); ./test.sh --full runs everything, which CI does after a push to
+# main.
 #
 # test/quick.sh runs first, then the other quick checks. Then the daemon is
 # compiled once and every suite runs at the same time, each into its own log,

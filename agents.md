@@ -19,7 +19,7 @@ For Go changes, use the Go and gopls supplied by `nix develop` (they come from t
 - Rust (optional `view` renderer): `cargo test --release --locked --manifest-path native/render/Cargo.toml`
 - Static checks only (formatters, lints, type checks, generated-code checks), in seconds: `test/quick.sh`
 - Everything that must pass before a commit: `./test.sh`, which starts with `test/quick.sh` and runs every suite, but only the e2e tests the change touches (it prints which and why; Go e2e only for a `cli/` change)
-- Everything: `./test.sh --full`, which CI runs on every push to main (`.tangled/workflows/test.yml`, on spindle); run it yourself after changing the test harness or anything most tests depend on
+- Everything: `./test.sh --full`, which CI runs after a push to main (`.tangled/workflows/test.yml`, on spindle). Locally run `./test.sh`; the full run is CI's, and you watch it after a push the user approved
 
 Anything that opens a browser must set `ALBEDO_NO_BROWSER=1`; `test.sh` exports it for the whole gate.
 
@@ -50,7 +50,7 @@ Other sessions and agents often work in this checkout at the same time. Stage on
 
 `jj` doesn't support git hooks (e.g. `pre-commit`), so you will need to run `test/quick.sh` before every commit or set up an alias for it.
 
-If "push" could mean `main`, a branch, or a pull request, ask which before pushing.
+Do not push to `main` on your own. When a change is ready and `./test.sh` passed, say so and ask; push only once you and the user both agree it belongs on main. Then watch the CI run that push starts (the full suite) until it finishes, and treat a failure there as yours to look into. If "push" could mean `main`, a branch, or a pull request, ask which before pushing.
 
 A push that fails with tangled's `too many concurrent operations from your address` is a rate limit, not a rejection: retry after about 15 seconds.
 
