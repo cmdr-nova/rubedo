@@ -1,0 +1,175 @@
+//go:build unix
+
+// A stale daemon.json is told from a live one by who holds the home lock, so
+// these tests need a second process holding it: fcntl locks never conflict
+// with their own process, and a reused pid is any other live process.
+package localdaemon
+
+import (
+	"albedo/cli/internal/daemon"
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestHomeLockHelperProcess(t *testing.T) {
+	home := os.Getenv("ALBEDO_HOME_LOCK_HELPER")
+	if home == "" {
+		return
+	}
+	file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		panic(err)
+	}
+	// The range SQLite's BEGIN EXCLUSIVE write-locks.
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset + 2, Len: 510}
+	if err := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock); err != nil {
+		panic(err)
+	}
+	fmt.Println("held")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
+// holdHomeLock returns the pid of a process holding home's daemon lock until
+// the test ends.
+func holdHomeLock(t *testing.T, home string) int {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(executable, "-test.run=^TestHomeLockHelperProcess$")
+	cmd.Env = append(os.Environ(), "ALBEDO_HOME_LOCK_HELPER="+home)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		_ = cmd.Wait()
+	})
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); line != "held\n" {
+		t.Fatalf("home lock helper did not take the lock: %q, %v", line, err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	// pid 1 is always alive and, owned by root, answers kill(1, 0) with EPERM:
+	// what a recorded pid looks like once another process has reused it.
+	for _, test := range []struct {
+		name  string
+		owner bool
+		stale bool
+	}{
+		{name: "reused pid", stale: true},
+		{name: "home held by another process", owner: true, stale: true},
+		{name: "home held by the recorded daemon", owner: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			home := t.TempDir()
+			pid := 1
+			if test.owner {
+				holder := holdHomeLock(t, home)
+				if !test.stale {
+					pid = holder
+				}
+			}
+			writeDiscovery(t, home, daemon.ConnectionSnapshot{Pid: pid, Port: refused, Token: "token", Version: daemon.ProtocolVersion})
+			found, err := Discover(t.Context(), home)
+			if test.stale {
+				if err != nil || found.Kind != Stale {
+					t.Fatalf("record without a live owner was not stale: %+v, %v", found, err)
+				}
+				return
+			}
+			if local, ok := errors.AsType[*LocalError](err); !ok || local.Kind != UnreachableDaemon {
+				t.Fatalf("live owner with a refused port was not unreachable: %+v, %v", found, err)
+			}
+		})
+	}
+}
+
+// A real daemon normally exits before cancellation can reach the stop wait.
+func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) {
+	home := t.TempDir()
+	owner := holdHomeLock(t, home)
+	executable := filepath.Join(t.TempDir(), "replacement")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_DAEMON", executable)
+	shutdownAcknowledged := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server":
+			_, _ = fmt.Fprint(w, readyServer)
+		case "/server/shutdown":
+			w.WriteHeader(202)
+			_, _ = fmt.Fprint(w, `{"instance_id":"instance-a","state":"draining"}`)
+			w.(http.Flusher).Flush()
+			close(shutdownAcknowledged)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	snapshot := daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Pid: owner, Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest", InstanceID: "instance-a"}
+	writeDiscovery(t, home, snapshot)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := Upgrade(ctx, LocalOptions{HomeDir: home}, snapshot)
+		finished <- err
+	}()
+	select {
+	case <-shutdownAcknowledged:
+	case <-time.After(time.Second):
+		t.Fatal("upgrade did not request shutdown")
+	}
+	// The acknowledged owner deliberately keeps the home lock, holding Upgrade
+	// in its exit wait until the caller cancels.
+	select {
+	case err := <-finished:
+		t.Fatalf("upgrade returned before the live process exited: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-finished:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("upgrade lost cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upgrade did not cancel its exit wait")
+	}
+	if _, err := os.Stat(filepath.Join(home, "replacement-started")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled upgrade launched a replacement: %v", err)
+	}
+}

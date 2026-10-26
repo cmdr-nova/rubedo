@@ -61,6 +61,10 @@ still owns `daemon.lock`. Launcher acquisition and the replacement's startup
 each wait up to five minutes, renewing a 60-second idle budget when `daemon.log`
 grows. Discovery and an approved daemon shutdown retain a 30-second budget.
 A live PID alone is not progress. A caller's cancellation or earlier deadline still wins.
+`daemon.json` is stale when its port refuses connections and its pid does not
+hold `daemon.lock`: the CLI asks the OS who holds SQLite's lock bytes
+(`F_GETLK`), since a recorded pid can be reused by any process after a crash or
+reboot. An approved shutdown likewise waits for the old pid to release that lock.
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.
 

@@ -4,8 +4,10 @@ package localdaemon
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 )
 
@@ -27,12 +29,27 @@ func passFileLimit() {
 	}
 }
 
-func processAlive(pid int) bool {
-	if pid <= 0 {
+// SQLite's unix VFS locks the 512 bytes at this offset of a database file.
+const sqliteLockOffset = 0x40000000
+
+// ownsHome reports whether pid holds the exclusive SQLite lock the daemon
+// keeps on home's daemon.lock. The OS drops that lock when its holder dies,
+// so a process that reuses the pid never holds it. A lock that cannot be
+// read, or whose holder is in another pid namespace (pid 0), counts as held.
+func ownsHome(home string, pid int) bool {
+	file, err := os.Open(filepath.Join(home, "daemon.lock"))
+	if errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err != nil {
+		return true
+	}
+	defer file.Close()
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset, Len: 512}
+	if syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) != nil {
+		return true
+	}
+	return lock.Type != syscall.F_UNLCK && (lock.Pid == 0 || int(lock.Pid) == pid)
 }
 
 func tryLauncherLock(file *os.File) (bool, error) {

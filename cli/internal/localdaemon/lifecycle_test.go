@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -28,67 +29,6 @@ func writeDiscovery(t *testing.T, home string, snapshot daemon.ConnectionSnapsho
 	}
 	if err := os.WriteFile(filepath.Join(home, "daemon.json"), data, 0600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A real daemon normally exits before cancellation can reach the stop wait.
-func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) {
-	if processAlive(0) {
-		t.Skip("local process inspection is unsupported")
-	}
-	home := t.TempDir()
-	executable := filepath.Join(t.TempDir(), "replacement")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ALBEDO_DAEMON", executable)
-	shutdownAcknowledged := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/server":
-			_, _ = fmt.Fprint(w, readyServer)
-		case "/server/shutdown":
-			w.WriteHeader(202)
-			_, _ = fmt.Fprint(w, `{"instance_id":"instance-a","state":"draining"}`)
-			w.(http.Flusher).Flush()
-			close(shutdownAcknowledged)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	snapshot := daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Pid: os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest", InstanceID: "instance-a"}
-	writeDiscovery(t, home, snapshot)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	finished := make(chan error, 1)
-	go func() {
-		_, err := Upgrade(ctx, LocalOptions{HomeDir: home}, snapshot)
-		finished <- err
-	}()
-	select {
-	case <-shutdownAcknowledged:
-	case <-time.After(time.Second):
-		t.Fatal("upgrade did not request shutdown")
-	}
-	// The acknowledged process deliberately remains alive, keeping Upgrade in
-	// its exit wait until the caller cancels.
-	select {
-	case err := <-finished:
-		t.Fatalf("upgrade returned before the live process exited: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	cancel()
-	select {
-	case err := <-finished:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("upgrade lost cancellation: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("upgrade did not cancel its exit wait")
-	}
-	if _, err := os.Stat(filepath.Join(home, "replacement-started")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("canceled upgrade launched a replacement: %v", err)
 	}
 }
 
@@ -224,7 +164,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 				writeDiscovery(t, home, daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Pid: os.Getpid(), Token: "t", Version: daemon.ProtocolVersion})
 				operation = func(ctx context.Context) error { _, err := Discover(ctx, home); return err }
 			} else {
-				if processAlive(0) {
+				if runtime.GOOS == "windows" {
 					t.Skip("advisory locking requires Unix")
 				}
 				executable := filepath.Join(t.TempDir(), "unused-daemon")

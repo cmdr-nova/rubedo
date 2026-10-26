@@ -12,8 +12,8 @@ func detach(cmd *exec.Cmd) {}
 
 func passFileLimit() {}
 
-// processAlive cannot be checked portably here; assume the lock holder is live.
-func processAlive(int) bool { return true }
+// ownsHome cannot read the home lock here; assume its recorded owner is live.
+func ownsHome(string, int) bool { return true }
 
 func tryLauncherLock(*os.File) (bool, error) {
 	return false, errors.New("local daemon launch requires a platform with advisory file locks")

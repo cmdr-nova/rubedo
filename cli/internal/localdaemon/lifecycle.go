@@ -109,7 +109,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		if ctx.Err() != nil {
 			return Discovery{}, ctx.Err()
 		}
-		if !processAlive(snapshot.Pid) && endpointRefused(err) {
+		if endpointRefused(err) && !ownsHome(homeDir, snapshot.Pid) {
 			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
 		}
 		if api, ok := errors.AsType[*daemon.APIError](err); ok {
@@ -360,7 +360,7 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 		if stopErr != nil {
 			return nil, stopErr
 		}
-		for processAlive(discovery.Snapshot.Pid) {
+		for ownsHome(home, discovery.Snapshot.Pid) {
 			if err := waitForPoll(ctx); err != nil {
 				return nil, err
 			}

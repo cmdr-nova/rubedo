@@ -34,7 +34,8 @@ Offline cleanup in `cli/internal/storage` takes the same lock after confirmation
 before it revalidates candidates. Its Gleam helper holds ownership through file
 deletion and vacuum. Daemon startup refuses while maintenance owns the home,
 before it touches application storage. Neither owner commits the lock transaction,
-changes its journal mode, or replaces the lock file. Cleanup checks health for
+changes its journal mode, or replaces the lock file; the CLI reads the lock's
+holder to tell a stale `daemon.json` from a live daemon. Cleanup checks health for
 diagnostics; only exclusive ownership permits offline mutation. The CLI checks
 cancellation before sending authorization; it does not rely on asynchronous
 helper termination to prevent an already-cancelled cleanup from starting.
