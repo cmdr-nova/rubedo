@@ -20,6 +20,7 @@ import (
 
 type artifactOpenResult struct {
 	Notice string
+	Copied string
 	Err    error
 }
 
@@ -33,22 +34,23 @@ func artifactRow(activity daemon.ToolActivity, width int) string {
 		label = fmt.Sprintf("↗ open artifact albedo updated: %s · v%d", activity.Target, activity.Artifact.Version)
 	}
 	key := activity.Artifact.ID + "." + strconv.FormatInt(activity.Artifact.Version, 10)
-	return fit(rowAction{verb: verbArtifact, key: key}.mark()+DefaultStyles.Busy.Render(label), "", width)
+	tail := DefaultStyles.Faint.Render(" · ") + DefaultStyles.Muted.Render("⧉")
+	return fit(rowAction{verb: verbArtifact, key: key}.mark()+DefaultStyles.Busy.Render(label), tail, width)
 }
 
-// openArtifactAction opens the version a row names. The first version's row
-// names none, so it opens the address that follows the newest, and the tab
-// reloads itself as the agent revises the page.
-func (m ChatModel) openArtifactAction(key string) tea.Cmd {
+// openArtifactAction opens or copies the version a row names. The first
+// version's row names none, so it uses the address that follows the newest,
+// and a tab reloads itself as the agent revises the page.
+func (m ChatModel) openArtifactAction(key string, copyURL bool) tea.Cmd {
 	id, versionText, ok := strings.Cut(key, ".")
 	version, err := strconv.ParseInt(versionText, 10, 64)
 	if !ok || id == "" || err != nil || version < 1 || m.artifactConn == nil {
 		return func() tea.Msg { return artifactOpenResult{Err: errors.New("artifact details are unavailable")} }
 	}
-	return openArtifactCmd(m.artifactConn, m.openBrowser, id, version)
+	return openArtifactCmd(m.artifactConn, m.openBrowser, id, version, copyURL)
 }
 
-func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id string, version int64) tea.Cmd {
+func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id string, version int64, copyURL bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -73,6 +75,9 @@ func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id strin
 			shown = strconv.FormatInt(version, 10)
 		}
 		target := strings.TrimRight(base, "/") + "/frame/" + id + "." + key + "/" + shown + "/"
+		if copyURL {
+			return artifactOpenResult{Copied: target}
+		}
 		if openBrowser != nil {
 			openBrowser(target)
 		}
