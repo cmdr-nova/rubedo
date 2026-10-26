@@ -196,10 +196,11 @@ pub fn choices_in(
 
 /// Runtime validation precedes this call. Recheck the captured validators
 /// inside the transaction so a concurrent family change cannot authorize it.
+/// Returns the saved session and the other sessions whose pin number changed.
 pub fn commit_in(
   db: sqlight.Connection,
   edit: Edit,
-) -> Result(Configuration, String) {
+) -> Result(#(Configuration, List(String)), String) {
   store.transaction(db, fn() {
     let candidate = edit.candidate
     use _ <- result.try(family.available_in(db, candidate.id))
@@ -262,7 +263,12 @@ pub fn commit_in(
             ],
           ),
         )
-        use _ <- result.try(move_pin(db, candidate.id, pinned, edit.pin_before))
+        use renumbered <- result.try(move_pin(
+          db,
+          candidate.id,
+          pinned,
+          edit.pin_before,
+        ))
         use _ <- result.try(
           store.run(db, "DELETE FROM session_selection WHERE session=?", [
             sqlight.text(candidate.id),
@@ -307,30 +313,44 @@ pub fn commit_in(
           }),
         )
         read_in(db, candidate.id)
+        |> result.map(fn(saved) { #(saved, renumbered) })
       }
     }
   })
 }
 
 /// Puts a pinned session before another pinned one, or last, and numbers the
-/// pins from 0 again. Only rows whose number changes are written.
+/// pins from 0 again. Only rows whose number changes are written; the other
+/// sessions among them are returned, for the caller to announce.
 fn move_pin(
   db: sqlight.Connection,
   id: String,
   pinned: Bool,
   before: Option(Option(String)),
-) -> Result(Nil, String) {
+) -> Result(List(String), String) {
   case before, pinned {
-    None, _ -> Ok(Nil)
+    None, _ -> Ok([])
     Some(_), False -> Error("pin_move_unpinned")
     Some(target), True -> {
-      use pins <- result.try(store.rows(
-        db,
-        "SELECT id FROM sessions WHERE pinned=1 ORDER BY pin_order,id",
-        [],
-        decode.field(0, decode.string, decode.success),
-      ))
-      let others = list.filter(pins, fn(pin) { pin != id })
+      use pins <- result.try(
+        store.rows(
+          db,
+          "SELECT id,COALESCE(pin_order,-1) FROM sessions WHERE pinned=1 ORDER BY pin_order,id",
+          [],
+          {
+            use pin <- decode.field(0, decode.string)
+            use order <- decode.field(1, decode.int)
+            decode.success(#(pin, order))
+          },
+        ),
+      )
+      let others =
+        list.filter_map(pins, fn(pin) {
+          case pin.0 == id {
+            True -> Error(Nil)
+            False -> Ok(pin.0)
+          }
+        })
       use placed <- result.try(case target {
         None -> Ok(list.append(others, [id]))
         Some(target) ->
@@ -347,14 +367,26 @@ fn move_pin(
               )
           }
       })
-      list.index_map(placed, fn(pin, order) { #(pin, order) })
-      |> list.try_each(fn(entry) {
-        store.run(
-          db,
-          "UPDATE sessions SET pin_order=?,config_revision=config_revision+1 WHERE id=? AND pin_order IS NOT ?",
-          [sqlight.int(entry.1), sqlight.text(entry.0), sqlight.int(entry.1)],
-        )
-      })
+      let moved =
+        list.index_map(placed, fn(pin, order) { #(pin, order) })
+        |> list.filter(fn(entry) { !list.contains(pins, entry) })
+      use _ <- result.try(
+        list.try_each(moved, fn(entry) {
+          store.run(
+            db,
+            "UPDATE sessions SET pin_order=?,config_revision=config_revision+1 WHERE id=?",
+            [sqlight.int(entry.1), sqlight.text(entry.0)],
+          )
+        }),
+      )
+      Ok(
+        list.filter_map(moved, fn(entry) {
+          case entry.0 == id {
+            True -> Error(Nil)
+            False -> Ok(entry.0)
+          }
+        }),
+      )
     }
   }
 }

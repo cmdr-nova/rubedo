@@ -93,7 +93,7 @@ pub fn change(
       || candidate.model != current.model
       || candidate.effort != current.effort
       || protocol != state.info.protocol
-    use saved <- result.try(
+    use #(saved, renumbered) <- result.try(
       with_settings_lock(
         state.home,
         fn() {
@@ -134,11 +134,11 @@ pub fn change(
         fn() { Error("settings_unavailable") },
       ),
     )
-    Ok(#(state, protocol, saved, model_changed, window_changed))
+    Ok(#(state, protocol, saved, renumbered, model_changed, window_changed))
   }
   case prepared {
     Error(error) -> #(state, Error(error))
-    Ok(#(state, protocol, saved, model_changed, window_changed)) -> {
+    Ok(#(state, protocol, saved, renumbered, model_changed, window_changed)) -> {
       let history = case model_changed {
         True ->
           option.map(state.history, session_history.tag_unknown_provider(
@@ -165,7 +165,15 @@ pub fn change(
           },
         )
       let base = "/sessions/" <> state.info.id
-      bus.invalidate(["/sessions", base], [state.info.id], False)
+      bus.invalidate(
+        [
+          "/sessions",
+          base,
+          ..list.map(renumbered, fn(session) { "/sessions/" <> session })
+        ],
+        [state.info.id, ..renumbered],
+        False,
+      )
       let state = state |> session_state.invalidate("session", base)
       let state = case model_changed || window_changed {
         True -> state |> session_state.invalidate("context", base <> "/context")
