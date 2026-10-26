@@ -27,7 +27,14 @@
 
   let chosen = $state<boolean | null>(null);
   let element = $state<HTMLElement>();
-  const open = $derived(chosen ?? live);
+  // Thoughts show their first lines; a click shows the rest, and keeps this
+  // stretch open when a tool call or prose follows.
+  let whole = $state(new Set<number>());
+  const open = $derived(chosen ?? (live || whole.size > 0));
+  const keyed = $derived.by(() => {
+    let thoughts = 0;
+    return steps.map((step) => (step.kind === 'thinking' ? { step, key: `thought:${thoughts}`, thought: thoughts++ } : { step, key: step.key, thought: -1 }));
+  });
   const tools = $derived(steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])));
   const summary = $derived(
     summarize(
@@ -83,11 +90,9 @@
     });
   });
 
-  // Thoughts show their first lines; a click shows the rest.
-  let whole = $state(new Set<string>());
-  function toggle(key: string) {
+  function toggle(thought: number) {
     const next = new Set(whole);
-    if (!next.delete(key)) next.add(key);
+    if (!next.delete(thought)) next.add(thought);
     whole = next;
   }
 
@@ -118,9 +123,9 @@
   {/each}
   {#if open}
     <div class="steps">
-      {#each steps as step (step.key)}
+      {#each keyed as { step, key, thought } (key)}
         {#if step.kind === 'thinking'}
-          <button class="thought" data-entry={step.key} class:whole={whole.has(step.key)} onclick={() => toggle(step.key)}><Markdown text={step.text} /></button>
+          <button class="thought" data-entry={step.key} class:whole={whole.has(thought)} onclick={() => toggle(thought)}><Markdown text={step.text} /></button>
         {:else if step.kind === 'tool'}
           <ToolStep entry={step.entry} name={step.name} done={step.done} {transcript} />
         {:else if step.kind === 'progress'}

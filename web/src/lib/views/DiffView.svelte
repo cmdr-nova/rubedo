@@ -69,6 +69,7 @@
         --diffs-line-height: 19px;
       }`,
     });
+    created.render({ fileDiff: untrack(() => parsed), containerWrapper: container });
     view = created;
     return () => {
       created.cleanUp();

@@ -236,11 +236,13 @@ export class Transcript {
         const known = new Set(this.entries.map((entry) => entry.id));
         const fresh = page.items.filter((entry) => !known.has(entry.id));
         if (fresh.length) {
-          const arrived = this.#merge(await this.#hydrateText(fresh));
-          const made = opened ? (await Promise.all(arrived.map(madeBy))).flat() : [];
+          const hydrated = await this.#hydrateText(fresh);
+          const made = opened ? (await Promise.all(hydrated.map(madeBy))).flat() : [];
+          const arrived = this.#merge(hydrated);
           if (made.length) this.made = [...this.made, ...made];
           const answered = new Set(arrived.map((entry) => entry.input_id));
           this.pending = this.pending.filter((send) => !answered.has(send.id));
+          if (arrived.some((entry) => ['thinking', 'assistant', 'tool_call'].includes(entry.kind))) this.#clearReplaced();
         }
         if (!page.newer || !fresh.length) return;
       }
@@ -322,12 +324,16 @@ export class Transcript {
     clearTimeout(this.#settle);
     this.#settle = setTimeout(async () => {
       await this.poll().catch(() => {});
-      const replacing = this.#replacing;
-      this.#replacing = [];
-      if (replacing === 'all') this.live = [];
-      else if (replacing.length) this.live = this.live.filter((item) => !replacing.includes(item.id));
+      this.#clearReplaced();
       if (this.phase === 'idle') [this.live, this.progress] = [[], []];
     }, 60);
+  }
+
+  #clearReplaced() {
+    const replacing = this.#replacing;
+    this.#replacing = [];
+    if (replacing === 'all') this.live = [];
+    else if (replacing.length) this.live = this.live.filter((item) => !replacing.includes(item.id));
   }
 
   async send(text: string, images: Attached[] = []) {
@@ -479,7 +485,7 @@ function group(blocks: Block[]): Group[] {
     const last = groups.at(-1);
     if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'progress') {
       if (last?.kind === 'work') last.steps.push(block);
-      else groups.push({ kind: 'work', key: `work:${block.key}`, steps: [block] });
+      else groups.push({ kind: 'work', key: last ? `work:${last.key}` : 'work:root', steps: [block] });
     } else groups.push(block);
   }
   return groups;

@@ -8,8 +8,11 @@
   import { readTurn, turnChanges, type FileChanges } from '../review';
   import { sessions } from '../sessions.svelte';
 
+  import type { Component } from 'svelte';
+
   // The highlighter is large; it loads with the first review.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);
+  let View = $state.raw<Component<{ key: string; path: string; change: number; diff: string; oncomment?: (range: SelectedLineRange) => void }>>();
 
   // A turn's changes, file by file, read from its history and highlighted:
   // the files with their counts, then each file's diffs in order. It is the
@@ -67,7 +70,8 @@
         const arrived = await (after === undefined ? readTurn(sessionId, turnId, from) : readTurn(sessionId, turnId, after + 1, false));
         if (entries.length && !arrived.length) return;
         entries = [...entries, ...arrived];
-        const found = await turnChanges(entries, read);
+        const [found, loaded] = await Promise.all([turnChanges(entries, read), DiffView]);
+        View = loaded;
         const before = new Map(files?.map((file) => [file.path, file.changes.length]) ?? []);
         if (files) for (const file of found) if (before.get(file.path) !== file.changes.length) glow(file.path);
         files = found;
@@ -111,12 +115,16 @@
     if (target) scroll(target);
   }
 
-  // Asked from a work line in the chat: bring that file into view.
+  // Asked from a work line in the chat: bring that file into view once.
+  let jumped: number | undefined;
   $effect(() => {
     const path = jump?.path;
-    jump?.at;
+    const at = jump?.at;
+    if (!path || at === undefined || at === jumped) return;
     const index = files?.findIndex((file) => file.path === path) ?? -1;
-    if (index >= 0) requestAnimationFrame(() => show(index));
+    if (index < 0) return;
+    jumped = at;
+    requestAnimationFrame(() => show(index));
   });
 </script>
 
@@ -144,9 +152,9 @@
           {#if change.reason}
             <p class="quiet">no diff to show: {change.reason}</p>
           {:else}
-            {#await DiffView then View}
+            {#if View}
               <View key={keyOf(file.path, step)} path={file.path} change={step} diff={change.diff} oncomment={oncomment && ((range) => oncomment(file.path, step, range))} />
-            {/await}
+            {/if}
           {/if}
         {/each}
       </section>

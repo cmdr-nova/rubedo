@@ -75,6 +75,6 @@ export async function enhance(root: HTMLElement) {
       }, 1200);
     });
     pre.replaceWith(wrap);
-    wrap.append(button, pre);
+    wrap.append(pre, button);
   }
 }

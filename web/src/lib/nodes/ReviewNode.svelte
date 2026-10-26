@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
   import type { NodeProps } from '@xyflow/svelte';
+  import { tick } from 'svelte';
   import { useViewport } from '@xyflow/svelte';
   import { diffKey, diffs, quoteLines } from '../anchors';
   import { sendMessage, uuidv7 } from '../api';
@@ -26,8 +27,11 @@
   let summary = $state('');
   let sending = $state(false);
   let problem = $state('');
+  let pinned = false;
+  let lastTop = 0;
   // Where the last press in the window was, so a note lands level with the line it came from.
   let pointerY = 0;
+  const hasFiles = $derived(!!files?.length);
 
   const notes = $derived(boards.board?.notesOn(id) ?? []);
   const waiting = $derived(notes.filter((note) => !note.data.sent && note.data.text.trim()));
@@ -40,8 +44,46 @@
     if (!body) return;
     const zoom = viewport.current.zoom || 1;
     const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / zoom - 8;
+    pinned = body.scrollHeight - top - body.clientHeight < 40;
     body.scrollTo({ top, behavior: 'smooth' });
   }
+
+  function scrolled() {
+    if (!body) return;
+    if (body.scrollHeight - body.scrollTop - body.clientHeight < 40) pinned = true;
+    else if (body.scrollTop < lastTop) pinned = false;
+    lastTop = body.scrollTop;
+  }
+
+  function toBottom() {
+    if (!body) return;
+    body.scrollTop = body.scrollHeight;
+    lastTop = body.scrollTop;
+  }
+
+  // Stay at the bottom as new changes arrive, while the reader is at the end.
+  $effect(() => {
+    data.sessionId;
+    data.turnId;
+    const content = body?.firstElementChild;
+    if (!body || !content || !hasFiles) return;
+    let settled = false;
+    let lastHeight = content.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (!body) return;
+      const height = content.clientHeight;
+      if (!settled) {
+        settled = true;
+        pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+        lastTop = body.scrollTop;
+      } else if (pinned && height > lastHeight) {
+        toBottom();
+      }
+      lastHeight = height;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  });
 
   /** Leaves a note beside the window, level with the lines it is about. */
   function comment(path: string, change: number, range: SelectedLineRange) {
@@ -83,7 +125,7 @@
     {/if}
   {/snippet}
 
-  <div class="review nowheel" bind:this={body}>
+  <div class="review nowheel" bind:this={body} onscroll={scrolled}>
     <ReviewView
       sessionId={data.sessionId}
       turnId={data.turnId}
@@ -94,7 +136,11 @@
       {scroll}
       oncomment={comment}
       {count}
-      onfiles={(found) => (files = found)}
+      onfiles={(found) => {
+        const had = !!files?.length;
+        files = found;
+        if (had && pinned) tick().then(toBottom);
+      }}
     />
   </div>
   {#if files?.length}

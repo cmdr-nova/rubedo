@@ -86,14 +86,15 @@
   }
   .markdown :global(pre) {
     padding: 10px 12px;
-    overflow-x: auto;
     font-size: calc(12px * var(--canvas-scale));
     line-height: 1.5;
+    white-space: pre-wrap;
     background: var(--well);
     border-radius: 10px;
-    scrollbar-width: thin;
+    cursor: text;
   }
   .markdown :global(pre code) {
+    display: block;
     padding: 0;
     font-size: inherit;
     background: none;
@@ -118,6 +119,7 @@
     border: 1px solid var(--line);
     border-radius: 6px;
     cursor: pointer;
+    user-select: none;
     opacity: 0;
     transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
   }

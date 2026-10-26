@@ -81,7 +81,7 @@
     while (row && !row.hasAttribute('data-end') && !row.classList.contains('user')) row = row.nextElementSibling;
     hot = row?.getAttribute('data-end') ?? null;
   }
-  const last = $derived(transcript.groups.at(-1));
+  const last = $derived(transcript.groups.findLast((group) => group.kind !== 'user' || group.state === 'seen'));
   const activity = $derived(session?.activity?.lines.findLast((line) => line.text.trim())?.text.trim() ?? '');
 
   let scroller = $state<HTMLElement>();
@@ -327,7 +327,7 @@
             <Markdown text={group.text} />
           </div>
         {:else if group.kind === 'work'}
-          <WorkSteps steps={group.steps} live={running && group === last} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
+          <WorkSteps steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
           <p class="end" class:hot={hot === group.key} data-end={group.key}>
             <span class="face kaomoji" title={group.mood}>{face(group.mood, group.seed)}</span>
@@ -364,7 +364,7 @@
               <span>changes</span>
               <button onclick={() => (shown = null)} aria-label="close the changes">close</button>
             </header>
-            <ReviewView sessionId={sessionId} turnId={shown.turnId} from={shown.from} workspace={session?.workspace ?? ''} jump={shown.jump} keyOf={(path, change) => `${windowId}#${path}#${change}`} />
+            <ReviewView sessionId={sessionId} turnId={shown.turnId} from={shown.from} workspace={session?.workspace ?? ''} jump={shown.jump} keyOf={(path, change) => `${windowId}#${path}#${change}`} onfiles={() => pinned && toBottom()} />
           </section>
         {/if}
       {/each}
