@@ -140,6 +140,18 @@ Kernel upgrade completion keeps its repeated wait until completion or owner
 death. Session closure also waits for owner termination after the acknowledgment.
 These lifetime protocols need more than a finite request/reply call.
 
+A wait nested inside another must end first, so the inner failure reaches the
+caller as a typed error instead of the outer call timing out over it: a stop's
+signal helper (`HELPER_WAIT`) under `StopJob`'s call, `peek_commands` under
+`session.commands`, the daemon's sign-in owner wait under the CLI's request
+timeout, a test fixture's waits under eunit's 50 s kill. Widen the outer
+deadline with the inner one, or neither. Before widening for a flake, measure
+what the wait covers: a wait that normally returns in milliseconds is a
+ceiling and only slows a real failure. A test whose result depends on how long
+something took needs the race removed where an event can replace the clock;
+where the clock is the thing under test (a `run()` deadline, the warm cache
+window), widening is the fix.
+
 ## registry host lookup
 
 `daemon/registry.host` owns the five-second runtime-host lookup. Callers retain
