@@ -412,7 +412,7 @@ pub fn peek_commands(
   id: String,
   cwd: String,
 ) -> Result(#(List(command.Command), command.Context), String) {
-  actor.call(runtime.subject, 30_000, runtime_state.Peek(id, cwd, _))
+  actor.call(runtime.subject, 15_000, runtime_state.Peek(id, cwd, _))
 }
 
 pub fn stop(runtime: Runtime) -> Nil {

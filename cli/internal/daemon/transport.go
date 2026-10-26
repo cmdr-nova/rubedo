@@ -17,11 +17,7 @@ func executeMutation(ctx context.Context, conn *Connection, operation operation,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	timeout := operation.Timeout
-	if timeout <= 0 {
-		timeout = 20 * time.Second
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, operation.timeout())
 	defer cancel()
 	status := 0
 	body, err := requestBytes(reqCtx, conn, operation, responseLimits{successStatuses: statuses, status: &status, bodyBytes: 1024 * 1024, errorBytes: 64 * 1024})
@@ -40,6 +36,14 @@ func executeMutation(ctx context.Context, conn *Connection, operation operation,
 	return nil
 }
 
+// timeout is how long one attempt may take: the operation's own, else 20 s.
+func (o operation) timeout() time.Duration {
+	if o.Timeout > 0 {
+		return o.Timeout
+	}
+	return 20 * time.Second
+}
+
 func executeRead(ctx context.Context, conn *Connection, operation operation, decode func([]byte) error) error {
 	if conn == nil {
 		return errors.New("not connected to Albedo")
@@ -47,7 +51,7 @@ func executeRead(ctx context.Context, conn *Connection, operation operation, dec
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, operation.timeout())
 	defer cancel()
 	body, err := requestBytes(requestCtx, conn, operation, responseLimits{successStatus: http.StatusOK, bodyBytes: 1024 * 1024, errorBytes: 64 * 1024})
 	if err != nil {

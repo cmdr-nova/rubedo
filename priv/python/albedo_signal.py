@@ -90,6 +90,6 @@ if __name__ == "__main__":
     # Default SIGALRM terminates even a wedged interpreter; no Python handler.
     # The owning port waits longer than this before reporting a helper timeout.
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(10)
+    signal.alarm(3)
     request = sys.argv[1] if len(sys.argv) > 1 else "{}"
     sys.exit(main(sys.stdin.readline() if request == "-" else request))

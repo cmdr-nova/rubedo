@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon/protocol"
@@ -81,6 +82,10 @@ func loginValue(w protocol.Login, etag string) (SignInStatus, error) {
 	return r, nil
 }
 
+// signInTimeout outlasts the daemon's own 60 s wait for its sign-in owner, so a
+// busy owner reads as the daemon's timeout, not the client's.
+const signInTimeout = 70 * time.Second
+
 // StartSignInWithID retains the same admitted intent when a transport failure is retried.
 func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow string, values map[string]json.RawMessage) (StartedSignIn, error) {
 	result := StartedSignIn{ID: id}
@@ -91,7 +96,7 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 	}
 	op := operation{Capability: "provider_auth", Name: "start provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewCreateLoginRequestWithBody(base, id, "application/json", body)
-	}, Body: json.RawMessage(frozen), Validator: &result.ETag, Policy: noRecovery}
+	}, Body: json.RawMessage(frozen), Validator: &result.ETag, Policy: noRecovery, Timeout: signInTimeout}
 	for attempt := range 2 {
 		err = executeMutation(ctx, conn, op, []int{201, 200}, func(data []byte, _ int) error {
 			var w protocol.Login
@@ -137,7 +142,7 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 func PollSignIn(ctx context.Context, conn *Connection, id string) (SignInStatus, error) {
 	var result SignInStatus
 	var etag string
-	err := executeRead(ctx, conn, operation{Capability: "provider_auth", Name: "read provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) { return protocol.NewGetLoginRequest(base, id) }, Validator: &etag, Policy: readRecovery}, func(data []byte) error {
+	err := executeRead(ctx, conn, operation{Capability: "provider_auth", Name: "read provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) { return protocol.NewGetLoginRequest(base, id) }, Validator: &etag, Policy: readRecovery, Timeout: signInTimeout}, func(data []byte) error {
 		var w protocol.Login
 		if err := decodeRequired(data, &w); err != nil {
 			return err
@@ -159,7 +164,7 @@ func SignInInput(ctx context.Context, conn *Connection, id, input, etag string) 
 	var next string
 	return executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "answer provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewAnswerLoginRequestWithBody(base, id, &protocol.AnswerLoginParams{IfMatch: etag}, "application/merge-patch+json", body)
-	}, Body: protocol.LoginPatch{Response: &input}, Headers: headers, Validator: &next, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+	}, Body: protocol.LoginPatch{Response: &input}, Headers: headers, Validator: &next, Policy: noRecovery, Timeout: signInTimeout}, []int{200}, func(data []byte, _ int) error {
 		var w protocol.Login
 		if err := decodeRequired(data, &w); err != nil {
 			return err
@@ -171,7 +176,7 @@ func SignInInput(ctx context.Context, conn *Connection, id, input, etag string) 
 func CancelSignIn(ctx context.Context, conn *Connection, id string) error {
 	return executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "cancel provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewCancelLoginRequest(base, id)
-	}, Policy: noRecovery}, []int{204}, func([]byte, int) error { return nil })
+	}, Policy: noRecovery, Timeout: signInTimeout}, []int{204}, func([]byte, int) error { return nil })
 }
 func SelectProfileAccount(ctx context.Context, conn *Connection, profile string, account Account, profiles config.Profiles) error {
 	saved, ok := profiles.Providers[profile]
