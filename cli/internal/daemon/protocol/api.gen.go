@@ -759,6 +759,31 @@ type DeliveryPage struct {
 	Next  *PageToken `json:"next" nullable:"true"`
 }
 
+// DirenvChoice defines model for DirenvChoice.
+type DirenvChoice struct {
+	Choice string `json:"choice"`
+}
+
+// DirenvFolder Examples: {"allowed":false,"ask":true,"choice":null,"envrc":"/Users/dawn/proj/.envrc","page":{"actions":[],"empty_state":"no .envrc in this folder","glance":null,"rows":[],"summary":"not chosen","title":"direnv"},"problem":null,"workspace":"/Users/dawn/proj"}
+type DirenvFolder struct {
+	// Allowed Whether direnv trusts the file's current content.
+	Allowed bool `json:"allowed"`
+
+	// Ask Whether a client should ask the person now.
+	Ask    bool    `json:"ask"`
+	Choice *string `json:"choice" nullable:"true"`
+
+	// Envrc The file direnv loads for the workspace, in it or above it.
+	Envrc *string        `json:"envrc" nullable:"true"`
+	Page  PageDescriptor `json:"page"`
+
+	// Problem Why nothing can load here, for a person to read.
+	Problem *string `json:"problem" nullable:"true"`
+
+	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
+	Workspace Workspace `json:"workspace"`
+}
+
 // DiscordAllow defines model for DiscordAllow.
 type DiscordAllow struct {
 	Name *string `json:"name" nullable:"true"`
@@ -3637,6 +3662,16 @@ type ListArtifactsParams struct {
 	Session *ID `form:"session,omitempty" json:"session,omitempty"`
 }
 
+// GetDirenvFolderParams defines parameters for GetDirenvFolder.
+type GetDirenvFolderParams struct {
+	Workspace Workspace `form:"workspace" json:"workspace"`
+}
+
+// PutDirenvFolderParams defines parameters for PutDirenvFolder.
+type PutDirenvFolderParams struct {
+	Workspace Workspace `form:"workspace" json:"workspace"`
+}
+
 // DeleteDiscordBotParams defines parameters for DeleteDiscordBot.
 type DeleteDiscordBotParams struct {
 	Revision int64 `form:"revision" json:"revision"`
@@ -3990,6 +4025,9 @@ type ReportArtifactErrorTextRequestBody = ArtifactError
 // SaveArtifactStateTextRequestBody defines body for SaveArtifactState for text/plain ContentType.
 type SaveArtifactStateTextRequestBody = ArtifactState
 
+// PutDirenvFolderJSONRequestBody defines body for PutDirenvFolder for application/json ContentType.
+type PutDirenvFolderJSONRequestBody = DirenvChoice
+
 // CreateDiscordBotJSONRequestBody defines body for CreateDiscordBot for application/json ContentType.
 type CreateDiscordBotJSONRequestBody = DiscordBotCreate
 
@@ -4304,6 +4342,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /extensions/artifacts/items/{artifact_id} (the `GetArtifact` operationId).
 	GetArtifact(ctx context.Context, artifactID ArtifactID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetDirenvFolder Read a workspace's .envrc and whether its jobs load it
+	//
+	// Runs `direnv status` in a local workspace. `ask` is true while nothing is chosen, or when the file changed since the person chose to load it. A remote workspace or a missing direnv answers with `problem` and no file.
+	//
+	// Corresponds with GET /extensions/direnv/folders (the `GetDirenvFolder` operationId).
+	GetDirenvFolder(ctx context.Context, params *GetDirenvFolderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutDirenvFolderWithBody Choose whether a workspace's jobs load its .envrc
+	//
+	// Human-only. `load` runs `direnv allow` on the file as it is now, then records the choice; `ignore` only records it. Either applies to every session in the workspace from its next `run()`. Repeating a choice is harmless.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /extensions/direnv/folders (the `PutDirenvFolder` operationId).
+	PutDirenvFolderWithBody(ctx context.Context, params *PutDirenvFolderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutDirenvFolder Choose whether a workspace's jobs load its .envrc
+	//
+	// Human-only. `load` runs `direnv allow` on the file as it is now, then records the choice; `ignore` only records it. Either applies to every session in the workspace from its next `run()`. Repeating a choice is harmless.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /extensions/direnv/folders (the `PutDirenvFolder` operationId).
+	PutDirenvFolder(ctx context.Context, params *PutDirenvFolderParams, body PutDirenvFolderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListDiscordBots List Discord bots of every session without tokens
 	//
@@ -5503,6 +5566,61 @@ func (c *Client) DeleteArtifact(ctx context.Context, artifactID ArtifactID, reqE
 // Corresponds with GET /extensions/artifacts/items/{artifact_id} (the `GetArtifact` operationId).
 func (c *Client) GetArtifact(ctx context.Context, artifactID ArtifactID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetArtifactRequest(c.Server, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetDirenvFolder Read a workspace's .envrc and whether its jobs load it
+//
+// Runs `direnv status` in a local workspace. `ask` is true while nothing is chosen, or when the file changed since the person chose to load it. A remote workspace or a missing direnv answers with `problem` and no file.
+//
+// Corresponds with GET /extensions/direnv/folders (the `GetDirenvFolder` operationId).
+func (c *Client) GetDirenvFolder(ctx context.Context, params *GetDirenvFolderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDirenvFolderRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutDirenvFolderWithBody Choose whether a workspace's jobs load its .envrc
+//
+// Human-only. `load` runs `direnv allow` on the file as it is now, then records the choice; `ignore` only records it. Either applies to every session in the workspace from its next `run()`. Repeating a choice is harmless.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /extensions/direnv/folders (the `PutDirenvFolder` operationId).
+func (c *Client) PutDirenvFolderWithBody(ctx context.Context, params *PutDirenvFolderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutDirenvFolderRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutDirenvFolder Choose whether a workspace's jobs load its .envrc
+//
+// Human-only. `load` runs `direnv allow` on the file as it is now, then records the choice; `ignore` only records it. Either applies to every session in the workspace from its next `run()`. Repeating a choice is harmless.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /extensions/direnv/folders (the `PutDirenvFolder` operationId).
+func (c *Client) PutDirenvFolder(ctx context.Context, params *PutDirenvFolderParams, body PutDirenvFolderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutDirenvFolderRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8131,6 +8249,119 @@ func NewGetArtifactRequest(server string, artifactID ArtifactID) (*http.Request,
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetDirenvFolderRequest constructs an http.Request for the GetDirenvFolder method
+func NewGetDirenvFolderRequest(server string, params *GetDirenvFolderParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/direnv/folders")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutDirenvFolderRequest calls the generic PutDirenvFolder builder with application/json body
+func NewPutDirenvFolderRequest(server string, params *PutDirenvFolderParams, body PutDirenvFolderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutDirenvFolderRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPutDirenvFolderRequestWithBody constructs an http.Request for the PutDirenvFolder method, with any body, and a specified content type
+func NewPutDirenvFolderRequestWithBody(server string, params *PutDirenvFolderParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/direnv/folders")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

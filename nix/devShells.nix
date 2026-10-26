@@ -20,6 +20,7 @@ _: {
           rustc
           nodejs
           ripgrep
+          direnv
         ])
         ++ [
           gleam

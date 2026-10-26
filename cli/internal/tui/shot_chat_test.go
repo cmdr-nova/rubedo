@@ -54,6 +54,12 @@ func init() {
 		shotState{name: "settled-cjk-title", view: func(w, h int) string {
 			return renderSettledChatShot("東京e\u0301界のファイルを検索する", "# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
 		}},
+		shotState{name: "direnv-ask", view: func(w, h int) string {
+			return renderDirenvChatShot("", w, h)
+		}},
+		shotState{name: "direnv-changed", view: func(w, h int) string {
+			return renderDirenvChatShot("load", w, h)
+		}},
 	)
 }
 
@@ -84,6 +90,20 @@ func renderSettledChatShot(title, code string, width, height int) string {
 		ToolResult: `{"status":"ok","output":"done"}`,
 	})
 	m.SetSize(width, height)
+	m.refreshViewportContent()
+	return m.View()
+}
+
+// renderDirenvChatShot is a fresh chat whose folder's .envrc waits for a
+// choice; choice "load" is a file that changed since it was allowed.
+func renderDirenvChatShot(choice string, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.SetSize(width, height)
+	m, _ = m.Update(ChatDirenvMsg{SessionID: session.ID, Generation: m.Generation, Workspace: session.Workspace, Folder: daemon.DirenvFolder{
+		Workspace: session.Workspace, Envrc: session.Workspace + "/.envrc", Choice: choice, Ask: true,
+	}})
 	m.refreshViewportContent()
 	return m.View()
 }

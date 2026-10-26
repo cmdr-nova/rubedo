@@ -351,6 +351,7 @@ func (m *ChatModel) View() string {
 	rows = append(rows, statusStyle.Render(status))
 	if len(m.effortOptions) == 0 {
 		rows = append(rows, m.chipStrip(width)...)
+		rows = append(rows, m.direnvRows(width)...)
 	}
 	rows = append(rows, DefaultStyles.Decor.Render(strings.Repeat("─", width)))
 	if len(m.effortOptions) > 0 {

@@ -36,6 +36,7 @@ tags:
 - name: web-search
 - name: schedule
 - name: links
+- name: direnv
 - name: webhooks
 - name: discord
 - name: proxy
@@ -3694,6 +3695,79 @@ paths:
         schema:
           const: configuration
       - $ref: '#/components/parameters/IfMatch'
+  /extensions/direnv/folders:
+    get:
+      operationId: getDirenvFolder
+      summary: Read a workspace's .envrc and whether its jobs load it
+      tags:
+      - direnv
+      description: Runs `direnv status` in a local workspace. `ask` is true while nothing is chosen, or
+        when the file changed since the person chose to load it. A remote workspace or a missing direnv
+        answers with `problem` and no file.
+      parameters:
+      - name: workspace
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Workspace'
+      responses:
+        '200':
+          description: The folder as direnv sees it, and the person's choice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirenvFolder'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+    put:
+      operationId: putDirenvFolder
+      summary: Choose whether a workspace's jobs load its .envrc
+      tags:
+      - direnv
+      description: Human-only. `load` runs `direnv allow` on the file as it is now, then records the
+        choice; `ignore` only records it. Either applies to every session in the workspace from its next
+        `run()`. Repeating a choice is harmless.
+      parameters:
+      - name: workspace
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirenvChoice'
+      responses:
+        '200':
+          description: The folder after the choice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirenvFolder'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /extensions/webhooks/hooks:
     get:
       operationId: listHooks
@@ -11727,6 +11801,60 @@ components:
           - type: 'null'
       required: [configuration_resource, presence, next]
       additionalProperties: false
+    DirenvChoice:
+      type: object
+      properties:
+        choice:
+          type: string
+          enum: [load, ignore]
+      required: [choice]
+      additionalProperties: false
+    DirenvFolder:
+      type: object
+      properties:
+        workspace:
+          $ref: '#/components/schemas/Workspace'
+        envrc:
+          description: The file direnv loads for the workspace, in it or above it.
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+        allowed:
+          description: Whether direnv trusts the file's current content.
+          type: boolean
+        choice:
+          anyOf:
+          - type: string
+            enum: [load, ignore]
+          - type: 'null'
+        ask:
+          description: Whether a client should ask the person now.
+          type: boolean
+        problem:
+          description: Why nothing can load here, for a person to read.
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+        page:
+          $ref: '#/components/schemas/PageDescriptor'
+      required: [workspace, envrc, allowed, choice, ask, problem, page]
+      additionalProperties: false
+      examples:
+      - workspace: /Users/dawn/proj
+        envrc: /Users/dawn/proj/.envrc
+        allowed: false
+        choice: null
+        ask: true
+        problem: null
+        page:
+          title: direnv
+          summary: not chosen
+          empty_state: no .envrc in this folder
+          glance: null
+          actions: []
+          rows: []
     LinkMerge:
       type: object
       properties:
