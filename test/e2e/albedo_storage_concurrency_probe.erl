@@ -1,6 +1,6 @@
 %% Hold a real connection until the HTTP scenario explicitly releases it.
 -module(albedo_storage_concurrency_probe).
--export([hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1]).
+-export([hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1, kernel_waiting/1, fill_wal/0, tiny_write/1, wal_path/0, grow_wal/0, pulse/0]).
 
 hold_snapshot(Path) -> start(snapshot, Path).
 hold_readers(Path) -> start(readers, Path).
@@ -93,3 +93,56 @@ ledger() ->
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     'albedo@harness@runtime':ledger(Runtime).
+
+%% Wait for the real port owner to enter its durable host-call claim.
+kernel_waiting(Kernel) ->
+    await_kernel(Kernel, erlang:monotonic_time(millisecond) + 10000).
+
+await_kernel(Kernel, Deadline) ->
+    Waiting = [Pid || Pid <- processes(),
+        proc_lib:get_label(Pid) =:= {albedo_kernel, Kernel},
+        {current_stacktrace, Stack} <- [process_info(Pid, current_stacktrace)],
+        lists:any(fun({Module, _, _, _}) -> Module =:= 'albedo@daemon@store' end, Stack)],
+    case Waiting of
+        [_] -> <<"waiting">>;
+        [] ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true -> receive after 10 -> await_kernel(Kernel, Deadline) end;
+                false -> error(kernel_did_not_wait_for_writer)
+            end
+    end.
+
+%% Leave enough frames for the next tiny commit to cross SQLite's default
+%% auto-checkpoint threshold, preserving the product's connection setting.
+fill_wal() ->
+    'albedo@daemon@store':query(ledger(), fun(Db) ->
+        {ok, [{Automatic}]} = sqlight_ffi:query(<<"PRAGMA wal_autocheckpoint">>, Db, []),
+        {ok, nil} = 'albedo@daemon@store':exec(Db, <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>),
+        {ok, nil} = 'albedo@daemon@store':exec(Db, iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)])),
+        <<"filled">>
+    end).
+
+tiny_write(Path) ->
+    Ledger = ledger(),
+    spawn(fun() ->
+        {ok, nil} = 'albedo@daemon@store':write(Ledger,
+            <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>, []),
+        ok = file:write_file(Path, <<"committed">>)
+    end),
+    <<"started">>.
+
+wal_path() ->
+    'albedo@daemon@store':snapshot(ledger(), fun(Db) ->
+        {ok, [{Path}]} = sqlight_ffi:query(<<"SELECT file FROM pragma_database_list WHERE name='main'">>, Db, []),
+        <<Path/binary, "-wal">>
+    end).
+
+grow_wal() ->
+    {ok, nil} = 'albedo@daemon@store':write(ledger(),
+        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>, []),
+    <<"grew">>.
+
+pulse() ->
+    {ok, nil} = 'albedo@daemon@store':write(ledger(),
+        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>, []),
+    <<"committed">>.

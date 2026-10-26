@@ -43,8 +43,10 @@ class Inspection:
             beam = app.root / (self.module + ".beam")
             prefix += (
                 f"{{ok, Binary}} = file:read_file({json.dumps(str(beam))}), "
-                f"{{module, {self.module}}} = Call(code, load_binary, "
-                f'[{self.module}, "probe.erl", Binary]), '
+                f"case Call(code, is_loaded, [{self.module}]) of "
+                f"false -> {{module, {self.module}}} = Call(code, load_binary, "
+                f'[{self.module}, "probe.erl", Binary]); '
+                f"_ -> ok end, "
             )
         try:
             result = subprocess.run(

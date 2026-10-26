@@ -1,6 +1,7 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
 
 import albedo/clock
+import albedo/daemon/store/checkpoint
 import albedo/daemon/store/readers
 import albedo/harness/protect
 import gleam/dynamic
@@ -23,10 +24,15 @@ pub opaque type Store {
   Store(writer: Subject(Message), readers: Option(readers.Pool))
 }
 
+type FileConnections {
+  FileConnections(readers: readers.Pool, checkpoint: checkpoint.Checkpoint)
+}
+
 type Message {
   Run(caller: process.Pid, callback: String, run: fn(sqlight.Connection) -> Nil)
   Close(Subject(Nil))
   ReaderStopped
+  CheckpointStopped
 }
 
 pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
@@ -35,14 +41,16 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     let prepared = {
       use _ <- result.try(exec(db, schema))
-      open_readers(db)
+      open_connections(db)
     }
     case prepared {
       Error(error) -> {
         let _ = sqlight.close(db)
         Error(error)
       }
-      Ok(pool) -> {
+      Ok(resources) -> {
+        let pool =
+          option.map(resources, fn(connections) { connections.readers })
         let selector = process.new_selector() |> process.select(subject)
         let selector = case pool {
           None -> selector
@@ -53,8 +61,17 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
               fn(_) { ReaderStopped },
             )
         }
+        let selector = case resources {
+          None -> selector
+          Some(connections) ->
+            process.select_specific_monitor(
+              selector,
+              process.monitor(checkpoint.owner(connections.checkpoint)),
+              fn(_) { CheckpointStopped },
+            )
+        }
         Ok(
-          actor.initialised(#(db, pool))
+          actor.initialised(#(db, resources))
           |> actor.selecting(selector)
           |> actor.returning(Store(subject, pool)),
         )
@@ -62,7 +79,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
     }
   })
   |> actor.on_message(fn(state, message) {
-    let #(db, readers) = state
+    let #(db, resources) = state
     case message {
       Run(caller, callback, run) -> {
         let began = clock.monotonic_ms()
@@ -72,8 +89,12 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
         actor.continue(state)
       }
       ReaderStopped -> actor.stop_abnormal("storage reader stopped")
+      CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
       Close(reply) -> {
-        option.map(readers, readers.close)
+        option.map(resources, fn(connections) {
+          readers.close(connections.readers)
+          checkpoint.close(connections.checkpoint)
+        })
         let _ = sqlight.close(db)
         process.send(reply, Nil)
         actor.stop()
@@ -84,9 +105,9 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   |> result.map(fn(started) { started.data })
 }
 
-fn open_readers(
+fn open_connections(
   db: sqlight.Connection,
-) -> Result(Option(readers.Pool), String) {
+) -> Result(Option(FileConnections), String) {
   use path <- result.try(one(
     db,
     "SELECT file FROM pragma_database_list WHERE name='main'",
@@ -105,11 +126,18 @@ fn open_readers(
         "database journal mode is unavailable",
       ))
       case mode {
-        "wal" ->
-          readers.start(
-            "file:" <> uri.percent_encode(path) <> "?mode=ro&cache=private",
-          )
-          |> result.map(Some)
+        "wal" -> {
+          use _ <- result.try(exec(db, "PRAGMA wal_autocheckpoint=0"))
+          let uri = "file:" <> uri.percent_encode(path)
+          use pool <- result.try(readers.start(uri <> "?mode=ro&cache=private"))
+          case checkpoint.start(uri <> "?mode=rw&cache=private") {
+            Ok(worker) -> Ok(Some(FileConnections(pool, worker)))
+            Error(error) -> {
+              readers.close(pool)
+              Error(error)
+            }
+          }
+        }
         _ -> Error("file-backed storage requires WAL")
       }
     }

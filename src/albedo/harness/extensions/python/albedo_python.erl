@@ -59,10 +59,13 @@ start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, To
         %% What the record says the kernel owned, so a kernel found dead at
         %% this attach still has its groups ended.
         {Target, Groups} = owned(Owned),
+        ObservationTable = ets:new(albedo_kernel_observation_cache, [set, protected]),
+        put(albedo_kernel_observation_table, ObservationTable),
         S = #{port => none, host => Host, link => Link, owner => Owner, active => none, events => [],
               groups => Groups, external => 0, awaited_external => 0, external_jobs => [], cells => 0, target => Target,
               python => Python, bridge => Bridge, cwd => Cwd, remote => Remote,
               modules => Modules, run_dir => RunDir, kernel => Kernel, token => Token,
+              observation_table => ObservationTable,
               grace => Grace, in => 0, acked => 0, kack => 0, out => OutSeq,
               calls => #{}, stopping => #{}, asking => #{}, bundle => none, kernel_bundle => none, retries => 0, flush => none, give_up => none, stale => none},
         Mode = case Fresh of true -> start; false -> attach end,
@@ -271,8 +274,29 @@ out_of_step(_) ->
     <<"the python kernel reports another bundle than its bridge: albedo's python files changed while it booted, or are out of step; try again">>.
 
 started(S, Parent, Ref) ->
+    S1 = publish_observation(S),
     Parent ! {Ref, {ok, self()}},
-    loop(S).
+    loop(S1).
+
+publish_observation(S) ->
+    ets:insert(
+        maps:get(observation_table, S),
+        {observation, observation_value(S)}),
+    S.
+
+observation_value(S) ->
+    Build = case maps:get(kernel_bundle, S) of
+        Value when is_binary(Value) -> {some, Value};
+        _ -> none
+    end,
+    Stale = case maps:get(stale, S) of none -> none; Reason -> {some, Reason} end,
+    Jobs = maps:get(groups, S),
+    Remote = maps:get(external_jobs, S, []),
+    Count = maps:size(Jobs) + maps:get(external, S, 0),
+    JobIds = lists:sublist(lists:sort(maps:keys(Jobs)), 200),
+    Unlisted = max(0, maps:get(awaited_external, S, 0) - length([J || J = #{service := false} <- Remote])),
+    {observation, maps:get(kernel, S), Build, maps:get(port, S) =/= none, Stale, Count, JobIds,
+     job_summaries(Jobs, Remote), Unlisted}.
 
 %% A remote kernel on record that ssh can't reach right now: the session gets
 %% it at once, reattaching, and the attach goes on in the background.
@@ -375,9 +399,20 @@ alive(Pid) -> is_process_alive(Pid).
 %% The native reason the kernel should be swapped, or none while current.
 stale(Pid) -> case call(Pid, stale) of {error, lost} -> none; Reply -> Reply end.
 
-%% One owner turn captures the identity, reported build, link and job facts.
-%% Deactivating the reply alias also discards a reply after the read deadline.
+%% Last complete owner observation, even while the owner persists a host call.
 observation(Pid) ->
+    Key = albedo_kernel_observation_table,
+    case process_info(Pid, {dictionary, Key}) of
+        {{dictionary, Key}, Table} when is_reference(Table) ->
+            try ets:lookup(Table, observation) of
+                [{observation, Observed}] -> {ok, Observed};
+                _ -> observation_call(Pid)
+            catch error:badarg -> observation_call(Pid)
+            end;
+        _ -> observation_call(Pid)
+    end.
+
+observation_call(Pid) ->
     Alias = alias(),
     Mon = monitor(process, Pid),
     Pid ! {call, Alias, Mon, observation},
@@ -432,20 +467,7 @@ loop(S = #{port := Port, active := Active}) ->
             Count = maps:size(maps:get(groups, S)) + maps:get(external, S, 0) + maps:get(cells, S, 0),
             From ! {Ref, {ok, Count}}, loop(S);
         {call, From, Ref, observation} ->
-            Build = case maps:get(kernel_bundle, S) of
-                Value when is_binary(Value) -> {some, Value};
-                _ -> none
-            end,
-            Stale = case maps:get(stale, S) of none -> none; Reason -> {some, Reason} end,
-            Jobs = maps:get(groups, S),
-            Remote = maps:get(external_jobs, S, []),
-            Count = maps:size(Jobs) + maps:get(external, S, 0),
-            JobIds = lists:sublist(lists:sort(maps:keys(Jobs)), 200),
-            %% Awaited remote jobs the remote plugin counted but did not list
-            %% (a kernel from before it listed them, or past its listing cap).
-            Unlisted = max(0, maps:get(awaited_external, S, 0) - length([J || J = #{service := false} <- Remote])),
-            From ! {Ref, {observation, maps:get(kernel, S), Build, Port =/= none, Stale, Count, JobIds,
-                          job_summaries(Jobs, Remote), Unlisted}},
+            From ! {Ref, observation_value(S)},
             loop(S);
         {call, From, Ref, {stop_job, Id}} ->
             Jobs = maps:get(groups, S),
@@ -492,20 +514,24 @@ loop(S = #{port := Port, active := Active}) ->
             end,
             From ! {Ref, Reply}, loop(S);
         {call, From, Ref, {mark_stale, Reason}} ->
+            Next = case S of
+                #{stale := none} -> publish_observation(S#{stale => Reason});
+                _ -> S
+            end,
             From ! {Ref, nil},
-            loop(case S of #{stale := none} -> S#{stale => Reason}; _ -> S end);
+            loop(Next);
         {call, From, Ref, stop_jobs} ->
             case shutdown_state(S, ?TERM_MS, ?KILL_MS) of
                 {ok, _, Jobs} ->
                     From ! {Ref, {ok, lists:sublist(lists:sort(maps:keys(Jobs)), 200)}}, nil;
                 {{error, Reason}, Retained, _} ->
-                    From ! {Ref, {error, Reason}}, loop(Retained)
+                    From ! {Ref, {error, Reason}}, loop(notice(S, Retained))
             end;
         {call, From, Ref, stop} ->
             case shutdown_state(S, ?TERM_MS, ?KILL_MS) of
                 {ok, _, _} -> From ! {Ref, ok}, nil;
                 {{error, Reason}, Retained, _} ->
-                    From ! {Ref, {error, Reason}}, loop(Retained)
+                    From ! {Ref, {error, Reason}}, loop(notice(S, Retained))
             end;
         {call, From, Ref, detach} ->
             close_port(Port),
@@ -588,10 +614,11 @@ loop(S = #{port := Port, active := Active}) ->
 
 %% The bridge went away. Status 3 says the kernel is gone too; anything else
 %% is a dropped connection, and the kernel is attached again.
-bridge_lost(S, ?GONE) -> abandon(S#{port => none, exited => true});
+bridge_lost(S, ?GONE) -> abandon(notice(S, S#{port => none, exited => true}));
 bridge_lost(S, _) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
-    loop(lost_at(S#{port => none})).
+    Lost = lost_at(S#{port => none}),
+    loop(notice(S, Lost)).
 
 %% When a remote kernel's connection dropped, its grace started at the
 %% latest: once that has surely passed, the kernel has ended itself.
@@ -628,7 +655,7 @@ expire(S) ->
 
 attach_again(S = #{retries := Tries}) ->
     case open_bridge(S, attach) of
-        {ok, S1} -> loop(S1#{retries => Tries + 1});
+        {ok, S1} -> loop(notice(S, S1#{retries => Tries + 1}));
         {error, Reason} ->
             log({bridge_failed, detail(Reason)}),
             S1 = S#{retries => Tries + 1},
@@ -798,8 +825,9 @@ notice(Before, After) ->
     case facts(Before) =:= facts(After) of
         true -> After;
         false ->
+            Published = publish_observation(After),
             _ = albedo_registry:call(albedo_kernel_watch, self(), 0, [], ok, ok),
-            After
+            Published
     end.
 
 %% The kernel's state and the jobs it runs, as cheaply as they compare: the

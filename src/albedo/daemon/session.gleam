@@ -1247,7 +1247,12 @@ fn handle(
   }
   // Runs end in finish_turn and background_finish, which follow at once; this
   // catches a turn that never started, such as one whose kernel failed to boot.
-  let state = settle(state)
+  // Read-only requests must not apply a pending workspace here: that path
+  // acknowledges the move with a writer query and can queue behind storage.
+  let state = case read_only(message) {
+    True -> state
+    False -> settle(state)
+  }
   case message {
     ReadCapture(reply) -> answer(state, reply, capture_state(state))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
@@ -3854,6 +3859,26 @@ fn apply_workspace_state(state: State) -> Result(State, #(State, String)) {
         }
       }
     }
+  }
+}
+
+/// Whether a message only observes session state and must not settle a move.
+fn read_only(message: Message) -> Bool {
+  case message {
+    ReadCapture(_)
+    | ReadSummary(_)
+    | ReadStatus(_)
+    | ReadAwaited(_)
+    | ReadKernel(_)
+    | ReadCommands(_)
+    | ReadSelection(_)
+    | ReadEffort(_)
+    | ReadCompactAt(_)
+    | ReadName(_)
+    | Read(_, _)
+    | ReadContext(_)
+    | Idle(_) -> True
+    _ -> False
   }
 }
 

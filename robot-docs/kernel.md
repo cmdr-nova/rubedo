@@ -136,6 +136,18 @@ sidebar, and calls a job background only once it has run three seconds
 (`jobGrace`), so work a cell starts and awaits never flashes through the
 chrome; `/jobs` lists every live job regardless of age.
 
+Observation replies have a last-known cache in the kernel port owner. The owner
+publishes the complete observation facts before returning the kernel handle and
+after every facts-changing frame, including bridge loss and reattachment. The
+cache is exposed through a protected ETS table whose tid is kept in the
+owner's process dictionary, so a daemon read does not send a request to a port
+owner that may be synchronously persisting a host call. The table therefore
+disappears with an abnormal owner without a central cleanup registry. Cached
+facts are deliberately last-known while a write is in flight; an
+owner-death check preserves the ordinary lost-kernel error, and the cache is
+removed when that owner ends. A missing initial cache falls back to the bounded
+observation call during startup.
+
 A watching session does not poll for them. It registers a closure with
 `albedo_python:watch/2` (the kernel's pid in the `albedo_kernel_watch`
 registry) and the port owner runs it after any frame that changes what an

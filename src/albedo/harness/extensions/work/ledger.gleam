@@ -379,7 +379,7 @@ pub fn initialise(store: storage.Store) -> Result(Nil, String) {
 /// The sidebar reads only the twelve active records it can display.
 pub fn active(store: storage.Store, cwd: String) -> Result(List(Item), Error) {
   use _ <- result.try(valid_cwd(cwd))
-  storage.query(store, fn(db) {
+  storage.snapshot(store, fn(db) {
     use #(within, group) <- result.try(scope(db, cwd))
     rows(
       db,
