@@ -59,7 +59,7 @@ known exceptions to the table: on `/sessions` and on `/login`'s profile rows `ct
 
 `confirm` is the only way a screen asks. enter does it, esc or ctrl+c cancels, every other key is ignored, so a stray press while you read the question changes nothing. never "any other key cancels" and never `y`. a confirm is for destructive or far-reaching actions (delete, a new secret, enabling something that reloads the session); toggles that are cheap to undo act directly. a failed attempt keeps the question open with enter as retry.
 
-the one question a letter answers is the chat's direnv question above an empty composer (`y`, `n`, `esc`); it holds back every other letter instead, so typing past it never answers it ([direnv](direnv.md#clients)).
+the one question a letter answers is the chat's direnv question above an empty composer (`y`, `n`); it holds back every other letter instead, so typing past it never answers it ([direnv](direnv.md#in-the-tui)).
 
 ## adding a screen
 

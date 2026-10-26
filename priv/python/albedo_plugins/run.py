@@ -34,9 +34,10 @@ from albedo_api import (
     Text,
     check_timeout,
 )
+import albedo_direnv
 import albedo_proc
 import albedo_shell
-from albedo_plugins import direnv, hook
+from albedo_plugins import hook
 import albedo_shims
 import albedo_trace
 import asyncio
@@ -943,7 +944,7 @@ def run(
     script = albedo_shell.shell_script(argv)
     if script is not None:
         raise albedo_shell.refusal(f"`{os.path.basename(argv[0])} -c`", script=script)
-    direnv.refresh()
+    albedo_direnv.refresh()
     environment = albedo_shims.prepend(
         None
         if env is None

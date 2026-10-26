@@ -20,7 +20,7 @@ func (m *ChatModel) Moved(moved daemon.Session, retry *WorkspaceRetry) tea.Cmd {
 	// a hint from an earlier move names a folder this one did not leave
 	m.Notices = slices.DeleteFunc(m.Notices, func(n Notice) bool { return strings.HasPrefix(n.Message, linkHintText) })
 	m.Notices.AddNotice(linkHint(from, workspace, retry))
-	m.direnvAsk = nil // the question was about the folder it left
+	m.direnvAsk = "" // the question was about the folder it left
 	m.syncViewportHeight()
 	m.Workspace, m.Host, m.hostHome = workspace, sessionHost(moved), ""
 	m.Renderer.Workspace = workspace

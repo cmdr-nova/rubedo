@@ -38,7 +38,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 
-		if m.direnvAsk != nil && m.TextArea.Value() == "" {
+		if m.direnvAsk != "" && m.TextArea.Value() == "" {
 			if cmd, handled := m.answerDirenv(msg); handled {
 				return cmd, true
 			}

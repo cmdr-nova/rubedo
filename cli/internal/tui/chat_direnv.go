@@ -2,7 +2,11 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
 	"strings"
+	"time"
 
 	"albedo/cli/internal/daemon"
 
@@ -10,58 +14,95 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// ChatDirenvMsg answers a read of the session folder's .envrc, or a choice
-// for it (Chose names the choice; empty for a read).
+// ChatDirenvMsg answers whether the session's folder has a .envrc direnv
+// blocks, or, with Allow, how allowing it went.
 type ChatDirenvMsg struct {
 	Err        error
 	SessionID  string
 	Workspace  string
-	Chose      string
-	Folder     daemon.DirenvFolder
+	Envrc      string
+	Allow      bool
 	Generation int64
 }
 
-// direnvCmd reads whether the folder's .envrc waits for a choice: when the
-// chat opens and after a move. A daemon without the direnv extension, or any
-// failure, leaves the question away.
+// direnvCmd asks direnv whether the folder has a .envrc it blocks, when the
+// chat opens and after a move. `direnv allow` is the person's own act on
+// their own machine, so it asks only when the daemon and the workspace are
+// both on this one.
 func (m ChatModel) direnvCmd() tea.Cmd {
-	if m.client == nil || m.Workspace == "" {
+	if host, _ := daemon.SplitLocation(m.Workspace); m.client == nil || host != "" || !m.client.LocalDaemon() {
 		return nil
 	}
-	client, ctx, id, generation, workspace := m.client, m.streamCtx, m.SessionID, m.Generation, m.Workspace
+	id, generation, workspace := m.SessionID, m.Generation, m.Workspace
 	return func() tea.Msg {
-		folder, err := client.Direnv(ctx, workspace)
-		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Folder: folder, Err: err}
+		envrc, err := blockedEnvrc(workspace)
+		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Envrc: envrc, Err: err}
 	}
 }
 
+// blockedEnvrc is the .envrc direnv would load for dir but blocks until it is
+// allowed; "" when there is none, direnv allows or denies it, or direnv is not
+// installed.
+func blockedEnvrc(dir string) (string, error) {
+	if _, err := exec.LookPath("direnv"); err != nil {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "direnv", "status", "--json")
+	command.Dir = dir
+	out, err := command.Output()
+	if err != nil {
+		return "", err
+	}
+	var status struct {
+		State struct {
+			FoundRC *struct {
+				Path    string `json:"path"`
+				Allowed int    `json:"allowed"` // 0 allowed, 1 blocked, 2 denied
+			} `json:"foundRC"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil {
+		return "", err
+	}
+	if found := status.State.FoundRC; found != nil && found.Allowed == 1 {
+		return found.Path, nil
+	}
+	return "", nil
+}
+
 // answerDirenv handles a key while the question is open over an empty
-// composer: y loads the .envrc, n ignores it, esc puts the question away
-// until the chat opens again. Other typing is held back, so the first letter
-// of a prompt never answers by accident; keys that type nothing pass on.
+// composer: y runs `direnv allow`, n (or esc) puts the question away until
+// the chat opens again, as direnv asks again at the next cd. Other typing is
+// held back, so the first letter of a prompt never answers by accident; keys
+// that type nothing pass on.
 func (m *ChatModel) answerDirenv(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
-	case msg.String() == "esc":
-		m.direnvAsk = nil
+	case strings.EqualFold(msg.Text, "y"):
+		return m.allowEnvrc(), true
+	case strings.EqualFold(msg.Text, "n"), msg.String() == "esc":
+		m.direnvAsk = ""
 		m.syncLayout()
 		return nil, true
-	case strings.EqualFold(msg.Text, "y"):
-		return m.chooseDirenv("load"), true
-	case strings.EqualFold(msg.Text, "n"):
-		return m.chooseDirenv("ignore"), true
 	case msg.Text != "":
 		return nil, true
 	}
 	return nil, false
 }
 
-func (m *ChatModel) chooseDirenv(choice string) tea.Cmd {
-	m.direnvAsk = nil
+func (m *ChatModel) allowEnvrc() tea.Cmd {
+	envrc, id, generation, workspace := m.direnvAsk, m.SessionID, m.Generation, m.Workspace
+	m.direnvAsk = ""
 	m.syncLayout()
-	client, id, generation, workspace := m.client, m.SessionID, m.Generation, m.Workspace
 	return func() tea.Msg {
-		folder, err := client.ChooseDirenv(context.Background(), workspace, choice)
-		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Chose: choice, Folder: folder, Err: err}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "direnv", "allow", envrc).CombinedOutput()
+		if said := strings.TrimSpace(string(out)); err != nil && said != "" {
+			err = errors.New(said)
+		}
+		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Envrc: envrc, Allow: true, Err: err}
 	}
 }
 
@@ -69,40 +110,28 @@ func (m *ChatModel) direnvAnswered(msg ChatDirenvMsg) tea.Cmd {
 	if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.Workspace != m.Workspace {
 		return nil
 	}
-	if msg.Chose == "" {
-		if msg.Err == nil && (msg.Folder.Ask || m.direnvAsk != nil) {
-			m.direnvAsk = nil
-			if msg.Folder.Ask {
-				m.direnvAsk = &msg.Folder
-			}
-			m.syncLayout()
-		}
-		return nil
+	switch {
+	case msg.Allow && msg.Err == nil:
+		m.CopyStatus = "allowed " + msg.Envrc + " · jobs load it from the next run()"
+		m.copyStatusRevision++
+		return m.clearCopyStatusCmd()
+	case msg.Allow:
+		m.Notices.Add("direnv allow "+msg.Envrc+" failed: "+msg.Err.Error(), true)
+	case msg.Err == nil:
+		m.direnvAsk = msg.Envrc
 	}
-	if msg.Err != nil {
-		m.Notices.Add("could not "+msg.Chose+" .envrc: "+msg.Err.Error()+" · /direnv to try again", true)
-		m.syncLayout()
-		return nil
-	}
-	m.CopyStatus = "jobs here start without .envrc · /direnv to change"
-	if msg.Chose == "load" {
-		m.CopyStatus = "jobs here now load " + msg.Folder.Envrc
-	}
-	m.copyStatusRevision++
-	return m.clearCopyStatusCmd()
+	m.syncLayout()
+	return nil
 }
 
 // direnvRows is the question above the composer: one row, or two when the
 // keys do not fit beside it.
 func (m ChatModel) direnvRows(width int) []string {
-	if m.direnvAsk == nil {
+	if m.direnvAsk == "" {
 		return nil
 	}
-	question := "this folder has a .envrc · load it into run() jobs here?"
-	if m.direnvAsk.Choice == "load" {
-		question = ".envrc changed since you allowed it · load the new one?"
-	}
-	keys := keyHints(hint{"y", "load"}, hint{"n", "ignore"}, hint{"esc", "later"})
+	question := "this folder's .envrc is blocked · direnv allow it for run() jobs?"
+	keys := keyHints(hint{"y", "allow"}, hint{"n", "not now"})
 	if ansi.StringWidth(question)+3+ansi.StringWidth(keys) <= width {
 		return []string{DefaultStyles.Warning.Render(question) + "   " + keys}
 	}

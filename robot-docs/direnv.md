@@ -1,68 +1,42 @@
 # direnv
 
-a workspace's `.envrc` reaches the model's `run()` jobs once the person lets
-it, the way direnv loads it into their own shell. the `direnv` extension
-(enabled by default, `src/albedo/harness/extensions/direnv/`) owns it.
-
-## the choice
-
-the choice is per workspace, not per session: one answer covers every
-session in the folder, the agents it spawns there included, so a folder asks
-once. `direnv_folders(workspace, choice)` keeps it, `load` or `ignore`
-(`folder.gleam`); nothing is stored for a folder nobody answered.
-
-whether there is a file and whether direnv trusts it always come from direnv
-itself: `GET /extensions/direnv/folders?workspace=` runs `direnv status
---json` in the folder (direnv 2.33 or later) and answers the file it would
-load (in the folder or above it), `allowed`, the stored `choice`, and `ask`:
-true while nothing is chosen, and again when the person chose `load` but the
-file changed since, so direnv blocks it. `PUT` with `{"choice": "load"}` runs
-`direnv allow <file>` first (409 `no_envrc` without a file, 503
-`direnv_failed` when direnv refuses), then stores the choice; `ignore` only
-stores it. it is the person's trust, so only they make it: the model has no
-binding for it.
-
-the daemon runs direnv with the kernel's own environment
-(`albedo_python:clean_environment`), so `allow` writes the allow list the
-kernel's `export` reads. direnv is looked up on the daemon's PATH, then where
-package managers put it (`/opt/homebrew/bin`, `/usr/local/bin`, the nix
-profiles), for a daemon started with a thin PATH; the kernel is told which one
-to run. a remote workspace has nothing to load yet: the GET answers a
-`problem`, and the kernel never asks again.
+a workspace's `.envrc` reaches the model's `run()` jobs the way direnv loads
+it into the person's shell, and direnv's own allow list decides: a file they
+allowed loads, a blocked or denied one does not. albedo keeps no state of its
+own about it.
 
 ## in the kernel
 
-`priv/python/albedo_plugins/direnv.py` brings `os.environ` up to date before
-each `run()`, as direnv's shell hook does before each prompt. jobs inherit
-`os.environ`, so everything the kernel starts after that (pipes, `files`
-searches) sees the same environment.
+`priv/python/albedo_direnv.py` runs before each `run()` (`run.py`) and
+brings `os.environ` up to date with `direnv export json`, as direnv's shell
+hook does before each prompt. the kernel is the shell: its folder is
+`os.getcwd()`, so `os.chdir` into another project loads that one's `.envrc`,
+and leaving it unloads it. jobs inherit `os.environ`, so everything the kernel
+starts afterwards (pipes, `files` searches) sees the same environment. it runs
+wherever the kernel does, remote hosts included.
 
-- the first `run()` asks the `direnv.state` host route for the folder,
-  whether to load, and the direnv to run. a folder with no `.envrc` in it or
-  above it is never asked about again by that kernel, so it costs one host
-  call per kernel.
-- with `load`, it runs `direnv export json` in the workspace and applies the
-  diff. direnv keeps what it loaded in `DIRENV_*` variables, so an unchanged
-  file answers nothing in a few milliseconds, and an edited one (or a file it
-  watches) reloads by itself. a first evaluation (a `use flake` building a dev
-  shell) may take up to 600 s and holds that `run()` until it finishes.
-- after `ignore` replaced `load`, the next `run()` exports from `/`, which
-  takes back what was loaded.
+- direnv is looked up once per kernel on its PATH; without it nothing runs.
+- with no `.envrc` in the folder or above it, and nothing this kernel loaded
+  to take back, it costs a few `stat`s. an environment the daemon inherited
+  from the shell that started it is left alone.
+- an unchanged file answers nothing in a few milliseconds; an edited one (or
+  a file it watches) reloads by itself. a first evaluation (`use flake`
+  building a dev shell) may take up to 600 s and holds that `run()`.
 - what direnv says (`direnv: loading …`, `direnv: export +FOO ~PATH`,
   `direnv: unloading`) prints into the cell, so the model sees why its
-  environment changed. a blocked file is reworded to say the person can load
-  it again with `/direnv` instead of telling the model to run `direnv allow`.
-- it never raises: a host or direnv failure starts the job without the
-  environment.
+  environment changed. direnv's blocked message is reworded so it does not
+  tell the model to run `direnv allow`: allowing is the person's call.
+- it never raises: a failure starts the job without the environment.
 
-## clients
+## in the tui
 
-the tui reads the folder when a chat opens and after `/cd`. while `ask` is
-true it shows a question above the composer (`this folder has a .envrc · load
-it into run() jobs here?`, or that it changed since it was allowed). while the
-composer is empty the question owns the letter keys: `y` loads, `n` ignores,
-`esc` puts it away until the chat opens again, and every other letter is held
-back, so the first letter of a prompt typed without reading never answers it.
-a draft already in the composer keeps typing normally. `/direnv` is a page
-with the file, its state, and `load` (ctrl+t, after a confirm naming the
-file) and `ignore` (ctrl+x).
+when a chat opens, and after `/cd`, the tui runs `direnv status --json` in
+the workspace (`chat_direnv.go`), only when the daemon and the workspace are
+both on this machine: `direnv allow` is the person's own act there. for a
+file direnv blocks (new, or changed since it was allowed) it shows a question
+above the composer. while the composer is empty the question owns the letter
+keys: `y` runs `direnv allow <file>` and the next `run()` loads it, `n` (or
+`esc`) puts it away until the chat opens again, as direnv repeats its blocked
+message at the next `cd`. every other letter is held back, so the first letter
+of a prompt typed without reading never answers it; a draft already in the
+composer keeps typing normally. denied files never ask.

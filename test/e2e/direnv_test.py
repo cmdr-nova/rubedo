@@ -1,18 +1,17 @@
-"""A workspace's .envrc reaches run() jobs once the person lets it load.
+"""run() jobs get the .envrc direnv would load for the kernel's folder, and
+only when direnv allows it, as in the person's shell.
 
-Before a choice the folder asks and jobs start without it; after "load",
-direnv trusts the file and the next job starts in its environment (PATH_add
-included, so its tools are found by name); an edit makes direnv block the
-file again, the folder asks again, and jobs lose the environment; "ignore"
-keeps them without it. Runs the real direnv, with its allow list in the
-test's own XDG directories.
+A blocked file does not load and the cell says so without telling the model
+to allow it; once allowed, the next job starts in its environment (PATH_add
+included, so its tools are found by name); an edit blocks it again; leaving
+the folder unloads it; a denied file stays quiet. Runs the real direnv, with
+its allow list in the test's own XDG directories.
 """
 
 import json
 import shutil
+import subprocess
 import unittest
-import urllib.error
-import urllib.parse
 
 from harness import Albedo, Provider, exclusive, python, text
 
@@ -42,19 +41,13 @@ class DirenvTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def folder(self, workspace, choice=None):
-        query = urllib.parse.urlencode({"workspace": str(workspace)})
-        body = None if choice is None else {"choice": choice}
-        method = None if choice is None else "PUT"
-        with self.app.api(
-            f"/extensions/direnv/folders?{query}", body, method=method
-        ) as response:
-            return json.load(response)
-
-    def job(self, session, program):
-        self.cells.append(
-            f"job = run({program!r})\nawait job\nprint(job.tail().strip())"
+    def direnv(self, *args):
+        subprocess.run(
+            ["direnv", *args], env=self.app.env, check=True, capture_output=True
         )
+
+    def cell(self, session, code):
+        self.cells.append(code)
         self.app.prompt(session, "run it").close()
         self.app.idle(session)
         results = [
@@ -67,53 +60,51 @@ class DirenvTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]["output"].strip()
 
-    def test_jobs_load_the_envrc_only_while_the_person_lets_them(self):
+    def job(self, session, program):
+        return self.cell(
+            session, f"job = run({program!r})\nawait job\nprint(job.tail().strip())"
+        )
+
+    def test_jobs_load_the_envrc_direnv_allows(self):
         workspace = self.app.root / "project"
         (workspace / "bin").mkdir(parents=True)
-        (workspace / ".envrc").write_text(ENVRC)
+        envrc = workspace / ".envrc"
+        envrc.write_text(ENVRC)
         probe = workspace / "bin" / "probe"
         probe.write_text(PROBE)
         probe.chmod(0o755)
         session = self.app.session(workspace)
 
-        asked = self.folder(workspace)
-        self.assertEqual(asked["envrc"], str(workspace / ".envrc"))
-        self.assertEqual(
-            (asked["ask"], asked["choice"], asked["allowed"]), (True, None, False)
-        )
-        self.assertEqual(self.job(session, str(probe)), "probe:unset")
+        output = self.job(session, str(probe))
+        self.assertIn("is not allowed, so jobs start without it", output)
+        self.assertNotIn("direnv allow", output)
+        self.assertTrue(output.endswith("probe:unset"), output)
 
-        loaded = self.folder(workspace, "load")
-        self.assertEqual(
-            (loaded["ask"], loaded["choice"], loaded["allowed"]), (False, "load", True)
-        )
+        self.direnv("allow", str(envrc))
         output = self.job(session, "probe")
         self.assertIn("direnv: loading", output)
         self.assertTrue(output.endswith("probe:from-envrc"), output)
         # unchanged, the environment stays and direnv has nothing to say
         self.assertEqual(self.job(session, "probe"), "probe:from-envrc")
 
-        (workspace / ".envrc").write_text(ENVRC + "export SECOND=1\n")
-        self.assertEqual(self.folder(workspace)["ask"], True)
+        envrc.write_text(ENVRC + "export SECOND=1\n")
         output = self.job(session, str(probe))
-        self.assertIn("changed since it was allowed", output)
-        self.assertNotIn("direnv allow", output)
+        self.assertIn("is not allowed", output)
         self.assertTrue(output.endswith("probe:unset"), output)
 
-        ignored = self.folder(workspace, "ignore")
-        self.assertEqual((ignored["ask"], ignored["choice"]), (False, "ignore"))
-        self.assertEqual(
-            self.job(session, str(probe)), "direnv: unloading\nprobe:unset"
+        self.direnv("allow", str(envrc))
+        self.assertTrue(self.job(session, "probe").endswith("probe:from-envrc"))
+        elsewhere = self.app.root / "elsewhere"
+        elsewhere.mkdir()
+        output = self.cell(
+            session,
+            f"os.chdir({str(elsewhere)!r})\njob = run({str(probe)!r})\nawait job\nprint(job.tail().strip())",
         )
-        self.assertEqual(self.job(session, str(probe)), "probe:unset")
+        self.assertEqual(output, "direnv: unloading\nprobe:unset")
 
-    def test_a_folder_without_an_envrc_has_nothing_to_load(self):
-        workspace = self.app.root / "plain"
-        workspace.mkdir()
-        plain = self.folder(workspace)
-        self.assertEqual((plain["envrc"], plain["ask"]), (None, False))
-        self.assertIsNotNone(plain["problem"])
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            self.folder(workspace, "load")
-        self.assertEqual(refused.exception.code, 409)
-        self.assertEqual(json.load(refused.exception)["code"], "no_envrc")
+        self.direnv("deny", str(envrc))
+        output = self.cell(
+            session,
+            f"os.chdir({str(workspace)!r})\njob = run({str(probe)!r})\nawait job\nprint(job.tail().strip())",
+        )
+        self.assertEqual(output, "probe:unset")

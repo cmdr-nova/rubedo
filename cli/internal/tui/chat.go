@@ -138,9 +138,9 @@ type ChatModel struct {
 	// userRows are the settled rows where user messages start.
 	userRows      []int
 	effortOptions []string
-	// direnvAsk is the folder whose .envrc waits for a choice, shown above
-	// the composer; nil when nothing asks.
-	direnvAsk *daemon.DirenvFolder
+	// direnvAsk is the blocked .envrc the question above the composer offers
+	// to allow; empty when nothing asks.
+	direnvAsk string
 
 	// burstRows is the rendered frame of the trailing run of compact entries.
 	// Its key names every input the rows depend on, so a refresh that changes

@@ -1001,30 +1001,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/extensions/direnv/folders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read a workspace's .envrc and whether its jobs load it
-         * @description Runs `direnv status` in a local workspace. `ask` is true while nothing is chosen, or when the file changed since the person chose to load it. A remote workspace or a missing direnv answers with `problem` and no file.
-         */
-        get: operations["getDirenvFolder"];
-        /**
-         * Choose whether a workspace's jobs load its .envrc
-         * @description Human-only. `load` runs `direnv allow` on the file as it is now, then records the choice; `ignore` only records it. Either applies to every session in the workspace from its next `run()`. Repeating a choice is harmless.
-         */
-        put: operations["putDirenvFolder"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/extensions/webhooks/hooks": {
         parameters: {
             query?: never;
@@ -4367,41 +4343,6 @@ export interface components {
             }[];
             next: components["schemas"]["PageToken"] | null;
         };
-        DirenvChoice: {
-            /** @enum {string} */
-            choice: "load" | "ignore";
-        };
-        /**
-         * @example {
-         *       "workspace": "/Users/dawn/proj",
-         *       "envrc": "/Users/dawn/proj/.envrc",
-         *       "allowed": false,
-         *       "choice": null,
-         *       "ask": true,
-         *       "problem": null,
-         *       "page": {
-         *         "title": "direnv",
-         *         "summary": "not chosen",
-         *         "empty_state": "no .envrc in this folder",
-         *         "glance": null,
-         *         "actions": [],
-         *         "rows": []
-         *       }
-         *     }
-         */
-        DirenvFolder: {
-            workspace: components["schemas"]["Workspace"];
-            /** @description The file direnv loads for the workspace, in it or above it. */
-            envrc: string | null;
-            /** @description Whether direnv trusts the file's current content. */
-            allowed: boolean;
-            choice: ("load" | "ignore") | null;
-            /** @description Whether a client should ask the person now. */
-            ask: boolean;
-            /** @description Why nothing can load here, for a person to read. */
-            problem: string | null;
-            page: components["schemas"]["PageDescriptor"];
-        };
         LinkMerge: {
             other_workspace: components["schemas"]["Workspace"];
             other_etag: components["schemas"]["ETag"];
@@ -7490,66 +7431,6 @@ export interface operations {
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
-            503: components["responses"]["Problem503"];
-        };
-    };
-    getDirenvFolder: {
-        parameters: {
-            query: {
-                workspace: components["schemas"]["Workspace"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The folder as direnv sees it, and the person's choice. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirenvFolder"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-        };
-    };
-    putDirenvFolder: {
-        parameters: {
-            query: {
-                workspace: components["schemas"]["Workspace"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DirenvChoice"];
-            };
-        };
-        responses: {
-            /** @description The folder after the choice. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirenvFolder"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-            409: components["responses"]["Problem409"];
-            413: components["responses"]["Problem413"];
-            415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
         };
     };

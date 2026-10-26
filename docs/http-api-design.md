@@ -1513,22 +1513,6 @@ are reported separately from the committed group change. `notification_count`
 covers all targets; the response includes up to 200 outcomes and `truncated`
 when the list reaches its count or byte bound.
 
-### direnv
-
-| Path | Methods |
-| --- | --- |
-| `/extensions/direnv/folders` | GET, PUT |
-
-GET requires `workspace` and runs `direnv status` there. It answers the file
-direnv would load, whether direnv trusts its content, the stored choice, `ask`,
-a `problem` when nothing can load (a remote workspace, no direnv, no file), and
-the `/direnv` page. PUT takes `{"choice": "load" | "ignore"}` and answers the
-same representation after it. `load` runs `direnv allow` before storing the
-choice; without a file it returns `409 no_envrc`, and a refusal from direnv
-returns `503 direnv_failed` with nothing stored. Repeating a choice is
-harmless, so no precondition guards it. Writes are human-only; the kernel only
-reads the choice through its host route. See [direnv](../robot-docs/direnv.md).
-
 ### Webhooks
 
 | Path | Methods | Authentication |

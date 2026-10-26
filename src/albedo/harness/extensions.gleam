@@ -10,7 +10,6 @@ import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/colab/extension as colab
 import albedo/harness/extensions/commands/extension as commands
 import albedo/harness/extensions/cua/extension as cua
-import albedo/harness/extensions/direnv/extension as direnv
 import albedo/harness/extensions/discord/extension as discord
 import albedo/harness/extensions/exa/extension as exa
 import albedo/harness/extensions/files/extension as files
@@ -65,7 +64,6 @@ fn installed() -> Config {
       files.extension(),
       memory.extension(),
       links.extension(),
-      direnv.extension(),
       instructions.extension(),
       commands.extension(),
       skills.extension(),
@@ -107,9 +105,9 @@ fn installed() -> Config {
     ],
     [
       "python", "run", "work", "mail", "agents", "schedule", "files", "memory",
-      "links", "direnv", "instructions", "commands", "skills", "paperclips",
-      "artifacts", "models", "openai", "codex", "antigravity", "alibaba",
-      "opencode-go", "opencode-zen", "bedrock", "claude", "vertex", "rolling",
+      "links", "instructions", "commands", "skills", "paperclips", "artifacts",
+      "models", "openai", "codex", "antigravity", "alibaba", "opencode-go",
+      "opencode-zen", "bedrock", "claude", "vertex", "rolling",
       "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",
       "exa", "web-search",
     ],
