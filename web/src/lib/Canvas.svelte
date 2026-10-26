@@ -11,7 +11,7 @@
   import TraceNode from './nodes/TraceNode.svelte';
   import AgentsNode from './nodes/AgentsNode.svelte';
   import Tethers from './Tethers.svelte';
-  import { zoomFactor } from './wheel';
+  import { pixels, zoomFactor } from './wheel';
   import TraceTie from './TraceTie.svelte';
   import SessionNode from './nodes/SessionNode.svelte';
   import ArtifactNode from './nodes/ArtifactNode.svelte';
@@ -47,11 +47,10 @@
   const READABLE = 0.6;
   let element = $state<HTMLElement>();
 
-  function scrollsItself(target: EventTarget | null, deltaY: number) {
-    const scroller = (target as HTMLElement | null)?.closest<HTMLElement>('.nowheel');
-    if (!scroller || board.viewport.zoom < READABLE) return false;
-    // At either end a scroll still belongs to the window, so it never jumps to panning mid-read.
-    return scroller.scrollHeight > scroller.clientHeight || deltaY === 0;
+  function scrollerAt(under: HTMLElement | null): HTMLElement | null {
+    if (board.viewport.zoom < READABLE) return null;
+    const scroller = under?.closest<HTMLElement>('.nowheel') ?? null;
+    return scroller && scroller.scrollHeight > scroller.clientHeight ? scroller : null;
   }
 
   // The path crosses into shadow roots, so Pierre's code element counts.
@@ -136,21 +135,41 @@
 
   $effect(() => {
     if (!element) return;
+    let gesture: 'scroller' | 'canvas' | null = null;
+    let lastWheel = 0;
     const wheel = (event: WheelEvent) => {
       const rect = element!.getBoundingClientRect();
+      const under = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement | null;
       if (event.ctrlKey || event.metaKey) {
         // A readable window that zooms itself (a trace's timeline) takes the pinch.
-        if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
+        if (board.viewport.zoom >= READABLE && under?.closest('.zooms-itself')) return;
         event.preventDefault();
         board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
       // A menu floating over the canvas, or a view that pans and zooms itself (the agents tree), keeps
       // every scroll over it, even with nothing left to scroll.
-      if (board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.holds-wheel')) return;
+      if (board.viewport.zoom >= READABLE && under?.closest('.holds-wheel')) return;
+      if (event.timeStamp - lastWheel > 140) gesture = null;
+      lastWheel = event.timeStamp;
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
-      if (!vertical && board.viewport.zoom >= READABLE && (event.target as HTMLElement | null)?.closest('.zooms-itself')) return;
-      if (vertical ? scrollsItself(event.target, event.deltaY) : scrollsSideways(event)) return;
+      if (!vertical && board.viewport.zoom >= READABLE && under?.closest('.zooms-itself')) return;
+      if (!vertical && gesture !== 'canvas' && scrollsSideways(event)) return;
+      const scroller = gesture === 'canvas' ? null : scrollerAt(under);
+      // A two-finger scroll over a window often starts with a 1-2 px sideways wobble as
+      // both fingers land; calling preventDefault on that first event cancels native
+      // scrolling of the window for the whole gesture.
+      if (scroller && (gesture === 'scroller' || vertical || Math.abs(event.deltaX) <= 6)) {
+        if (Math.abs(event.deltaY) > 0) gesture = 'scroller';
+        // When the window was just panned under a stationary pointer, the browser's wheel
+        // transaction still targets the canvas pane until the pointer moves; scroll it here.
+        if ((event.target as HTMLElement | null)?.closest('.nowheel') !== scroller) {
+          event.preventDefault();
+          scroller.scrollTop += pixels(event, event.deltaY);
+        }
+        return;
+      }
+      gesture = 'canvas';
       event.preventDefault();
       const { x, y, zoom } = board.viewport;
       board.setView({ x: x - event.deltaX, y: y - event.deltaY, zoom });
