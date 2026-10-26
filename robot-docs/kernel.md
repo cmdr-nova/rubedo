@@ -128,6 +128,10 @@ frame down the bridge to the local kernel (`{"type": "job_stop", "id": "<job id>
 if the kernel is unreachable (`port := none`), stopping fails immediately
 without queueing. The local kernel forwards the stop to the remote kernel (or,
 for degraded fallback ssh jobs, stops the job by killing the local ssh client).
+Fallback jobs observe client exit independently of output EOF: a descendant may
+retain the pipe after the client exits. Normal completion and stop drain output
+for up to one second, then close the local transport; a deadline closes it once
+the client exits. Neither waits for the remote command, whose fate remains unknown.
 The port owner waits up to 15 seconds for a confirmation frame (`{"type":
 "job_stop", "id": "<job id>", "ok": true|false}`); if unconfirmed after 15
 seconds, the stop fails.

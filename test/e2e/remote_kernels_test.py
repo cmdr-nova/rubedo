@@ -89,8 +89,8 @@ def write(path, content):
     path.chmod(0o755)
 
 
-def processes(*needles):
-    """Pids whose command line holds every needle."""
+def processes(*needles, script=None):
+    """Pids whose command line holds every needle, optionally running a script."""
     listing = subprocess.run(
         ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
     ).stdout
@@ -98,6 +98,18 @@ def processes(*needles):
         int(line.split(None, 1)[0])
         for line in listing.splitlines()
         if all(needle in line for needle in needles)
+        # A shell's single -c argument can contain the complete bridge command.
+        # Only the interpreter has the script itself as an argv element.
+        and (
+            script is None
+            or (
+                Path(line.split(None, 2)[1]).name.startswith("python")
+                and any(
+                    Path(arg).name == script
+                    for arg in shlex.split(line.split(None, 1)[1])[1:]
+                )
+            )
+        )
     ]
 
 
@@ -532,7 +544,9 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
     def test_a_bridge_killed_mid_cell_reattaches_over_ssh(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, "import os\nos.getpid()")
-        (bridge,) = processes(f"{self.remote_home}/.albedo-remote/", "albedo_bridge.py")
+        (bridge,) = processes(
+            f"{self.remote_home}/.albedo-remote/", script="albedo_bridge.py"
+        )
 
         def kill_bridge():
             time.sleep(1)
@@ -946,6 +960,56 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
             "await rem.close()\nawait fallback.close()\nawait asyncio.sleep(0.5)",
         )
         self.assertEqual(ended["status"], "ok", ended)
+
+    def test_fallback_jobs_preserve_stdin_output_and_exit_status(self):
+        session = self.create(str(self.app.workspace))["id"]
+        result = self.cell(
+            session,
+            r"""import asyncio, hashlib, sys
+fallback = await remote.connect('oldhost')
+program = "import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()); print('stderr preserved', file=sys.stderr); sys.exit(7)"
+for data in ('héllo\n' * 10000, b'binary\x00\xff' * 20000):
+    job = fallback.run(sys.executable, '-c', program, stdin=data)
+    await asyncio.wait_for(job, 5)
+    expected = data.encode() if isinstance(data, str) else data
+    assert hashlib.sha256(expected).hexdigest() in job.read()
+    assert 'stderr preserved' in job.read()
+    assert job.exit_code == 7 and not job.timed_out, repr(job)
+await fallback.close()
+print('fallback stdin, output, and exit status preserved')
+""",
+        )
+        self.assertEqual(result["status"], "ok", result)
+        self.assertIn(
+            "fallback stdin, output, and exit status preserved", result["output"]
+        )
+
+    def test_fallback_deadline_finishes_when_a_descendant_retains_output(self):
+        session = self.create(str(self.app.workspace))["id"]
+
+        def cleanup():
+            for pid in processes("sleep 8894"):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+        self.addCleanup(cleanup)
+        # The loopback SSH shell leaves its sleep holding stdout after the client
+        # is killed. A deadline must report client exit, not wait for remote EOF.
+        result = self.cell(
+            session,
+            "import asyncio\n"
+            "fallback = await remote.connect('oldhost')\n"
+            "job = fallback.run('sleep', '8894', timeout=0.2)\n"
+            "await asyncio.wait_for(job, 5)\n"
+            "assert job.timed_out and job.exit_code is not None, repr(job)\n"
+            "assert 'the remote command may still be running' in job.tail()\n"
+            "await fallback.close()\n"
+            "print('fallback deadline confirmed')",
+        )
+        self.assertEqual(result["status"], "ok", result)
+        self.assertIn("fallback deadline confirmed", result["output"])
 
     def test_hosts_list_recent_and_configured_hosts_without_probing(self):
         self.create(f"fakehost:{self.project}")
