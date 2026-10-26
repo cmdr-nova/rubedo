@@ -8,6 +8,7 @@
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
     render = pkgs.callPackage ./render.nix {};
     usageCore = pkgs.callPackage ./usage-core.nix {src = inputs.usage-core;};
+    tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = pkgs.callPackage ./daemon.nix {
       inherit beamPackages gleam chrome-headless-shell render usageCore;
     };
@@ -18,7 +19,7 @@
     };
   in {
     packages = {
-      inherit chrome-headless-shell render usageCore albedo;
+      inherit chrome-headless-shell render usageCore albedo tg;
       albedo-lint = pkgs.callPackage ./albedo-lint.nix {
         inherit beamPackages gleam;
         # Not `../../tools/lint`: that copies the directory to a store path of its own,

@@ -20,6 +20,14 @@
       url = "https://api.next.tangled.org/xrpc/org.tangled.temp.git.getArchive?repo=did%3Aplc%3A2lf7buutfnfcucljnmaypf7u&ref=3951be3&format=tar.gz&prefix=provide-usage-main";
       flake = false;
     };
+
+    # tg, the Tangled CLI (okami.mom's fork of alyraffauf/tg), for the dev shell.
+    # A source input built with its own nix/tg.nix: its flake would bring
+    # uv2nix and git-hooks into this lock for one Go binary.
+    tg = {
+      url = "git+https://tangled.org/okami.mom/tg";
+      flake = false;
+    };
   };
 
   outputs = inputs @ {flake-parts, ...}:

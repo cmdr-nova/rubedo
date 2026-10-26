@@ -28,6 +28,7 @@ _: {
           (beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];})
           config.packages.albedo-lint
           config.packages.chrome-headless-shell
+          config.packages.tg
         ]
         ++ lib.attrValues config.treefmt.build.programs;
     };

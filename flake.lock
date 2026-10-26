@@ -53,8 +53,25 @@
       "inputs": {
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
+        "tg": "tg",
         "treefmt-nix": "treefmt-nix",
         "usage-core": "usage-core"
+      }
+    },
+    "tg": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791059989,
+        "narHash": "sha256-Jgq2N/2dIoIJ9kPOyIrjPvqFsBa4dDdBo5oL3nvTKug=",
+        "ref": "refs/heads/master",
+        "rev": "9529b60733486df3da4e3c1100f68948d4c3e1ed",
+        "revCount": 171,
+        "type": "git",
+        "url": "https://tangled.org/okami.mom/tg"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://tangled.org/okami.mom/tg"
       }
     },
     "treefmt-nix": {
