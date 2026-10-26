@@ -310,9 +310,12 @@ fn apply_chunk(
             [],
           ),
         )
-      [Choice(0, _, _)] if state.finish != None ->
-        Error(types.InvalidEvent("chat choice after finish reason"))
       [Choice(0, delta, choice_finish)] -> {
+        use finish <- result.try(merge_finish(
+          state.finish,
+          choice_finish,
+          delta,
+        ))
         let Delta(_, content_delta, refusal_delta, reasoning_delta, fragments) =
           delta
         use reasoning <- result.try(reasoning.append(
@@ -320,7 +323,6 @@ fn apply_chunk(
           reasoning_delta,
         ))
         use tools <- result.try(merge_fragments(state.tools, fragments))
-        use finish <- result.try(merge_finish(state.finish, choice_finish))
         Ok(#(
           append_optional(state.content, content_delta),
           append_optional(state.refusal, refusal_delta),
@@ -413,12 +415,17 @@ fn flatten(fragments: List(String)) -> String {
 fn merge_finish(
   current: Option(types.Finish),
   incoming: Option(String),
+  delta: Delta,
 ) -> Result(Option(types.Finish), types.Error) {
-  case current, incoming {
-    current, None -> Ok(current)
-    None, Some(reason) -> Ok(Some(finish_reason(reason)))
-    Some(_), Some(_) ->
-      Error(types.InvalidEvent("duplicate chat finish reason"))
+  case current {
+    None -> Ok(option.map(incoming, finish_reason))
+    Some(_) -> {
+      let empty = Delta(None, None, None, reasoning.empty_delta(), [])
+      case delta == empty && option.map(incoming, finish_reason) == current {
+        True -> Ok(current)
+        False -> Error(types.InvalidEvent("chat choice after finish reason"))
+      }
+    }
   }
 }
 

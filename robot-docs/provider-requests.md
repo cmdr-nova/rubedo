@@ -77,6 +77,13 @@ Connections are kept alive. When an exchange returns `Ok`, its connection goes t
 
 A request's timeout (60 s for model providers) bounds connecting and the wait for the response headers. After them, a stream may stay silent for as long as the server takes: some chat-completions servers, z.ai's among them, send a whole tool call in one chunk once it is generated, so writing a large file is silent for minutes. The client then waits on the connection rather than on data. Its sockets use TCP keepalive that starts probing after the same timeout of silence and closes the socket when four probes a quarter of that apart go unanswered, so a dead server still fails the request, as a closed connection the turn retries; cancelling a turn stops the wait at once.
 
+## Chat completion finish trailers
+
+The chat reducer accepts an empty-delta choice repeating the same finish reason
+before `[DONE]`, including OpenRouter's usage-bearing trailer. The trailer's
+usage is retained; a different finish reason or any new delta data still fails
+with `chat choice after finish reason`.
+
 ## decode diagnostics
 
 Claude and Antigravity event and replay decoding preserve JSON error categories or expected types and field paths. Diagnostics omit raw provider values and unexpected JSON bytes or sequences.

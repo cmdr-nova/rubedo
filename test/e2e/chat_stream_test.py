@@ -1,0 +1,85 @@
+"""Chat finish trailers retain usage without admitting late response data."""
+
+import json
+import unittest
+
+from harness import Albedo, Provider, Reply
+
+
+def chunk(delta, finish=None):
+    return {
+        "id": "fixture",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    }
+
+
+class ChatStreamTest(unittest.TestCase):
+    def setUp(self):
+        self.provider = Provider(lambda _: Reply("text"))
+        self.addCleanup(self.provider.close)
+
+    def request_row(self, app, session):
+        with app.api(f"/sessions/{session}/context?view=requests") as response:
+            [row] = json.load(response)["items"]
+        return row
+
+    def test_repeated_finish_retains_trailing_usage_and_commits_answer_once(self):
+        trailer = chunk({}, "stop")
+        trailer["usage"] = {"prompt_tokens": 123, "completion_tokens": 7}
+        self.provider.script = lambda _: Reply(
+            "text",
+            events=[chunk({"content": "answer"}), chunk({}, "stop"), trailer],
+        )
+        with Albedo(self.provider, protocol="chat_completions") as app:
+            session = app.session()
+            app.prompt(session, "answer once").close()
+            app.idle(session)
+            row = self.request_row(app, session)
+            self.assertEqual(row["outcome"], "completed")
+            self.assertEqual(row["prompt_tokens"]["observed"], 123)
+            self.assertEqual(row["completion_tokens"]["observed"], 7)
+            [answer] = [
+                entry
+                for entry in app.history(session)["items"]
+                if entry["kind"] == "assistant"
+            ]
+            self.assertEqual(answer["content"], [{"kind": "text", "text": "answer"}])
+
+    def test_post_finish_choices_must_be_empty_and_repeat_the_same_finish(self):
+        with Albedo(self.provider, protocol="chat_completions") as app:
+            for delta, finish in [
+                ({}, "length"),
+                ({}, None),
+                ({"role": "assistant"}, "stop"),
+                ({"content": "late"}, "stop"),
+                ({"refusal": "late"}, "stop"),
+                ({"reasoning": "late"}, "stop"),
+                ({"reasoning_content": "late"}, "stop"),
+                (
+                    {"reasoning_details": [{"type": "reasoning.text", "index": 0}]},
+                    "stop",
+                ),
+                ({"tool_calls": [{"index": 0}]}, "stop"),
+            ]:
+                with self.subTest(delta=delta, finish=finish):
+                    self.provider.script = lambda _: Reply(
+                        "text",
+                        events=[
+                            chunk({"content": "answer"}, "stop"),
+                            chunk(delta, finish),
+                        ],
+                    )
+                    session = app.session()
+                    app.prompt(session, "reject the late choice").close()
+                    app.idle(session)
+                    row = self.request_row(app, session)
+                    self.assertEqual(row["outcome"], "failed")
+                    self.assertIn(
+                        "chat choice after finish reason", row["failure"]["detail"]
+                    )
+                    self.assertFalse(
+                        any(
+                            entry["kind"] == "assistant"
+                            for entry in app.history(session)["items"]
+                        )
+                    )
