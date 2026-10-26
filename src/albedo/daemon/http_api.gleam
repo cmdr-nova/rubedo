@@ -864,6 +864,27 @@ pub fn page_binding(
   )
 }
 
+pub fn page_cursor(
+  secret: String,
+  req: request.Request(a),
+  parameters: List(#(String, String)),
+  binding: String,
+) -> Result(Option(String), Failure) {
+  case list.key_find(parameters, "next") {
+    Error(_) -> Ok(None)
+    Ok(token) ->
+      page_state(secret, page_binding(req, parameters) <> binding, token)
+      |> result.map(Some)
+      |> result.map_error(fn(code) {
+        case code {
+          "continuation_expired" -> Failure(410, code, "continuation expired")
+          _ ->
+            invalid("continuation does not belong to this resource and query")
+        }
+      })
+  }
+}
+
 pub fn page_offset(
   secret: String,
   req: request.Request(a),
@@ -871,22 +892,12 @@ pub fn page_offset(
   binding: String,
   initial: Int,
 ) -> Result(Int, Failure) {
-  case list.key_find(parameters, "next") {
-    Error(_) -> Ok(initial)
-    Ok(token) -> {
-      use state <- result.try(
-        page_state(secret, page_binding(req, parameters) <> binding, token)
-        |> result.map_error(fn(code) {
-          case code {
-            "continuation_expired" -> Failure(410, code, "continuation expired")
-            _ ->
-              invalid("continuation does not belong to this resource and query")
-          }
-        }),
-      )
+  use cursor <- result.try(page_cursor(secret, req, parameters, binding))
+  case cursor {
+    None -> Ok(initial)
+    Some(state) ->
       int.parse(state)
       |> result.map_error(fn(_) { invalid("invalid continuation") })
-    }
   }
 }
 

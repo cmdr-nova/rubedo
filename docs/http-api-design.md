@@ -487,7 +487,9 @@ payloads, and traces. Shared images count once outside session estimates.
 Estimates do not claim allocated disk space per session. Database measurements
 share one read boundary; filesystem measurements describe the inspection period.
 Session and file lists use separate `next` tokens within this response, with
-each token identifying its section. Totals always cover the complete store.
+each token identifying its section. A session token resumes after the last
+session ID shown, so sessions written, added or removed between pages never
+void it. Totals always cover the complete store.
 
 An online client needs no filesystem or Python access. Returned paths describe
 the daemon's files and never authorize local deletion. Offline diagnosis and

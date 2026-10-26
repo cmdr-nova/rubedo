@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 import time
 import unittest
 
@@ -554,6 +555,23 @@ class StorageTests(unittest.TestCase):
                 )
                 record = json.loads((client_home / "daemon.json").read_text())
                 self.assertEqual(record, app.connection)
+
+    # exclusive: pages the daemon-wide session list one session at a time
+    @exclusive
+    def test_storage_pages_survive_a_session_changing_between_them(self):
+        with Albedo() as app:
+            before = [app.session() for _ in range(3)]
+            seen, query, added = [], "/storage?limit=1", None
+            while query:
+                with app.api(query) as response:
+                    page = json.load(response)["sessions"]
+                seen += [item["id"] for item in page["items"]]
+                if added is None:
+                    added = app.session()
+                token = page["next"]
+                query = token and f"/storage?limit=1&sessions_next={quote(token)}"
+            self.assertEqual(len(seen), len(set(seen)))
+            self.assertLessEqual({*before, added}, set(seen))
 
     # Only the private client home changes; the daemon is not stopped or mutated.
     def test_offline_reports_supported_older_layouts_and_rejects_unknown_without_changes(

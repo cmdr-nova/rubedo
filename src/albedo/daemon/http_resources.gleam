@@ -25,6 +25,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -631,33 +632,36 @@ pub fn storage(
       storage_report.observe(runtime.ledger(host), config.home)
       |> result.map_error(http_api.failure),
     )
-    let revision = http_api.etag(string.inspect(observed.database.sessions))
     let base = list.filter(parameters, fn(pair) { pair.0 == "limit" })
     let session_parameters = case list.key_find(parameters, "sessions_next") {
       Ok(token) -> [#("next", token), ..base]
       Error(_) -> base
     }
-    use offset <- result.try(http_api.page_offset(
+    // Sessions come ordered by id, so a page resumes after the last id shown:
+    // a session written, added or deleted meanwhile cannot void the token.
+    use after <- result.try(http_api.page_cursor(
       config.token,
       req,
       session_parameters,
-      "sessions" <> revision,
-      0,
+      "sessions",
     ))
     let db = observed.database
     let files = observed.files
-    let shown = list.drop(db.sessions, offset) |> list.take(limit)
-    let next = case offset + list.length(shown) < list.length(db.sessions) {
-      True ->
-        http_api.continuation(
-          config.token,
-          req,
-          base,
-          "sessions" <> revision,
-          offset + list.length(shown),
-        )
-      False -> json.null()
+    let rest = case after {
+      None -> db.sessions
+      Some(id) ->
+        list.drop_while(db.sessions, fn(session) {
+          string.compare(session.id, id) != order.Gt
+        })
     }
+    let shown = list.take(rest, limit)
+    let next =
+      http_api.next_page(
+        config.token,
+        http_api.page_binding(req, base) <> "sessions",
+        list.length(rest) > limit,
+        list.last(shown) |> result.map(fn(session) { session.id }),
+      )
     let total =
       list.fold(db.sessions, 0, fn(sum, session) { sum + session.bytes })
     let file_items =
