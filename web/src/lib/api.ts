@@ -236,8 +236,8 @@ export function createSession(workspace: string, choice: Choice): Promise<Sessio
   return request<Session>('PUT', `/sessions/${uuidv7()}`, { body: { kind: 'new', workspace, ...choice }, headers: { 'if-none-match': '*' } });
 }
 
-/** Changes a session's profile, model or effort, against the configuration it was read at. */
-export async function configureSession(sessionId: string, change: Partial<Choice>): Promise<void> {
+/** Changes a session's profile, model, effort or pin and archive marks, against the configuration it was read at. */
+export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: components['schemas']['PreferencePatch'] }): Promise<void> {
   const url = `/sessions/${sessionId}?view=configuration`;
   const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);

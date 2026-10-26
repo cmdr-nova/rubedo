@@ -9,9 +9,10 @@
   let { search = $bindable(), onnew }: { search?: HTMLInputElement; onnew?: () => void } = $props();
   let query = $state('');
 
-  const visible = $derived(
-    sessions.list.filter((session) => !session.preferences.archived && (!query || matches(query, `${session.name} ${place(session.workspace)}`))),
-  );
+  const found = $derived(sessions.list.filter((session) => !query || matches(query, `${session.name} ${place(session.workspace)}`)));
+  const visible = $derived(found.filter((session) => !session.preferences.archived));
+  const archived = $derived(found.filter((session) => session.preferences.archived));
+  let showArchived = $state(false);
   // Grouped as the terminal groups them: pinned, then by when they last moved.
   const DAY = 86_400_000;
   const sections = $derived.by(() => {
@@ -23,7 +24,7 @@
       ['this week', (session) => when(session) >= midnight - 6 * DAY],
       ['earlier', () => true],
     ];
-    const left = [...visible];
+    const left = [...visible].sort((a, b) => (a.preferences.pin_order ?? Infinity) - (b.preferences.pin_order ?? Infinity));
     return named
       .map(([label, belongs]) => {
         const rows = left.filter(belongs);
@@ -61,6 +62,17 @@
         {#each section.rows as session (session.id)}{@render row(session)}{/each}
       </div>
     {/each}
+    {#if archived.length}
+      <button class="fold" aria-expanded={showArchived || !!query} onclick={() => (showArchived = !showArchived)}>
+        <span class="chev" class:down={showArchived || !!query}>›</span>archived<span class="count">{archived.length}</span>
+      </button>
+      {#if showArchived || query}
+        <div class="rows">
+          {#each archived as session (session.id)}{@render row(session)}{/each}
+        </div>
+      {/if}
+    {/if}
+    {#if sessions.problem}<p class="none" role="alert">{sessions.problem}</p>{/if}
     {#if sessions.loaded && visible.length === 0}
       <p class="none">{query ? 'nothing matches (・_・ )' : 'no sessions yet (・ω・)ﾉ'}</p>
     {:else if !sessions.loaded && sessions.link === 'connecting'}
@@ -70,15 +82,25 @@
 </aside>
 
 {#snippet row(session: Session)}
-  <button class="row" class:open={onBoard.has(session.id)} onclick={() => boards.openSession(session)} title="{session.name}\n{homePath(session.workspace)}">
-    <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
-    {#if busy(session)}
-      <span class="when"><LiveFace {session} /></span>
-    {:else}
-      <span class="when">{ago(session.activity_at)}</span>
-    {/if}
-    <span class="where">{place(session.workspace)}</span>
-  </button>
+  <div class="row" class:open={onBoard.has(session.id)} class:archived={session.preferences.archived}>
+    <button class="main" onclick={() => boards.openSession(session)} title="{session.name}\n{homePath(session.workspace)}">
+      <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
+      {#if busy(session)}
+        <span class="when"><LiveFace {session} /></span>
+      {:else}
+        <span class="when">{ago(session.activity_at)}</span>
+      {/if}
+      <span class="where">{place(session.workspace)}</span>
+    </button>
+    <span class="actions">
+      {#if !session.preferences.archived}
+        <button aria-label={session.preferences.pinned ? 'unpin' : 'pin'} title={session.preferences.pinned ? 'unpin' : 'pin'} onclick={() => sessions.mark(session.id, { pinned: !session.preferences.pinned })}>{session.preferences.pinned ? '★' : '☆'}</button>
+      {/if}
+      <button aria-label={session.preferences.archived ? 'unarchive' : 'archive'} title={session.preferences.archived ? 'unarchive' : 'archive'} onclick={() => sessions.mark(session.id, { archived: !session.preferences.archived })}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 4.5h11v2h-11zM3.5 6.5v6h9v-6M6.5 9h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" /></svg>
+      </button>
+    </span>
+  </div>
 {/snippet}
 
 <style>
@@ -178,6 +200,10 @@
   }
   .row {
     position: relative;
+    border-radius: 7px;
+    transition: background-color 100ms ease;
+  }
+  .main {
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-areas: 'name when' 'where where';
@@ -185,14 +211,69 @@
     gap: 1px 10px;
     width: 100%;
     padding: 7px 10px;
-    color: var(--text);
+    color: inherit;
     font: inherit;
     text-align: left;
     background: none;
     border: 0;
-    border-radius: 7px;
+    border-radius: inherit;
     cursor: pointer;
-    transition: background-color 100ms ease;
+  }
+  .archived .main {
+    opacity: 0.65;
+  }
+  /* Pin and archive sit over the time while the row is pointed at or has focus within. */
+  .actions {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    display: none;
+    gap: 2px;
+    padding: 1px;
+    background: var(--rail);
+    border-radius: 6px;
+  }
+  .row:hover .actions,
+  .row:focus-within .actions {
+    display: flex;
+  }
+  .actions button {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    color: var(--muted);
+    font-size: 12px;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .actions button:hover {
+    color: var(--text);
+    background: var(--selected);
+  }
+  .fold {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 16px 0 4px;
+    padding: 2px 10px;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .chev {
+    display: inline-block;
+    transition: transform 100ms ease;
+  }
+  .chev.down {
+    transform: rotate(90deg);
   }
   /* Every other row a step down from the rail, as the phone's list steps
      from its ground, starting again in each section. Hover lays a step over

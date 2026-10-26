@@ -1,4 +1,4 @@
-import { ApiError, getSession, listSessions, type Session } from './api';
+import { ApiError, configureSession, getSession, listSessions, type Session } from './api';
 import { followSessions, type StreamEvent } from './stream';
 import { notifications } from './notifications.svelte';
 
@@ -16,6 +16,8 @@ class Sessions {
   link = $state<Link>('connecting');
   loaded = $state(false);
   streaming = $state(false);
+  /** Why the last pin or archive was refused, until the next one. */
+  problem = $state('');
   // Agents a window shows: they are not in the list, which holds only the
   // sessions a person started, so a window of one keeps its record here.
   agents = $state.raw(new Map<string, Session>());
@@ -94,6 +96,20 @@ class Sessions {
       // Only the daemon saying it has no such session makes it gone; a read that failed is no answer.
       return !(error instanceof ApiError && error.status === 404);
     }
+  }
+
+  /** Pins or archives a session, shown at once and put back if the daemon refuses. */
+  async mark(id: string, change: { pinned?: boolean; archived?: boolean }) {
+    const before = this.list;
+    this.problem = '';
+    this.list = before.map((session) => (session.id === id ? { ...session, preferences: { ...session.preferences, ...change, ...(change.pinned === false && { pin_order: null }) } } : session));
+    try {
+      await configureSession(id, { preferences: change });
+    } catch (error) {
+      this.list = before;
+      this.problem = error instanceof Error ? error.message : 'could not save';
+    }
+    this.#later(0);
   }
 
   /** Reads the list again shortly, once for a burst of changes. */
