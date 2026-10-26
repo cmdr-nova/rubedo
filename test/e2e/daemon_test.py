@@ -20,7 +20,16 @@ import urllib.error
 import urllib.parse
 
 from inspect_support import Inspection
-from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    alive,
+    exclusive,
+    operation_id,
+    python,
+    text,
+)
 
 # More client connections than a macOS shell's default open-file limit.
 CONNECTIONS = 300
@@ -555,6 +564,37 @@ class DaemonTest(unittest.TestCase):
                 response = connection.getresponse()
                 response.read()
                 self.assertEqual(response.status, 200)
+
+    # exclusive: holds the daemon's store locked while it shuts down
+    @exclusive
+    def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(self):
+        # A drain step that cannot finish (here a session that cannot reach the
+        # store) once left the daemon serving forever: the stop request's
+        # timeout was checked and then never used.
+        with Albedo() as app:
+            session = app.session()
+            app.prompt(session, "hello").close()
+            app.idle(session)
+            with app.api("/server") as response:
+                instance = json.load(response)["instance_id"]
+            pid = app.connection["pid"]
+            store = sqlite3.connect(
+                app.home / "albedo.sqlite", timeout=0, isolation_level=None
+            )
+            self.addCleanup(store.close)
+            store.execute("BEGIN EXCLUSIVE")
+            began = time.monotonic()
+            app.api(
+                "/server/shutdown", {"instance_id": instance, "timeout_ms": 2000}
+            ).close()
+            while alive(pid) and time.monotonic() - began < 20:
+                time.sleep(0.05)
+            self.assertFalse(alive(pid), "the daemon outlived its shutdown deadline")
+            store.execute("ROLLBACK")
+            self.assertIn(
+                "shutdown: still closing 1 session at the 2000 ms deadline",
+                (app.home / "daemon.log").read_text(),
+            )
 
     def test_a_connection_that_never_sends_a_request_is_closed(self):
         # Otherwise it holds a descriptor until the client goes, and a daemon

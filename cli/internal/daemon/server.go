@@ -105,8 +105,11 @@ func StopDaemon(ctx context.Context, conn *Connection, stopKernels bool) error {
 	}
 	request := protocol.ShutdownRequest{InstanceID: instanceID}
 	// Older daemons reject unknown fields, so a plain stop leaves this one out.
+	// Saving every session's variables takes longer than a plain stop's
+	// default drain, so it asks for the longest one the daemon allows.
 	if stopKernels {
-		request.StopKernels = &stopKernels
+		longest := int64(30_000)
+		request.StopKernels, request.TimeoutMs = &stopKernels, &longest
 	}
 	return executeMutation(ctx, conn, operation{Name: "stop daemon", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewShutdownServerRequestWithBody(base, "application/json", body)

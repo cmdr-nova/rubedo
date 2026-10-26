@@ -456,7 +456,11 @@ still for it, `generation_over` ends it and replays what waited.
   stopping the runtime let kernels go instead of ending them. a shutdown with
   `stop_kernels` (`albedo daemon --stop --kernels`) skips the detach: sessions
   close as idle ones do, saving their variables, and their kernels end with
-  their jobs.
+  their jobs. the drain has the request's `timeout_ms` (default 5 s; the cli
+  asks for the 30 s maximum with `--kernels`): a step still running then, or
+  one that fails, is named in `daemon.log` and the vm halts without it, as in
+  a crash, so kernels not yet ended keep running for the next daemon. a drain
+  that finishes logs each step's time on one `shutdown:` line.
 - daemon start: first `link.disown` forgets, without touching them, the
   records another daemon wrote: a row naming another home, or an older row
   without one whose local run directory is outside this home (an older

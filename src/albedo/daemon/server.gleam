@@ -1114,7 +1114,7 @@ fn protocol_shutdown(
           ))
       },
     )
-    let _ = clock.send_after(registry, 100, Shutdown(supplied.2))
+    let _ = clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
     Ok(http_api.reply(
       202,
       json.object([
