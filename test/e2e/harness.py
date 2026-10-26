@@ -10,7 +10,9 @@ test, which may change global settings or restart the daemon, gets a fresh one
 that boots after its fixture's ``prepare(app)`` and is discarded afterwards, so
 it never restores what it changed. ``providers={}`` leaves it unconfigured.
 Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
-daemon under an open-file limit.
+daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
+validate readiness without listing or formatting every stored session; scenarios
+that exercise session listing do so explicitly.
 ``write_extensions(settings)`` replaces extensions.json without letting the
 daemon reach the network, and ``store_secrets(section, value)`` writes a
 creds.json section such as the OAuth ``accounts`` or ``mcp`` server secrets.
@@ -409,7 +411,7 @@ class Daemon:
             extensions.write_text(json.dumps(OFFLINE))
         if self.boot_action is not None:
             self.boot_action(self)
-        self.cli("sessions")
+        self.cli("daemon")
         self._refresh()
 
     def start_launcher(self):
@@ -480,7 +482,7 @@ class Daemon:
             self._fail("daemon did not stop")
         if prepare is not None:
             prepare()
-        self.cli("sessions")
+        self.cli("daemon")
         self._refresh()
         with _daemons_lock:
             restart_seconds += time.monotonic() - started

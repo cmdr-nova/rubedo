@@ -59,6 +59,8 @@ class JobWatchersTest(unittest.TestCase):
 
     def test_eviction_releases_jobs_but_preserves_held_handles(self):
         self.cell("""
+            # Exercise eviction, not 64 process launches under the owner's wait.
+            runner.RETAINED_LIMIT = kernel.LIMITS['job'] = 4
             held = run('echo', 'held output')
             await held
             disposable = run('true')
