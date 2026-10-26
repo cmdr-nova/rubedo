@@ -210,7 +210,7 @@ fn opened(
   url: String,
   attempts: Int,
 ) -> Result(transport.Connection, transport.Error) {
-  case transport.open(url, [], string_tree.new(), 2000) {
+  case transport.open(url, [], string_tree.new(), 10_000) {
     Ok(connection) -> Ok(connection)
     Error(transport.TransportError(reason)) ->
       case attempts > 1 && string.contains(reason, "econnrefused") {

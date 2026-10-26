@@ -186,7 +186,9 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [held])
   session_fixture.initialise(host)
   let requests =
-    list.repeat(Nil, 8)
+    // One request per boot slot fills every preparation slot and queues one
+    // more, without stacking compose rounds onto the last caller's deadline.
+    list.repeat(Nil, runtime_state.boot_slots)
     |> list.index_map(fn(_, index) {
       let id = "preparing-" <> int.to_string(index)
       let workspace = temporary_workspace()
