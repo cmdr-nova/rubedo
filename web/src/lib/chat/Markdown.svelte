@@ -87,7 +87,7 @@
   .markdown :global(pre) {
     padding: 10px 12px;
     overflow-x: auto;
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     line-height: 1.5;
     background: var(--well);
     border-radius: 10px;
@@ -112,7 +112,7 @@
     padding: 2px 8px;
     color: var(--muted);
     font: inherit;
-    font-size: 11px;
+    font-size: calc(11px * var(--canvas-scale));
     font-weight: 560;
     background: var(--field);
     border: 1px solid var(--line);

@@ -2,6 +2,7 @@
   import { copyText } from './api';
   import { notifications } from './notifications.svelte';
   import { ACCENTS, DEFAULTS, FONT_FALLBACK, fontStack, prefs, readPalette, SEASONS, type Mode, type Palette, type Theme } from './prefs.svelte';
+  import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from './type';
 
   // A pane at the top right, beside the button that opens it. It is not
   // modal: the board stays usable, and Escape or a click elsewhere closes it.
@@ -232,6 +233,32 @@
   </div>
 
   <div class="group">
+    <h3>text</h3>
+    <label class="contrast size">
+      <span>chrome text</span>
+      <input type="range" min={SIZE_MIN} max={SIZE_MAX} value={prefs.text.ui} aria-label="chrome text size, in pixels" oninput={(event) => (prefs.text = { ...prefs.text, ui: Number(event.currentTarget.value) })} />
+      <span class="value">{prefs.text.ui}px</span>
+    </label>
+    <label class="toggle">
+      <span>
+        <span class="label">canvas text at its own size</span>
+        <span class="note">resizes size of text inside canvas blocks while sidebar and other ui remain unchanged</span>
+      </span>
+      <input type="checkbox" role="switch" aria-label="canvas text at its own size" bind:checked={prefs.text.own} />
+    </label>
+    {#if prefs.text.own}
+      <label class="contrast size">
+        <span>canvas text</span>
+        <input type="range" min={SIZE_MIN} max={SIZE_MAX} value={prefs.text.canvas} aria-label="canvas text size, in pixels" oninput={(event) => (prefs.text = { ...prefs.text, canvas: Number(event.currentTarget.value) })} />
+        <span class="value">{prefs.text.canvas}px</span>
+      </label>
+    {/if}
+    <div class="actions">
+      <button onclick={() => (prefs.text = { ...TEXT_DEFAULTS })} disabled={JSON.stringify(prefs.text) === JSON.stringify(TEXT_DEFAULTS)}>default sizes</button>
+    </div>
+  </div>
+
+  <div class="group">
     <label class="toggle">
       <span>
         <span class="label">dots on the canvas</span>
@@ -287,13 +314,13 @@
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     font-weight: 620;
     letter-spacing: -0.01em;
   }
   h3 {
     margin: 0 0 8px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     font-weight: 600;
   }
   .heading {
@@ -309,13 +336,13 @@
     display: block;
     margin: 8px 0 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     line-height: 1.4;
   }
   button {
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 10px;
@@ -341,7 +368,7 @@
     align-items: center;
     gap: 10px;
     margin-top: 8px;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
   }
   .font input {
     width: 100%;
@@ -362,7 +389,7 @@
     margin: 6px 0 0 88px;
     overflow: hidden;
     color: var(--muted);
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -430,7 +457,7 @@
   .modes button {
     height: 24px;
     padding: 0 10px;
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     background: none;
     border-radius: 6px;
   }
@@ -452,7 +479,7 @@
     height: 48px;
     padding: 0;
     color: var(--ink);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     background: var(--bg);
     box-shadow: inset 0 0 0 1px var(--hover);
   }
@@ -466,13 +493,13 @@
     padding-top: 7px;
     color: var(--tint);
     font-family: var(--face);
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     line-height: 1.2;
   }
   .credit {
     margin: -6px 0 0;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     line-height: 1.4;
   }
   .credit a {
@@ -506,7 +533,7 @@
     align-items: center;
     gap: 8px;
     min-height: 34px;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
   }
   .pick {
     position: relative;
@@ -533,7 +560,7 @@
     padding: 0 8px;
     color: var(--text);
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 7px;
@@ -542,9 +569,18 @@
   .hex:focus {
     box-shadow: 0 0 0 2px var(--focus-ring);
   }
+  /* The value column is in em so its number still fits as the text grows. */
   .contrast {
-    grid-template-columns: auto 1fr 28px;
+    grid-template-columns: auto 1fr 2.3em;
     margin-top: 4px;
+  }
+  .size {
+    grid-template-columns: auto 1fr 2.8em;
+  }
+  .size + .toggle,
+  .toggle + .size,
+  .toggle + .actions {
+    margin-top: 10px;
   }
   .contrast input {
     width: 100%;
@@ -552,7 +588,7 @@
   }
   .value {
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
@@ -573,7 +609,7 @@
     cursor: pointer;
   }
   .toggle .label {
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     font-weight: 560;
   }
   .toggle .note {

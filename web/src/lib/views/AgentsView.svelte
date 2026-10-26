@@ -300,6 +300,8 @@
   .agent.closed {
     opacity: 0.55;
   }
+  /* The card lines stay at their base size: cards are measured and laid out in
+     px (agentTree.ts), and the tree's own zoom is what makes them bigger. */
   .name {
     overflow: hidden;
     font-size: 12.5px;
@@ -342,7 +344,7 @@
     padding: 0 8px;
     color: var(--muted);
     font: inherit;
-    font-size: 13px;
+    font-size: calc(13px * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 8px;
@@ -355,7 +357,7 @@
   }
   .controls .fit,
   .controls .toggle {
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .controls .toggle[aria-pressed='true'] {
     color: var(--accent);

@@ -118,7 +118,7 @@
   .tile .name {
     display: -webkit-box;
     overflow: hidden;
-    font-size: 14.5px;
+    font-size: calc(14.5px * var(--ui-scale));
     line-height: 1.3;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -130,7 +130,7 @@
     justify-content: space-between;
     gap: 8px;
     color: var(--faint);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   .where {
     min-width: 0;
@@ -141,7 +141,7 @@
   .when {
     flex: none;
     color: var(--faint);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   .row {
     display: flex;
@@ -151,7 +151,7 @@
     padding: 11px 10px;
     color: var(--text);
     font: inherit;
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -180,7 +180,7 @@
   .none {
     margin: 24px 0;
     color: var(--muted);
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-scale));
     text-align: center;
   }
   /* The search sits on its own step of tone, so it never reads as one more row. */
@@ -207,8 +207,8 @@
     min-width: 0;
     color: var(--text);
     font: inherit;
-    /* 16px keeps iOS from zooming in on focus. */
-    font-size: 16px;
+    /* Below 16px, iOS zooms the page when the field takes focus. */
+    font-size: max(16px, calc(16px * var(--ui-scale)));
     background: none;
     border: 0;
     outline: 0;

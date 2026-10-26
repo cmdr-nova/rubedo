@@ -65,7 +65,7 @@
         --diffs-bg-deletion-number-override: color-mix(in oklab, var(--danger) 12%, var(--well));
         --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--danger) 20%, var(--well));
         --diffs-font-family: var(--mono);
-        --diffs-font-size: 12px;
+        --diffs-font-size: calc(12px * var(--canvas-scale));
         --diffs-line-height: 19px;
       }`,
     });

@@ -441,7 +441,7 @@
   .inline .thread {
     gap: 12px;
     padding: 12px 16px calc(var(--dock, 0px) + 32px);
-    font-size: 16px;
+    font-size: calc(16px * var(--canvas-scale));
     line-height: 1.55;
   }
   .inline .dock {
@@ -464,7 +464,7 @@
     padding: 6px 13px 6px 10px;
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     white-space: nowrap;
     background: var(--field);
     border: 0;
@@ -558,13 +558,13 @@
     max-width: 720px;
     margin: 0 auto;
     padding: 18px 20px 24px;
-    font-size: 14px;
+    font-size: calc(14px * var(--canvas-scale));
     line-height: 1.6;
   }
   .quiet {
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     text-align: center;
   }
   .error {
@@ -579,7 +579,7 @@
   }
   .plate {
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     font-weight: 560;
   }
   .plate .meta {
@@ -599,11 +599,11 @@
     gap: 8px;
     margin: -4px 0 4px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .end .face {
     color: var(--agent);
-    font-size: 13px;
+    font-size: calc(13px * var(--canvas-scale));
   }
   .review {
     padding: 1px 8px;
@@ -669,7 +669,7 @@
     justify-content: space-between;
     margin-bottom: 8px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .inline-review header button {
     padding: 2px 8px;
@@ -708,7 +708,7 @@
     gap: 8px;
     padding: 6px 8px 6px 12px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     background: var(--title-bar);
   }
   .inline-terminal header span,
@@ -778,7 +778,7 @@
   }
   .problem {
     color: var(--danger);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
   }
   .problem button {
     padding: 0 2px;
@@ -792,7 +792,7 @@
   .note {
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -801,14 +801,14 @@
     gap: 8px;
     min-width: 0;
     margin: 0;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
   }
   .activity {
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -824,12 +824,12 @@
     justify-content: space-between;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .answer header button {
     padding: 0 4px;
     color: var(--faint);
-    font-size: 16px;
+    font-size: calc(16px * var(--canvas-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -839,7 +839,7 @@
     margin: 6px 0 0;
     overflow: auto;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

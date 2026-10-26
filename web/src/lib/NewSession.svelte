@@ -128,13 +128,13 @@
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     font-weight: 620;
   }
   h3 {
     margin: 0 0 8px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     font-weight: 560;
   }
   input {
@@ -143,7 +143,7 @@
     padding: 0 10px;
     color: var(--text);
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(13.5px * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 9px;
@@ -167,7 +167,7 @@
     padding: 7px 10px;
     color: var(--text);
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(13.5px * var(--ui-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -180,7 +180,7 @@
   .hint,
   .vcs {
     color: var(--faint);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   .browser ul {
     max-height: 260px;
@@ -192,7 +192,7 @@
     align-items: center;
     gap: 8px;
     padding: 6px 4px 6px 10px;
-    font-size: 13.5px;
+    font-size: calc(13.5px * var(--ui-scale));
     background: var(--well);
     border-radius: 9px;
   }
@@ -208,7 +208,7 @@
     padding: 4px 10px;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     background: none;
     border: 0;
     border-radius: 8px;
@@ -222,7 +222,7 @@
     padding: 4px 10px;
     color: var(--surface);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     white-space: nowrap;
     background: var(--accent);
     border: 0;
@@ -232,7 +232,7 @@
   .problem {
     margin: 0;
     color: var(--danger);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
   }
   footer {
     display: flex;
@@ -244,7 +244,7 @@
     padding: 0 18px;
     color: var(--surface);
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(13.5px * var(--ui-scale));
     font-weight: 560;
     background: var(--accent);
     border: 0;

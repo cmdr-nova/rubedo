@@ -2,6 +2,9 @@
 // unless chosen. Each mode has its own three colours and a contrast, from
 // which app.css derives every other token; index.html applies the saved
 // choice before the first paint, and this keeps <html> in step afterwards.
+// Text sizes work the same way: this sets type.ts's --ui-scale and --canvas-scale.
+
+import { readText, TEXT_DEFAULTS, textScales, type Text } from './type';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type Mode = 'light' | 'dark';
@@ -62,6 +65,7 @@ interface Saved {
   sidebarRight: boolean;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
+  text: Text;
 }
 
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji']);
@@ -100,7 +104,7 @@ export function readPalette(value: unknown, mode: Mode): Palette {
 }
 
 function load(): Saved {
-  const fallback: Saved = { theme: 'system', dots: true, canvasOnPhone: false, sidebarRight: false, palettes: { ...DEFAULTS }, fonts: { ui: '', code: '' } };
+  const fallback: Saved = { theme: 'system', dots: true, canvasOnPhone: false, sidebarRight: false, palettes: { ...DEFAULTS }, fonts: { ui: '', code: '' }, text: { ...TEXT_DEFAULTS } };
   try {
     const saved = (readCookie() ?? JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) as Record<string, any> | null;
     if (saved) {
@@ -111,6 +115,7 @@ function load(): Saved {
         sidebarRight: saved.sidebarRight === true,
         palettes: { light: readPalette(saved.palettes?.light, 'light'), dark: readPalette(saved.palettes?.dark, 'dark') },
         fonts: readFonts(saved.fonts),
+        text: readText(saved.text),
       };
     }
     // Earlier versions' theme and dots carry over; their colours give way to madoromi.
@@ -141,6 +146,7 @@ class Prefs {
   sidebarRight = $state(this.#saved.sidebarRight);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
+  text = $state<Text>(this.#saved.text);
   #systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches);
   resolved = $derived<Mode>(this.theme === 'system' ? (this.#systemDark ? 'dark' : 'light') : this.theme);
 
@@ -157,7 +163,8 @@ class Prefs {
           if (stack) root.style.setProperty(name, stack);
           else root.style.removeProperty(name);
         }
-        const saved = JSON.stringify({ theme: this.theme, dots: this.dots, canvasOnPhone: this.canvasOnPhone, sidebarRight: this.sidebarRight, palettes: this.palettes, fonts: this.fonts });
+        for (const [name, value] of Object.entries(textScales(this.text))) root.style.setProperty(name, value);
+        const saved = JSON.stringify({ theme: this.theme, dots: this.dots, canvasOnPhone: this.canvasOnPhone, sidebarRight: this.sidebarRight, palettes: this.palettes, fonts: this.fonts, text: this.text });
         localStorage.setItem(STORAGE_KEY, saved);
         document.cookie = `${COOKIE}=${encodeURIComponent(saved)}; path=/; max-age=31536000; samesite=strict`;
       });

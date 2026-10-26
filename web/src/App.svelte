@@ -460,14 +460,14 @@
     padding: 0 14px 0 10px;
   }
   .brand {
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-scale));
     font-weight: 650;
     letter-spacing: -0.02em;
     white-space: nowrap;
   }
   .spark {
     color: var(--brand-from);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   .icon,
   .command {
@@ -508,7 +508,7 @@
     gap: 12px;
     height: 30px;
     padding: 0 5px 0 12px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     background: var(--field);
   }
   .icon:hover,
@@ -523,7 +523,7 @@
   .link {
     align-self: center;
     color: var(--danger);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   main {
     position: relative;
@@ -585,7 +585,7 @@
     gap: 6px;
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     white-space: nowrap;
     pointer-events: none;
   }
@@ -644,7 +644,7 @@
     padding: 0 6px;
     color: var(--muted);
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     background: none;
     border: 0;
     border-radius: 8px;

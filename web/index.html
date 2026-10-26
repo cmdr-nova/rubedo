@@ -17,6 +17,11 @@
         const mode = prefs.theme === 'light' || prefs.theme === 'dark' ? prefs.theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         const root = document.documentElement;
         root.dataset.theme = mode;
+        // Text size, as type.ts's textScales works it out.
+        const size = (value) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(20, Math.max(10, Math.round(value))) : 13);
+        const chromeSize = size(prefs.text?.ui);
+        root.style.setProperty('--ui-scale', String(chromeSize / 13));
+        root.style.setProperty('--canvas-scale', String(size(prefs.text?.own === true ? prefs.text.canvas : chromeSize) / 13));
         const palette = prefs.palettes && prefs.palettes[mode];
         const hex = /^#[0-9a-f]{6}$/i;
         if (!palette) return;

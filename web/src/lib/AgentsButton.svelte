@@ -54,13 +54,13 @@
 <style>
   .name {
     overflow: hidden;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .state {
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     white-space: nowrap;
   }
   .state.working {

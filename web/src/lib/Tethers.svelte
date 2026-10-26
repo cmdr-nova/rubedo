@@ -264,7 +264,7 @@
     padding: 0 9px 0 7px;
     color: var(--surface);
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     font-weight: 560;
     background: var(--accent);
     border: 0;

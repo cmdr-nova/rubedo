@@ -82,7 +82,7 @@
     display: grid;
     gap: 4px;
     color: var(--faint);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
   }
   select {
     width: 100%;
@@ -90,7 +90,7 @@
     padding: 0 10px;
     color: var(--text);
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(13.5px * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 9px;
@@ -109,7 +109,7 @@
     padding: 4px 10px;
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 999px;
@@ -122,6 +122,6 @@
   .problem {
     margin: 8px 0 0;
     color: var(--danger);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
   }
 </style>

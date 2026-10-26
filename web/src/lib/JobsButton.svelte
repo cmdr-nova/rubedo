@@ -36,13 +36,13 @@
   .command {
     overflow: hidden;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .outcome {
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

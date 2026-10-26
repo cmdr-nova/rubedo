@@ -158,7 +158,7 @@
   .quiet {
     margin: 18px 0;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     text-align: center;
   }
   .error {
@@ -192,7 +192,7 @@
     padding: 5px 8px;
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -224,7 +224,7 @@
   }
   .said {
     color: var(--accent);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
   }
   .file + .file {
     margin-top: 22px;
@@ -236,7 +236,7 @@
     margin: 0 -16px 8px;
     padding: 8px 16px;
     overflow: hidden;
-    font-size: 13px;
+    font-size: calc(13px * var(--canvas-scale));
     font-weight: 600;
     white-space: nowrap;
     text-overflow: ellipsis;

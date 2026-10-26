@@ -64,7 +64,7 @@
     gap: 5px;
     padding: 3px 6px;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     font-family: inherit;
     background: none;
@@ -100,7 +100,7 @@
     z-index: 5;
     padding: 4px 8px;
     color: var(--text);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     white-space: nowrap;
     pointer-events: none;
     visibility: hidden;

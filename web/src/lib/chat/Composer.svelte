@@ -280,7 +280,7 @@
     padding: 6px 10px;
     color: var(--text);
     font: inherit;
-    font-size: 13px;
+    font-size: calc(13px * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -293,13 +293,13 @@
   .slash {
     flex: none;
     font-family: var(--mono);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
   }
   .what {
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -332,7 +332,8 @@
     order: 2;
     align-self: center;
     padding: 6px 76px 6px 0;
-    font-size: 16px;
+    /* Below 16px, iOS zooms the page when the field takes focus. */
+    font-size: max(16px, calc(16px * var(--canvas-scale)));
   }
   .compact .bar {
     display: contents;
@@ -394,7 +395,7 @@
     bottom: 4px;
     padding: 0 4px;
     color: #fff;
-    font-size: 10px;
+    font-size: calc(10px * var(--canvas-scale));
     background: rgb(0 0 0 / 0.5);
     border-radius: 4px;
   }
@@ -425,7 +426,7 @@
     padding: 0;
     color: var(--text);
     font: inherit;
-    font-size: 14px;
+    font-size: calc(14px * var(--canvas-scale));
     line-height: 1.5;
     background: none;
     border: 0;
@@ -460,7 +461,7 @@
   .hint {
     flex: 1;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
   }
   .send {
     display: grid;
@@ -506,7 +507,7 @@
     width: auto;
     padding: 0 9px 0 8px;
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     border-radius: 999px;

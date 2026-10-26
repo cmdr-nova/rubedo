@@ -109,7 +109,7 @@
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     font-weight: 620;
     letter-spacing: -0.01em;
   }
@@ -118,14 +118,14 @@
   }
   h3 {
     margin: 0 0 10px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     font-weight: 600;
     text-align: center;
   }
   .lead {
     margin: 6px 0 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     line-height: 1.45;
   }
   ul {
@@ -144,7 +144,7 @@
     justify-items: center;
     gap: 1px;
     padding: 9px 8px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     background: var(--well);
     border-radius: 10px;
   }
@@ -154,7 +154,7 @@
     width: calc(50% - 3px);
   }
   .people a {
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
   }
   .name {
     font-weight: 560;
@@ -171,19 +171,19 @@
     align-items: baseline;
     gap: 6px;
     padding: 4px 10px;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     background: var(--well);
     border-radius: 999px;
   }
   .license {
     color: var(--faint);
-    font-size: 11px;
+    font-size: calc(11px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .note {
     margin: 12px 0 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     line-height: 1.45;
     text-align: center;
   }

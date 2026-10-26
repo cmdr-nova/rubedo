@@ -33,6 +33,8 @@
   .window {
     display: flex;
     flex-direction: column;
+    /* What a window's em sizes (the chat's text) are relative to. */
+    font-size: calc(13px * var(--canvas-scale));
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -68,7 +70,7 @@
     overflow: hidden;
     color: var(--muted);
     transition: color 160ms ease;
-    font-size: 13px;
+    font-size: calc(13px * var(--canvas-scale));
     font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
@@ -80,7 +82,7 @@
     align-items: center;
     gap: 10px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .close {
     display: grid;

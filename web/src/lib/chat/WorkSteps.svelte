@@ -143,7 +143,7 @@
     margin: 0 -6px;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 6px;
@@ -221,7 +221,7 @@
     padding: 4px 8px 4px 6px;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -258,7 +258,7 @@
     margin: 0;
     padding: 3px 0;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
   }
   .running .name {
     flex: none;
@@ -268,7 +268,7 @@
     min-width: 0;
     overflow: hidden;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -291,7 +291,7 @@
     overflow: hidden;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;

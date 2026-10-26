@@ -78,7 +78,7 @@
     overflow: hidden;
     color: var(--muted);
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
     background: none;
@@ -113,14 +113,14 @@
   }
   .note {
     color: var(--faint);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
   }
   .apply {
     height: 30px;
     padding: 0 14px;
     color: var(--surface);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
     font-weight: 560;
     background: var(--accent);
     border: 0;
@@ -134,6 +134,6 @@
   .problem {
     margin: 8px 0 0;
     color: var(--danger);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--ui-scale));
   }
 </style>

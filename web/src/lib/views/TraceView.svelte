@@ -1011,7 +1011,7 @@
     flex-direction: column;
     min-height: 0;
     color: var(--text);
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     outline: none;
     --ease: cubic-bezier(0.23, 1, 0.32, 1);
     --line: color-mix(in oklab, var(--text) 8%, transparent);
@@ -1052,7 +1052,7 @@
   .follows {
     flex: none;
     color: var(--faint);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .live {
     flex: none;
@@ -1113,7 +1113,7 @@
   }
   .found {
     color: var(--faint);
-    font-size: 11px;
+    font-size: calc(11px * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -1163,7 +1163,7 @@
     gap: 6px 16px;
     margin-top: 9px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
   .item {
     display: inline-flex;
@@ -1246,7 +1246,7 @@
     padding: 0 7px 0 5px;
     color: var(--muted);
     font: inherit;
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     white-space: nowrap;
     background: none;
     border: 0;
@@ -1289,6 +1289,8 @@
     white-space: nowrap;
     pointer-events: none;
   }
+  /* Marks on the timeline stay at their base size: the script places and sizes
+     them in px, and pinching the trace is what makes them bigger. */
   .tick {
     top: 10px;
     color: var(--faint);
@@ -1868,7 +1870,7 @@
     flex: none;
     width: 52px;
     color: var(--faint);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
   }
   .activity .target {
     flex: 1;
@@ -1876,14 +1878,14 @@
     overflow: hidden;
     color: var(--text);
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .activity .ms {
     flex: none;
     color: var(--faint);
-    font-size: 11px;
+    font-size: calc(11px * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
   .activity .open {
@@ -1932,7 +1934,7 @@
   }
   .facts-grid dt {
     color: var(--faint);
-    font-size: 11px;
+    font-size: calc(11px * var(--canvas-scale));
   }
   .facts-grid dd {
     margin: 1px 0 0;
@@ -1944,7 +1946,7 @@
     padding: 8px 10px;
     overflow: auto;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1975,7 +1977,7 @@
     gap: 2px;
     max-width: 300px;
     padding: 8px 10px;
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
     background: var(--surface);
     border-radius: 9px;
     box-shadow: var(--shadow-raised);
@@ -2000,7 +2002,7 @@
     overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: calc(11px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }

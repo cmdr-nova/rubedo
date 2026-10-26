@@ -255,17 +255,17 @@
     max-width: 34ch;
     margin: 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     text-wrap: balance;
   }
   .empty .face {
     margin-bottom: 4px;
     color: var(--agent);
-    font-size: 22px;
+    font-size: calc(22px * var(--ui-scale));
   }
   .empty .lead {
     color: var(--text);
-    font-size: 15px;
+    font-size: calc(15px * var(--ui-scale));
     font-weight: 560;
   }
   .empty button {
@@ -277,7 +277,7 @@
     padding: 0 8px 0 14px;
     color: var(--text);
     font: inherit;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     background: var(--surface);
     border: 0;
     border-radius: 10px;

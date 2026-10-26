@@ -95,7 +95,7 @@
     margin: 0 -6px;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: calc(12.5px * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -133,7 +133,7 @@
     min-width: 0;
     overflow: hidden;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     color: var(--muted);
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -149,7 +149,7 @@
     padding: 8px 10px;
     overflow: auto;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -166,6 +166,6 @@
   .muted {
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--canvas-scale));
   }
 </style>

@@ -93,7 +93,7 @@
     padding: 0 16px;
     color: var(--text);
     font: inherit;
-    font-size: 14px;
+    font-size: calc(14px * var(--ui-scale));
     background: none;
     border: 0;
     outline: 0;
@@ -112,7 +112,7 @@
     gap: 10px;
     height: 34px;
     padding: 0 10px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-scale));
     border-radius: 7px;
     cursor: pointer;
   }
@@ -131,7 +131,7 @@
     max-width: 45%;
     overflow: hidden;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: calc(11.5px * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
