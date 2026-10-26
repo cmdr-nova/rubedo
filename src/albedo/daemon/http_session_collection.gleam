@@ -157,14 +157,15 @@ pub fn read(
           live,
           http_stream.response(live, coded),
           fn(subject) {
-            let follow =
-              open(config, host, parameters, fn() {
-                process.send(subject, StreamWake)
-              })
             process.send(subject, StreamWake)
             let _ = clock.send_after(subject, 5000, StreamTick)
             CollectionStream(
-              follow,
+              None,
+              fn() {
+                open(config, host, parameters, fn() {
+                  process.send(subject, StreamWake)
+                })
+              },
               subject,
               http_stream.writer(live, coded),
               True,
@@ -275,7 +276,10 @@ type StreamMessage {
 
 type CollectionStream {
   CollectionStream(
-    follow: Result(Follow, http_api.Failure),
+    /// None until the first message: opening reads every session in scope,
+    /// which can outlast the second mist gives a chunked response to start.
+    follow: Option(Result(Follow, http_api.Failure)),
+    open: fn() -> Result(Follow, http_api.Failure),
     subject: Subject(StreamMessage),
     writer: http_stream.Writer,
     initial: Bool,
@@ -429,13 +433,15 @@ fn collection_stream_loop(
   message: StreamMessage,
   _connection: mist.Connection,
 ) -> mist.ChunkNext(CollectionStream) {
+  let opened = option.lazy_unwrap(state.follow, state.open)
+  let state = CollectionStream(..state, follow: Some(opened))
   let batch = {
-    use follow <- result.try(state.follow)
+    use follow <- result.try(opened)
     next(follow, state.initial)
   }
   case batch {
     Error(_) -> {
-      let _ = result.map(state.follow, close)
+      let _ = result.map(opened, close)
       collection_overflow(state.writer)
     }
     Ok(batch) -> {
@@ -446,14 +452,14 @@ fn collection_stream_loop(
       }
       case sent {
         Error(_) -> {
-          let _ = result.map(state.follow, close)
+          let _ = result.map(opened, close)
           mist.ChunkStop
         }
         Ok(_) -> {
           case state.initial {
             True -> process.send(state.subject, StreamWake)
             False -> {
-              let _ = result.map(state.follow, ack(_, message == StreamWake))
+              let _ = result.map(opened, ack(_, message == StreamWake))
               case message {
                 StreamWake -> Nil
                 StreamTick -> {

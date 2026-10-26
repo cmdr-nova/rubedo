@@ -3,13 +3,15 @@
 import http.client
 import json
 import queue
+import sqlite3
 import threading
 import time
 import unittest
 import urllib.error
 import urllib.parse
+import uuid
 
-from harness import Albedo, Provider, latest_user, python, text
+from harness import Albedo, Provider, exclusive, latest_user, python, text
 
 # Long enough for the daemon's sidebar pace plus a loaded test host.
 PUSH_SECONDS = 25
@@ -180,3 +182,58 @@ class SessionStatusPushTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# exclusive: fills the store with thousands of sessions
+@exclusive
+class CollectionStreamTests(unittest.TestCase):
+    def test_the_sessions_stream_starts_however_many_sessions_it_lists(self):
+        # Following the collection reads every session it covers. That once ran
+        # where mist gives a chunked response one second to start, and a big
+        # store (or a busy host) answered every watcher with an empty stream.
+        with Albedo() as app:
+            seed = app.session()
+
+            def fill(app):
+                with sqlite3.connect(app.home / "albedo.sqlite") as db:
+                    columns = [
+                        row[1] for row in db.execute("PRAGMA table_info(sessions)")
+                    ]
+                    row = db.execute(
+                        f"SELECT {','.join(columns)} FROM sessions WHERE id=?", (seed,)
+                    ).fetchone()
+                    at = columns.index("id")
+                    db.executemany(
+                        f"INSERT INTO sessions({','.join(columns)}) "
+                        f"VALUES({','.join('?' * len(columns))})",
+                        (
+                            [*row[:at], str(uuid.uuid4()), *row[at + 1 :]]
+                            for _ in range(8000)
+                        ),
+                    )
+
+            app.restart(prepare=fill)
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", app.connection["port"], timeout=60
+            )
+            self.addCleanup(connection.close)
+            connection.request(
+                "GET",
+                "/sessions?scope=all",
+                headers={
+                    "Authorization": "Bearer " + app.connection["token"],
+                    "Accept": "text/event-stream",
+                },
+            )
+            first = next(
+                (
+                    line
+                    for line in connection.getresponse()
+                    if line.startswith(b"data: ")
+                ),
+                None,
+            )
+            if first is None:
+                self.fail("the sessions stream ended without a batch")
+            events = [event["type"] for event in json.loads(first[6:])["events"]]
+            self.assertEqual(events[:2], ["ready", "reset"])
