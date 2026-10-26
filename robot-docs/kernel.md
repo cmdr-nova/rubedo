@@ -139,7 +139,10 @@ chrome; `/jobs` lists every live job regardless of age.
 Observation replies have a last-known cache in the kernel port owner. The owner
 publishes the complete observation facts before returning the kernel handle and
 after every facts-changing frame, including bridge loss and reattachment. The
-cache is exposed through a protected ETS table whose tid is kept in the
+protected table publishes the observation, current target PID, and idle live-work
+count (including cells) together, so the reaper's Idle check never synchronously
+queries a blocked port owner. The cache is exposed through a protected ETS table
+whose tid is kept in the
 owner's process dictionary, so a daemon read does not send a request to a port
 owner that may be synchronously persisting a host call. The table therefore
 disappears with an abnormal owner without a central cleanup registry. Cached

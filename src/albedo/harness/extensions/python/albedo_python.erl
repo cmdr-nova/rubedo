@@ -281,8 +281,16 @@ started(S, Parent, Ref) ->
 publish_observation(S) ->
     ets:insert(
         maps:get(observation_table, S),
-        {observation, observation_value(S)}),
+        [{observation, {ok, observation_value(S)}},
+         {os_pid, os_pid_value(S)},
+         {job_count, {ok, job_count_value(S)}}]),
     S.
+
+os_pid_value(#{target := #{pid := KernelPid}, remote := none}) -> {ok, KernelPid};
+os_pid_value(_) -> {error, nil}.
+
+job_count_value(S) ->
+    maps:size(maps:get(groups, S)) + maps:get(external, S, 0) + maps:get(cells, S, 0).
 
 observation_value(S) ->
     Build = case maps:get(kernel_bundle, S) of
@@ -313,7 +321,7 @@ execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 %% remote jobs the remote plugin reported through "jobs" frames, plus running
 %% cells. A released kernel would end them, so the idle sweep keeps it alive.
 job_count(Pid) ->
-    case call(Pid, job_count) of
+    case cached_call(Pid, job_count, fun() -> call(Pid, job_count) end) of
         {ok, Count} when is_integer(Count), Count >= 0 -> Count;
         _ -> 0
     end.
@@ -401,15 +409,18 @@ stale(Pid) -> case call(Pid, stale) of {error, lost} -> none; Reply -> Reply end
 
 %% Last complete owner observation, even while the owner persists a host call.
 observation(Pid) ->
+    cached_call(Pid, observation, fun() -> observation_call(Pid) end).
+
+cached_call(Pid, Request, Fallback) ->
     Key = albedo_kernel_observation_table,
     case process_info(Pid, {dictionary, Key}) of
         {{dictionary, Key}, Table} when is_reference(Table) ->
-            try ets:lookup(Table, observation) of
-                [{observation, Observed}] -> {ok, Observed};
-                _ -> observation_call(Pid)
-            catch error:badarg -> observation_call(Pid)
+            try ets:lookup(Table, Request) of
+                [{Request, Value}] -> Value;
+                _ -> Fallback()
+            catch error:badarg -> Fallback()
             end;
-        _ -> observation_call(Pid)
+        _ -> Fallback()
     end.
 
 observation_call(Pid) ->
@@ -430,7 +441,7 @@ mark_stale(Pid, Reason) -> _ = call(Pid, {mark_stale, Reason}), nil.
 
 %% The kernel's own process id, as it declared it at the handshake.
 os_pid(Pid) ->
-    case call(Pid, os_pid) of
+    case cached_call(Pid, os_pid, fun() -> call(Pid, os_pid) end) of
         {ok, OsPid} when is_integer(OsPid), OsPid > 1 -> {ok, OsPid};
         _ -> {error, nil}
     end.
@@ -458,13 +469,10 @@ loop(S = #{port := Port, active := Active}) ->
             From ! {Ref, {error, busy}}, loop(S);
         {call, From, Ref, os_pid} ->
             %% A remote kernel's pid means nothing to this machine's ps.
-            Reply = case S of
-                #{target := #{pid := KernelPid}, remote := none} -> {ok, KernelPid};
-                _ -> {error, nil}
-            end,
+            Reply = os_pid_value(S),
             From ! {Ref, Reply}, loop(S);
         {call, From, Ref, job_count} ->
-            Count = maps:size(maps:get(groups, S)) + maps:get(external, S, 0) + maps:get(cells, S, 0),
+            Count = job_count_value(S),
             From ! {Ref, {ok, Count}}, loop(S);
         {call, From, Ref, observation} ->
             From ! {Ref, observation_value(S)},
@@ -840,7 +848,8 @@ facts(S) ->
      maps:get(external, S, 0),
      maps:get(awaited_external, S, 0),
      maps:get(external_jobs, S, []),
-     maps:get(cells, S, 0)}.
+     maps:get(cells, S, 0),
+     maps:get(target, S, none)}.
 
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
     Seq = Out + 1,

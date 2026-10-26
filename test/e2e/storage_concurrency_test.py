@@ -262,6 +262,10 @@ Path("host-call-completed").write_text("done")
                     probe.call("kernel_waiting", f"[<<{json.dumps(kernel)}>>]"),
                     "waiting",
                 )
+                self.assertEqual(
+                    probe.call("idle_report", f"[<<{json.dumps(session)}>>]"),
+                    "reported",
+                )
                 # The owner is durably claiming a host call, not answering its
                 # mailbox. Reads still have its last complete kernel facts.
                 for route in (

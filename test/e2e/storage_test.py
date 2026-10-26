@@ -115,7 +115,6 @@ class StorageTests(unittest.TestCase):
                 db.execute("CREATE TABLE reclaim(data BLOB)")
                 db.execute("INSERT INTO reclaim VALUES(zeroblob(262144))")
                 db.execute("DELETE FROM reclaim")
-            before = app.cli("storage", "--offline", "--json")
             os.kill(pid, signal.SIGSTOP)
             try:
                 deadline = time.monotonic() + 10
@@ -126,6 +125,16 @@ class StorageTests(unittest.TestCase):
                     self.assertLess(
                         time.monotonic(), deadline, "daemon did not suspend"
                     )
+                # Freeze before measuring: the normal checkpoint can backfill
+                # the main database while an offline report is being assembled.
+                before = app.cli("storage", "--offline", "--json")
+                database_files = [
+                    app.home / name for name in ("albedo.sqlite", "albedo.sqlite-wal")
+                ]
+                before_bytes = [
+                    hashlib.sha256(path.read_bytes()).digest()
+                    for path in database_files
+                ]
                 unavailable = subprocess.run(
                     [str(ROOT / "cli/bin/albedo"), "storage", "--json"],
                     env=dict(app.env, ALBEDO_DAEMON="/nonexistent/no-launch"),
@@ -153,6 +162,13 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(
                     json.loads(app.cli("storage", "--offline", "--json")),
                     json.loads(before),
+                )
+                self.assertEqual(
+                    [
+                        hashlib.sha256(path.read_bytes()).digest()
+                        for path in database_files
+                    ],
+                    before_bytes,
                 )
             finally:
                 os.kill(pid, signal.SIGCONT)

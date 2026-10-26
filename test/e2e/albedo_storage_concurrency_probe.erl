@@ -1,6 +1,6 @@
 %% Hold a real connection until the HTTP scenario explicitly releases it.
 -module(albedo_storage_concurrency_probe).
--export([hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1, kernel_waiting/1, fill_wal/0, tiny_write/1, wal_path/0, grow_wal/0, pulse/0]).
+-export([idle_report/1, hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1, kernel_waiting/1, fill_wal/0, tiny_write/1, wal_path/0, grow_wal/0, pulse/0]).
 
 hold_snapshot(Path) -> start(snapshot, Path).
 hold_readers(Path) -> start(readers, Path).
@@ -93,6 +93,12 @@ ledger() ->
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     'albedo@harness@runtime':ledger(Runtime).
+
+%% Exercise the maintenance read that must not block later capture/status reads.
+idle_report(Id) ->
+    {some, Session} = 'albedo@daemon@session':live(Id),
+    _ = 'albedo@daemon@session':report(Session),
+    <<"reported">>.
 
 %% Wait for the real port owner to enter its durable host-call claim.
 kernel_waiting(Kernel) ->
