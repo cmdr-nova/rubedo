@@ -24,6 +24,7 @@
       ../../gleam.toml
       ../../manifest.toml
       ../../src
+      ../../vendor
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../priv)
     ];
   };
@@ -48,10 +49,13 @@
       };
     })
     (lib.filter (p: p.source == "git") manifest.packages);
+  # Path dependencies (patched copies under vendor/) build from the source
+  # tree; gleam only needs them named in the package index.
+  localPackages = lib.filter (p: p.source == "local") manifest.packages;
   packageIndex = builtins.toFile "packages.toml" ("[packages]\n"
     + lib.concatMapStrings
     (p: "${p.name} = \"${p.version}\"\n")
-    (hexPackages ++ gitPackages)
+    (hexPackages ++ gitPackages ++ localPackages)
     + lib.concatMapStrings
     (p: "\n[git.${p.name}]\ncommit = \"${p.commit}\"\n")
     gitPackages);
@@ -73,6 +77,10 @@ in
         hexPackages}
       ${lib.concatMapStringsSep "\n" (p: "cp -R ${p.src} build/packages/${p.name}") gitPackages}
       cp ${packageIndex} build/packages/packages.toml
+      # A path dependency whose gleam.toml is newer than its fingerprint file
+      # makes gleam resolve versions again, which needs the network. Store
+      # sources are dated 1970, so any fingerprint written now is newer.
+      ${lib.concatMapStringsSep "\n" (p: "touch build/packages/${p.name}.config_fingerprint") localPackages}
       chmod -R u+w build/packages
       gleam export erlang-shipment
       runHook postBuild

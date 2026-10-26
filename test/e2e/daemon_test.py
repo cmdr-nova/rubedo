@@ -556,6 +556,17 @@ class DaemonTest(unittest.TestCase):
                 response.read()
                 self.assertEqual(response.status, 200)
 
+    def test_a_connection_that_never_sends_a_request_is_closed(self):
+        # Otherwise it holds a descriptor until the client goes, and a daemon
+        # out of files cannot get back the ones idle clients took.
+        with Albedo() as app:
+            began = time.monotonic()
+            with socket.create_connection(
+                ("127.0.0.1", app.connection["port"]), timeout=30
+            ) as connection:
+                self.assertEqual(connection.recv(1), b"")
+            self.assertLess(time.monotonic() - began, 20)
+
     # exclusive: changes daemon open-file limits and crashes its listener
     @exclusive
     def test_a_listener_out_of_files_comes_back_on_the_daemons_port(self):

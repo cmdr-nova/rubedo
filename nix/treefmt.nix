@@ -1,5 +1,7 @@
 _: {
   perSystem = {gleam, ...}: {
+    # Vendored packages stay as upstream wrote them, so patches reapply cleanly.
+    treefmt.config.settings.global.excludes = ["vendor/*"];
     treefmt.config.programs = {
       alejandra.enable = true;
       deadnix.enable = true;
