@@ -177,7 +177,7 @@ func teardownSuite(temp string) (string, bool) {
 	default:
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := daemon.StopDaemon(ctx, suite.conn); err != nil {
+		if err := daemon.StopDaemon(ctx, suite.conn, false); err != nil {
 			report = append(report, fmt.Sprintf("shutdown request failed: %v", err))
 		}
 		if awaitExit(snap.Pid, 15*time.Second) {

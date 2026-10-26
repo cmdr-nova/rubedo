@@ -89,6 +89,19 @@ class KernelDetachTests(unittest.TestCase):
         ]
         self.assertFalse([note for note in notes if "variables are gone" in note])
 
+    def test_stopping_with_kernels_ends_them_instead_of_leaving_them(self):
+        kernel = int(self.cell("import os\nsurvivor = 41\nos.getpid()")["value"])
+        self.app.cli("daemon", "--stop", "--kernels")
+        harness.wait_until(
+            lambda: not alive(kernel), 15, "the kernel outlived daemon --stop --kernels"
+        )
+        self.app.restart()
+        # A fresh kernel, with the variables the closing session saved.
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        survivor, pid = ast.literal_eval(after["value"])
+        self.assertEqual(survivor, 42)
+        self.assertNotEqual(pid, kernel)
+
     def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(self):
         """The copy carries this daemon's kernel records (socket, token,
         process group); its daemon forgets them instead of attaching."""

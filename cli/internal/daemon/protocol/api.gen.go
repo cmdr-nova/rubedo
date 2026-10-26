@@ -3114,8 +3114,11 @@ type Shutdown struct {
 // ShutdownRequest defines model for ShutdownRequest.
 type ShutdownRequest struct {
 	// InstanceID Opaque identity. Never infer a resource type or route from its contents.
-	InstanceID ID     `json:"instance_id"`
-	TimeoutMs  *int64 `json:"timeout_ms,omitempty"`
+	InstanceID ID `json:"instance_id"`
+
+	// StopKernels End every Python kernel this daemon holds instead of leaving them running for the next daemon to attach to. Sessions save their variables first, as when they go idle; running jobs end.
+	StopKernels *bool  `json:"stop_kernels,omitempty"`
+	TimeoutMs   *int64 `json:"timeout_ms,omitempty"`
 }
 
 // SkillInputRequest defines model for SkillInputRequest.

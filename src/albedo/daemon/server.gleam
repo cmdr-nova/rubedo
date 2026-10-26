@@ -1096,10 +1096,11 @@ fn protocol_shutdown(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use supplied <- result.try(
-      http_api.body(req, ["instance_id", "timeout_ms"], {
+      http_api.body(req, ["instance_id", "timeout_ms", "stop_kernels"], {
         use instance <- decode.field("instance_id", decode.string)
         use timeout <- decode.optional_field("timeout_ms", 5000, decode.int)
-        decode.success(#(instance, timeout))
+        use kernels <- decode.optional_field("stop_kernels", False, decode.bool)
+        decode.success(#(instance, timeout, kernels))
       }),
     )
     use _ <- result.try(
@@ -1113,7 +1114,7 @@ fn protocol_shutdown(
           ))
       },
     )
-    let _ = clock.send_after(registry, 100, Shutdown)
+    let _ = clock.send_after(registry, 100, Shutdown(supplied.2))
     Ok(http_api.reply(
       202,
       json.object([

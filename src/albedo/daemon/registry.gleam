@@ -111,7 +111,9 @@ pub type Message {
   /// was not running, or a recipient that refused it while busy has come to
   /// rest.
   MailWaiting
-  Shutdown
+  /// With `stop_kernels`, closing sessions ends their kernels instead of
+  /// leaving them for the next daemon.
+  Shutdown(stop_kernels: Bool)
   ReadHealth(Subject(Result(Nil, String)))
 }
 
@@ -148,8 +150,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, a) {
   case state.stage, message {
     Open, _ -> serve(state, message)
     // A second shutdown while the first drains must not cut it short.
-    Closing, Shutdown -> actor.continue(state)
-    Orphaned, Shutdown -> {
+    Closing, Shutdown(..) -> actor.continue(state)
+    Orphaned, Shutdown(..) -> {
       shutdown()
       actor.continue(state)
     }
@@ -385,7 +387,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       let _ = clock.send_after(state.self, sweep_interval(state.config), Sweep)
       actor.continue(state)
     }
-    Shutdown -> {
+    Shutdown(stop_kernels) -> {
       // Off the registry, which stays up refusing until the VM halts, so a
       // caller queued behind the drain gets an answer, not a dead callee.
       // Linked: a drain that crashes takes the registry with it and the
@@ -393,7 +395,10 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       let workers = workers(state)
       let host = state.host
       process.spawn(fn() {
-        runtime.detach_kernels(host)
+        case stop_kernels {
+          True -> Nil
+          False -> runtime.detach_kernels(host)
+        }
         list.each(workers, session.close)
         runtime.stop(host)
         shutdown()
@@ -426,7 +431,7 @@ fn refuse(state: State, message: Message) -> Nil {
     | Sweep
     | ScheduleTick
     | MailWaiting
-    | Shutdown -> Nil
+    | Shutdown(..) -> Nil
   }
 }
 

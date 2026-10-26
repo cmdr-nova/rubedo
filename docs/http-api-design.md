@@ -322,7 +322,9 @@ Notices have `id`, `kind`, and `message`; dismissal is a shared UI setting and d
 and maximum 30,000. A different instance returns `409 instance_changed`.
 The daemon marks itself draining, refuses new admissions, stops active turns,
 flushes durable state, and closes. Accepted waiting inputs remain durable for
-the replacement daemon. `202` reports `instance_id` and `state: "draining"`.
+the replacement daemon. Kernels keep running for it unless `stop_kernels` is
+true; then sessions save their variables and their kernels end. `202` reports
+`instance_id` and `state: "draining"`.
 The client observes closure with a bounded wait. It cannot use this endpoint
 to start the replacement.
 

@@ -26,7 +26,7 @@ func TestCompletedActionsRetainTheirDeadlineAndCallerCancellation(t *testing.T) 
 			_, err := CompactSession(ctx, conn, "s", "")
 			return err
 		}},
-		{"shutdown", "/server/shutdown", `{"instance_id":"instance","state":"draining"}`, 202, false, StopDaemon},
+		{"shutdown", "/server/shutdown", `{"instance_id":"instance","state":"draining"}`, 202, false, func(ctx context.Context, conn *Connection) error { return StopDaemon(ctx, conn, false) }},
 	}
 	for _, test := range cases {
 		for _, shorter := range []bool{false, true} {

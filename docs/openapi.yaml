@@ -5495,6 +5495,10 @@ components:
           minimum: 1
           maximum: 30000
           default: 5000
+        stop_kernels:
+          type: boolean
+          default: false
+          description: End every Python kernel this daemon holds instead of leaving them running for the next daemon to attach to. Sessions save their variables first, as when they go idle; running jobs end.
       required: [instance_id]
       additionalProperties: false
     Shutdown:

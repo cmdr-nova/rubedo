@@ -27,7 +27,7 @@ func restartDaemon(t *testing.T) daemon.ConnectionSnapshot {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := daemon.StopDaemon(ctx, conn(t)); err != nil {
+	if err := daemon.StopDaemon(ctx, conn(t), false); err != nil {
 		t.Fatalf("shutdown request: %v", err)
 	}
 	if !awaitExit(old, 15*time.Second) {

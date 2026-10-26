@@ -1563,6 +1563,11 @@ export interface components {
             instance_id: components["schemas"]["ID"];
             /** @default 5000 */
             timeout_ms: number;
+            /**
+             * @description End every Python kernel this daemon holds instead of leaving them running for the next daemon to attach to. Sessions save their variables first, as when they go idle; running jobs end.
+             * @default false
+             */
+            stop_kernels: boolean;
         };
         Shutdown: {
             instance_id: components["schemas"]["ID"];

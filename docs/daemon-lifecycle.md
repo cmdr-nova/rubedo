@@ -31,6 +31,8 @@ files, starting a process, or replacing one.
 
 `albedo daemon --stop` inspects the existing daemon without prompting or starting
 one. An absent or stale daemon needs no shutdown. Discovery failures are reported.
+Its Python kernels keep running for the next daemon to attach to; `--kernels`
+ends them as well, after each session saves its variables.
 
 A protocol 2 daemon has no `/server` resource. When that route returns 404 and
 `daemon.json` reports a different protocol, discovery reports incompatibility.

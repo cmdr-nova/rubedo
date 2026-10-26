@@ -92,7 +92,9 @@ func Attach(ctx context.Context, snapshot ConnectionSnapshot, rediscover Redisco
 	return conn, nil
 }
 
-func StopDaemon(ctx context.Context, conn *Connection) error {
+// StopDaemon drains the daemon. Its kernels keep running for the next daemon
+// unless stopKernels ends them too.
+func StopDaemon(ctx context.Context, conn *Connection, stopKernels bool) error {
 	instanceID := conn.Snapshot().InstanceID
 	if instanceID == "" {
 		server, err := ProbeServer(ctx, conn)
@@ -101,9 +103,14 @@ func StopDaemon(ctx context.Context, conn *Connection) error {
 		}
 		instanceID = server.InstanceID
 	}
+	request := protocol.ShutdownRequest{InstanceID: instanceID}
+	// Older daemons reject unknown fields, so a plain stop leaves this one out.
+	if stopKernels {
+		request.StopKernels = &stopKernels
+	}
 	return executeMutation(ctx, conn, operation{Name: "stop daemon", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewShutdownServerRequestWithBody(base, "application/json", body)
-	}, Body: protocol.ShutdownRequest{InstanceID: instanceID}, Policy: noRecovery}, []int{202}, func(data []byte, _ int) error {
+	}, Body: request, Policy: noRecovery}, []int{202}, func(data []byte, _ int) error {
 		var reply protocol.Shutdown
 		if err := json.Unmarshal(data, &reply); err != nil {
 			return err

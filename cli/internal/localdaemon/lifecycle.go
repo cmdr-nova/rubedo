@@ -355,7 +355,7 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 			return nil, &daemon.CompatibilityError{Version: discovery.Server.Protocol}
 		}
 		connection := daemon.NewConnection(discovery.Snapshot, nil)
-		stopErr := daemon.StopDaemon(ctx, connection)
+		stopErr := daemon.StopDaemon(ctx, connection, false)
 		connection.HTTPClient().CloseIdleConnections()
 		if stopErr != nil {
 			return nil, stopErr

@@ -52,7 +52,7 @@ func TestStopDaemonDoesNotRecoverAuthenticationRefusal(t *testing.T) {
 	})
 	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
 	service := Service{Existing: func(context.Context) (*daemon.Connection, error) { return conn, nil }}
-	err = service.StopDaemon(context.Background())
+	err = service.StopDaemon(context.Background(), false)
 	apiError, ok := errors.AsType[*daemon.APIError](err)
 	if !ok || apiError.StatusCode != http.StatusForbidden {
 		t.Fatalf("want original authentication rejection, got %v", err)

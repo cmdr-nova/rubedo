@@ -453,7 +453,10 @@ still for it, `generation_over` ends it and replays what waited.
   for any more is journaled through the `cells.finish` host route.
 - the daemon crashes: its connection closes (a bridge sees EOF and exits); the kernel waits.
 - graceful shutdown: `runtime.detach_kernels` first, so closing sessions and
-  stopping the runtime let kernels go instead of ending them.
+  stopping the runtime let kernels go instead of ending them. a shutdown with
+  `stop_kernels` (`albedo daemon --stop --kernels`) skips the detach: sessions
+  close as idle ones do, saving their variables, and their kernels end with
+  their jobs.
 - daemon start: first `link.disown` forgets, without touching them, the
   records another daemon wrote: a row naming another home, or an older row
   without one whose local run directory is outside this home (an older
