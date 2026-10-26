@@ -23,10 +23,16 @@
     { id: 'light', label: 'light' },
     { id: 'dark', label: 'dark' },
   ];
+  type Colour = 'accent' | 'background' | 'foreground' | 'added' | 'danger' | 'you';
   const fields: { key: 'accent' | 'background' | 'foreground'; label: string }[] = [
     { key: 'accent', label: 'accent' },
     { key: 'background', label: 'background' },
     { key: 'foreground', label: 'foreground' },
+  ];
+
+  const advanced: { key: 'added' | 'danger'; label: string }[] = [
+    { key: 'danger', label: 'errors / removals' },
+    { key: 'added', label: 'additions' },
   ];
 
   $effect(() => {
@@ -49,7 +55,11 @@
   }
 
   /** A typed hex applies once it is whole; anything else waits, and blur shows the current value again. */
-  function typed(key: 'accent' | 'background' | 'foreground', value: string) {
+  function typed(key: Colour, value: string) {
+    if (key === 'you' && !value.trim()) {
+      set({ you: null });
+      return;
+    }
     const hex = value.trim().startsWith('#') ? value.trim() : `#${value.trim()}`;
     if (/^#[0-9a-f]{6}$/i.test(hex)) set({ [key]: hex.toLowerCase() });
   }
@@ -188,6 +198,28 @@
         <input class="hex" value={palette[field.key]} spellcheck="false" maxlength="7" aria-label="{field.label} hex" oninput={(event) => typed(field.key, event.currentTarget.value)} onblur={(event) => (event.currentTarget.value = palette[field.key])} />
       </label>
     {/each}
+
+    <details class="advanced">
+      <summary>advanced colours</summary>
+      <p class="note">errors and removals share a colour. additions also colour successful activity.</p>
+      {#each advanced as field (field.key)}
+        <label class="color">
+          <span>{field.label}</span>
+          <span class="pick" style:--swatch={palette[field.key]}>
+            <input type="color" value={palette[field.key]} oninput={(event) => set({ [field.key]: event.currentTarget.value })} aria-label="{field.label} colour" />
+          </span>
+          <input class="hex" value={palette[field.key]} spellcheck="false" maxlength="7" aria-label="{field.label} hex" oninput={(event) => typed(field.key, event.currentTarget.value)} onblur={(event) => (event.currentTarget.value = palette[field.key])} />
+        </label>
+      {/each}
+      <label class="color">
+        <span>you / speaker</span>
+        <span class="pick" style:--swatch={palette.you ?? 'var(--you)'}>
+          <input type="color" value={palette.you ?? '#808080'} oninput={(event) => set({ you: event.currentTarget.value })} aria-label="you / speaker colour" />
+        </span>
+        <input class="hex" value={palette.you ?? ''} placeholder="auto" spellcheck="false" maxlength="7" aria-label="you / speaker hex" oninput={(event) => typed('you', event.currentTarget.value)} onblur={(event) => (event.currentTarget.value = palette.you ?? '')} />
+      </label>
+      <p class="note">leave the speaker hex empty to follow the accent automatically. syntax highlighting is unchanged.</p>
+    </details>
 
     <label class="contrast">
       <span>contrast</span>
@@ -525,6 +557,17 @@
   }
   .preset.on {
     box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--swatch);
+  }
+  .advanced {
+    margin: 10px 0;
+  }
+  .advanced summary {
+    color: var(--muted);
+    font-size: calc(12.5px * var(--ui-scale));
+    cursor: pointer;
+  }
+  .advanced .note {
+    margin-bottom: 8px;
   }
   .color,
   .contrast {

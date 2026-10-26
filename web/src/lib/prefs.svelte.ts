@@ -1,6 +1,6 @@
 // Client preferences, kept in this browser. The theme follows the system
-// unless chosen. Each mode has its own three colours and a contrast, from
-// which app.css derives every other token; index.html applies the saved
+// unless chosen. Each mode has three seeds, semantic colours and a contrast;
+// app.css derives the surfaces and text shades. index.html applies the saved
 // choice before the first paint, and this keeps <html> in step afterwards.
 // Text sizes work the same way: this sets type.ts's --ui-scale and --canvas-scale.
 
@@ -13,6 +13,10 @@ export interface Palette {
   accent: string;
   background: string;
   foreground: string;
+  added: string;
+  danger: string;
+  /** Null keeps the speaker colour derived from the accent. */
+  you: string | null;
   /** 0 to 100: how far surfaces and secondary text step from the ground. */
   contrast: number;
 }
@@ -20,7 +24,7 @@ export interface Palette {
 // The colours are madoromi's (https://madoromi.moonwit.ch/, MPL-2.0, by
 // samhain): Pilot iroshizuku inks on paper. Each season is a ground (kami),
 // an ink (sumi) and wisteria (fuji) for its accent, by day and by night.
-export const SEASONS: { id: string; kanji: string; label: string; light: Omit<Palette, 'contrast'>; dark: Omit<Palette, 'contrast'> }[] = [
+export const SEASONS: { id: string; kanji: string; label: string; light: Pick<Palette, 'accent' | 'background' | 'foreground'>; dark: Pick<Palette, 'accent' | 'background' | 'foreground'> }[] = [
   { id: 'haru', kanji: '春', label: 'spring', light: { accent: '#6928bd', background: '#f6eff8', foreground: '#584a5c' }, dark: { accent: '#ddb3ff', background: '#241c26', foreground: '#e1d1e7' } },
   { id: 'natsu', kanji: '夏', label: 'summer', light: { accent: '#6526b9', background: '#e9f4f8', foreground: '#3b545e' }, dark: { accent: '#aea8ff', background: '#132227', foreground: '#c0dde8' } },
   { id: 'aki', kanji: '秋', label: 'autumn', light: { accent: '#581ca7', background: '#f8f0e9', foreground: '#5d4c3c' }, dark: { accent: '#d3a1ff', background: '#271d14', foreground: '#e8d3c1' } },
@@ -28,8 +32,8 @@ export const SEASONS: { id: string; kanji: string; label: string; light: Omit<Pa
 ];
 
 export const DEFAULTS: Record<Mode, Palette> = {
-  light: { ...SEASONS[0].light, contrast: 45 },
-  dark: { ...SEASONS[0].dark, contrast: 50 },
+  light: { ...SEASONS[0].light, added: '#5e8933', danger: '#ce2700', you: null, contrast: 45 },
+  dark: { ...SEASONS[0].dark, added: '#c1dd4a', danger: '#ff8b79', you: null, contrast: 50 },
 };
 
 /** Quick picks for the accent: madoromi's spring inks, by day and by night. */
@@ -98,9 +102,10 @@ function readCookie(): unknown {
 /** A palette from untrusted JSON: known fields with valid values, the rest from the defaults. */
 export function readPalette(value: unknown, mode: Mode): Palette {
   const given = (value && typeof value === 'object' ? value : {}) as Partial<Palette>;
-  const color = (key: 'accent' | 'background' | 'foreground') => (typeof given[key] === 'string' && HEX.test(given[key]) ? given[key].toLowerCase() : DEFAULTS[mode][key]);
+  const color = (key: 'accent' | 'background' | 'foreground' | 'added' | 'danger') => (typeof given[key] === 'string' && HEX.test(given[key]) ? given[key].toLowerCase() : DEFAULTS[mode][key]);
   const contrast = typeof given.contrast === 'number' && given.contrast >= 0 && given.contrast <= 100 ? Math.round(given.contrast) : DEFAULTS[mode].contrast;
-  return { accent: color('accent'), background: color('background'), foreground: color('foreground'), contrast };
+  const you = typeof given.you === 'string' && HEX.test(given.you) ? given.you.toLowerCase() : null;
+  return { accent: color('accent'), background: color('background'), foreground: color('foreground'), added: color('added'), danger: color('danger'), you, contrast };
 }
 
 function load(): Saved {
@@ -134,6 +139,9 @@ export function seedVariables(palette: Palette): Record<string, string> {
     '--seed-accent': palette.accent,
     '--seed-bg': palette.background,
     '--seed-fg': palette.foreground,
+    '--added': palette.added,
+    '--danger': palette.danger,
+    '--you': palette.you ?? '',
     '--contrast': String(palette.contrast / 100),
   };
 }
@@ -157,7 +165,10 @@ class Prefs {
         const root = document.documentElement;
         root.dataset.theme = this.resolved;
         root.dataset.sidebar = this.sidebarRight ? 'right' : 'left';
-        for (const [name, value] of Object.entries(seedVariables(this.palettes[this.resolved]))) root.style.setProperty(name, value);
+        for (const [name, value] of Object.entries(seedVariables(this.palettes[this.resolved]))) {
+          if (value) root.style.setProperty(name, value);
+          else root.style.removeProperty(name);
+        }
         for (const [name, typed, fallback] of [['--sans', this.fonts.ui, FONT_FALLBACK.ui], ['--mono', this.fonts.code, FONT_FALLBACK.code]] as const) {
           const stack = fontStack(typed, fallback);
           if (stack) root.style.setProperty(name, stack);
@@ -175,11 +186,11 @@ class Prefs {
     this.palettes[mode] = { ...DEFAULTS[mode] };
   }
 
-  /** A season sets both modes' colours and keeps each mode's contrast. */
+  /** A season changes the seeds, keeping custom semantic colours and contrast. */
   season(id: string) {
     const season = SEASONS.find((candidate) => candidate.id === id);
     if (!season) return;
-    this.palettes = { light: { ...season.light, contrast: this.palettes.light.contrast }, dark: { ...season.dark, contrast: this.palettes.dark.contrast } };
+    this.palettes = { light: { ...this.palettes.light, ...season.light }, dark: { ...this.palettes.dark, ...season.dark } };
   }
 }
 

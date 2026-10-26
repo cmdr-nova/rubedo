@@ -28,6 +28,9 @@
         if (hex.test(palette.accent)) root.style.setProperty('--seed-accent', palette.accent);
         if (hex.test(palette.background)) root.style.setProperty('--seed-bg', palette.background);
         if (hex.test(palette.foreground)) root.style.setProperty('--seed-fg', palette.foreground);
+        for (const name of ['added', 'danger', 'you']) {
+          if (typeof palette[name] === 'string' && hex.test(palette[name])) root.style.setProperty(`--${name}`, palette[name]);
+        }
         if (typeof palette.contrast === 'number') root.style.setProperty('--contrast', String(palette.contrast / 100));
       })();
     </script>

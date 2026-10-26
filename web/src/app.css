@@ -1,9 +1,10 @@
 /*
- * Every colour comes from three seeds and a contrast, per mode, which the
+ * Surfaces and text shades come from three seeds and a contrast, per mode, which the
  * settings pane edits (prefs.svelte.ts sets them on <html>): --seed-bg is the
  * ground, --seed-fg the ink, --seed-accent the accent, --contrast 0 to 1.
  * Surfaces and secondary text are mixed from them, so any three colours make
- * a whole theme. The fallbacks here are the defaults, madoromi's spring
+ * a whole theme. Semantic colours and the speaker colour can be overridden.
+ * The fallbacks here are the defaults, madoromi's spring
  * (https://madoromi.moonwit.ch/), for the first paint.
  */
 :root {
