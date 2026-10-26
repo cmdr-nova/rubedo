@@ -6,6 +6,7 @@ import type { components } from './api.gen';
 export type Phase = components['schemas']['SessionStatus']['phase'];
 
 export type Session = components['schemas']['SessionSummary'];
+export type PreferencePatch = components['schemas']['PreferencePatch'];
 
 interface Page<T> {
   items: T[];
@@ -237,7 +238,7 @@ export function createSession(workspace: string, choice: Choice): Promise<Sessio
 }
 
 /** Changes a session's profile, model, effort or pin and archive marks, against the configuration it was read at. */
-export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: components['schemas']['PreferencePatch'] }): Promise<void> {
+export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<void> {
   const url = `/sessions/${sessionId}?view=configuration`;
   const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);

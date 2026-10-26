@@ -797,6 +797,10 @@ pub fn failure(code: String) -> Failure {
     | "session must be idle to rewind"
     | "kernel preparation is already in progress" ->
       Failure(409, "session_busy", code)
+    "pin_move_unpinned" ->
+      Failure(400, code, "only a pinned session can be moved among the pins")
+    "pin_target_invalid" ->
+      Failure(409, code, "the session to move before is not pinned")
     "candidate_unavailable" ->
       Failure(409, code, "selected capability is unavailable")
     "duplicate candidate preference" -> Failure(400, "candidate_conflict", code)

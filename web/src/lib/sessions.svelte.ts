@@ -1,4 +1,4 @@
-import { ApiError, configureSession, getSession, listSessions, type Session } from './api';
+import { ApiError, configureSession, getSession, listSessions, type PreferencePatch, type Session } from './api';
 import { followSessions, type StreamEvent } from './stream';
 import { notifications } from './notifications.svelte';
 
@@ -98,13 +98,32 @@ class Sessions {
     }
   }
 
+  /** The pinned sessions, first to last. */
+  pins = $derived(
+    this.list.filter((session) => session.preferences.pinned).sort((a, b) => (a.preferences.pin_order ?? Infinity) - (b.preferences.pin_order ?? Infinity)),
+  );
+
   /** Pins or archives a session, shown at once and put back if the daemon refuses. */
-  async mark(id: string, change: { pinned?: boolean; archived?: boolean }) {
+  mark(id: string, change: { pinned?: boolean; archived?: boolean }) {
+    return this.#save(id, change, (session) => ({ ...session, preferences: { ...session.preferences, ...change, ...(change.pinned === false && { pin_order: null }) } }));
+  }
+
+  /** Moves a pinned session before another pinned one, or last for null. */
+  movePin(id: string, before: string | null) {
+    const order = this.pins.map((session) => session.id).filter((pin) => pin !== id);
+    order.splice(before === null ? order.length : order.indexOf(before), 0, id);
+    return this.#save(id, { pin_before: before }, (session) => {
+      const place = order.indexOf(session.id);
+      return place < 0 ? session : { ...session, preferences: { ...session.preferences, pin_order: place } };
+    });
+  }
+
+  async #save(id: string, preferences: PreferencePatch, show: (session: Session) => Session) {
     const before = this.list;
     this.problem = '';
-    this.list = before.map((session) => (session.id === id ? { ...session, preferences: { ...session.preferences, ...change, ...(change.pinned === false && { pin_order: null }) } } : session));
+    this.list = before.map(show);
     try {
-      await configureSession(id, { preferences: change });
+      await configureSession(id, { preferences });
     } catch (error) {
       this.list = before;
       this.problem = error instanceof Error ? error.message : 'could not save';

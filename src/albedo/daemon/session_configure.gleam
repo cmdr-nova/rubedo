@@ -122,7 +122,13 @@ pub fn change(
           })
           store.query(ledger, config.commit_in(
             _,
-            config.Edit(expected, candidate, protocol, choices),
+            config.Edit(
+              expected,
+              candidate,
+              protocol,
+              choices,
+              patch.pin_before,
+            ),
           ))
         },
         fn() { Error("settings_unavailable") },
@@ -184,6 +190,7 @@ fn request_patch(
       context_window: None,
       pinned: None,
       archived: None,
+      pin_before: None,
       selection: config.SelectionPatch(None, None, None, None),
       catalog_revision: None,
     )

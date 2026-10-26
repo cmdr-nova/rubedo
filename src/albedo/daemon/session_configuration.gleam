@@ -70,6 +70,9 @@ pub type Patch {
     context_window: Option(Option(Int)),
     pinned: Option(Bool),
     archived: Option(Bool),
+    /// Where the session sits among the pinned: before the named pinned
+    /// session, or last for None.
+    pin_before: Option(Option(String)),
     selection: SelectionPatch,
     catalog_revision: Option(String),
   )
@@ -90,6 +93,7 @@ pub type Edit {
     candidate: Configuration,
     protocol: types.Protocol,
     choices: List(Choice),
+    pin_before: Option(Option(String)),
   )
 }
 
@@ -258,6 +262,7 @@ pub fn commit_in(
             ],
           ),
         )
+        use _ <- result.try(move_pin(db, candidate.id, pinned, edit.pin_before))
         use _ <- result.try(
           store.run(db, "DELETE FROM session_selection WHERE session=?", [
             sqlight.text(candidate.id),
@@ -305,6 +310,53 @@ pub fn commit_in(
       }
     }
   })
+}
+
+/// Puts a pinned session before another pinned one, or last, and numbers the
+/// pins from 0 again. Only rows whose number changes are written.
+fn move_pin(
+  db: sqlight.Connection,
+  id: String,
+  pinned: Bool,
+  before: Option(Option(String)),
+) -> Result(Nil, String) {
+  case before, pinned {
+    None, _ -> Ok(Nil)
+    Some(_), False -> Error("pin_move_unpinned")
+    Some(target), True -> {
+      use pins <- result.try(store.rows(
+        db,
+        "SELECT id FROM sessions WHERE pinned=1 ORDER BY pin_order,id",
+        [],
+        decode.field(0, decode.string, decode.success),
+      ))
+      let others = list.filter(pins, fn(pin) { pin != id })
+      use placed <- result.try(case target {
+        None -> Ok(list.append(others, [id]))
+        Some(target) ->
+          case list.contains(others, target) {
+            False -> Error("pin_target_invalid")
+            True ->
+              Ok(
+                list.flat_map(others, fn(pin) {
+                  case pin == target {
+                    True -> [id, pin]
+                    False -> [pin]
+                  }
+                }),
+              )
+          }
+      })
+      list.index_map(placed, fn(pin, order) { #(pin, order) })
+      |> list.try_each(fn(entry) {
+        store.run(
+          db,
+          "UPDATE sessions SET pin_order=?,config_revision=config_revision+1 WHERE id=? AND pin_order IS NOT ?",
+          [sqlight.int(entry.1), sqlight.text(entry.0), sqlight.int(entry.1)],
+        )
+      })
+    }
+  }
 }
 
 fn nullable_text(value: Option(String)) -> sqlight.Value {

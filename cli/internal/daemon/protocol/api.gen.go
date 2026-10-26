@@ -1983,7 +1983,10 @@ type PendingInput struct {
 // PreferencePatch defines model for PreferencePatch.
 type PreferencePatch struct {
 	Archived *bool `json:"archived,omitempty"`
-	Pinned   *bool `json:"pinned,omitempty"`
+
+	// PinBefore Moves the session among the pinned, before this pinned session, or last when null. The session must be pinned, in this patch or already. Fails with 409 `pin_target_invalid` when the target is not pinned, and 400 `pin_move_unpinned` when the session is not. The pins are numbered again from 0 in the same commit.
+	PinBefore *ID   `json:"pin_before,omitempty" nullable:"true"`
+	Pinned    *bool `json:"pinned,omitempty"`
 }
 
 // Preview defines model for Preview.

@@ -115,11 +115,15 @@ pub fn change(
           ))
           use preferences <- decode.optional_field(
             "preferences",
-            #(None, None),
-            http_api.object(["pinned", "archived"], {
+            #(None, None, None),
+            http_api.object(["pinned", "archived", "pin_before"], {
               use pinned <- decode.then(optional_edit("pinned", decode.bool))
               use archived <- decode.then(optional_edit("archived", decode.bool))
-              decode.success(#(pinned, archived))
+              use pin_before <- decode.then(optional_edit(
+                "pin_before",
+                decode.optional(http_api.bounded_string(512, True)),
+              ))
+              decode.success(#(pinned, archived, pin_before))
             }),
           )
           use selection <- decode.optional_field(
@@ -140,6 +144,7 @@ pub fn change(
               context_window,
               preferences.0,
               preferences.1,
+              preferences.2,
               selection,
               catalog_revision,
             )),

@@ -4,6 +4,7 @@
   import { ago, homePath, matches, place } from './format';
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
+  import { tick } from 'svelte';
   import { sessions } from './sessions.svelte';
 
   let { search = $bindable(), onnew }: { search?: HTMLInputElement; onnew?: () => void } = $props();
@@ -34,6 +35,39 @@
       .filter((section) => section.rows.length);
   });
   const onBoard = $derived(new Set(boards.board?.nodes.flatMap((node) => (node.type === 'note' || node.type === 'artifact' ? [] : [node.data.sessionId]))));
+
+  // Pinned rows move among themselves: dragged, or with Alt and the arrow keys.
+  let dragging = $state<string | null>(null);
+  let over = $state<{ id: string; after: boolean } | null>(null);
+
+  function pointed(event: DragEvent, session: Session) {
+    if (!dragging || dragging === session.id || !session.preferences.pinned) return;
+    event.preventDefault();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    over = { id: session.id, after: event.clientY > box.top + box.height / 2 };
+  }
+
+  function dropped() {
+    if (dragging && over) {
+      const rest = sessions.pins.map((pin) => pin.id).filter((id) => id !== dragging);
+      const at = rest.indexOf(over.id);
+      sessions.movePin(dragging, over.after ? (rest[at + 1] ?? null) : over.id);
+    }
+    dragging = over = null;
+  }
+
+  async function nudge(event: KeyboardEvent, session: Session) {
+    if (!event.altKey || !session.preferences.pinned || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    event.preventDefault();
+    const ids = sessions.pins.map((pin) => pin.id);
+    const at = ids.indexOf(session.id);
+    const button = event.currentTarget as HTMLElement;
+    if (event.key === 'ArrowUp' ? at > 0 : at < ids.length - 1) {
+      await sessions.movePin(session.id, event.key === 'ArrowUp' ? ids[at - 1] : (ids[at + 2] ?? null));
+      await tick();
+      button.focus();
+    }
+  }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -82,8 +116,26 @@
 </aside>
 
 {#snippet row(session: Session)}
-  <div class="row" class:open={onBoard.has(session.id)} class:archived={session.preferences.archived}>
-    <button class="main" onclick={() => boards.openSession(session)} title="{session.name}\n{homePath(session.workspace)}">
+  <div
+    class="row"
+    class:open={onBoard.has(session.id)}
+    class:archived={session.preferences.archived}
+    class:dragging={dragging === session.id}
+    class:before={over?.id === session.id && !over.after}
+    class:after={over?.id === session.id && over.after}
+    draggable={session.preferences.pinned}
+    role="presentation"
+    ondragstart={() => (dragging = session.id)}
+    ondragover={(event) => pointed(event, session)}
+    ondrop={dropped}
+    ondragend={() => (dragging = over = null)}
+  >
+    <button
+      class="main"
+      onclick={() => boards.openSession(session)}
+      onkeydown={(event) => nudge(event, session)}
+      title="{session.name}\n{homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
+    >
       <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
       {#if busy(session)}
         <span class="when"><LiveFace {session} /></span>
@@ -221,6 +273,16 @@
   }
   .archived .main {
     opacity: 0.65;
+  }
+  .row.dragging {
+    opacity: 0.45;
+  }
+  /* Where a dragged pin would land: a line in the accent on that side of the row. */
+  .row.before {
+    box-shadow: 0 -2px 0 var(--accent);
+  }
+  .row.after {
+    box-shadow: 0 2px 0 var(--accent);
   }
   /* Pin and archive sit over the time while the row is pointed at or has focus within. */
   .actions {
