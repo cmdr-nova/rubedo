@@ -56,6 +56,14 @@ export type Target =
 export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
 export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow;
 
+/** Which title-bar chip lists and opens a given window type, when undocked. */
+export function chipForWindow(node: Window): ChipKind | null {
+  if (node.type === 'terminal') return 'jobs';
+  if (node.type === 'artifact') return 'artifacts';
+  if (node.type === 'agents' || (node.type === 'session' && node.data.parent)) return 'agents';
+  return null;
+}
+
 /** A note's width, and about how tall one just made stands. */
 export const NOTE = { width: 260, height: 110 };
 /** An undocked title-bar chip window's default and minimum size, and about how tall one stands. */
@@ -95,11 +103,12 @@ function load(key: string): Saved {
 export class Board {
   nodes = $state.raw<Window[]>([]);
   edges = $derived(
-    this.nodes.flatMap((node): Edge[] =>
-      node.type !== 'note' && node.data.parent && this.nodes.some((other) => other.id === node.data.parent)
-        ? [{ id: `${node.data.parent}->${node.id}`, source: node.data.parent, target: node.id, type: 'default', selectable: false, focusable: false, class: 'tether' }]
-        : [],
-    ),
+    this.nodes.flatMap((node): Edge[] => {
+      if (node.type === 'note' || !node.data.parent || !this.nodes.some((other) => other.id === node.data.parent)) return [];
+      const kind = chipForWindow(node);
+      if (kind && this.hasChip(node.data.parent, kind)) return [];
+      return [{ id: `${node.data.parent}->${node.id}`, source: node.data.parent, target: node.id, type: 'default', selectable: false, focusable: false, class: 'tether' }];
+    }),
   );
   viewport = $state.raw<Viewport>({ x: 0, y: 0, zoom: 1 });
   flow: Flow | null = null;
@@ -387,7 +396,11 @@ export class Board {
   #add(window: Pick<Exclude<Window, NoteWindow>, 'id' | 'type' | 'data'>, width: number) {
     if (this.nodes.some((node) => node.id === window.id)) return;
     const height = Math.round(Math.min(860, Math.max(480, (paneRect()?.height ?? 800) / this.viewport.zoom - 140)));
-    const anchor = this.nodes.find((node) => node.id === window.data.parent && node.type !== 'note');
+    const kind = chipForWindow(window as Window);
+    const chipId = kind && window.data.parent ? `chip:${window.data.parent}:${kind}` : null;
+    const anchor =
+      (chipId ? this.nodes.find((node) => node.id === chipId) : undefined) ??
+      this.nodes.find((node) => node.id === window.data.parent && node.type !== 'note');
     const placed = { ...window, position: this.#freeSpot(height, width, anchor), width, height, dragHandle: '.window-handle' } as Window;
     this.nodes = [...this.nodes, placed];
   }

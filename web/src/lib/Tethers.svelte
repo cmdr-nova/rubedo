@@ -1,6 +1,6 @@
 <script lang="ts">
   import { anchorPoint, pick, selectionLines, targetBox, targetLines, textRange, textTarget } from './anchors';
-  import type { Board, NoteWindow } from './board.svelte';
+  import { chipForWindow, type Board, type NoteWindow } from './board.svelte';
   import { selection, tying } from './tie.svelte';
 
   // The lines from notes to what they are about. Targets live inside windows
@@ -13,6 +13,7 @@
   // The note in hand (selected or under the pointer) draws strongest.
   type Box = { x: number; y: number; width: number; height: number };
   let paths = $state<{ id: string; d: string; sent: boolean; lit: boolean; box: Box | null; lines: Box[] | null }[]>([]);
+  let chipPaths = $state<{ id: string; d: string }[]>([]);
   let preview = $state<string | null>(null);
   // While a tie is drawn, what it would land on.
   let landing = $state<{ x: number; y: number; width: number; height: number; window: boolean } | null>(null);
@@ -28,6 +29,14 @@
   });
 
   const tied = $derived(board.nodes.filter((node): node is NoteWindow => node.type === 'note' && !!node.data.target));
+  const chipTied = $derived(
+    board.nodes.flatMap((node) => {
+      if (node.type === 'note' || !node.data.parent) return [];
+      const kind = chipForWindow(node);
+      if (!kind || !board.hasChip(node.data.parent, kind)) return [];
+      return [{ id: node.id, chipNodeId: `chip:${node.data.parent}:${kind}` }];
+    }),
+  );
 
   // A passage of the client's own text is tinted under its words with the
   // CSS Custom Highlight API where there is one; a page's passages, and
@@ -112,8 +121,9 @@
   }
 
   $effect(() => {
-    if (!element || (!tied.length && !tying.note && !selection.current)) {
+    if (!element || (!tied.length && !chipTied.length && !tying.note && !selection.current)) {
       paths = [];
+      chipPaths = [];
       preview = null;
       landing = null;
       offer = null;
@@ -126,7 +136,41 @@
       const local = (point: { x: number; y: number }) => ({ x: point.x - origin.left, y: point.y - origin.top });
       const shift = (rect: DOMRect) => ({ x: rect.left - origin.left, y: rect.top - origin.top, width: rect.width, height: rect.height });
       const next: typeof paths = [];
+      const nextChips: typeof chipPaths = [];
       const ranges: typeof painted = { normal: [], lit: [], sent: [] };
+      for (const item of chipTied) {
+        const chipEl = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(item.chipNodeId)}"]`);
+        const targetEl = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(item.id)}"]`);
+        if (!chipEl || !targetEl) continue;
+        const rowEl = chipEl.querySelector<HTMLElement>(`[data-chip-target="${CSS.escape(item.id)}"]`);
+        const chipRect = chipEl.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const listEl = chipEl.querySelector<HTMLElement>('.list.inline');
+        const listRect = listEl?.getBoundingClientRect() ?? chipRect;
+        const rowRect = rowEl?.getBoundingClientRect();
+        const rawY = rowRect ? rowRect.top + rowRect.height / 2 : chipRect.top + chipRect.height / 2;
+        const startY = Math.max(listRect.top + 6, Math.min(listRect.bottom - 6, rawY));
+        const endY = targetRect.top + Math.min(21, targetRect.height / 2);
+        const xOverlap = targetRect.left < chipRect.right - 16 && targetRect.right > chipRect.left + 16;
+        const stacked = xOverlap && (targetRect.top > chipRect.bottom - 8 || targetRect.bottom < chipRect.top + 8);
+        let d: string;
+        if (stacked) {
+          const useLeft = Math.abs(targetRect.left - chipRect.left) <= Math.abs(targetRect.right - chipRect.right);
+          const sx = (useLeft ? chipRect.left : chipRect.right) - origin.left;
+          const sy = startY - origin.top;
+          const ex = (useLeft ? targetRect.left : targetRect.right) - origin.left;
+          const ey = endY - origin.top;
+          const outX = useLeft ? Math.min(sx, ex) - 28 : Math.max(sx, ex) + 28;
+          d = `M${sx} ${sy} C${outX} ${sy} ${outX} ${ey} ${ex} ${ey}`;
+        } else {
+          const toRight = targetRect.left + targetRect.width / 2 >= chipRect.left + chipRect.width / 2;
+          const start = { x: toRight ? chipRect.right : chipRect.left, y: startY };
+          const end = { x: toRight ? targetRect.left : targetRect.right, y: endY };
+          d = curve(local(start), local(end));
+        }
+        nextChips.push({ id: `${item.chipNodeId}->${item.id}`, d });
+      }
+      chipPaths = nextChips;
       for (const note of tied) {
         const rect = document.querySelector(`.svelte-flow__node[data-id="${CSS.escape(note.id)}"]`)?.getBoundingClientRect();
         if (!rect) continue;
@@ -178,6 +222,9 @@
 </script>
 
 <svg class="tethers" bind:this={element} aria-hidden="true">
+  {#each chipPaths as path (path.id)}
+    <path d={path.d} class="chip-tether" />
+  {/each}
   {#each paths as path (path.id)}
     {#if path.box}<rect class="passage" class:lit={path.lit} class:sent={path.sent} x={path.box.x} y={path.box.y} width={path.box.width} height={path.box.height} rx="3" />{/if}
     {#each path.lines ?? [] as line, index (index)}<rect class="passage words" class:lit={path.lit} class:sent={path.sent} x={line.x} y={line.y} width={line.width} height={line.height} rx="2" />{/each}
@@ -208,6 +255,11 @@
     fill: none;
     stroke: color-mix(in oklab, var(--accent) 55%, transparent);
     stroke-width: 1.5;
+  }
+  path.chip-tether {
+    stroke: color-mix(in oklab, var(--accent) 40%, transparent);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 6;
   }
   path.lit {
     stroke: var(--accent);

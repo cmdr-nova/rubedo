@@ -33,14 +33,14 @@
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /><circle cx="3" cy="8" r="1.4" fill="currentColor" /><circle cx="13" cy="4" r="1.4" fill="currentColor" /><circle cx="13" cy="12" r="1.4" fill="currentColor" /></svg>
     {/snippet}
-    <li>
+    <li data-chip-target="agents:{rootId}">
       <button onclick={() => ((listed = false), ontree())}>
         <span class="name">open tree</span>
         <span class="state">{agents.length} {agents.length === 1 ? 'agent' : 'agents'}</span>
       </button>
     </li>
     {#each agents as agent (agent.id)}
-      <li>
+      <li data-chip-target="session:{agent.id}">
         <button onclick={() => ((listed = false), onopen(agent))}>
           <span class="name" title="{agent.name || 'untitled session'} · {agent.model ?? 'no model yet'}" style:padding-left="{(agent.depth - own - 1) * 12}px">{agent.name || 'untitled session'}</span>
           <span class="state" class:working={stateOf(agent) === 'working'}>{stateOf(agent)}</span>

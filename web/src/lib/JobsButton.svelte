@@ -21,7 +21,7 @@
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
     {/snippet}
     {#each jobs as job (job.id)}
-      <li>
+      <li data-chip-target="terminal:{sessionId}:{job.id}">
         <button onclick={() => ((listed = false), onopen(job.id))}>
           <span class="command" title={job.command}>{headline(job.command)}</span>
           <span class="outcome" class:running={job.state === 'running'} class:failed={job.state === 'exited' && (job.exit_code !== 0 || job.timed_out)}>{outcome(job)}</span>
