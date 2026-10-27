@@ -2248,7 +2248,7 @@ fn handle(
           ..state,
           steering: [],
           booting: None,
-          activity: turn.cancel(state.activity),
+          activity: cancel_turn(state),
         )
       case turn.running(state.activity) {
         Some(run) -> {
@@ -3419,7 +3419,9 @@ fn finish_turn(
   outcome: Result(Nil, String),
 ) -> actor.Next(State, Message) {
   process.demonitor_process(run.monitor)
+  // A session closing for deletion keeps nothing of the turn.
   let state = case run.work, run.cancelled, outcome {
+    _, _, _ if state.closing -> state
     turn.Turn(..), True, Error(_) ->
       salvage(state, run, session_salvage.Stopped)
     turn.Turn(..), False, Error(error) ->
