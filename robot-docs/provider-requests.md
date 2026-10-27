@@ -79,10 +79,12 @@ A request's timeout (60 s for model providers) bounds connecting and the wait fo
 
 ## Chat completion finish trailers
 
-The chat reducer accepts an empty-delta choice repeating the same finish reason
-before `[DONE]`, including OpenRouter's usage-bearing trailer. The trailer's
-usage is retained; a different finish reason or any new delta data still fails
-with `chat choice after finish reason`.
+The chat reducer accepts a choice repeating the same finish reason before
+`[DONE]` when its delta carries no data, including OpenRouter's usage-bearing
+trailer, which repeats `role: "assistant"` with `content: ""`. A role and empty
+strings are not data. The trailer's usage is retained; a different or missing
+finish reason, or any text, refusal, reasoning, or tool call, still fails with
+`chat choice after finish reason`.
 
 ## decode diagnostics
 

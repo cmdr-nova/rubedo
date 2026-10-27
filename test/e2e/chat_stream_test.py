@@ -24,11 +24,14 @@ class ChatStreamTest(unittest.TestCase):
         return row
 
     def test_repeated_finish_retains_trailing_usage_and_commits_answer_once(self):
-        trailer = chunk({}, "stop")
+        # OpenRouter's shape: both finish chunks repeat the assistant role with
+        # empty content, and the second carries usage.
+        finish = chunk({"content": "", "role": "assistant", "reasoning": None}, "stop")
+        trailer = chunk({"content": "", "role": "assistant"}, "stop")
         trailer["usage"] = {"prompt_tokens": 123, "completion_tokens": 7}
         self.provider.script = lambda _: Reply(
             "text",
-            events=[chunk({"content": "answer"}), chunk({}, "stop"), trailer],
+            events=[chunk({"content": "answer"}), finish, trailer],
         )
         with Albedo(self.provider, protocol="chat_completions") as app:
             session = app.session()
@@ -50,7 +53,6 @@ class ChatStreamTest(unittest.TestCase):
             for delta, finish in [
                 ({}, "length"),
                 ({}, None),
-                ({"role": "assistant"}, "stop"),
                 ({"content": "late"}, "stop"),
                 ({"refusal": "late"}, "stop"),
                 ({"reasoning": "late"}, "stop"),

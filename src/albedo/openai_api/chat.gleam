@@ -420,8 +420,14 @@ fn merge_finish(
   case current {
     None -> Ok(option.map(incoming, finish_reason))
     Some(_) -> {
-      let empty = Delta(None, None, None, reasoning.empty_delta(), [])
-      case delta == empty && option.map(incoming, finish_reason) == current {
+      let Delta(_, content, refusal, reasoning_delta, tools) = delta
+      case
+        content == None
+        && refusal == None
+        && tools == []
+        && reasoning.is_empty(reasoning_delta)
+        && option.map(incoming, finish_reason) == current
+      {
         True -> Ok(current)
         False -> Error(types.InvalidEvent("chat choice after finish reason"))
       }
