@@ -12,7 +12,8 @@
 %% reached in time). With a hundred modules starting at once those windows are
 %% starved, so these run first and alone: each passes under machine load by
 %% itself, and failed only against the rest of the suite.
--define(TIMED, ['harness@runtime_test', 'harness@antigravity_errors_test',
+-define(TIMED, ['daemon@listener_test', 'harness@runtime_test',
+                'harness@antigravity_errors_test',
                 'openai_api@transport_test']).
 
 main() ->
