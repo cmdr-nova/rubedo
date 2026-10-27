@@ -205,7 +205,7 @@ func loginModel(width, height int) LoginModel {
 	return m
 }
 
-// loginEmpty is the first-run login: nothing saved, so it asks for a name.
+// loginEmpty is the first-run login: nothing saved, so it offers provider types.
 func loginEmpty(setup func(*LoginModel)) func(width, height int) string {
 	return func(width, height int) string {
 		m := NewLoginModel(&daemon.Connection{}, "", nil)
@@ -214,6 +214,7 @@ func loginEmpty(setup func(*LoginModel)) func(width, height int) string {
 		if setup != nil {
 			setup(&m)
 		}
+		m.buildChoosePicker()
 		return m.View()
 	}
 }
