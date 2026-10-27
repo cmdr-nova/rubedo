@@ -68,7 +68,8 @@ def reply(request):
     if user == "use the tool":
         return Reply("python", "2 + 2", usage=TOOL)
     if user == "hit the limit":
-        return Reply("error", "limit exceeded", status=429)
+        # A spent quota fails at once; a brief limit would wait out the backoff.
+        return Reply("error", "limit exceeded: insufficient_quota", status=429)
     if user == "after compaction":
         return text("post compaction reply", usage=POST)
     if user == "third":
@@ -154,7 +155,8 @@ class ProviderRequestsTest(unittest.TestCase):
                 self.assertNotIn(rows[5]["head_hash"], heads)
 
                 for row in rows:
-                    self.assertIsNone(row["account_id"])
+                    # The profile's key became a key account labelled with its name.
+                    self.assertEqual(row["account_id"], row["provider_profile"])
                     # The shared harness names the fixture profile per route.
                     self.assertTrue(row["provider_profile"].startswith("fixture"))
                     self.assertEqual(row["model"], "fixture-model")

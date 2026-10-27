@@ -366,6 +366,9 @@ class QuotaTests(unittest.TestCase):
                 .get("accounts", {})
                 .get("google-antigravity", [])
             )
+            # One account is stored as an object, several as an array.
+            if isinstance(data, dict):
+                return data
             return data[0] if data else {}
 
         def reconciled():

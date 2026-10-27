@@ -199,7 +199,9 @@ class AgentsPythonTests(unittest.TestCase):
                 )
                 self.assertIn("PEEK scout 1 False", peeked)
                 self.assertIn("PEEK_READ True", peeked)
-                self.assertIn("PEEK_REFUSED you can only cancel or close", peeked)
+                self.assertIn(
+                    "PEEK_REFUSED you can only switch, cancel or close", peeked
+                )
                 self.assertIn("no agent named 'nobody'", peeked)
                 self.assertIn("LISTED True True", peeked)
                 self.assertIn("BY_NAME scout 1 fixture-alpha True", peeked)
