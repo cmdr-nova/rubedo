@@ -9,7 +9,7 @@
   // icon, with how many are working, that lists them (closed ones too) and
   // opens the tree of the whole family. Nothing shows until the session has
   // started an agent.
-  let { sessionId, rootId, busy = false, onopen, ontree }: { sessionId: string; rootId: string; busy?: boolean; onopen: (agent: Session) => void; ontree: () => void } = $props();
+  let { sessionId, rootId, busy = false, inline = false, onopen, ontree }: { sessionId: string; rootId: string; busy?: boolean; inline?: boolean; onopen: (agent: Session) => void; ontree: () => void } = $props();
   let family = $state.raw<Session[]>([]);
   let listed = $state(false);
   const agents = $derived(descendants(family, sessionId));
@@ -28,8 +28,8 @@
   });
 </script>
 
-{#if agents.length}
-  <MenuButton label="agents" count={working} live={working > 0} bind:open={listed}>
+{#if agents.length || inline}
+  <MenuButton label="agents" count={working} live={working > 0} {inline} bind:open={listed}>
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /><circle cx="3" cy="8" r="1.4" fill="currentColor" /><circle cx="13" cy="4" r="1.4" fill="currentColor" /><circle cx="13" cy="12" r="1.4" fill="currentColor" /></svg>
     {/snippet}

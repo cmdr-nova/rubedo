@@ -30,12 +30,18 @@
     usage = null,
     entries = [],
     down = false,
+    undocked = false,
+    inline = false,
   }: {
     session: Session;
     usage?: Usage | null;
     entries?: HistoryEntry[];
     /** Opens the pane below the chip (window title bar, phone top bar) rather than above it. */
     down?: boolean;
+    /** In the undocked context window's title bar: keeps the model selector popout, omits the hover tooltip. */
+    undocked?: boolean;
+    /** In the undocked context window's body: renders the interactive context meter directly. */
+    inline?: boolean;
   } = $props();
   let open = $state(false);
   let profile = $state<string | null>(null);
@@ -130,9 +136,9 @@
     return () => clearTimeout(timer);
   });
 
-  // While the hover card is open and the cache is counting down, tick every second.
+  // While the hover card or undocked context window is shown and the cache is counting down, tick every second.
   $effect(() => {
-    if (!hoveredPill || !usage) return;
+    if ((!hoveredPill && !inline) || !usage) return;
     const expiry = cacheExpiryAt(usage);
     if (expiry === null || expiry <= now) return;
     const interval = setInterval(() => (now = Date.now()), 1000);
@@ -246,11 +252,12 @@
   }
 
   $effect(() => {
-    if (!hoveredPill || open) return;
+    if (!hoveredPill || open || undocked || inline) return;
     tipShift = 0;
     queueMicrotask(() => {
       if (!tipEl || !picker) return;
-      const box = (picker.closest('.window') ?? document.documentElement).getBoundingClientRect();
+      const win = picker.closest('.window:not(.auto-height)');
+      const box = (win ?? document.documentElement).getBoundingClientRect();
       const rect = tipEl.getBoundingClientRect();
       if (rect.right > box.right - 8) tipShift = Math.round(box.right - 8 - rect.right);
       else if (rect.left < box.left + 8) tipShift = Math.round(box.left + 8 - rect.left);
@@ -262,7 +269,8 @@
     shift = 0;
     queueMicrotask(() => {
       if (!pane || !picker) return;
-      const box = (picker.closest('.window') ?? document.documentElement).getBoundingClientRect();
+      const win = picker.closest('.window:not(.auto-height)');
+      const box = (win ?? document.documentElement).getBoundingClientRect();
       const rect = pane.getBoundingClientRect();
       if (rect.right > box.right - 8) shift = Math.round(box.right - 8 - rect.right);
       else if (rect.left < box.left + 8) shift = Math.round(box.left + 8 - rect.left);
@@ -301,143 +309,155 @@
   }
 </script>
 
-<span
-  class="picker nodrag"
-  bind:this={picker}
-  role="group"
-  onmouseenter={() => {
-    now = Date.now();
-    hoveredPill = true;
-  }}
-  onmouseleave={() => {
-    hoveredPill = false;
-    hoveredSeg = null;
-  }}
->
-  <button
-    type="button"
-    class="model-chip"
-    class:has-effort={tier !== null}
-    aria-expanded={open}
-    aria-label={label}
-    onclick={show}
-  >
-    <span class="name">{shownModel ?? 'model'}</span>
-    {#if usage}
-      <span class="sep" aria-hidden="true">·</span>
-      <span class="ctx" class:near={percent !== null && percent >= compactPct} class:cold={!warm}>
-        <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
-          <circle cx="7" cy="7" r="5" class="track" />
-          {#if ringArcs.length > 0}
-            {#each ringArcs as arc (arc.key)}
-              <circle
-                cx="7"
-                cy="7"
-                r="5"
-                class="seg-arc"
-                stroke={arc.color}
-                stroke-dasharray="{arc.len} {RING}"
-                stroke-dashoffset={-arc.offset}
-                transform="rotate(-90 7 7)"
-              />
-            {/each}
-          {:else if percent !== null}
-            <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
-          {/if}
-        </svg>
-        <span class="share">{percent === null ? '—' : `${percent}%`}</span>
-      </span>
-    {/if}
-    {#if tier && tier.total > 0}
-      <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
-        {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
-          <span class={step <= tier.n ? `lit ${tier.tone}` : ''}></span>
-        {/each}
-      </span>
-    {/if}
-  </button>
-  {#if !open && contextLine}
-    <div
-      class="tip"
-      class:down
-      class:rich={percent !== null && size !== null && segments.length > 0}
-      bind:this={tipEl}
-      style:transform={tipShift ? `translateX(${tipShift}px)` : undefined}
-      role="tooltip"
-    >
-      {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
-        <div class="m2-head">
-          <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
-          {#if ttlBadgeText}
-            <span class="ttl-badge" class:warm>{warm ? '●' : '○'} {ttlBadgeText}</span>
-          {/if}
-        </div>
-        <div class="m2-bar-wrap">
-          <div
-            class="m2-track"
-            class:has-hover={activeSeg !== null}
-            role="presentation"
-            onmouseenter={() => {
-              if (!hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
-            }}
-            onmouseleave={() => (hoveredSeg = null)}
-          >
-            {#each segments as seg (seg.key)}
-              {@const windowSharePct = Math.min(100, (tokens / size) * 100)}
-              {@const widthPct = activeSeg ? seg.perceptualPct : (seg.perceptualPct * windowSharePct) / 100}
-              <div
-                class="seg"
-                class:active={activeSeg?.key === seg.key}
-                style:width="{widthPct}%"
-                style:background={seg.color}
-                role="presentation"
-                onmouseenter={() => (hoveredSeg = seg.key)}
-              ></div>
-            {/each}
-            <div class="compact-zone" style:width="{100 - compactPct}%"></div>
-          </div>
-          <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
-            {#if activeSeg}
-              <span class="swatch" style:background={activeSeg.color}></span>
-              {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
-            {:else if untilCompactTokens !== null}
-              {shortCount(untilCompactTokens)} until compaction
-            {/if}
-          </span>
-          {#if compactAtTokens !== null}
-            <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
-              {shortCount(compactAtTokens)}
-            </span>
-          {/if}
-        </div>
-      {:else}
-        {contextLine}
+{#snippet meterContent()}
+  {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
+    <div class="m2-head">
+      <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
+      {#if ttlBadgeText}
+        <span class="ttl-badge" class:warm>{warm ? '●' : '○'} {ttlBadgeText}</span>
       {/if}
     </div>
-  {/if}
-  {#if open}
-    <div
-      class="pane nowheel holds-wheel"
-      class:down
-      bind:this={pane}
-      style:transform={shift ? `translateX(${shift}px)` : undefined}
-      role="dialog"
-      aria-label="model for this session"
-    >
-      <ModelChoice
-        bind:profile
-        bind:model
-        bind:effort
-        currentProfile={shownProfile}
-        currentModel={shownModel}
-        autofocus
-        onpick={(p, m, e) => save(p, m, e, true)}
-        oneffort={(e) => save(profile, model, e, false)}
-      />
-      {#if problem}<p class="problem">{problem}</p>{/if}
+    <div class="m2-bar-wrap">
+      <div
+        class="m2-track"
+        class:has-hover={activeSeg !== null}
+        role="presentation"
+        onmouseenter={() => {
+          if (!hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
+        }}
+        onmouseleave={() => (hoveredSeg = null)}
+      >
+        {#each segments as seg (seg.key)}
+          {@const windowSharePct = Math.min(100, (tokens / size) * 100)}
+          {@const widthPct = activeSeg ? seg.perceptualPct : (seg.perceptualPct * windowSharePct) / 100}
+          <div
+            class="seg"
+            class:active={activeSeg?.key === seg.key}
+            style:width="{widthPct}%"
+            style:background={seg.color}
+            role="presentation"
+            onmouseenter={() => (hoveredSeg = seg.key)}
+          ></div>
+        {/each}
+        <div class="compact-zone" style:width="{100 - compactPct}%"></div>
+      </div>
+      <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
+        {#if activeSeg}
+          <span class="swatch" style:background={activeSeg.color}></span>
+          {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
+        {:else if untilCompactTokens !== null}
+          {shortCount(untilCompactTokens)} until compaction
+        {/if}
+      </span>
+      {#if compactAtTokens !== null}
+        <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
+          {shortCount(compactAtTokens)}
+        </span>
+      {/if}
     </div>
+  {:else if contextLine}
+    <span class="context-line">{contextLine}</span>
+  {:else}
+    <span class="context-line muted">no context usage yet</span>
   {/if}
-</span>
+{/snippet}
+
+{#if inline}
+  <div class="picker inline-meter nodrag" role="group" onmouseleave={() => (hoveredSeg = null)}>
+    {@render meterContent()}
+  </div>
+{:else}
+  <span
+    class="picker nodrag"
+    bind:this={picker}
+    role="group"
+    onmouseenter={() => {
+      now = Date.now();
+      hoveredPill = true;
+    }}
+    onmouseleave={() => {
+      hoveredPill = false;
+      hoveredSeg = null;
+    }}
+  >
+    <button
+      type="button"
+      class="model-chip"
+      class:has-effort={tier !== null}
+      aria-expanded={open}
+      aria-label={label}
+      onclick={show}
+    >
+      <span class="name">{shownModel ?? 'model'}</span>
+      {#if usage}
+        <span class="sep" aria-hidden="true">·</span>
+        <span class="ctx" class:near={percent !== null && percent >= compactPct} class:cold={!warm}>
+          <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+            <circle cx="7" cy="7" r="5" class="track" />
+            {#if ringArcs.length > 0}
+              {#each ringArcs as arc (arc.key)}
+                <circle
+                  cx="7"
+                  cy="7"
+                  r="5"
+                  class="seg-arc"
+                  stroke={arc.color}
+                  stroke-dasharray="{arc.len} {RING}"
+                  stroke-dashoffset={-arc.offset}
+                  transform="rotate(-90 7 7)"
+                />
+              {/each}
+            {:else if percent !== null}
+              <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
+            {/if}
+          </svg>
+          <span class="share">{percent === null ? '—' : `${percent}%`}</span>
+        </span>
+      {/if}
+      {#if tier && tier.total > 0}
+        <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
+          {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
+            <span class={step <= tier.n ? `lit ${tier.tone}` : ''}></span>
+          {/each}
+        </span>
+      {/if}
+    </button>
+    {#if !open && !undocked && contextLine}
+      <div
+        class="tip"
+        class:down
+        class:rich={percent !== null && size !== null && segments.length > 0}
+        bind:this={tipEl}
+        style:transform={tipShift ? `translateX(${tipShift}px)` : undefined}
+        role="tooltip"
+      >
+        {@render meterContent()}
+      </div>
+    {/if}
+    {#if open}
+      <div
+        class="pane nowheel holds-wheel"
+        class:down
+        bind:this={pane}
+        style:transform={shift ? `translateX(${shift}px)` : undefined}
+        role="dialog"
+        aria-label="model for this session"
+      >
+        <ModelChoice
+          bind:profile
+          bind:model
+          bind:effort
+          currentProfile={shownProfile}
+          currentModel={shownModel}
+          autofocus
+          onpick={(p, m, e) => save(p, m, e, true)}
+          oneffort={(e) => save(profile, model, e, false)}
+        />
+        {#if problem}<p class="problem">{problem}</p>{/if}
+      </div>
+    {/if}
+  </span>
+{/if}
 
 <style>
   .picker {
@@ -600,6 +620,19 @@
   .model-chip:focus-visible + .tip {
     visibility: visible;
     opacity: 1;
+  }
+  .picker.inline-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px;
+    color: var(--text);
+    font-size: calc(11.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .context-line.muted {
+    color: var(--muted);
   }
   .m2-head {
     display: flex;

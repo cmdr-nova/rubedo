@@ -31,6 +31,9 @@ export type AgentsWindow = Node<{ sessionId: string; parent?: string; fit?: { wi
  * this board has heard of, so a window learns of the next one without asking.
  */
 export type ArtifactWindow = Node<{ artifact: string; sessionId: string; version: number | null; latest: number; parent?: string }, 'artifact'>;
+export type ChipKind = 'model' | 'artifacts' | 'agents' | 'jobs';
+/** A title-bar chip dragged out of a chat window onto the canvas, tied to that window; closing it docks it back into the title bar. */
+export type ChipWindow = Node<{ sessionId: string; chip: ChipKind; parent: string }, 'chip'>;
 /**
  * What a note is about. The quote is taken when the note is tied, so a sent
  * note says what it pointed at even if that has since scrolled or closed.
@@ -51,10 +54,12 @@ export type Target =
  * sent only by its own button.
  */
 export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | NoteWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow;
 
 /** A note's width, and about how tall one just made stands. */
 export const NOTE = { width: 260, height: 110 };
+/** An undocked title-bar chip window's default and minimum size, and about how tall one stands. */
+export const CHIP = { width: 296, minWidth: 240, minHeight: 84, height: 132 };
 const ARTIFACT = { width: 720 };
 const TRACE = { width: 940 };
 const AGENTS = { width: 760 };
@@ -112,16 +117,18 @@ export class Board {
   constructor(id: string) {
     const key = (this.#key = `albedo.board.v2:${id}`);
     const saved = load(key);
-    // A note takes the height of what it says; windows keep the height they were given.
+    // A note or chip window takes the height of what it holds; other windows keep the height they were given.
     this.nodes = saved.nodes.map((node) =>
       node.type === 'note'
         ? { ...node, height: undefined, data: aloneOnce(node.data), dragHandle: HANDLES.note, selected: false }
-        : { ...node, height: node.height ?? 720, dragHandle: '.window-handle', selected: false },
+        : node.type === 'chip'
+          ? { ...node, width: node.width ?? CHIP.width, height: undefined, dragHandle: '.window-handle', selected: false }
+          : { ...node, height: node.height ?? 720, dragHandle: '.window-handle', selected: false },
     );
     this.viewport = saved.viewport ?? { x: 40, y: 72, zoom: 1 };
     this.#stop = $effect.root(() => {
       $effect(() => {
-        const snapshot = { nodes: this.nodes.map(({ id, type, position, width, height, data }) => ({ id, type, position, width, height: type === 'note' ? undefined : height, data })), viewport: this.viewport };
+        const snapshot = { nodes: this.nodes.map(({ id, type, position, width, height, data }) => ({ id, type, position, width, height: type === 'note' || type === 'chip' ? undefined : height, data })), viewport: this.viewport };
         clearTimeout(this.#save);
         this.#save = setTimeout(() => localStorage.setItem(key, JSON.stringify(snapshot)), 250);
       });
@@ -221,6 +228,31 @@ export class Board {
   /** Opens a background job's output beside the window of the session that started it. */
   openTerminal(sessionId: string, job: string, parent?: string) {
     this.#open({ id: `terminal:${sessionId}:${job}`, type: 'terminal', data: { sessionId, job, parent } }, 640);
+  }
+
+  /** Whether a chat window's title-bar chip has been torn off onto the canvas. */
+  hasChip(parent: string, chip: ChipKind): boolean {
+    return this.nodes.some((node) => node.type === 'chip' && node.data.parent === parent && node.data.chip === chip);
+  }
+
+  /** Tears a title-bar chip out of its chat window onto the canvas at the drop position on screen. */
+  undockChip(sessionId: string, chip: ChipKind, parent: string, screen?: { x: number; y: number }): string {
+    const id = `chip:${parent}:${chip}`;
+    const position =
+      screen && this.flow
+        ? (() => {
+            const point = this.flow.screenToFlowPosition(screen);
+            return { x: Math.round(point.x - CHIP.width / 2), y: Math.round(point.y - 20) };
+          })()
+        : this.#freeSpot(CHIP.height, CHIP.width, this.nodes.find((node) => node.id === parent));
+    const existing = this.nodes.some((node) => node.id === id);
+    if (existing) {
+      this.place(id, position);
+    } else {
+      const node: ChipWindow = { id, type: 'chip', position, width: CHIP.width, dragHandle: '.window-handle', selected: true, data: { sessionId, chip, parent } };
+      this.nodes = [...this.nodes.map((other) => (other.selected ? { ...other, selected: false } : other)), node];
+    }
+    return id;
   }
 
   /** Opens the trace of the task starting at `from`, beside the chat it came from. */
@@ -371,7 +403,7 @@ export class Board {
 
   remove(id: string) {
     if (id.startsWith('artifact:')) this.#dismissed.add(id);
-    this.nodes = this.nodes.filter((node) => node.id !== id);
+    this.nodes = this.nodes.filter((node) => node.id !== id && !(node.type === 'chip' && node.data.parent === id));
   }
 
   /** Pans just enough to show a window whole, keeping the zoom the reader chose. */
@@ -384,7 +416,7 @@ export class Board {
     const left = node.position.x * zoom + x;
     const top = node.position.y * zoom + y;
     const right = left + (node.width ?? SIZE.width) * zoom;
-    const bottom = top + (node.height ?? (node.type === 'note' ? NOTE.height : 720)) * zoom;
+    const bottom = top + (node.height ?? (node.type === 'note' ? NOTE.height : node.type === 'chip' ? CHIP.height : 720)) * zoom;
     let dx = 0;
     let dy = 0;
     if (right > pane.width - margin) dx = pane.width - margin - right;

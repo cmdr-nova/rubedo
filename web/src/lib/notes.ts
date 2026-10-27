@@ -47,6 +47,7 @@ export function windowName(board: Board, window: string): string {
   if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
   if (node.type === 'trace') return `the trace of ${name}`;
   if (node.type === 'agents') return `the agents of ${name}`;
+  if (node.type === 'chip') return `the ${node.data.chip === 'model' ? 'context' : node.data.chip} of ${name}`;
   return node.type === 'review' ? `the review of ${name}` : node.type === 'terminal' ? `a terminal of ${name}` : name;
 }
 

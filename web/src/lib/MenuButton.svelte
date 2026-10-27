@@ -3,20 +3,22 @@
 
   // A title-bar icon that lists things: the session's background jobs, the
   // artifacts it made, the agents it started. The list closes on a pick, a click elsewhere or Escape;
-  // `up` opens it above the icon, for the phone's composer.
+  // `up` opens it above the icon, for the phone's composer; `inline` renders the list
+  // straight into the body of an undocked chip window.
   let {
     label,
     count = 0,
     live = false,
     up = false,
+    inline = false,
     open = $bindable(false),
     icon,
     children,
-  }: { label: string; count?: number; live?: boolean; up?: boolean; open?: boolean; icon: Snippet; children: Snippet } = $props();
+  }: { label: string; count?: number; live?: boolean; up?: boolean; inline?: boolean; open?: boolean; icon: Snippet; children: Snippet } = $props();
   let element = $state<HTMLElement>();
 
   $effect(() => {
-    if (!open) return;
+    if (!open || inline) return;
     const away = (event: Event) => event.target instanceof Node && !element?.contains(event.target) && (open = false);
     const escape = (event: KeyboardEvent) => event.key === 'Escape' && (open = false);
     addEventListener('pointerdown', away, true);
@@ -28,17 +30,23 @@
   });
 </script>
 
-<span class="menu nodrag" bind:this={element}>
-  <button class="icon" class:live aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
-    {@render icon()}
-    {#if count}<span class="count">{count}</span>{/if}
-  </button>
-  {#if open}
-    <ul class="list nowheel holds-wheel" class:up>
-      {@render children()}
-    </ul>
-  {/if}
-</span>
+{#if inline}
+  <ul class="list inline nowheel holds-wheel">
+    {@render children()}
+  </ul>
+{:else}
+  <span class="menu nodrag" bind:this={element}>
+    <button class="icon" class:live aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
+      {@render icon()}
+      {#if count}<span class="count">{count}</span>{/if}
+    </button>
+    {#if open}
+      <ul class="list nowheel holds-wheel" class:up>
+        {@render children()}
+      </ul>
+    {/if}
+  </span>
+{/if}
 
 <style>
   .menu {
@@ -92,6 +100,14 @@
     bottom: calc(100% + 6px);
     right: auto;
     left: 0;
+  }
+  .list.inline {
+    position: static;
+    width: 100%;
+    max-height: 280px;
+    background: none;
+    border-radius: 0;
+    box-shadow: none;
   }
   .list :global(li > button) {
     display: grid;

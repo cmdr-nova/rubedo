@@ -97,6 +97,16 @@ test('one message: what was typed leads, then each note quoting only what it is 
   assert.equal(text, 'have a look\n\nOn this:\n> the  cat\n>  sat\n\nwhich cat?\n\nOn the artifact “counter” (v2), at `body > p`:\n> Total: 4\n\nshould be 5');
 });
 
+test('windowName describes undocked chip windows by their chip and session name', () => {
+  const nodes = [
+    { id: 'session:s1', type: 'session', position: { x: 0, y: 0 }, data: { sessionId: 's1' } },
+    { id: 'chip:session:s1:model', type: 'chip', position: { x: 0, y: 0 }, data: { sessionId: 's1', chip: 'model', parent: 'session:s1' } },
+    { id: 'chip:session:s1:jobs', type: 'chip', position: { x: 0, y: 0 }, data: { sessionId: 's1', chip: 'jobs', parent: 'session:s1' } },
+  ];
+  assert.equal(notes.windowName(board(nodes), 'chip:session:s1:model'), 'the context of chat one');
+  assert.equal(notes.windowName(board(nodes), 'chip:session:s1:jobs'), 'the jobs of chat one');
+});
+
 test('sending all notes sends one message per session and skips the ones kept alone', async () => {
   const nodes = [
     { id: 'session:s1', type: 'session', position: { x: 0, y: 0 }, data: { sessionId: 's1' } },

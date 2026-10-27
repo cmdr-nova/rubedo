@@ -8,15 +8,33 @@
   // button, edges and corners that resize it, and a body that scrolls and
   // selects text instead of moving the canvas. Later views (file, diff,
   // terminal) supply only the parts.
-  let { id, selected, title, meta, children }: { id: string; selected: boolean; title: string; meta?: Snippet; children: Snippet } = $props();
+  let {
+    id,
+    selected,
+    title,
+    meta,
+    autoHeight = false,
+    minWidth = SIZE.minWidth,
+    minHeight = SIZE.minHeight,
+    children,
+  }: {
+    id: string;
+    selected: boolean;
+    title: string;
+    meta?: Snippet;
+    autoHeight?: boolean;
+    minWidth?: number;
+    minHeight?: number;
+    children: Snippet;
+  } = $props();
 </script>
 
-<NodeResizer minWidth={SIZE.minWidth} minHeight={SIZE.minHeight} lineClass="window-edge" handleClass="window-corner" />
+<NodeResizer {minWidth} {minHeight} lineClass="window-edge" handleClass="window-corner" />
 <!-- Where the lines between a window and the views it opened meet it; nothing to grab. -->
 <Handle type="target" position={Position.Left} isConnectable={false} class="tether-end" />
 <Handle type="source" position={Position.Right} isConnectable={false} class="tether-end" />
 
-<article class="window" class:selected>
+<article class="window" class:selected class:auto-height={autoHeight}>
   <header class="window-handle">
     <h2 {title}>{title}</h2>
     {#if meta}<span class="meta">{@render meta()}</span>{/if}
@@ -45,6 +63,10 @@
   }
   .window.selected {
     box-shadow: var(--shadow-raised);
+  }
+  .window.auto-height {
+    height: auto;
+    overflow: visible;
   }
   header {
     display: flex;

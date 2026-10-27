@@ -7,7 +7,7 @@
   // The session's background jobs: a terminal icon, with how many are
   // running, that lists them (finished ones too, while the kernel still has
   // their output). Nothing shows until the session has had a job.
-  let { sessionId, onopen, up = false }: { sessionId: string; onopen: (job: string) => void; up?: boolean } = $props();
+  let { sessionId, onopen, up = false, inline = false }: { sessionId: string; onopen: (job: string) => void; up?: boolean; inline?: boolean } = $props();
   let jobs = $state<Job[]>([]);
   let listed = $state(false);
   const running = $derived(jobs.filter((job) => job.state === 'running').length);
@@ -15,8 +15,8 @@
   $effect(() => watchJobs(sessionId, (found) => (jobs = found)));
 </script>
 
-{#if jobs.length}
-  <MenuButton label="background jobs" count={running} live={running > 0} {up} bind:open={listed}>
+{#if jobs.length || inline}
+  <MenuButton label="background jobs" count={running} live={running > 0} {up} {inline} bind:open={listed}>
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
     {/snippet}
