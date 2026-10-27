@@ -12,6 +12,7 @@ buildNpmPackage {
       ../../web/package.json
       ../../web/package-lock.json
       ../../web/index.html
+      ../../web/public
       ../../web/svelte.config.js
       ../../web/tsconfig.json
       ../../web/vite.config.ts
