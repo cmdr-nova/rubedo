@@ -91,7 +91,9 @@
   }
 
   function grab(event: PointerEvent) {
-    const frame = event.button === 0 && event.altKey && !hand ? (event.target as Element).closest<HTMLElement>('.svelte-flow__node') : null;
+    const hit = event.button === 0 ? (event.target as Element | null)?.closest<HTMLElement>('.svelte-flow__node') : null;
+    if (hit?.dataset.id) board.select(hit.dataset.id);
+    const frame = hit && event.altKey && !hand ? hit : null;
     const node = frame && board.nodes.find((candidate) => candidate.id === frame.dataset.id);
     // The middle button over a card belongs to the card (its links, the
     // browser's autoscroll), so only the empty canvas pans from it.

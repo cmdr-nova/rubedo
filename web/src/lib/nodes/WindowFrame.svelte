@@ -55,7 +55,6 @@
     font-size: calc(13px * var(--canvas-scale));
     width: 100%;
     height: 100%;
-    overflow: hidden;
     background: var(--surface);
     border-radius: 14px;
     box-shadow: var(--shadow);
@@ -66,9 +65,10 @@
   }
   .window.auto-height {
     height: auto;
-    overflow: visible;
   }
   header {
+    position: relative;
+    z-index: 10;
     display: flex;
     flex: none;
     align-items: center;
@@ -134,6 +134,8 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
+    border-radius: 0 0 14px 14px;
     cursor: auto;
     user-select: text;
   }

@@ -363,6 +363,8 @@
 {:else}
   <span
     class="picker nodrag"
+    class:open
+    class:hovered={hoveredPill && !open}
     bind:this={picker}
     role="group"
     onmouseenter={() => {
@@ -462,6 +464,12 @@
     position: relative;
     display: inline-flex;
     min-width: 0;
+  }
+  .picker.hovered {
+    z-index: 15;
+  }
+  .picker.open {
+    z-index: 30;
   }
   :global(:root[data-albedo-theme='light']) .picker {
     --c-sys: oklch(from var(--accent) 0.48 0.12 calc(h - 60));

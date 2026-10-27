@@ -35,7 +35,7 @@
     {@render children()}
   </ul>
 {:else}
-  <span class="menu nodrag" bind:this={element}>
+  <span class="menu nodrag" class:open bind:this={element}>
     <button class="icon" class:live aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
       {@render icon()}
       {#if count}<span class="count">{count}</span>{/if}
@@ -52,6 +52,9 @@
   .menu {
     position: relative;
     display: inline-flex;
+  }
+  .menu.open {
+    z-index: 30;
   }
   .icon {
     display: inline-flex;
@@ -83,7 +86,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    z-index: 5;
+    z-index: 20;
     width: min(340px, 80vw);
     max-height: 260px;
     margin: 0;

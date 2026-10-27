@@ -112,6 +112,7 @@ export class Board {
   #dismissed = new Set<string>();
   /** Agents windows that have grown to their tree once, and been brought into view for it. */
   #grown = new Set<string>();
+  #topZ = 1;
   #stop: () => void;
 
   constructor(id: string) {
@@ -249,7 +250,7 @@ export class Board {
     if (existing) {
       this.place(id, position);
     } else {
-      const node: ChipWindow = { id, type: 'chip', position, width: CHIP.width, dragHandle: '.window-handle', selected: true, data: { sessionId, chip, parent } };
+      const node: ChipWindow = { id, type: 'chip', position, width: CHIP.width, zIndex: ++this.#topZ, dragHandle: '.window-handle', selected: true, data: { sessionId, chip, parent } };
       this.nodes = [...this.nodes.map((other) => (other.selected ? { ...other, selected: false } : other)), node];
     }
     return id;
@@ -291,7 +292,7 @@ export class Board {
 
   /** Selects a window and shows it, whole, beside the one it came from when that is on the board. */
   #show(id: string, parent?: string) {
-    this.nodes = this.nodes.map((node) => ({ ...node, selected: node.id === id }));
+    this.select(id);
     const beside = parent && this.nodes.some((node) => node.id === parent);
     this.#withFlow(() => (beside ? this.revealTogether([parent, id]) : this.reveal(id)));
   }
@@ -310,8 +311,8 @@ export class Board {
   /** Puts a note on the canvas at a point in canvas coordinates; returns its id. */
   addNote(position: { x: number; y: number }, target?: Target, text = ''): string {
     const id = `note:${uuidv7()}`;
-    const note: NoteWindow = { id, type: 'note', position, width: NOTE.width, dragHandle: HANDLES.note, data: { text, target } };
-    this.nodes = [...this.nodes.map((node) => ({ ...node, selected: false })), { ...note, selected: true }];
+    const note: NoteWindow = { id, type: 'note', position, width: NOTE.width, zIndex: ++this.#topZ, dragHandle: HANDLES.note, data: { text, target } };
+    this.nodes = [...this.nodes.map((node) => (node.selected ? { ...node, selected: false } : node)), { ...note, selected: true }];
     this.fresh.add(id);
     return id;
   }
@@ -393,11 +394,20 @@ export class Board {
 
   /** Puts a window at a point in canvas coordinates, selected, as dragging it does. */
   place(id: string, position: { x: number; y: number }) {
-    this.nodes = this.nodes.map((node) => (node.id === id ? { ...node, position, selected: true } : node.selected ? { ...node, selected: false } : node));
+    const zIndex = ++this.#topZ;
+    this.nodes = this.nodes.map((node) => (node.id === id ? { ...node, position, zIndex, selected: true } : node.selected ? { ...node, selected: false } : node));
+  }
+
+  /** Brings a window to the front without moving the camera. */
+  select(id: string) {
+    const current = this.nodes.find((node) => node.id === id);
+    if (!current || (current.selected && current.zIndex === this.#topZ && this.nodes.every((node) => node.id === id || !node.selected))) return;
+    const zIndex = ++this.#topZ;
+    this.nodes = this.nodes.map((node) => (node.id === id ? { ...node, zIndex, selected: true } : node.selected ? { ...node, selected: false } : node));
   }
 
   focus(id: string) {
-    this.nodes = this.nodes.map((node) => ({ ...node, selected: node.id === id }));
+    this.select(id);
     this.#withFlow(() => this.reveal(id));
   }
 
