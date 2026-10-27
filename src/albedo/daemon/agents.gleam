@@ -19,6 +19,8 @@ pub type Op {
     cwd: String,
     role: String,
   )
+  /// Switch an owned session at its next model request.
+  Switch(caller: String, session: String, model: String)
   /// Interrupt a running turn; the session and its work stay.
   Stop(session: String)
   /// Stop, mark closed, and release the kernel. Transcript and files stay.
@@ -35,6 +37,7 @@ pub type Reply {
   RunningState(Bool)
   Stopped(Bool)
   Closed
+  Switched(model: String, pending: Bool)
   AvailableModels(List(String))
 }
 

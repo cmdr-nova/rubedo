@@ -13,7 +13,16 @@ import urllib.request
 import urllib.parse
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, latest_user, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    latest_user,
+    operation_id,
+    python,
+    text,
+)
 from stream_support import StreamProbe
 
 
@@ -59,6 +68,11 @@ class AgentsTests(unittest.TestCase):
             }
             for profile, name in ((self.alpha, "alpha"), (self.beta, "beta"))
         }
+        if (
+            self._testMethodName
+            == "test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent"
+        ):
+            providers[self.alpha]["protocol"] = "responses"
         if self._testMethodName == "test_a_stalled_endpoint_never_stalls_the_daemon":
             # Accepts connections and never answers, like a gateway whose host
             # is up and whose server is wedged.
@@ -158,7 +172,9 @@ class AgentsTests(unittest.TestCase):
         return [
             content
             for record in self.provider.requests
-            for item in record["request"].get("messages", [])
+            for item in record["request"].get(
+                "messages", record["request"].get("input", [])
+            )
             if item.get("role") == "user"
             for content in [item.get("content", "")]
             if isinstance(content, str) and fragment in content
@@ -220,10 +236,8 @@ class AgentsTests(unittest.TestCase):
         answer = self.provider.script
 
         def dispatch(request):
-            if (
-                request["messages"][-1].get("role") == "user"
-                and latest_user(request) == marker
-            ):
+            messages = request.get("messages", request.get("input", []))
+            if messages[-1].get("role") == "user" and latest_user(request) == marker:
                 return python(source)
             return answer(request)
 
@@ -294,6 +308,251 @@ class AgentsTests(unittest.TestCase):
 
         self.addCleanup(close)
         return heard
+
+    def switch(self, parent, child, model):
+        output = self.execute(
+            parent,
+            "import json\n"
+            f"target = await agents.get({child!r})\n"
+            f"print(json.dumps(await target.switch({model!r})))",
+        )
+        return json.loads(output)
+
+    def test_switch_idle_child_preserves_work_and_session_defaults(self):
+        parent = self.app.session()
+        old_model = f"fixture-alpha-{self.provider.route}"
+        new_model = f"fixture-beta-{self.provider.route}"
+        child = self.spawn(parent, model=f"{self.alpha}/{old_model}")["id"]
+        self.app.idle(child)
+        self.app.idle(parent)
+        self.execute(child, "kept_value = 41")
+        self.app.idle(parent)
+        result = self.switch(parent, child, new_model)
+        self.assertEqual(
+            result, {"model": f"{self.beta}/{new_model}", "pending": False}
+        )
+        self.assertEqual(self.snapshot(child)["provider_profile"], self.beta)
+        self.assertEqual(self.execute(child, "print(kept_value + 1)").strip(), "42")
+        routed = [r for r in self.provider.requests if r["model"] == new_model]
+        self.assertTrue(routed)
+        self.assertTrue(all("/beta/v1/" in r["path"] for r in routed))
+        self.app.session()  # The fixture still creates on its original default.
+        history = self.app.history(child)["items"]
+        self.assertIn("model switched", json.dumps(history))
+
+    def test_switch_running_request_finishes_tools_before_the_switch_note(self):
+        parent = self.app.session()
+        old_model = f"fixture-alpha-{self.provider.route}"
+        new_model = f"fixture-beta-{self.provider.route}"
+        child = self.spawn(parent, model=f"{self.alpha}/{old_model}")["id"]
+        self.app.idle(child)
+        self.app.idle(parent)
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        answer = self.provider.script
+        marker = "blocked request before switch"
+
+        def dispatch(request):
+            if (
+                latest_user(request) == marker
+                and request["messages"][-1]["role"] == "user"
+            ):
+                entered.set()
+                if not release.wait(timeout=30):
+                    raise AssertionError("test never released the old request")
+                return python("preserved_step = 42\nprint('step complete')")
+            if (
+                request["model"] == new_model
+                and "model switched" in latest_user(request)
+                and request["messages"][-1]["role"] == "user"
+            ):
+                return python(
+                    "assert preserved_step == 42\nawait mail.submit('parent', 'same turn complete')"
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        self.send(child, marker)
+        self.assertTrue(entered.wait(timeout=10))
+        self.assertEqual(
+            self.switch(parent, child, f"{self.beta}/{new_model}"),
+            {"model": f"{self.beta}/{new_model}", "pending": True},
+        )
+        self.assertEqual(self.snapshot(child)["model"], old_model)
+        release.set()
+        self.app.idle(child)
+        self.app.idle(parent)
+        routed = [
+            r["request"] for r in self.provider.requests if r["model"] == new_model
+        ]
+        self.assertTrue(routed)
+        messages = routed[0]["messages"]
+        self.assertEqual([m["role"] for m in messages[-2:]], ["tool", "user"])
+        self.assertIn("step complete", messages[-2]["content"])
+        self.assertIn('origin="model switched"', messages[-1]["content"])
+        self.assertIn(f"{self.alpha}/{old_model}", messages[-1]["content"])
+        self.assertIn(f"{self.beta}/{new_model}", messages[-1]["content"])
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
+            turns = db.execute(
+                "SELECT DISTINCT turn_id FROM transcript WHERE session=? AND turn_id IS NOT NULL",
+                (child,),
+            ).fetchall()
+        # The initial task was one turn, the gated request and its beta continuation another.
+        self.assertEqual(len(turns), 2)
+        self.assertIn("same turn complete", json.dumps(self.app.history(parent)))
+
+    def test_switch_does_not_wait_for_a_running_cell_and_replaces_pending_choice(self):
+        parent = self.app.session()
+        old_model = f"fixture-alpha-{self.provider.route}"
+        new_model = f"fixture-beta-{self.provider.route}"
+        child = self.spawn(parent, model=f"{self.alpha}/{old_model}")["id"]
+        self.app.idle(child)
+        self.app.idle(parent)
+        entered = self.app.workspace / "cell-entered"
+        release = self.app.workspace / "cell-release"
+        self.addCleanup(release.touch)
+        answer = self.provider.script
+        marker = "blocked cell before switch"
+
+        def dispatch(request):
+            if (
+                latest_user(request) == marker
+                and request["messages"][-1]["role"] == "user"
+            ):
+                return python(
+                    f"Path({str(entered)!r}).touch()\n"
+                    f"while not Path({str(release)!r}).exists():\n    await asyncio.sleep(0.05)\n"
+                    "print('cell complete')"
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        self.send(child, marker)
+        wait_for(entered.exists)
+        self.assertTrue(
+            self.switch(parent, child, f"{self.beta}/{new_model}")["pending"]
+        )
+        self.assertTrue(self.switch(parent, child, old_model)["pending"])
+        self.assertTrue(self.switch(parent, child, new_model)["pending"])
+        release.touch()
+        self.app.idle(child)
+        self.assertEqual(self.snapshot(child)["model"], new_model)
+        notes = [
+            entry
+            for entry in self.app.history(child)["items"]
+            if entry["kind"] == "note"
+            and "Your parent switched this session" in json.dumps(entry)
+        ]
+        self.assertEqual(len(notes), 1)
+
+    def test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent(self):
+        parent = self.app.session()
+        old_model = f"fixture-alpha-{self.provider.route}"
+        new_model = f"fixture-beta-{self.provider.route}"
+        child = self.spawn(parent, model=f"{self.alpha}/{old_model}")["id"]
+        self.app.idle(child)
+        self.app.idle(parent)
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        answer = self.provider.script
+        marker = "receive an opaque response before the switch"
+
+        def dispatch(request):
+            if request["model"] == old_model and latest_user(request) == marker:
+                entered.set()
+                if not release.wait(timeout=30):
+                    raise AssertionError("test never released opaque response")
+                return Reply(
+                    "text",
+                    events=[
+                        {"type": "response.created", "response": {"id": "opaque"}},
+                        {
+                            "type": "response.output_text.delta",
+                            "output_index": 1,
+                            "content_index": 0,
+                            "delta": "kept opaque work",
+                        },
+                        {
+                            "type": "response.completed",
+                            "response": {
+                                "id": "opaque",
+                                "output": [
+                                    {
+                                        "type": "web_search_call",
+                                        "id": "opaque-search",
+                                        "status": "completed",
+                                    },
+                                    {
+                                        "type": "message",
+                                        "role": "assistant",
+                                        "content": [
+                                            {
+                                                "type": "output_text",
+                                                "text": "kept opaque work",
+                                            }
+                                        ],
+                                    },
+                                ],
+                            },
+                        },
+                    ],
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        self.send(child, marker)
+        self.assertTrue(entered.wait(timeout=10))
+        self.assertTrue(self.switch(parent, child, new_model)["pending"])
+        release.set()
+        self.app.idle(child)
+        wait_for(lambda: self.asked("was not applied"))
+        self.app.idle(parent)
+        self.assertEqual(self.snapshot(child)["model"], old_model)
+        self.assertNotIn("model switched", json.dumps(self.app.history(child)))
+        self.assertIn("-provider", json.dumps(self.app.history(child)))
+        output = self.execute(
+            parent,
+            f"""
+try:
+    await (await agents.get({child!r})).switch({new_model!r})
+except AgentsError as error:
+    print(str(error))
+else:
+    raise AssertionError('opaque history should refuse a switch immediately')
+""",
+        )
+        self.assertIn("not portable", output)
+        self.assertFalse([r for r in self.provider.requests if r["model"] == new_model])
+
+    def test_switch_refuses_unknown_models_and_non_children_without_changes(self):
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        unrelated = self.app.session()
+        self.app.idle(child)
+        self.app.idle(parent)
+        before = self.snapshot(child)
+        output = self.execute(
+            parent,
+            f"""
+for target, model in [({child!r}, 'no-such-switch-model'),
+                      ({child!r}, {self.beta!r} + '/no-such-switch-model'),
+                      ({unrelated!r}, {before["model"]!r})]:
+    try:
+        await (await agents.get(target)).switch(model)
+    except AgentsError as error:
+        print(str(error))
+    else:
+        raise AssertionError('switch should have been refused')
+""",
+        )
+        self.assertIn("not available", output)
+        self.assertIn("your own children", output)
+        after = self.snapshot(child)
+        self.assertEqual(
+            (after["provider_profile"], after["model"]),
+            (before["provider_profile"], before["model"]),
+        )
+        self.assertNotIn("model switched", json.dumps(self.app.history(child)))
 
     def test_spawn_task_and_unreviewed_forward(self):
         parent = self.app.session()

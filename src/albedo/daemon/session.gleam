@@ -30,6 +30,7 @@ import albedo/daemon/session_run
 import albedo/daemon/session_salvage
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
+import albedo/daemon/session_switch
 import albedo/daemon/session_workspace
 import albedo/daemon/store
 import albedo/daemon/tool_progress as tool_progress_state
@@ -215,6 +216,8 @@ pub type Message {
   ReadAwaited(Subject(fn() -> Bool))
   /// The kernel handle, for a read that must wait on it outside the actor.
   ReadKernel(Subject(Option(python.Kernel)))
+  SwitchModel(String, String, String, Subject(Result(Bool, String)))
+  RequestBoundary(String, Subject(Result(Option(loop.Selection), String)))
   ChangeConfiguration(
     session_configuration.Version,
     session_configuration.Patch,
@@ -425,6 +428,7 @@ pub fn start(
         history: None,
         latest_usage: latest_usage,
         activity: activity,
+        pending_switch: None,
         steering: steering,
         active_submissions: [],
         sequence: 0,
@@ -600,6 +604,16 @@ pub fn status_read(session: Session) -> Result(StatusRead, String) {
   actor_call.try_call(session, 5000, ReadStatus)
   |> result.replace_error("session status unavailable")
   |> result.try(fn(observe) { observe() })
+}
+
+/// Queue a parent switch; False means it applied to an idle session now.
+pub fn switch_model(
+  session: Session,
+  caller: String,
+  provider: String,
+  model: String,
+) -> Result(Bool, String) {
+  actor.call(session, 30_000, SwitchModel(caller, provider, model, _))
 }
 
 pub fn change_configuration(
@@ -1332,6 +1346,20 @@ fn handle(
         reply,
         option.map(state.kernel, fn(session) { session.kernel }),
       )
+    SwitchModel(caller, provider, model, reply) -> {
+      let #(state, changed) =
+        session_switch.queue(state, caller, provider, model)
+      answer(state, reply, changed)
+    }
+    RequestBoundary(id, reply) -> {
+      case turn.live(state.activity, id) {
+        False -> answer(state, reply, Error("stale run"))
+        True -> {
+          let #(state, selection) = session_switch.apply_pending(state)
+          answer(state, reply, Ok(selection))
+        }
+      }
+    }
     ChangeConfiguration(expected, patch, reply) -> {
       let #(state, changed) =
         session_configure.change(
@@ -3450,6 +3478,7 @@ fn finish_turn(
       active_output: active_output.retire(state.active_output),
     )
     |> follow_up
+  let #(state, _) = session_switch.apply_pending(state)
   bus.running(state.info.id, False)
   // A webhook or wake refused while this run held the session can
   // be admitted now.
@@ -3610,6 +3639,7 @@ fn background_finish(
     session_state.State(..state, activity: turn.Resting)
     |> follow_up
     |> session_state.announce
+  let #(state, _) = session_switch.apply_pending(state)
   // A webhook or wake refused while the call held the session can be
   // admitted now.
   mail.waiting()
@@ -3641,6 +3671,7 @@ fn summary_finish(
     session_state.State(..state, activity: turn.Resting)
     |> follow_up
     |> session_state.announce
+  let #(state, _) = session_switch.apply_pending(state)
   mail.waiting()
   actor.continue(start_queued(state))
 }
@@ -3969,6 +4000,7 @@ fn run_messages() -> session_run.Messages(Message) {
     ReportCompacting,
     Finished,
     Collect,
+    RequestBoundary,
   )
 }
 

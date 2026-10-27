@@ -11,6 +11,7 @@ kid = await agents.self.spawn("map every wake path", name="scout", model=m[0],
                               verifier="test -s notes/wakes.md")   # returns at once
 await mail.submit(kid, "also cover schedules")               # or "parent", a name, a session id
 kids = await agents.self.children()           # snapshots: running, closed
+await kid.switch("provider/model")             # {model, pending}; next request, same turn
 await kid.cancel()                            # stop its turn, keep everything
 await kid.cancel(tree=True)                   # ...and the turns of everything beneath it
 await agents.cancel_all()                     # every child and descendant (tree=True by default)
@@ -30,6 +31,20 @@ await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
 - `verifier` is an optional shell command stored on the child's `session_family` row (up to 4096 characters). When set, normal `mail.submit` to the parent and `Stopping` while a reply is owed run the command in the child's workspace (in its own process group, 300 s timeout) and refuse with its exit status and output until it exits 0. To ask questions or clarify without completing, the child uses `await mail.request("parent", ...)`; to report an unavoidable blocker when the verifier fails, `await mail.submit("parent", ..., blocker=True)`. Mail to siblings or other sessions is unaffected.
 - names resolve inside the family (children, siblings, parent); anything else takes a session id.
 - any session may look up and read any other: `get`, `messages`, and `search_messages` resolve names and ids the way mail does, and closed agents stay readable. cancel and close work on your own children only. `cancel(tree=True)` and `cancel_all()` stop parents before their children, so a stopped agent cannot answer by spawning, and answer the sessions that were running; they never close or delete anything. the model cannot delete an agent; it asks the user.
+- `switch(model)` accepts a bare model id or `provider/model`, like spawn, but
+  refuses any id no profile lists. It returns `{model: "provider/model", pending:
+  bool}`: idle sessions change now; a running request and its tools finish on the
+  old model, and the next request uses the new one. It never cancels the turn,
+  replaces the kernel, or changes the default for new sessions. A second switch
+  replaces the pending one. Unsupported current effort falls back to a supported
+  profile default, then the catalog default, as for a normal session switch.
+  History is checked before acceptance and projected again at the boundary. If
+  new output cannot transfer, the old model stays selected, no switch note is
+  written, and the caller receives mail explaining the failure. At application,
+  configuration and a user note from origin `model switched` commit together.
+  The note follows the finished step's tool results and is visible to context,
+  forks and transcript reloads. Switch, cancel and close share the ownership rule
+  (your own children or root peers).
 - limits: 3 deep and 12 open children per parent by default, set in the daemon's `subagents` settings section (`maxDepth`, `maxOpenChildren`; -1 for no limit; see [settings](settings.md#extension-settings)), and fixed at 1 MiB per letter and 1000 undelivered letters per session.
 
 ## root peers, roles, and snapshots

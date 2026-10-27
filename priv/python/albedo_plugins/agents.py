@@ -124,6 +124,20 @@ class Agent:
         stopped = await _act("agents.cancel", {"id": self.id, "tree": tree})
         return bool(cast(list, stopped))
 
+    async def switch(self, model: str) -> Record:
+        """Return {model: "provider/model", pending: bool} for an owned child's switch.
+        A running step finishes first; the next request uses the new model. A second
+        switch replaces the pending one. Invalid models or incompatible history are
+        refused now; a later projection failure keeps the old model and mails you.
+        Unsupported effort falls back to the profile or catalog default. New-session
+        defaults are unchanged.
+        """
+        if not isinstance(model, str) or not model.strip():
+            raise TypeError("model must be a non-empty str")
+        return Record(
+            cast(dict, await _act("agents.switch", {"id": self.id, "model": model}))
+        )
+
     async def close(self) -> bool:
         """Done with this child: stop it, keep its messages and files, free its kernel."""
         return bool(await _act("agents.close", {"id": self.id}))

@@ -61,6 +61,8 @@ pub type Messages(message) {
     compacting: fn(String, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
+    boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
+      message,
   )
 }
 
@@ -400,8 +402,6 @@ pub fn start(
   // The worker's closures must capture these fields, never `state`: a spawn
   // copies everything its closure references, and the session state carries
   // the loaded transcript.
-  let provider = state.info.provider
-  let protocol = state.info.protocol
   let worker =
     loop.Loop(
       state.info.model,
@@ -418,7 +418,7 @@ pub fn start(
       tool_progress_finish_fn(owner, run_id, messages),
       commit_fn(owner, run_id, messages, waiting: 10_000),
       fits_fn(owner, run_id, messages, waiting: 10_000),
-      fn(request, observation, compacted) {
+      fn(provider, protocol, request, observation, compacted) {
         let snapshot =
           context_snapshot.from_request(
             Some(usage.now()),
@@ -447,6 +447,22 @@ pub fn start(
       0,
       salvage_fn(owner, run_id, messages, waiting: 10_000),
       0,
+      fn() {
+        confirm(
+          owner,
+          "model request boundary",
+          waiting: 30_000,
+          sending: messages.boundary(run_id, _),
+        )
+        |> result.map(
+          option.map(_, fn(selected) {
+            loop.Selection(
+              ..selected,
+              upstream: stoppable(selected.upstream, owner, stop),
+            )
+          }),
+        )
+      },
     )
   let pid =
     process.spawn_unlinked(fn() {

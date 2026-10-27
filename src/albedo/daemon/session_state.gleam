@@ -36,6 +36,10 @@ pub type Watcher {
   )
 }
 
+pub type PendingSwitch {
+  PendingSwitch(caller: String, provider: String, model: String)
+}
+
 pub type State(message) {
   State(
     active_output: active_output.Projection,
@@ -50,6 +54,7 @@ pub type State(message) {
     history: Option(List(transcript.Entry)),
     latest_usage: Option(usage.Metadata),
     activity: turn.Activity,
+    pending_switch: Option(PendingSwitch),
     steering: List(Submission),
     active_submissions: List(Submission),
     sequence: Int,

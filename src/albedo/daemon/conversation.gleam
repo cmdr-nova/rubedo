@@ -2410,6 +2410,37 @@ pub fn commit_fits(
   })
 }
 
+/// Append a user note in the caller's configuration transaction.
+pub fn append_note_in(
+  db: sqlight.Connection,
+  id: String,
+  text: String,
+  timestamp: Int,
+  provider: String,
+) -> Result(Nil, String) {
+  let input = types.User(text)
+  use _ <- result.try(
+    store.run(
+      db,
+      "INSERT INTO transcript(session,payload,timestamp,provider,row_class) VALUES(?,?,?,?,'user')",
+      [
+        sqlight.text(id),
+        sqlight.blob(pack(input)),
+        sqlight.int(timestamp),
+        sqlight.text(provider),
+      ],
+    ),
+  )
+  use position <- result.try(store.one(
+    db,
+    "SELECT last_insert_rowid()",
+    [],
+    decode.field(0, decode.int, decode.success),
+    "note sequence",
+  ))
+  index_entry_in(db, id, position, input)
+}
+
 /// Atomically appends transcript inputs and returns their shared daemon time.
 /// Empty commits still update the session stage and return the operation time.
 pub fn commit(

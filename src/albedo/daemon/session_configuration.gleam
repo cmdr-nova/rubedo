@@ -94,6 +94,7 @@ pub type Edit {
     protocol: types.Protocol,
     choices: List(Choice),
     pin_before: Option(Option(String)),
+    append: fn(sqlight.Connection) -> Result(Nil, String),
   )
 }
 
@@ -263,6 +264,7 @@ pub fn commit_in(
             ],
           ),
         )
+        use _ <- result.try(edit.append(db))
         use renumbered <- result.try(move_pin(
           db,
           candidate.id,

@@ -620,6 +620,20 @@ pub fn start(
                   Error(_) -> []
                 }),
               )
+            agents.Switch(caller, id, model) -> {
+              use info <- result.try(conversation.get(ledger, id))
+              use #(provider, model) <- result.try(child_models.resolve_switch(
+                host,
+                config.home,
+                info,
+                model,
+              ))
+              use worker <- result.try(lookup(self, id))
+              session.switch_model(worker, caller, provider.name, model)
+              |> result.map(fn(pending) {
+                agents.Switched(provider.name <> "/" <> model, pending)
+              })
+            }
             agents.Spawn(parent, _, _, model) ->
               actor.call(self, 60_000, AgentOp(
                 op,
@@ -1076,7 +1090,7 @@ fn agent_op(
       #(state, closed |> result.replace(agents.Closed))
     }
     // The agents seam answers this itself; listing can wait on endpoints.
-    agents.Models(_) -> #(
+    agents.Models(_) | agents.Switch(..) -> #(
       state,
       Error("models are listed outside the registry"),
     )

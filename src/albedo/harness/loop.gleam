@@ -31,6 +31,17 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+/// A switch applied between requests, with history projected for its new provider.
+pub type Selection {
+  Selection(
+    model: String,
+    effort: Option(String),
+    profile: String,
+    upstream: extension.Upstream,
+    inputs: List(types.Input),
+  )
+}
+
 pub type Loop {
   Loop(
     model: String,
@@ -53,8 +64,13 @@ pub type Loop {
       Result(#(Int, Option(Int)), String),
     /// Appends image fit rows ahead of the request that needs them.
     commit_fits: fn(List(transcript.ImageFit)) -> Result(Nil, String),
-    record_context: fn(types.Request, Option(compaction.Observation), Bool) ->
-      Nil,
+    record_context: fn(
+      String,
+      types.Protocol,
+      types.Request,
+      Option(compaction.Observation),
+      Bool,
+    ) -> Nil,
     record_usage: fn(usage.Metadata) -> Result(Nil, String),
     drain_steering: fn() -> Result(List(types.Input), String),
     /// Reports the pin's compaction baseline (`Some`) or that compaction
@@ -86,6 +102,8 @@ pub type Loop {
     /// Attempts this step already spent on streams that broke after showing
     /// output; its next call counts its retries on from them.
     spent: Int,
+    /// Returns the model switch a parent queued; `run` applies it before a request.
+    refresh: fn() -> Result(Option(Selection), String),
   )
 }
 
@@ -145,6 +163,22 @@ pub fn run(
   step: Int,
 ) -> Result(Nil, String) {
   use _ <- result.try(checkpoint(state))
+  use selection <- result.try(state.refresh())
+  let #(state, inputs) = case selection {
+    None -> #(state, inputs)
+    Some(selected) -> #(
+      Loop(
+        ..state,
+        model: selected.model,
+        effort: selected.effort,
+        profile: selected.profile,
+        upstream: selected.upstream,
+        reported: None,
+        warned_small: False,
+      ),
+      selected.inputs,
+    )
+  }
   use prompted <- result.try(prompted(state, inputs, step))
   case prompted {
     None -> Ok(Nil)
@@ -172,7 +206,13 @@ fn converse(
   let state = warn_small(state, prepared.observation)
   let current_instructions = request_instructions(state)
   let request = request(state, current_instructions, history)
-  state.record_context(request, prepared.observation, prepared.compacted)
+  state.record_context(
+    state.profile,
+    state.upstream.protocol,
+    request,
+    prepared.observation,
+    prepared.compacted,
+  )
   let answer = fn(request: types.Request, original: List(types.Input)) {
     call(
       call_context(state),
@@ -418,6 +458,8 @@ pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
   state.record_context(
+    state.profile,
+    state.upstream.protocol,
     types.Request(
       ..request(state, instructions, history),
       options: types.defaults,

@@ -28,6 +28,7 @@ pub type Request {
     effort: option.Option(String),
     remember: Bool,
   )
+  SwitchModel(model: String, provider: String, note: String, timestamp: Int)
   SelectEffort(level: String)
   SelectContextWindow(tokens: option.Option(Int))
   /// The person's own name for the session; None clears it.
@@ -66,7 +67,7 @@ pub fn change(
     let selection_changed = candidate.selection != current.selection
     use _ <- result.try(
       case
-        { model_changed || selection_changed }
+        { selection_changed || { model_changed && !is_switch(request) } }
         && { turn.running(state.activity) != None || state.booting != None }
       {
         True -> Error("session_busy")
@@ -76,7 +77,7 @@ pub fn change(
     let validate = case request {
       Conditional(..) | SelectContextWindow(..) | SelectName(..) ->
         model_changed
-      SelectModel(..) | SelectEffort(..) -> True
+      SelectModel(..) | SwitchModel(..) | SelectEffort(..) -> True
     }
     use #(state, observed_provider, candidate) <- result.try(case validate {
       False -> Ok(#(state, None, candidate))
@@ -128,6 +129,19 @@ pub fn change(
               protocol,
               choices,
               patch.pin_before,
+              fn(db) {
+                case request {
+                  SwitchModel(_, _, text, timestamp) ->
+                    conversation.append_note_in(
+                      db,
+                      candidate.id,
+                      text,
+                      timestamp,
+                      candidate.provider_profile,
+                    )
+                  _ -> Ok(Nil)
+                }
+              },
             ),
           ))
         },
@@ -184,6 +198,33 @@ pub fn change(
   }
 }
 
+fn is_switch(request: Request) -> Bool {
+  case request {
+    SwitchModel(..) -> True
+    _ -> False
+  }
+}
+
+/// Validate a queued switch without changing saved configuration.
+pub fn validate_switch(
+  state: session_state.State(message),
+  model: String,
+  provider: String,
+) -> Result(
+  #(session_state.State(message), configuration.Provider, config.Configuration),
+  String,
+) {
+  use current <- result.try(
+    store.snapshot(runtime.ledger(state.host), config.read_in(_, state.info.id)),
+  )
+  validate_model(
+    state,
+    config.Configuration(..current, model: model, provider_profile: provider),
+    True,
+    SwitchModel(model, provider, "", 0),
+  )
+}
+
 fn request_patch(
   state: session_state.State(message),
   current: config.Configuration,
@@ -206,6 +247,15 @@ fn request_patch(
   let busy = turn.running(state.activity) != None || state.booting != None
   case request {
     Conditional(expected, patch) -> Ok(#(expected, patch))
+    SwitchModel(model, provider, _, _) ->
+      Ok(#(
+        expected,
+        config.Patch(
+          ..empty,
+          model: Some(model),
+          provider_profile: Some(provider),
+        ),
+      ))
     SelectModel(model, provider, effort, _) -> {
       use _ <- result.try(
         case

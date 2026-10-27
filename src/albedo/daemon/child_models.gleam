@@ -74,6 +74,20 @@ pub fn resolve(
   }
 }
 
+/// Resolve a switch like a spawn, but refuse unknown bare ids too.
+pub fn resolve_switch(
+  host: runtime.Runtime,
+  home: String,
+  info: conversation.Info,
+  requested: String,
+) -> Choice {
+  use #(provider, model) <- result.try(resolve(host, home, info, requested))
+  case offers(host, home, provider, model) {
+    True -> Ok(#(provider, model))
+    False -> Error("model is not available from any provider")
+  }
+}
+
 /// What a session may hand a child: its own model and its provider's models
 /// bare, then every other provider's as "provider/model".
 pub fn available(
