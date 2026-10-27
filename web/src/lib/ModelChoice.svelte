@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { models, profiles, type Model, type Profile } from './api';
   import { shortCount } from './context';
+  import { nextModelEffort } from './modelEffort';
   import { compareRank, matchFields, searchKey, searchWords, splitSegments, type MatchRank } from './format';
   import EffortBar from './EffortBar.svelte';
   import SearchCard from './SearchCard.svelte';
@@ -167,16 +168,15 @@
   const efforts = $derived(activeModelRecord?.efforts ?? []);
 
   function nextEffortFor(pId: string, m: Model): string | null {
-    const avail = m.efforts.map((e) => e.id);
-    if (!avail.length) {
-      if (pId === profile) return effort;
-      return all.find((p) => p.id === pId)?.effort ?? effort;
-    }
-    if (effort && avail.includes(effort)) return effort;
-    const profDef = all.find((p) => p.id === pId)?.effort;
-    if (profDef && avail.includes(profDef)) return profDef;
-    if (avail.includes('medium')) return 'medium';
-    return avail[0] ?? null;
+    // Synthetic default/current rows have no metadata, unlike catalog rows
+    // whose empty effort list explicitly means no supported effort.
+    const known = byProfile[pId]?.find((item) => item.id === m.id);
+    return nextModelEffort(
+      known ? known.efforts.map((e) => e.id) : null,
+      effort,
+      all.find((p) => p.id === pId)?.effort ?? null,
+      pId === profile,
+    );
   }
 
   function selectRow(pId: string, m: Model) {

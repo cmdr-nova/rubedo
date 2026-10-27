@@ -93,3 +93,18 @@ A layout or styling change to the client is judged by looking at it, not by `npm
 
 `npm run dev` works too (it proxies `/api` from `$ALBEDO_HOME/daemon.json`). Screenshots the `browser` binding saves without a path go to `$ALBEDO_HOME/cache/browser-screenshots/`, not the checkout; `page.screenshot()` returns the path to read. Close the browser, the server and the daemon when you are done, and check `ps` for ones naming your home.
 
+
+### Model choices across chip relocation
+
+A pending model/effort selection belongs to the session, not one picker component.
+The docked title chip, undocked header, and inline context picker share one
+in-memory save lane. Dragging or docking a chip keeps its latest unsaved choice,
+error and in-flight write, and never starts overlapping configuration PATCHes.
+A failed or unknown write still needs the same deliberate retry; moving a chip
+does not acknowledge it. Only the mounted picker that owns a completed selection
+may close its own palette.
+
+With no mounted picker, an already issued write settles but no new write starts.
+Unsaved state remains available when that session's picker returns. Quiescent,
+unreferenced lanes are removed. This state is not saved to localStorage or the
+daemon; reloading the page discards unsaved choices.

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ApiError, configureSession, getContextSummary, getContextWindow, models, type Choice, type Session } from '../api';
+  import { untrack } from 'svelte';
+  import { getContextSummary, getContextWindow, models, type Session } from '../api';
   import {
     cachedNow,
     cacheExpiryAt,
@@ -21,7 +22,7 @@
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
-  import { sessions } from '../sessions.svelte';
+  import { acquireModelChoice, type ModelChoiceBinding } from './model-choice-state.svelte';
 
   // The session's model, reasoning effort and context fill in one pill; it
   // opens a filterable palette of all providers and models to switch the
@@ -46,9 +47,9 @@
   let profile = $state<string | null>(null);
   let model = $state<string | null>(null);
   let effort = $state<string | null>(null);
-  /** Choice queued while a turn is running; applied once the session returns to idle. */
-  let queued = $state<Choice | null>(null);
-  let problem = $state('');
+  // Docked and undocked pickers share one session-bound save lane.
+  let binding = $state.raw<ModelChoiceBinding | null>(null);
+  let popupScope: object = {};
   let picker = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
   let tipEl = $state<HTMLElement>();
@@ -56,18 +57,30 @@
   let hoveredPill = $state(false);
   let hoveredSeg = $state<SegmentKey | null>(null);
 
+  const pickerSessionId = $derived(session.id);
+  const queue = $derived(binding?.sessionId === pickerSessionId ? binding.lane.queue : null);
+  const queued = $derived(queue?.pending?.choice ?? null);
+  const problem = $derived(queue?.problem ?? '');
   const shownProfile = $derived(queued ? queued.provider_profile : session.provider_profile);
   const shownModel = $derived(queued ? queued.model : session.model);
   const shownEffort = $derived(queued ? queued.effort : session.effort);
 
-  // When a busy session finishes its turn, apply the queued model change for the next turn.
   $effect(() => {
-    const pending = queued;
-    if (!pending || busy(session)) return;
-    queued = null;
-    configureSession(session.id, pending)
-      .then(() => sessions.refresh())
-      .catch((error) => (problem = String((error as Error).message ?? error)));
+    const sessionId = pickerSessionId;
+    const next = untrack(() => acquireModelChoice(sessionId, busy(session)));
+    binding = next;
+    untrack(() => {
+      [profile, model, effort] = [session.provider_profile, session.model, session.effort];
+      popupScope = {};
+      open = false;
+    });
+    return () => next.release();
+  });
+
+  $effect(() => {
+    const current = binding;
+    const working = busy(session);
+    if (current?.sessionId === session.id) untrack(() => current.observe(working));
   });
 
   // Read the active profile's model catalog so the effort strip has the exact
@@ -220,7 +233,8 @@
     [
       shownModel ?? 'model',
       shownEffort ? `effort: ${shownEffort}` : null,
-      queued ? 'queued for next turn' : null,
+      queued ? (problem ? 'model choice not saved' : 'queued for next turn') : null,
+      problem || null,
       contextLine,
     ]
       .filter(Boolean)
@@ -228,7 +242,8 @@
   );
 
   function show() {
-    [profile, model, effort, problem] = [shownProfile, shownModel, shownEffort, ''];
+    [profile, model, effort] = [shownProfile, shownModel, shownEffort];
+    popupScope = {};
     open = !open;
   }
 
@@ -262,27 +277,22 @@
     };
   });
 
-  async function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, closeAfter: boolean) {
-    problem = '';
-    const choice: Choice = { provider_profile: nextProfile, model: nextModel, effort: nextEffort };
-    if (busy(session)) {
-      queued = choice;
-      if (closeAfter) open = false;
-      return;
-    }
-    try {
-      await configureSession(session.id, choice);
-      queued = null;
-      await sessions.refresh();
-      if (closeAfter) open = false;
-    } catch (error) {
-      if (error instanceof ApiError && (error.code === 'session_busy' || error.status === 409)) {
-        queued = choice;
-        if (closeAfter) open = false;
-        return;
-      }
-      problem = String((error as Error).message ?? error);
-    }
+  function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, closeAfter: boolean) {
+    const current = binding;
+    if (!current || current.sessionId !== session.id) return;
+    const scope = popupScope;
+    current.observe(busy(session));
+    current.choose({ provider_profile: nextProfile, model: nextModel, effort: nextEffort }, closeAfter, () => {
+      if (binding === current && popupScope === scope) open = false;
+    });
+    if (closeAfter && busy(session)) open = false;
+  }
+
+  function retry() {
+    const current = binding;
+    if (!current || current.sessionId !== session.id) return;
+    current.observe(busy(session));
+    current.retry();
   }
 </script>
 
@@ -358,7 +368,10 @@
         onpick={(p, m, e) => save(p, m, e, true)}
         oneffort={(e) => save(profile, model, e, false)}
       />
-      {#if problem}<p class="problem">{problem}</p>{/if}
+      {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+      {#if queued && !queue?.inflight}
+        <p class="pending">{problem ? 'Model choice not saved.' : 'Model choice queued for the next idle turn.'} <button type="button" onclick={retry}>Retry</button></p>
+      {/if}
     </div>
   {/if}
 {/snippet}
@@ -410,6 +423,7 @@
       onclick={show}
     >
       <span class="name">{shownModel ?? 'model'}</span>
+      {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
       {#if usage}
         <span class="sep" aria-hidden="true">·</span>
         <span class="ctx" class:near={percent !== null && percent >= compactPct} class:cold={!warm}>
@@ -443,7 +457,7 @@
         </span>
       {/if}
     </button>
-    {#if !open && contextLine}
+    {#if !open && (problem || contextLine)}
       <div
         class="tip"
         class:down
@@ -452,7 +466,8 @@
         style:transform={shift ? `translateX(${shift}px)` : undefined}
         role="tooltip"
       >
-        {@render meterContent()}
+        {#if problem}<div class="tip-problem">{problem}</div>{/if}
+        {#if contextLine}{@render meterContent()}{/if}
       </div>
     {/if}
     {@render choicePane()}
@@ -565,6 +580,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .error-mark {
+    color: var(--danger);
+    font-weight: 700;
+  }
   .sep {
     flex: none;
     color: var(--faint);
@@ -665,6 +684,11 @@
     border-radius: 8px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.26), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
     transition: opacity 120ms ease, visibility 120ms ease;
+  }
+  .tip-problem {
+    max-width: 280px;
+    color: var(--danger);
+    white-space: normal;
   }
   /* Invisible hover bridge so moving the cursor from .model-chip into .tip never drops :hover. */
   .tip::before {
@@ -815,6 +839,20 @@
   .pane.down {
     top: calc(100% + 6px);
     bottom: auto;
+  }
+  .pending {
+    margin: 0;
+    padding: 6px 12px 10px;
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .pending button {
+    color: var(--text);
+    font: inherit;
+    background: var(--field);
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
   }
   .problem {
     margin: 0;
