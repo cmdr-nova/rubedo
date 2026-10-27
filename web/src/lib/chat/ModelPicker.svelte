@@ -507,7 +507,6 @@
     padding-bottom: 4px;
   }
   .inline-controls {
-    --effort-track: color-mix(in oklab, var(--surface) 55%, var(--well));
     display: flex;
     flex-direction: column;
     gap: 5px;

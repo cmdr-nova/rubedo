@@ -3,6 +3,7 @@
   import { boards } from './boards.svelte';
   import { homePath, rank } from './format';
   import ModelChoice from './ModelChoice.svelte';
+  import SearchCard from './SearchCard.svelte';
   import { sessions } from './sessions.svelte';
 
   // Starting a session: pick its folder (one used before, a typed path, or
@@ -58,76 +59,46 @@
 
 <dialog bind:this={dialog} onclose={onclose} onclick={(event) => event.target === dialog && onclose()} aria-label="new session">
   <form method="dialog" class="sheet" onsubmit={(event) => (event.preventDefault(), start())}>
-    <h2>new session</h2>
+    <header class="sheet-head">
+      <h2>new session</h2>
+      <div class="head-actions">
+        <button type="button" class="quiet" onclick={onclose}>cancel</button>
+        <button type="submit" class="go" disabled={!folder || !profile || starting}>{starting ? 'starting…' : 'start'}</button>
+      </div>
+    </header>
 
     <div class="columns">
       <section>
         <h3>folder</h3>
-        <div class="folder-card">
-          {#if listing}
-            <div class="where">
-              {#if listing.parent}<button type="button" class="quiet" onclick={() => open(listing!.parent!)} aria-label="up a folder">↑</button>{/if}
-              <span title={listing.directory}>{homePath(listing.directory)}</span>
-              <button type="button" class="use" onclick={() => ((folder = listing!.directory), (listing = null))}>use this folder</button>
-            </div>
-            <ul class="folder-list">
-              {#each listing.items.filter((item) => !item.hidden) as item (item.location)}
-                <li>
-                  <button type="button" onclick={() => open(item.location)}>
-                    <span class="path">{item.name}</span>
-                    {#if item.vcs}<span class="vcs">{item.vcs}</span>{/if}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-            <div class="folder-foot">
-              <button type="button" class="quiet" onclick={() => (listing = null)}>← recent folders</button>
-            </div>
-          {:else}
-            <div class="search">
-              <span class="prompt" aria-hidden="true">❯</span>
-              <input
-                bind:value={query}
-                placeholder="a folder you've used, or a path…"
-                spellcheck="false"
-                autocomplete="off"
-                aria-label="folder"
-              />
-            </div>
-            <ul class="folder-list">
-              {#if typed}
-                <li>
-                  <button type="button" class:selected={folder === typed} onclick={() => (folder = typed!)}>
-                    <span class="path">{typed}</span>
-                    <span class="hint">typed path</span>
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onclick={() => open(typed!)}>
-                    <span class="path">browse {typed}…</span>
-                  </button>
-                </li>
-              {/if}
-              {#each shown as entry (entry.location)}
-                {@const picked = folder === entry.location}
-                <li>
-                  <button type="button" class:selected={picked} onclick={() => (folder = entry.location)}>
-                    <span class="path">{homePath(entry.location)}</span>
-                    <span class="hint">{entry.use_count} {entry.use_count === 1 ? 'session' : 'sessions'}</span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-            <div class="folder-foot">
-              {#if folder}
-                <span class="picked-label" title={folder}>{homePath(folder)}</span>
-              {:else}
-                <span class="foot-label">folder</span>
-              {/if}
-              <button type="button" class="quiet" onclick={() => open(folder ?? '~')}>browse…</button>
-            </div>
-          {/if}
-        </div>
+        {#if listing}
+          <SearchCard ariaLabel="folder" head={whereHead} foot={browseFoot}>
+            {#each listing.items.filter((item) => !item.hidden) as item (item.location)}
+              <button type="button" class="row" onclick={() => open(item.location)}>
+                <span class="path">{item.name}</span>
+                {#if item.vcs}<span class="vcs">{item.vcs}</span>{/if}
+              </button>
+            {/each}
+          </SearchCard>
+        {:else}
+          <SearchCard bind:query placeholder="a folder you've used, or a path…" ariaLabel="folder" foot={recentFoot}>
+            {#if typed}
+              <button type="button" class="row" class:selected={folder === typed} onclick={() => (folder = typed!)}>
+                <span class="path">{typed}</span>
+                <span class="hint">typed path</span>
+              </button>
+              <button type="button" class="row" onclick={() => open(typed!)}>
+                <span class="path">browse {typed}…</span>
+              </button>
+            {/if}
+            {#each shown as entry (entry.location)}
+              {@const picked = folder === entry.location}
+              <button type="button" class="row" class:selected={picked} onclick={() => (folder = entry.location)}>
+                <span class="path">{homePath(entry.location)}</span>
+                <span class="hint">{entry.use_count} {entry.use_count === 1 ? 'session' : 'sessions'}</span>
+              </button>
+            {/each}
+          </SearchCard>
+        {/if}
       </section>
 
       <section>
@@ -136,11 +107,26 @@
       </section>
     </div>
 
+    {#snippet whereHead()}
+      {#if listing?.parent}<button type="button" class="quiet" onclick={() => open(listing!.parent!)} aria-label="up a folder">↑</button>{/if}
+      <span class="where-path" title={listing?.directory}>{homePath(listing?.directory ?? '')}</span>
+      <button type="button" class="use" onclick={() => ((folder = listing!.directory), (listing = null))}>use this folder</button>
+    {/snippet}
+
+    {#snippet browseFoot()}
+      <button type="button" class="quiet" onclick={() => (listing = null)}>← recent folders</button>
+    {/snippet}
+
+    {#snippet recentFoot()}
+      {#if folder}
+        <span class="picked-label" title={folder}>{homePath(folder)}</span>
+      {:else}
+        <span class="foot-label">folder</span>
+      {/if}
+      <button type="button" class="quiet" onclick={() => open(folder ?? '~')}>browse…</button>
+    {/snippet}
+
     {#if problem}<p class="problem">{problem}</p>{/if}
-    <footer>
-      <button type="button" class="quiet" onclick={onclose}>cancel</button>
-      <button type="submit" class="go" disabled={!folder || !profile || starting}>{starting ? 'starting…' : 'start'}</button>
-    </footer>
   </form>
 </dialog>
 
@@ -160,8 +146,19 @@
   }
   .sheet {
     display: grid;
-    gap: 16px;
-    padding: 18px;
+    gap: 14px;
+    padding: 16px 18px 18px;
+  }
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .columns {
     display: grid;
@@ -185,45 +182,7 @@
     font-size: calc(12px * var(--ui-scale));
     font-weight: 560;
   }
-  .folder-card {
-    display: flex;
-    flex-direction: column;
-    height: var(--selector-height, 320px);
-    overflow: hidden;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 9%, transparent);
-  }
-  .search,
-  .where {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 8px 11px;
-    background: var(--title-bar);
-    border-bottom: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
-  }
-  .prompt {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 700;
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(13px * var(--ui-scale));
-    background: none;
-    border: 0;
-    outline: 0;
-  }
-  .search input::placeholder {
-    color: var(--faint);
-  }
-  .where span {
+  .where-path {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -232,19 +191,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .folder-list {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    margin: 0;
-    padding: 5px;
-    list-style: none;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  li button {
+  .row {
     position: relative;
     display: flex;
     align-items: baseline;
@@ -261,18 +208,18 @@
     border-radius: 8px;
     cursor: pointer;
   }
-  li button:hover {
+  .row:hover {
     background: var(--hover);
   }
-  li button.selected {
+  .row.selected {
     background: color-mix(in oklab, var(--accent) 15%, transparent);
   }
-  li button.selected::before {
+  .row.selected::before {
     content: '';
     position: absolute;
     top: 6px;
     bottom: 6px;
-    left: 3px;
+    left: 2.5px;
     width: 2.5px;
     background: var(--accent);
     border-radius: 2px;
@@ -285,7 +232,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  li button.selected .path {
+  .row.selected .path {
     font-weight: 600;
   }
   .hint,
@@ -293,15 +240,6 @@
     flex: none;
     color: var(--faint);
     font-size: calc(11.5px * var(--ui-scale));
-  }
-  .folder-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 11px;
-    background: var(--title-bar);
-    border-top: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
   }
   .foot-label {
     color: var(--muted);
@@ -349,21 +287,16 @@
     color: var(--danger);
     font-size: calc(12.5px * var(--ui-scale));
   }
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
   .go {
-    height: 34px;
-    padding: 0 18px;
+    height: 30px;
+    padding: 0 15px;
     color: var(--surface);
     font: inherit;
-    font-size: calc(13.5px * var(--ui-scale));
-    font-weight: 560;
+    font-size: calc(13px * var(--ui-scale));
+    font-weight: 600;
     background: var(--accent);
     border: 0;
-    border-radius: 10px;
+    border-radius: 9px;
     cursor: pointer;
   }
   .go:disabled {

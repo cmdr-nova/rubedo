@@ -1,0 +1,334 @@
+{
+  "cases": [
+    {
+      "name": "session titles: mew matches meow via intra-word subsequence and rejects prose false positives",
+      "query": "mew",
+      "items": [
+        {
+          "id": "tree",
+          "fields": [
+            "improve web agents tree view",
+            "albedo"
+          ]
+        },
+        {
+          "id": "cdn",
+          "fields": [
+            "u can apply it and measure the cdn cache stuff and well see",
+            "infra"
+          ]
+        },
+        {
+          "id": "main",
+          "fields": [
+            "push to main. you can add a memory note for this, ill say to you if i want",
+            "albedo"
+          ]
+        },
+        {
+          "id": "meow",
+          "fields": [
+            "meow hi",
+            "albedo"
+          ]
+        }
+      ],
+      "want": [
+        "meow"
+      ],
+      "want_hits": {
+        "meow": [
+          0,
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "session titles: msg matches message via intra-word consonant skeleton",
+      "query": "msg",
+      "items": [
+        {
+          "id": "tree",
+          "fields": [
+            "improve web agents tree view",
+            "albedo"
+          ]
+        },
+        {
+          "id": "patch",
+          "fields": [
+            "can you move the patch with message to mayer@chernobog",
+            "albedo"
+          ]
+        },
+        {
+          "id": "last",
+          "fields": [
+            "can u get the last user message in session 01",
+            "swift"
+          ]
+        }
+      ],
+      "want": [
+        "patch",
+        "last"
+      ],
+      "want_hits": {
+        "patch": [
+          28,
+          30,
+          33
+        ]
+      }
+    },
+    {
+      "name": "session titles: 3-word prose initials do not match yeh",
+      "query": "yeh",
+      "items": [
+        {
+          "id": "scattered",
+          "fields": [
+            "yellow elephant hat",
+            "/work/alpha"
+          ]
+        },
+        {
+          "id": "literal",
+          "fields": [
+            "yeh",
+            "/work/beta"
+          ]
+        },
+        {
+          "id": "detail",
+          "fields": [
+            "other",
+            "/work/yeh-notes"
+          ]
+        }
+      ],
+      "want": [
+        "literal",
+        "detail"
+      ],
+      "want_hits": {
+        "literal": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "name": "commands: 2-word initials ns ranks new session above mid-word substring toggle sessions",
+      "query": "ns",
+      "items": [
+        {
+          "id": "toggle",
+          "fields": [
+            "toggle sessions"
+          ]
+        },
+        {
+          "id": "new",
+          "fields": [
+            "new session"
+          ]
+        },
+        {
+          "id": "board",
+          "fields": [
+            "new board"
+          ]
+        }
+      ],
+      "want": [
+        "new",
+        "toggle"
+      ],
+      "want_hits": {
+        "new": [
+          0,
+          4
+        ],
+        "toggle": [
+          13,
+          14
+        ]
+      }
+    },
+    {
+      "name": "commands: nb matches next board and new board",
+      "query": "nb",
+      "items": [
+        {
+          "id": "new-session",
+          "fields": [
+            "new session"
+          ]
+        },
+        {
+          "id": "next-board",
+          "fields": [
+            "next board"
+          ]
+        },
+        {
+          "id": "new-board",
+          "fields": [
+            "new board"
+          ]
+        },
+        {
+          "id": "fit",
+          "fields": [
+            "fit all windows"
+          ]
+        }
+      ],
+      "want": [
+        "next-board",
+        "new-board"
+      ],
+      "want_hits": {
+        "next-board": [
+          0,
+          5
+        ],
+        "new-board": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "models: cs46, co46, opus46, g4a, and multi-word provider + model queries",
+      "query": "cs46",
+      "items": [
+        {
+          "id": "opus",
+          "fields": [
+            "claude-opus-4-6",
+            "claude-personal"
+          ]
+        },
+        {
+          "id": "sonnet",
+          "fields": [
+            "claude-sonnet-4-6",
+            "claude-personal"
+          ]
+        },
+        {
+          "id": "haiku",
+          "fields": [
+            "claude-haiku-4-5",
+            "claude-personal"
+          ]
+        }
+      ],
+      "want": [
+        "sonnet"
+      ],
+      "want_hits": {
+        "sonnet": [
+          0,
+          7,
+          14,
+          16
+        ]
+      }
+    },
+    {
+      "name": "models: opus46 chains prefix across hyphenated tokens",
+      "query": "opus46",
+      "items": [
+        {
+          "id": "sonnet",
+          "fields": [
+            "claude-sonnet-4-6",
+            "claude-personal"
+          ]
+        },
+        {
+          "id": "opus",
+          "fields": [
+            "claude-opus-4-6",
+            "claude-personal"
+          ]
+        }
+      ],
+      "want": [
+        "opus"
+      ],
+      "want_hits": {
+        "opus": [
+          7,
+          8,
+          9,
+          10,
+          12,
+          14
+        ]
+      }
+    },
+    {
+      "name": "models: provider and model words combine, ranking token match above mid-word substring",
+      "query": "go argon",
+      "items": [
+        {
+          "id": "zen",
+          "fields": [
+            "gemini-4-argon",
+            "opencode-zen"
+          ]
+        },
+        {
+          "id": "go",
+          "fields": [
+            "gemini-4-argon",
+            "opencode-go"
+          ]
+        }
+      ],
+      "want": [
+        "go",
+        "zen"
+      ]
+    },
+    {
+      "name": "paths: pa matches ~/proj/albedo via path segment initials",
+      "query": "pa",
+      "items": [
+        {
+          "id": "tangled",
+          "fields": [
+            "~/proj/tangled"
+          ]
+        },
+        {
+          "id": "albedo",
+          "fields": [
+            "~/proj/albedo"
+          ]
+        },
+        {
+          "id": "madoromi",
+          "fields": [
+            "~/proj/madoromi"
+          ]
+        }
+      ],
+      "want": [
+        "albedo"
+      ],
+      "want_hits": {
+        "albedo": [
+          2,
+          7
+        ]
+      }
+    }
+  ]
+}

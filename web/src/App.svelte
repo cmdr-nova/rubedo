@@ -176,7 +176,7 @@
   }
 
   function artifactItems(query: string, deleting = false): Item[] {
-    return rank(shelf, query, (artifact) => `${artifact.title} ${artifact.session_name ?? ''}`).map<Item>((artifact) => ({
+    return rank(shelf, query, (artifact) => [artifact.title, artifact.session_name ?? '']).map<Item>((artifact) => ({
       key: `artifact:${artifact.id}`,
       kind: 'artifact',
       label: deleting ? `delete “${artifact.title}”` : artifact.title,
@@ -195,7 +195,7 @@
     const found = rank(
       sessions.list.filter((session) => !session.preferences.archived),
       query,
-      (session) => `${session.name} ${place(session.workspace)}`,
+      (session) => [session.name, place(session.workspace)],
     )
       .slice(0, 60)
       .map<Item>((session) => ({

@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { models, profiles, type Model, type Profile } from './api';
   import { shortCount } from './context';
+  import { compareRank, matchFields, searchKey, searchWords, splitSegments, type MatchRank } from './format';
   import EffortBar from './EffortBar.svelte';
+  import SearchCard from './SearchCard.svelte';
 
   // Unified provider + model selector with TUI-style fuzzy search across
   // provider names and model ids, character match highlights, ranking within
@@ -37,12 +39,10 @@
   let problem = $state('');
   let query = $state('');
   let highlighted = $state(0);
-  let input = $state<HTMLInputElement>();
   // svelte-ignore state_referenced_locally
   const pinFirst = currentProfile ?? profile;
 
   onMount(() => {
-    if (autofocus) input?.focus();
     profiles()
       .then(async (found) => {
         all = found.profiles;
@@ -108,105 +108,27 @@
     }),
   );
 
-  // Port of cli/internal/tui/model_search.go: fuzzy match words against
-  // model id and profile name, scoring exact id, word-start tier, and
-  // consecutive/boundary character bonus, plus matched indices for highlighting.
-  const SEP = /[\s\-_.:/]/;
-
-  function searchKey(s: string): string {
-    return s.toLowerCase().replace(/[\s\-_.:/]+/g, '');
-  }
-
-  function startTier(s: string, word: string): number {
-    if (searchKey(s).startsWith(word)) return 2;
-    for (let i = 1; i < s.length; i++) {
-      if (SEP.test(s[i - 1]) && searchKey(s.slice(i)).startsWith(word)) return 1;
-    }
-    return 0;
-  }
-
-  function fuzzyWord(word: string, field: string): { score: number; hits: number[] } | null {
-    const lower = field.toLowerCase();
-    const hits: number[] = [];
-    let score = 0;
-    let at = 0;
-    for (let i = 0; i < word.length; i++) {
-      const ch = word[i];
-      let idx = lower.indexOf(ch, at);
-      while (idx >= 0 && SEP.test(lower[idx])) idx = lower.indexOf(ch, idx + 1);
-      if (idx < 0) return null;
-      if (idx === 0 || SEP.test(field[idx - 1])) score += 16;
-      if (hits.length > 0 && idx === hits[hits.length - 1] + 1) score += 20;
-      else if (hits.length > 0) score -= idx - hits[hits.length - 1] - 1;
-      hits.push(idx);
-      at = idx + 1;
-    }
-    return { score, hits };
-  }
-
-  type Rank = [number, number, number];
-
-  function compareRank(a: Rank, b: Rank): number {
-    return b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
-  }
-
-  function matchModel(words: string[], pId: string, mId: string): { rank: Rank; hits: Set<number> } | null {
-    if (!words.length) return { rank: [0, 0, 0], hits: new Set() };
+  function matchModel(words: string[], pId: string, mId: string): { rank: MatchRank; hits: number[] } | null {
+    const res = matchFields(words, mId, pId);
+    if (!res) return null;
     const whole = words.join('');
-    const exact = whole === searchKey(mId) || whole === searchKey(pId) || whole === searchKey(pId + mId) ? 1 : 0;
-    let tierSum = 0;
-    let scoreSum = 0;
-    const hits = new Set<number>();
-    for (const word of words) {
-      const onId = fuzzyWord(word, mId);
-      const onProf = fuzzyWord(word, pId);
-      if (!onId && !onProf) return null;
-      const rId: Rank | null = onId ? [0, startTier(mId, word), onId.score] : null;
-      const rProf: Rank | null = onProf ? [0, startTier(pId, word), onProf.score] : null;
-      if (rId && (!rProf || compareRank(rId, rProf) <= 0)) {
-        tierSum += rId[1];
-        scoreSum += rId[2];
-        for (const h of onId!.hits) hits.add(h);
-      } else if (rProf) {
-        tierSum += rProf[1];
-        scoreSum += rProf[2];
-      }
+    if (whole && whole === searchKey(pId + mId)) {
+      res.rank[0] = 1;
     }
-    return { rank: [exact, tierSum, scoreSum], hits };
-  }
-
-  function splitSegments(text: string, hits: Set<number>): { text: string; hit: boolean }[] {
-    if (!hits.size) return [{ text, hit: false }];
-    const out: { text: string; hit: boolean }[] = [];
-    let start = 0;
-    let marked = hits.has(0);
-    for (let i = 1; i < text.length; i++) {
-      const m = hits.has(i);
-      if (m !== marked) {
-        out.push({ text: text.slice(start, i), hit: marked });
-        start = i;
-        marked = m;
-      }
-    }
-    out.push({ text: text.slice(start), hit: marked });
-    return out;
+    return res;
   }
 
   const groups = $derived.by(() => {
-    const words = query
-      .trim()
-      .split(/\s+/)
-      .map(searchKey)
-      .filter(Boolean);
+    const words = searchWords(query);
 
     const rawGroups: {
       profile: Profile;
-      best: Rank;
-      scored: { profile: string; model: Model; hits: Set<number>; rank: Rank }[];
+      best: MatchRank;
+      scored: { profile: string; model: Model; hits: number[]; rank: MatchRank }[];
     }[] = [];
 
     for (const p of orderedProfiles) {
-      const scored: { profile: string; model: Model; hits: Set<number>; rank: Rank }[] = [];
+      const scored: { profile: string; model: Model; hits: number[]; rank: MatchRank }[] = [];
       for (const m of rowsOf(p)) {
         const matched = matchModel(words, p.id, m.id);
         if (matched) scored.push({ profile: p.id, model: m, hits: matched.hits, rank: matched.rank });
@@ -293,124 +215,62 @@
   }
 </script>
 
-<div class="selector">
-  <div class="search">
-    <span class="prompt" aria-hidden="true">❯</span>
-    <input
-      bind:this={input}
-      bind:value={query}
-      onkeydown={keydown}
-      type="text"
-      placeholder="filter by model or provider…"
-      spellcheck="false"
-      autocomplete="off"
-      aria-label="filter models or providers"
-    />
-  </div>
-
-  <div class="list nowheel holds-wheel" role="listbox" aria-label="models">
-    {#each groups as group (group.profile.id)}
-      <div class="group-head">
-        <span>{group.profile.id}</span>
-        <span class="count">{group.items.length}</span>
-      </div>
-      {#each group.items as item (`${item.profile}:${item.model.id}`)}
-        {@const isCurrent = currentProfile !== null
-          ? item.profile === currentProfile && item.model.id === currentModel
-          : item.profile === profile && item.model.id === model}
-        {@const isSelected = item.profile === profile && item.model.id === model}
-        {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
-        <button
-          type="button"
-          role="option"
-          class="row"
-          class:selected={isSelected}
-          class:highlighted={item.flatIndex === highlighted && query.trim().length > 0}
-          aria-selected={isSelected}
-          onpointerenter={() => (highlighted = item.flatIndex)}
-          onclick={() => selectRow(item.profile, item.model)}
-        >
-          <span class="name">
-            <span class="id">
-              {#each splitSegments(item.model.id, item.hits) as seg}
-                {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
-              {/each}
-            </span>
-            {#if isCurrent}
-              <span class="tag current">current</span>
-            {/if}
-          </span>
-          {#if ctx}
-            <span class="ctx">{shortCount(ctx)}</span>
-          {/if}
-        </button>
-      {/each}
-    {:else}
-      <p class="empty">{loading ? 'loading models…' : 'no models match'}</p>
-    {/each}
-  </div>
-
-  {#if efforts.length}
-    <div class="foot">
-      <EffortBar efforts={efforts.map((o) => o.id)} value={effort} onpick={selectEffort} />
+<SearchCard
+  bind:query
+  placeholder="filter by model or provider…"
+  ariaLabel="models"
+  {autofocus}
+  onkeydown={keydown}
+  foot={efforts.length ? effortFoot : undefined}
+>
+  {#each groups as group (group.profile.id)}
+    <div class="group-head">
+      <span>{group.profile.id}</span>
+      <span class="count">{group.items.length}</span>
     </div>
-  {/if}
+    {#each group.items as item (`${item.profile}:${item.model.id}`)}
+      {@const isCurrent = currentProfile !== null
+        ? item.profile === currentProfile && item.model.id === currentModel
+        : item.profile === profile && item.model.id === model}
+      {@const isSelected = item.profile === profile && item.model.id === model}
+      {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
+      <button
+        type="button"
+        role="option"
+        class="row"
+        class:selected={isSelected}
+        class:highlighted={item.flatIndex === highlighted && query.trim().length > 0}
+        aria-selected={isSelected}
+        onpointerenter={() => (highlighted = item.flatIndex)}
+        onclick={() => selectRow(item.profile, item.model)}
+      >
+        <span class="name">
+          <span class="id">
+            {#each splitSegments(item.model.id, item.hits) as seg}
+              {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
+            {/each}
+          </span>
+          {#if isCurrent}
+            <span class="tag current">current</span>
+          {/if}
+        </span>
+        {#if ctx}
+          <span class="ctx">{shortCount(ctx)}</span>
+        {/if}
+      </button>
+    {/each}
+  {:else}
+    <p class="empty">{loading ? 'loading models…' : 'no models match'}</p>
+  {/each}
   {#if problem}<p class="problem">{problem}</p>{/if}
-</div>
+</SearchCard>
+
+{#snippet effortFoot()}
+  <EffortBar efforts={efforts.map((o) => o.id)} value={effort} onpick={selectEffort} />
+{/snippet}
 
 <style>
-  .selector {
-    display: flex;
-    flex-direction: column;
-    height: var(--selector-height, 320px);
-    overflow: hidden;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 9%, transparent);
-  }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 8px 11px;
-    background: var(--title-bar);
-    border-bottom: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
-  }
-  .prompt {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 700;
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(13px * var(--ui-scale));
-    background: none;
-    border: 0;
-    outline: 0;
-  }
-  .search input::placeholder {
-    color: var(--faint);
-  }
-  @media (max-width: 760px) {
-    .search input {
-      font-size: max(16px, calc(14px * var(--ui-scale)));
-    }
-  }
-  .list {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 5px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
+
   .group-head {
     display: flex;
     align-items: baseline;
@@ -517,13 +377,7 @@
     font-size: calc(12px * var(--ui-scale));
     text-align: center;
   }
-  .foot {
-    display: flex;
-    align-items: center;
-    padding: 7px 11px;
-    background: var(--title-bar);
-    border-top: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
-  }
+
   .problem {
     margin: 0;
     padding: 6px 11px;

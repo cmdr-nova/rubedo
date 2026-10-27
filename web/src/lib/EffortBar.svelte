@@ -33,7 +33,7 @@
     align-items: center;
     gap: 3px;
     padding: 2.5px;
-    background: var(--effort-track, var(--well));
+    background: var(--surface);
     border-radius: 8px;
   }
   .efforts button {

@@ -18,6 +18,7 @@
       ../../cli/internal
       ../../cli/third_party
       ../../test/fixtures/build-digest
+      ../../test/fixtures/search
     ];
   };
 in

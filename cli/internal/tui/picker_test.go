@@ -1,9 +1,11 @@
-// The sessions search is a plain substring match on every word, in the order
-// the sessions are listed, so a scattered run of letters never matches. No e2e
-// scenario types a query and reads the list back.
+// The shared search matcher (`matchFields`) powers session filtering, the
+// model selector, list screens, and the web client (`test/fixtures/search/cases.json`).
 package tui
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -37,5 +39,60 @@ func TestPickerFilterIsSubstringPerWordInListedOrder(t *testing.T) {
 	m.applyFilter()
 	if got := filteredIDs(m); len(got) != 3 {
 		t.Fatalf("empty search = %v, want everything", got)
+	}
+}
+
+func TestSharedSearchFixtures(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "fixtures", "search", "cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name  string `json:"name"`
+			Query string `json:"query"`
+			Items []struct {
+				ID     string   `json:"id"`
+				Fields []string `json:"fields"`
+			} `json:"items"`
+			Want     []string         `json:"want"`
+			WantHits map[string][]int `json:"want_hits"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			words := searchWords(c.Query)
+			type scored struct {
+				id   string
+				rank matchRank
+				hits []int
+			}
+			var matched []scored
+			for _, item := range c.Items {
+				if rank, hits, ok := matchFields(words, item.Fields...); ok {
+					matched = append(matched, scored{id: item.ID, rank: rank, hits: hits})
+				}
+			}
+			slices.SortStableFunc(matched, func(a, b scored) int { return b.rank.compare(a.rank) })
+			got := make([]string, len(matched))
+			for i, m := range matched {
+				got[i] = m.id
+			}
+			if !slices.Equal(got, c.Want) {
+				t.Fatalf("query %q = %v, want %v", c.Query, got, c.Want)
+			}
+			for id, wantHits := range c.WantHits {
+				idx := slices.IndexFunc(matched, func(m scored) bool { return m.id == id })
+				if idx < 0 {
+					t.Fatalf("expected %q to match %q", id, c.Query)
+				}
+				if !slices.Equal(matched[idx].hits, wantHits) {
+					t.Fatalf("hits for %q on %q = %v, want %v", id, c.Query, matched[idx].hits, wantHits)
+				}
+			}
+		})
 	}
 }

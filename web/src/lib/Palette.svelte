@@ -10,6 +10,8 @@
 </script>
 
 <script lang="ts">
+  import SearchCard from './SearchCard.svelte';
+
   // Opens and closes without animation: it is used many times a day and
   // should feel like part of the keyboard.
   let { placeholder, search, onclose }: { placeholder: string; search: (query: string) => Item[]; onclose: () => void } = $props();
@@ -50,20 +52,37 @@
 </script>
 
 <div class="backdrop" role="presentation" onpointerdown={(event) => event.target === event.currentTarget && onclose()}>
-  <div class="palette" role="dialog" aria-label="Command palette" aria-modal="true">
-    <!-- svelte-ignore a11y_autofocus -->
-    <input bind:value={query} onkeydown={keydown} {placeholder} spellcheck="false" autofocus aria-controls="palette-list" aria-activedescendant={items[active] ? `palette-${active}` : undefined} />
-    <ul id="palette-list" role="listbox" bind:this={list}>
+  <div class="palette-wrap" role="dialog" aria-label="Command palette" aria-modal="true">
+    <SearchCard
+      bind:query
+      bind:list
+      {placeholder}
+      ariaControls="palette-list"
+      ariaActivedescendant={items[active] ? `palette-${active}` : undefined}
+      autofocus
+      large
+      onkeydown={keydown}
+    >
       {#each items as item, index (item.key)}
-        <li id="palette-{index}" role="option" aria-selected={index === active} data-index={index} class:active={index === active} onpointermove={() => (active = index)} onclick={() => choose(item)} onkeydown={() => {}}>
+        <button
+          type="button"
+          id="palette-{index}"
+          role="option"
+          aria-selected={index === active}
+          data-index={index}
+          class="item"
+          class:active={index === active}
+          onpointermove={() => (active = index)}
+          onclick={() => choose(item)}
+        >
           <span class="label">{item.label}</span>
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
           {#if item.hint}<kbd>{item.hint}</kbd>{/if}
-        </li>
+        </button>
       {:else}
-        <li class="none">nothing matches</li>
+        <p class="none">nothing matches</p>
       {/each}
-    </ul>
+    </SearchCard>
   </div>
 </div>
 
@@ -73,50 +92,30 @@
     inset: 0;
     z-index: 100;
     display: flex;
+    align-items: center;
     justify-content: center;
-    padding-top: 14vh;
     background: var(--scrim);
   }
-  .palette {
-    display: flex;
-    flex-direction: column;
+  .palette-wrap {
     width: min(560px, calc(100vw - 32px));
-    max-height: 420px;
-    overflow: hidden;
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
   }
-  input {
-    flex: none;
-    height: 46px;
-    padding: 0 16px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(14px * var(--ui-scale));
-    background: none;
-    border: 0;
-    outline: 0;
-  }
-  ul {
-    margin: 0;
-    padding: 0 6px 6px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    list-style: none;
-    scrollbar-width: thin;
-  }
-  li {
+  .item {
     display: flex;
     align-items: center;
     gap: 10px;
+    width: 100%;
     height: 34px;
     padding: 0 10px;
+    color: var(--text);
+    font: inherit;
     font-size: calc(13px * var(--ui-scale));
+    text-align: left;
+    background: none;
+    border: 0;
     border-radius: 7px;
     cursor: pointer;
   }
-  li.active {
+  .item.active {
     background: var(--hover);
   }
   .label {
@@ -136,7 +135,8 @@
     text-overflow: ellipsis;
   }
   .none {
+    margin: 10px;
     color: var(--muted);
-    cursor: default;
+    font-size: calc(13px * var(--ui-scale));
   }
 </style>

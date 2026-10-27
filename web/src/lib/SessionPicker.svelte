@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Session } from './api';
   import { boards } from './boards.svelte';
-  import { ago, matches, place } from './format';
+  import { ago, place, rank } from './format';
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
   import { sessions } from './sessions.svelte';
@@ -16,7 +16,7 @@
   const TILES = 6;
   const OFTEN = 3;
   const shown = $derived(sessions.list.filter((session) => !session.preferences.archived));
-  const found = $derived(query ? shown.filter((session) => matches(query, `${session.name} ${place(session.workspace)}`)) : []);
+  const found = $derived(query ? rank(shown, query, (session) => [session.name, place(session.workspace)]) : []);
   const tiles = $derived.by(() => {
     const midnight = new Date().setHours(0, 0, 0, 0);
     const pinned = shown.filter((session) => session.preferences.pinned);

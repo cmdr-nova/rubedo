@@ -1,5 +1,6 @@
 import type { components } from './api.gen';
 import { ApiError, sendCommand } from './api';
+import { rank } from './format';
 
 // Slash commands as the session's catalogue offers them (GET
 // /sessions/{id}/catalog): skills and commands that become inputs, and
@@ -57,10 +58,7 @@ export function parse(commands: Command[], line: string): { command: Command; re
 export function suggest(commands: Command[], typed: string): Command[] {
   const seen = new Set<string>();
   const unique = commands.filter((command) => !seen.has(command.slash_name) && seen.add(command.slash_name));
-  const needle = typed.slice(1).toLowerCase();
-  const starts = unique.filter((command) => command.slash_name.slice(1).startsWith(needle));
-  const inside = unique.filter((command) => !starts.includes(command) && command.slash_name.includes(needle));
-  return [...starts, ...inside];
+  return rank(unique, typed.slice(1), (command) => [command.slash_name.slice(1), command.description]);
 }
 
 /**

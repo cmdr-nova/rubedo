@@ -10,7 +10,7 @@
   let { search = $bindable(), onnew }: { search?: HTMLInputElement; onnew?: () => void } = $props();
   let query = $state('');
 
-  const found = $derived(sessions.list.filter((session) => !query || matches(query, `${session.name} ${place(session.workspace)}`)));
+  const found = $derived(sessions.list.filter((session) => !query || matches(query, session.name, place(session.workspace))));
   const visible = $derived(found.filter((session) => !session.preferences.archived));
   const archived = $derived(found.filter((session) => session.preferences.archived));
   let showArchived = $state(false);
