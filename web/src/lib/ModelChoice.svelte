@@ -396,6 +396,7 @@
   .selector {
     display: flex;
     flex-direction: column;
+    height: var(--selector-height, 320px);
     overflow: hidden;
     background: var(--surface);
     border-radius: 12px;
@@ -435,10 +436,11 @@
     }
   }
   .list {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    max-height: 236px;
     padding: 5px;
     overflow-y: auto;
     overscroll-behavior: contain;
