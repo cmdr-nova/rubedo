@@ -90,81 +90,71 @@ pub fn start(
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
   let registry = process.named_subject(name)
-  // A restarted listener comes back on the port it was built with, so port 0
-  // would bring it back somewhere daemon.json does not say: pick it once.
-  let port = case port {
-    0 -> free_port()
-    _ -> port
-  }
   let instance_id = http_api.instance_id()
   let boundary =
     HttpBoundary(instance_id, configured_list("ALBEDO_HTTP_ORIGINS"))
-  use _ <- result.try(
-    listener.keep(
-      port,
-      fn() {
-        mist.new(route(config, registry, boundary, _))
-        |> mist.bind("127.0.0.1")
-        |> mist.port(port)
-        |> mist.start
+  // A restarted listener comes back on the port it was built with, so port 0
+  // would bring it back somewhere daemon.json does not say: pick a concrete port.
+  use port <- result.try(
+    bind_listener(
+      "daemon listener on 127.0.0.1:",
+      case port {
+        0 -> free_port()
+        _ -> port
       },
-      listener_wait,
+      case port {
+        0 -> bind_attempts
+        _ -> 1
+      },
       listener.Always,
-    )
-    |> result.map_error(fn(failure) {
-      "daemon listener on port "
-      <> int.to_string(port)
-      <> ": "
-      <> listener.describe(failure)
-    }),
+      route(config, registry, boundary, _),
+    ),
   )
-  // 0 asks the OS, once, as for the daemon's port above.
-  let webhook_port = case webhook_port {
-    0 -> free_port()
-    _ -> webhook_port
-  }
-  use intake_port <- result.try(bind_intake(
-    config,
-    registry,
-    instance_id,
-    webhook_port,
-    intake_attempts,
-  ))
+  use intake_port <- result.try(
+    bind_listener(
+      "webhook intake on 127.0.0.1:",
+      case webhook_port {
+        0 -> free_port()
+        _ -> webhook_port
+      },
+      bind_attempts,
+      listener.Bounded(intake_restarts, fn() { stop_intake(config.home) }),
+      intake_route(config, registry, boundary, _),
+    ),
+  )
   webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
 }
 
 const listener_wait = 5000
 
-const intake_attempts = 32
+const bind_attempts = 32
 
 /// A restarted intake that fails this many starts in a row stops for good.
 const intake_restarts = 5
 
-/// The webhook intake gets its own port, so a sender's url outlives the
-/// daemon's port. Only a port in use is skipped upward, never past 65535;
-/// any other failure ends the walk.
-fn bind_intake(
-  config: Config,
-  registry: Subject(Message),
-  instance_id: String,
+/// Starts a listener on `port`, walking upward past ports in use (up to
+/// `attempts_left`, never past 65535); any other failure ends the walk.
+fn bind_listener(
+  prefix: String,
   port: Int,
   attempts_left: Int,
+  restarts: listener.Restarts,
+  handler: fn(request.Request(mist.Connection)) ->
+    response.Response(mist.ResponseData),
 ) -> Result(Int, String) {
-  let boundary =
-    HttpBoundary(instance_id, configured_list("ALBEDO_HTTP_ORIGINS"))
-  let address = "webhook intake on 127.0.0.1:" <> int.to_string(port)
+  let address = prefix <> int.to_string(port)
   let started =
     listener.keep(
       port,
       fn() {
-        mist.new(intake_route(config, registry, boundary, _))
+        mist.new(handler)
         |> mist.bind("127.0.0.1")
         |> mist.port(port)
         |> mist.start
       },
       listener_wait,
-      listener.Bounded(intake_restarts, fn() { stop_intake(config.home) }),
+      restarts,
     )
   case started {
     Ok(Nil) -> Ok(port)
@@ -172,19 +162,12 @@ fn bind_intake(
       Error(address <> ": " <> listener.describe(failure))
     // The listener's tree does not say why it failed; binding the port here
     // does, and a port in use is the one reason to try the next.
-    Error(listener.Failed(reason)) ->
+    Error(listener.Failed(_)) ->
       case bind_failure(port) {
-        Error(AddressInUse) if attempts_left > 1 && port < 65_535 ->
-          bind_intake(
-            config,
-            registry,
-            instance_id,
-            port + 1,
-            attempts_left - 1,
-          )
-        Error(AddressInUse) -> Error(address <> ": address in use")
         Error(Unbindable(why)) -> Error(address <> ": " <> why)
-        Ok(Nil) -> Error(address <> ": " <> reason)
+        _ if attempts_left > 1 && port < 65_535 ->
+          bind_listener(prefix, port + 1, attempts_left - 1, restarts, handler)
+        _ -> Error(address <> ": address in use")
       }
   }
 }
