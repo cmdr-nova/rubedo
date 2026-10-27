@@ -193,7 +193,7 @@
   .bottom {
     display: flex;
     gap: 8px;
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom) * (1 - var(--keyboard, 0)));
     background: var(--bg);
     border-radius: 18px 18px 0 0;
   }

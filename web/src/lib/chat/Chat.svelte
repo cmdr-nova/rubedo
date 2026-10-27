@@ -789,7 +789,7 @@
     right: 0;
     bottom: 0;
     left: 0;
-    padding: 0 10px 8px;
+    padding: 0 10px calc(8px * (1 - var(--keyboard, 0)));
   }
   /* A band of the chat's ground under the handle and the composer, so the
      thread fades out behind them instead of showing between them. */
