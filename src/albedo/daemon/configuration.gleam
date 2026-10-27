@@ -22,6 +22,7 @@ pub type Provider {
     image_edge: Option(Int),
     account_id: Option(String),
     account_ids: Option(List(String)),
+    api: Option(String),
   )
 }
 
@@ -156,16 +157,27 @@ fn provider_decoder() -> decode.Decoder(Provider) {
     None,
     decode.optional(decode.list(decode.string)),
   )
-  decode.success(Provider(
-    "",
-    provider_extension,
-    model,
-    protocol,
-    effort,
-    image_edge,
-    account_id,
-    account_ids,
-  ))
+  use api <- decode.optional_field(
+    "api",
+    None,
+    decode.string |> decode.map(Some),
+  )
+  let provider =
+    Provider(
+      "",
+      provider_extension,
+      model,
+      protocol,
+      effort,
+      image_edge,
+      account_id,
+      account_ids,
+      api,
+    )
+  case valid_api(provider_extension, api) {
+    False -> decode.failure(provider, "Bedrock API mode messages or converse")
+    True -> decode.success(provider)
+  }
 }
 
 /// Decode one provider's extension-owned settings without exposing credentials
@@ -224,7 +236,8 @@ pub fn validate_profile(
   name: String,
   profile: Dynamic,
 ) -> Result(SavedProfile, String) {
-  let invalid = "invalid provider name, model, protocol, endpoint, or API key"
+  let invalid =
+    "invalid provider name, model, protocol, endpoint, API mode, or API key"
   use profile <- result.try(
     decode.run(profile, saved_profile_decoder())
     |> result.replace_error(invalid),
@@ -241,6 +254,7 @@ pub fn validate_profile(
     && string.byte_size(model) <= 512
     && !has_control_characters(model, including_space: False)
     && profile.extension != ""
+    && valid_api(profile.extension, profile.api)
     && valid_endpoint(endpoint, profile.extension)
     && key_valid
   {
@@ -266,6 +280,7 @@ pub type SavedProfile {
     api_key: Option(String),
     account_id: Option(String),
     account_ids: Option(List(String)),
+    api: Option(String),
   )
 }
 
@@ -327,6 +342,10 @@ pub fn normalize_profile(
         dynamic.list(list.map(ids, dynamic.string)),
       )
   }
+  let fields = case profile.api {
+    None -> fields
+    Some(api) -> dict.insert(fields, "api", dynamic.string(api))
+  }
   case profile.api_key {
     None -> fields
     Some(key) -> dict.insert(fields, "apiKey", dynamic.string(key))
@@ -370,6 +389,11 @@ fn saved_profile_decoder() -> decode.Decoder(SavedProfile) {
     None,
     decode.optional(decode.list(decode.string)),
   )
+  use api <- decode.optional_field(
+    "api",
+    None,
+    decode.string |> decode.map(Some),
+  )
   decode.success(SavedProfile(
     extension,
     endpoint,
@@ -378,7 +402,16 @@ fn saved_profile_decoder() -> decode.Decoder(SavedProfile) {
     api_key,
     account_id,
     account_ids,
+    api,
   ))
+}
+
+fn valid_api(extension: String, api: Option(String)) -> Bool {
+  case extension, api {
+    "bedrock", Some("messages") | "bedrock", Some("converse") -> True
+    "bedrock", Some(_) -> False
+    _, _ -> True
+  }
 }
 
 fn valid_provider_name(name: String) -> Bool {

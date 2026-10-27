@@ -2052,9 +2052,12 @@ type ProviderProfile struct {
 	AccountID *ID `json:"account_id" nullable:"true"`
 
 	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
-	AccountIDs []ID    `json:"account_ids" nullable:"true"`
-	Effort     *string `json:"effort" nullable:"true"`
-	Endpoint   *string `json:"endpoint" nullable:"true"`
+	AccountIDs []ID `json:"account_ids" nullable:"true"`
+
+	// API Bedrock API mode. Null or omission means messages; replay protocol is unchanged.
+	API      *string `json:"api,omitempty" nullable:"true"`
+	Effort   *string `json:"effort" nullable:"true"`
+	Endpoint *string `json:"endpoint" nullable:"true"`
 
 	// Extension Opaque identity. Never infer a resource type or route from its contents.
 	Extension ID      `json:"extension"`
@@ -2073,10 +2076,13 @@ type ProviderProfilePatch struct {
 	AccountID *ID `json:"account_id,omitempty" nullable:"true"`
 
 	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
-	AccountIDs []ID    `json:"account_ids,omitempty" nullable:"true"`
-	APIKey     *string `json:"api_key,omitempty" nullable:"true"`
-	Effort     *string `json:"effort,omitempty" nullable:"true"`
-	Endpoint   *string `json:"endpoint,omitempty" nullable:"true"`
+	AccountIDs []ID `json:"account_ids,omitempty" nullable:"true"`
+
+	// API Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
+	API      *string `json:"api,omitempty"`
+	APIKey   *string `json:"api_key,omitempty" nullable:"true"`
+	Effort   *string `json:"effort,omitempty" nullable:"true"`
+	Endpoint *string `json:"endpoint,omitempty" nullable:"true"`
 
 	// Extension Opaque identity. Never infer a resource type or route from its contents.
 	Extension *ID     `json:"extension,omitempty"`

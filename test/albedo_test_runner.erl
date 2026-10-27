@@ -14,7 +14,7 @@
 %% itself, and failed only against the rest of the suite.
 -define(TIMED, ['daemon@listener_test', 'harness@runtime_test',
                 'harness@antigravity_errors_test',
-                'openai_api@transport_test']).
+                'harness@bedrock_converse_http_test', 'openai_api@transport_test']).
 
 main() ->
     %% albedo_test.gleam is the executable entrypoint, not a test suite.

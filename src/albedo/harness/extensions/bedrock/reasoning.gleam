@@ -1,0 +1,345 @@
+//// Verified Converse reasoning controls. Model IDs are exact AWS identifiers,
+//// not name heuristics. See robot-docs/auth.md for the provider documentation.
+
+import albedo/openai_api/types
+import gleam/bool
+import gleam/json.{type Json}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+type SamplingPolicy {
+  NoSampling
+  Fable5Sampling
+  Fable51Sampling
+}
+
+type Control {
+  Adaptive(SamplingPolicy)
+  Opus45
+  Nova
+  OpenAI
+}
+
+type Capability {
+  Capability(control: Control, levels: List(String), scopes: List(String))
+}
+
+/// The exact levels this adapter can send; unknown models have no mapping.
+/// A profile's catalog must not substitute another provider's effort levels.
+pub fn efforts(model: String) -> List(String) {
+  case capability(model) {
+    Some(info) -> info.levels
+    None -> []
+  }
+}
+
+/// Absence is deliberately not a default: leave the original wire unchanged.
+pub fn additional_fields(
+  request: types.Request,
+) -> Result(Option(Json), types.Error) {
+  case request.options.effort {
+    None -> Ok(None)
+    Some(level) -> {
+      use info <- result.try(
+        capability(request.model)
+        |> option.to_result(types.Unsupported(
+          "Converse reasoning effort has no verified mapping for this model id; use a documented foundation model or system inference profile id",
+        )),
+      )
+      use <- bool.guard(
+        !list.contains(info.levels, level),
+        Error(types.Unsupported(
+          "unsupported Converse reasoning effort; this model accepts "
+          <> string.join(info.levels, ", "),
+        )),
+      )
+      use _ <- result.try(validate_controls(
+        info.control,
+        level,
+        request.options,
+      ))
+      let effort = json.object([#("effort", json.string(level))])
+      Ok(
+        Some(case info.control {
+          Adaptive(_) ->
+            json.object([
+              #("thinking", json.object([#("type", json.string("adaptive"))])),
+              #("output_config", effort),
+            ])
+          Opus45 ->
+            json.object([
+              #(
+                "anthropic_beta",
+                json.array(["effort-2025-11-24"], json.string),
+              ),
+              #("output_config", effort),
+            ])
+          Nova ->
+            json.object([
+              #(
+                "reasoningConfig",
+                json.object([
+                  #("type", json.string("enabled")),
+                  #("maxReasoningEffort", json.string(level)),
+                ]),
+              ),
+            ])
+          OpenAI -> json.object([#("reasoning_effort", json.string(level))])
+        }),
+      )
+    }
+  }
+}
+
+fn validate_controls(
+  control: Control,
+  level: String,
+  options: types.Options,
+) -> Result(Nil, types.Error) {
+  let sampling = options.temperature != None || options.top_p != None
+  case control {
+    Adaptive(policy) -> {
+      use _ <- result.try(validate_adaptive_sampling(policy, options))
+      case options.tool_choice {
+        Some(types.AnyTool) | Some(types.NamedTool(_)) ->
+          Error(types.InvalidRequest(
+            "Claude adaptive thinking cannot be combined with forced tool choice",
+          ))
+        _ -> Ok(Nil)
+      }
+    }
+    Nova if level == "high" && sampling ->
+      Error(types.InvalidRequest(
+        "Nova high reasoning effort cannot be combined with temperature or top_p",
+      ))
+    _ -> Ok(Nil)
+  }
+}
+
+fn validate_adaptive_sampling(
+  policy: SamplingPolicy,
+  options: types.Options,
+) -> Result(Nil, types.Error) {
+  case policy {
+    NoSampling -> {
+      use <- bool.guard(
+        options.temperature != None || options.top_p != None,
+        Error(types.InvalidRequest(
+          "Claude adaptive thinking cannot be combined with temperature or top_p",
+        )),
+      )
+      Ok(Nil)
+    }
+    Fable5Sampling | Fable51Sampling -> {
+      use <- bool.guard(
+        options.temperature != None && options.temperature != Some(1.0),
+        Error(types.InvalidRequest(
+          "Claude Fable/Mythos reasoning requires temperature 1.0 or unset",
+        )),
+      )
+      use <- bool.guard(
+        policy == Fable51Sampling
+          && options.temperature != None
+          && options.top_p != None,
+        Error(types.InvalidRequest(
+          "Claude Fable 5.1/Mythos 5.1 cannot combine temperature and top_p",
+        )),
+      )
+      case policy, options.top_p {
+        Fable5Sampling, Some(p) if p <. 0.99 || p >=. 1.0 ->
+          Error(types.InvalidRequest(
+            "Claude Fable 5 reasoning requires top_p >= 0.99 and < 1.0 or unset",
+          ))
+        Fable51Sampling, Some(p) if p != 0.99 ->
+          Error(types.InvalidRequest(
+            "Claude Fable 5.1/Mythos 5.1 reasoning requires top_p 0.99 or unset",
+          ))
+        _, _ -> Ok(Nil)
+      }
+    }
+  }
+}
+
+fn capability(model: String) -> Option(Capability) {
+  use id <- option.then(model_identity(model))
+  let #(scope, base) = case string.split_once(id, ".") {
+    Ok(#(scope, base))
+      if scope == "us"
+      || scope == "eu"
+      || scope == "au"
+      || scope == "jp"
+      || scope == "in"
+      || scope == "global"
+      || scope == "us-gov"
+    -> #(scope, base)
+    _ -> #("", id)
+  }
+  use info <- option.then(base_capability(base))
+  case scope == "" || list.contains(info.scopes, scope) {
+    True -> Some(info)
+    False -> None
+  }
+}
+
+fn base_capability(id: String) -> Option(Capability) {
+  let standard = ["low", "medium", "high"]
+  let maximum = list.append(standard, ["max"])
+  let extended = list.append(standard, ["xhigh", "max"])
+  case id {
+    "anthropic.claude-opus-4-5-20251101-v1:0" ->
+      Some(Capability(Opus45, standard, ["eu", "global", "us"]))
+    "anthropic.claude-opus-4-6-v1" ->
+      Some(
+        Capability(Adaptive(NoSampling), maximum, ["au", "eu", "global", "us"]),
+      )
+    "anthropic.claude-sonnet-4-6" ->
+      Some(
+        Capability(Adaptive(NoSampling), maximum, [
+          "au",
+          "eu",
+          "global",
+          "jp",
+          "us",
+        ]),
+      )
+    "anthropic.claude-opus-4-7" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "jp",
+          "us",
+        ]),
+      )
+    "anthropic.claude-opus-4-8" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "jp",
+          "us-gov",
+          "us",
+        ]),
+      )
+    "anthropic.claude-opus-5" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "in",
+          "us",
+        ]),
+      )
+    "anthropic.claude-sonnet-5" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "in",
+          "us",
+        ]),
+      )
+    "anthropic.claude-opus-5-5" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "jp",
+          "us",
+        ]),
+      )
+    "anthropic.claude-sonnet-5-5" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, ["au", "eu", "global", "us"]),
+      )
+    "anthropic.claude-haiku-5-5" ->
+      Some(
+        Capability(Adaptive(NoSampling), extended, [
+          "au",
+          "eu",
+          "global",
+          "jp",
+          "us",
+        ]),
+      )
+    "anthropic.claude-fable-5" ->
+      Some(Capability(Adaptive(Fable5Sampling), standard, ["global", "us"]))
+    "anthropic.claude-fable-5-1" ->
+      Some(Capability(Adaptive(Fable51Sampling), extended, ["global", "us"]))
+    "anthropic.claude-mythos-5-1" ->
+      Some(Capability(Adaptive(Fable51Sampling), extended, ["global", "us"]))
+    "amazon.nova-2-lite-v1:0" ->
+      Some(Capability(Nova, standard, ["eu", "global", "jp", "us"]))
+    "openai.gpt-oss-120b-1:0" -> Some(Capability(OpenAI, standard, ["us-gov"]))
+    "openai.gpt-oss-20b-1:0" -> Some(Capability(OpenAI, standard, ["us-gov"]))
+    _ -> None
+  }
+}
+
+// Do not inspect arbitrary ARN names for model-looking substrings. Only a
+// foundation model ARN or a named system inference profile has known identity.
+fn model_identity(model: String) -> Option(String) {
+  case string.split(model, ":") {
+    ["arn", partition, "bedrock", region, account, resource, ..version]
+      if partition == "aws" || partition == "aws-cn" || partition == "aws-us-gov"
+    -> {
+      let resource = string.join([resource, ..version], ":")
+      case valid_region(region), string.split(resource, "/") {
+        True, ["foundation-model", id] if account == "" -> {
+          case base_capability(id) {
+            Some(_) -> Some(id)
+            None -> None
+          }
+        }
+        True, ["inference-profile", id] -> {
+          case valid_account(account), string.split_once(id, ".") {
+            True, Ok(#(scope, _))
+              if scope == "us"
+              || scope == "eu"
+              || scope == "au"
+              || scope == "jp"
+              || scope == "in"
+              || scope == "global"
+              || scope == "us-gov"
+            -> Some(id)
+            _, _ -> None
+          }
+        }
+        _, _ -> None
+      }
+    }
+    _ -> {
+      case string.starts_with(model, "arn:") {
+        True -> None
+        False -> Some(model)
+      }
+    }
+  }
+}
+
+// AWS Converse modelId ARN grammar: [a-z0-9-]{1,20}. This validates syntax,
+// not regional model availability or account access.
+fn valid_region(region: String) -> Bool {
+  let size = string.byte_size(region)
+  size >= 1
+  && size <= 20
+  && list.all(string.to_utf_codepoints(region), fn(codepoint) {
+    let value = string.utf_codepoint_to_int(codepoint)
+    value >= 97 && value <= 122 || value >= 48 && value <= 57 || value == 45
+  })
+}
+
+fn valid_account(account: String) -> Bool {
+  string.byte_size(account) == 12
+  && list.all(string.to_utf_codepoints(account), fn(codepoint) {
+    let value = string.utf_codepoint_to_int(codepoint)
+    value >= 48 && value <= 57
+  })
+}

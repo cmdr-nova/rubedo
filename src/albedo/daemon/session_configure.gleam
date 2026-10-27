@@ -12,6 +12,7 @@ import albedo/daemon/turn
 import albedo/harness/context_limits
 import albedo/harness/extension
 import albedo/harness/extension/selection
+import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import gleam/dict
@@ -421,7 +422,7 @@ fn validate_model(
       }
   })
   use state <- result.try(session_history.ensure_history(state))
-  use _ <- result.try(
+  use inputs <- result.try(
     session_history.projected_for(
       state.history,
       provider.name,
@@ -434,6 +435,16 @@ fn validate_model(
       }
     }),
   )
+  // Validate the latest projection at queue and apply time, before configuration,
+  // defaults, or a switch note can be saved. Other adapters keep their policy.
+  use _ <- result.try(case provider.extension, provider.api {
+    "bedrock", Some("converse") ->
+      converse_wire.validate_replay(candidate.model, inputs)
+      |> result.replace_error(
+        "cannot switch model: history is incompatible with Bedrock Converse replay",
+      )
+    _, _ -> Ok(Nil)
+  })
   Ok(#(state, provider, candidate))
 }
 

@@ -113,7 +113,7 @@ candidate(Home, <<"providers">>, Patch, Docs, _, _, _) ->
         case Change of
             null -> {maps:remove(Name, Profiles0), maps:remove(Name, Keys0), Accounts0};
             _ ->
-                fields(Change, [<<"extension">>, <<"endpoint">>, <<"protocol">>, <<"model">>, <<"effort">>, <<"image_edge">>, <<"account_id">>, <<"account_ids">>, <<"project">>, <<"location">>, <<"api_key">>]),
+                fields(Change, [<<"extension">>, <<"api">>, <<"endpoint">>, <<"protocol">>, <<"model">>, <<"effort">>, <<"image_edge">>, <<"account_id">>, <<"account_ids">>, <<"project">>, <<"location">>, <<"api_key">>]),
                 Old = maps:get(Name, Profiles0, #{}),
                 Public = translate(maps:remove(<<"api_key">>, Change), provider_fields()),
                 Complete = maps:merge(Old, Public),
@@ -225,7 +225,7 @@ rename_profiles(Renames, Profiles0, Keys0, Default0) ->
          case Default of From -> To; _ -> Default end}
     end, {Profiles0, Keys0, Default0}, lists:sort(maps:to_list(Renames))).
 
-provider_fields() -> [{<<"extension">>, <<"extension">>}, {<<"endpoint">>, <<"baseUrl">>}, {<<"protocol">>, <<"protocol">>},
+provider_fields() -> [{<<"extension">>, <<"extension">>}, {<<"api">>, <<"api">>}, {<<"endpoint">>, <<"baseUrl">>}, {<<"protocol">>, <<"protocol">>},
     {<<"model">>, <<"model">>}, {<<"effort">>, <<"effort">>}, {<<"image_edge">>, <<"imageEdge">>}, {<<"account_id">>, <<"accountId">>}, {<<"account_ids">>, <<"accountIds">>},
     {<<"project">>, <<"project">>}, {<<"location">>, <<"location">>}].
 translate(Map, Names) -> maps:from_list([{Stored, maps:get(Wire, Map)} || {Wire, Stored} <- Names, maps:is_key(Wire, Map)]).

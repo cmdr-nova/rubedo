@@ -499,6 +499,23 @@ pub fn models(
             ]
           }
         }
+        let profile =
+          list.key_find(parameters, "provider_profile") |> option.from_result
+        let models =
+          list.map(models, fn(model) {
+            let override =
+              option.then(profile, fn(profile) {
+                session_provider.profile_effort_override(
+                  config.home,
+                  profile,
+                  model.id,
+                )
+              })
+            case override {
+              Some(efforts) -> runtime.ListedModel(..model, efforts: efforts)
+              None -> model
+            }
+          })
         let encoded = json.array(models, model_json(_, provider.0, provider.1))
         let revision = http_api.etag(json.to_string(encoded))
         use offset <- result.try(http_api.page_offset(

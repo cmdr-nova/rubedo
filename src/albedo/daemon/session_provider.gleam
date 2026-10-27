@@ -7,6 +7,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/extension
 import albedo/harness/extension/selection
+import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
 import gleam/dynamic/decode
 import gleam/int
@@ -77,8 +78,55 @@ pub fn model_efforts(
   provider: String,
   model: String,
 ) -> List(String) {
-  let endpoint = profile_endpoint(home, provider)
-  runtime.model_efforts(host, model, endpoint)
+  case profile_effort_override(home, provider, model) {
+    option.Some(efforts) -> efforts
+    option.None -> {
+      let endpoint = profile_endpoint(home, provider)
+      runtime.model_efforts(host, model, endpoint)
+    }
+  }
+}
+
+/// Only a saved Bedrock Converse profile has these verified wire controls.
+/// `Some([])` deliberately suppresses generic guesses for unknown models.
+/// Messages profiles and provider-only catalog queries retain their behavior.
+pub fn profile_effort_override(
+  home: String,
+  provider: String,
+  model: String,
+) -> option.Option(List(String)) {
+  let provider_extension =
+    configuration.settings(
+      home,
+      provider,
+      decode.optional_field(
+        "extension",
+        "openai",
+        decode.string,
+        decode.success,
+      ),
+    )
+  case provider_extension {
+    Ok("bedrock") -> {
+      let api =
+        configuration.settings(
+          home,
+          provider,
+          decode.optional_field(
+            "api",
+            "messages",
+            decode.string,
+            decode.success,
+          ),
+        )
+      case api, configuration.named(home, provider) {
+        Ok("converse"), Ok(_) -> option.Some(reasoning.efforts(model))
+        Ok("messages"), Ok(_) -> option.None
+        _, _ -> option.Some([])
+      }
+    }
+    _ -> option.None
+  }
 }
 
 pub fn read_effort(

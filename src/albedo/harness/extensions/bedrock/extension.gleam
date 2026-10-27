@@ -12,6 +12,9 @@ import albedo/clock
 import albedo/daemon/configuration
 import albedo/harness/extension
 import albedo/harness/extensions/bedrock/aws_profile
+import albedo/harness/extensions/bedrock/converse_http
+import albedo/harness/extensions/bedrock/converse_stream
+import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/claude/stream as claude_stream
@@ -24,7 +27,7 @@ import gleam/result
 import gleam/string
 
 type Config {
-  Config(base_url: String, api_key: String)
+  Config(base_url: String, api_key: String, api: String)
 }
 
 pub fn extension() -> extension.Extension {
@@ -56,8 +59,12 @@ fn resolve(
       config.base_url,
       aws_profile.region(),
     ))
+    use _ <- result.try(validate_api(config.api))
     use _ <- result.try(
-      wire.target(base_url)
+      case config.api {
+        "converse" -> converse_wire.target(base_url)
+        _ -> wire.target(base_url)
+      }
       |> result.map_error(fn(error) {
         case error {
           types.InvalidRequest(message) -> message
@@ -69,27 +76,62 @@ fn resolve(
       base_url,
       types.ChatCompletions,
       fn(request, on_event) {
-        use auth <- result.try(
-          authenticate(config) |> result.map_error(types.InvalidRequest),
-        )
-        use exchange <- result.try(wire.encode(
-          auth,
-          base_url,
-          clock.system_seconds(),
-          request,
-        ))
-        openai_api.exchange(
-          exchange,
-          claude_stream.reducer(request.model, request.tools),
-          on_event,
-        )
+        case config.api {
+          "converse" -> {
+            // Reject unsupported controls and invalid bodies before invoking
+            // any credential process. The signed encoder repeats this local
+            // encoding; no provider or credential probe is a preflight.
+            use _ <- result.try(converse_wire.encode_body(request))
+            use auth <- result.try(
+              authenticate(config) |> result.map_error(types.InvalidRequest),
+            )
+            use exchange <- result.try(converse_wire.encode(
+              auth,
+              base_url,
+              clock.system_seconds(),
+              request,
+            ))
+            converse_http.exchange(
+              exchange,
+              converse_stream.reducer_for_model(request.model),
+              on_event,
+            )
+          }
+          _ -> {
+            use auth <- result.try(
+              authenticate(config) |> result.map_error(types.InvalidRequest),
+            )
+            use exchange <- result.try(wire.encode(
+              auth,
+              base_url,
+              clock.system_seconds(),
+              request,
+            ))
+            openai_api.exchange(
+              exchange,
+              claude_stream.reducer(request.model, request.tools),
+              on_event,
+            )
+          }
+        }
       },
       explain,
       fn() { None },
       fn(_) { [] },
-      types.anthropic_images,
+      case config.api {
+        "converse" -> types.ImageLimits(8000, Some(20))
+        _ -> types.anthropic_images
+      },
     ))
   })
+}
+
+/// Saved profiles opt in explicitly; legacy profiles keep Messages.
+pub fn validate_api(api: String) -> Result(Nil, String) {
+  case api {
+    "messages" | "converse" -> Ok(Nil)
+    _ -> Error("Bedrock api must be messages or converse")
+  }
 }
 
 fn explain(error: types.Error) -> Option(String) {
@@ -153,7 +195,8 @@ fn session_token() -> Option(String) {
 fn config_decoder() -> decode.Decoder(Config) {
   use base_url <- decode.optional_field("baseUrl", "", decode.string)
   use api_key <- decode.optional_field("apiKey", "", decode.string)
-  decode.success(Config(base_url, api_key))
+  use api <- decode.optional_field("api", "messages", decode.string)
+  decode.success(Config(base_url, api_key, api))
 }
 
 @external(erlang, "albedo_daemon", "env")

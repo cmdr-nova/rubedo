@@ -42,6 +42,7 @@ type Settings struct {
 	Project     *string  `json:"project,omitempty"`
 	Location    *string  `json:"location,omitempty"`
 	Extension   string   `json:"extension,omitempty"`
+	API         string   `json:"api,omitempty"`
 	BaseURL     string   `json:"baseUrl,omitempty"`
 	APIKey      string   `json:"apiKey,omitempty"`
 	Model       string   `json:"model"`
@@ -73,6 +74,10 @@ func (s Settings) Validate() (Settings, error) {
 		ext = "openai"
 	}
 
+	if ext == "bedrock" && s.API != "" && s.API != "messages" && s.API != "converse" {
+		return s, errors.New("Bedrock API must be messages or converse")
+	}
+
 	var endpoint string
 	if s.BaseURL != "" {
 		endpoint, err = ValidateEndpoint(s.BaseURL)
@@ -92,6 +97,7 @@ func (s Settings) Validate() (Settings, error) {
 	return Settings{
 		ProfileName: s.ProfileName, Effort: s.Effort, ImageEdge: s.ImageEdge, AccountID: s.AccountID, AccountIDs: s.AccountIDs, Project: s.Project, Location: s.Location,
 		Extension: ext,
+		API:       s.API,
 		BaseURL:   endpoint,
 		APIKey:    s.APIKey,
 		HasKey:    s.HasKey,

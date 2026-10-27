@@ -1600,6 +1600,8 @@ export interface components {
         };
         ProviderProfile: {
             extension: components["schemas"]["ID"];
+            /** @description Bedrock API mode. Null or omission means messages; replay protocol is unchanged. */
+            api?: ("messages" | "converse") | null;
             endpoint: string | null;
             /** @enum {string} */
             protocol: "responses" | "chat_completions";
@@ -1616,6 +1618,11 @@ export interface components {
         /** @description Partial existing profile; extension and model required when creating a new map entry. */
         ProviderProfilePatch: {
             extension?: components["schemas"]["ID"];
+            /**
+             * @description Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
+             * @enum {string}
+             */
+            api?: "messages" | "converse";
             endpoint?: string | null;
             /** @enum {string} */
             protocol?: "responses" | "chat_completions";

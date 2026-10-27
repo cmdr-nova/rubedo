@@ -59,6 +59,30 @@ pub fn headers(
   now: Int,
   body: String,
 ) -> List(#(String, String)) {
+  headers_for_path(
+    creds,
+    region,
+    service,
+    host,
+    now,
+    "/anthropic/v1/messages",
+    body,
+  )
+}
+
+/// Signs a POST to an already URI-escaped HTTP path (no query or fragment).
+/// Non-S3 SigV4 normalizes path segments and URI-encodes the path again: an
+/// escaped model-id colon `%3A` is `%253A` in the canonical request. The caller
+/// must send `path` unchanged, not this canonical form.
+pub fn headers_for_path(
+  creds: Credentials,
+  region: String,
+  service: String,
+  host: String,
+  now: Int,
+  path: String,
+  body: String,
+) -> List(#(String, String)) {
   let #(amz_datetime, date_stamp) = amz_date(now)
   let payload_hash =
     hex(crypto.hash(crypto.Sha256, bit_array.from_string(body)))
@@ -81,7 +105,9 @@ pub fn headers(
     |> list.map(fn(pair) { pair.0 <> ":" <> pair.1 <> "\n" })
     |> string.concat
   let canonical_request =
-    "POST\n/anthropic/v1/messages\n\n"
+    "POST\n"
+    <> canonical_path(path)
+    <> "\n\n"
     <> canonical_headers
     <> "\n"
     <> signed_headers
@@ -113,4 +139,51 @@ pub fn headers(
     <> ", Signature="
     <> signature
   list.append(signed, [#("authorization", authorization)])
+}
+
+fn canonical_path(path: String) -> String {
+  let segments =
+    path
+    |> string.split("/")
+    |> list.fold([], fn(segments, segment) {
+      case segment, segments {
+        "", _ | ".", _ -> segments
+        "..", [_, ..rest] -> rest
+        "..", [] -> []
+        _, _ -> [segment, ..segments]
+      }
+    })
+    |> list.reverse
+    |> string.join("/")
+  let normalized = case string.starts_with(path, "/") {
+    True -> "/" <> segments
+    False -> segments
+  }
+  let normalized = case string.ends_with(path, "/") && normalized != "/" {
+    True -> normalized <> "/"
+    False -> normalized
+  }
+  encode_path(bit_array.from_string(normalized), [])
+}
+
+fn encode_path(bytes: BitArray, encoded: List(String)) -> String {
+  case bytes {
+    <<>> -> encoded |> list.reverse |> string.concat
+    <<byte, rest:bytes>> -> {
+      let escaped = case byte {
+        byte if byte >= 65 && byte <= 90 -> ascii(byte)
+        byte if byte >= 97 && byte <= 122 -> ascii(byte)
+        byte if byte >= 48 && byte <= 57 -> ascii(byte)
+        45 | 46 | 47 | 95 | 126 -> ascii(byte)
+        _ -> "%" <> bit_array.base16_encode(<<byte>>)
+      }
+      encode_path(rest, [escaped, ..encoded])
+    }
+    _ -> panic as "canonical URI input must contain complete bytes"
+  }
+}
+
+fn ascii(byte: Int) -> String {
+  let assert Ok(character) = bit_array.to_string(<<byte>>)
+  character
 }

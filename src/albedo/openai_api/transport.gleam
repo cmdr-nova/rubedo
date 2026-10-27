@@ -6,6 +6,8 @@ pub type Connection
 pub type Error {
   InvalidUrl
   TransportError(String)
+  /// The trusted host's pre-write admission check refused this request.
+  RequestRefused(String)
   TimedOut
 }
 
@@ -13,6 +15,20 @@ pub type Message {
   Headers(status: Int, headers: List(#(String, String)), final: Bool)
   Data(bytes: BitArray, final: Bool)
 }
+
+/// Run with a calling-process-local admission check. The transport captures
+/// the check for each request and runs it after acquiring a connected socket,
+/// immediately before writing HTTP bytes. Error messages must be safe to show
+/// to callers; a raised check becomes a constant refusal message.
+///
+/// Nested scopes restore the previous check on return or raise. This is a
+/// trusted host callback, not a sandbox. Guarded requests may reuse healthy
+/// pooled sockets, but never implicitly replay the same prepared request.
+@external(erlang, "albedo_openai_transport", "with_request_guard")
+pub fn with_request_guard(
+  guard: fn() -> Result(Nil, String),
+  run: fn() -> value,
+) -> value
 
 /// Open a POST request and begin its streaming response.
 @external(erlang, "albedo_openai_transport", "open")
@@ -52,3 +68,21 @@ pub fn close(connection: Connection) -> Nil
 /// when the response's last bytes have not been read yet.
 @external(erlang, "albedo_openai_transport", "with_connection")
 pub fn with_connection(connection: Connection, run: fn() -> value) -> value
+
+/// Like with_connection, but every error or raised callback discards the
+/// socket even after HTTP EOF. Protocols that validate a complete response
+/// before settling a turn use this to avoid pooling cancelled/invalid output.
+@external(erlang, "albedo_openai_transport", "with_connection_discard_errors")
+pub fn with_connection_discard_errors(
+  connection: Connection,
+  run: fn() -> value,
+) -> value
+
+/// Receive headers or bytes before an absolute monotonic deadline. Partial
+/// HTTP headers/chunk framing cannot restart this budget. Existing relative
+/// receive APIs keep their current behavior.
+@external(erlang, "albedo_openai_transport", "receive_until")
+pub fn receive_until(
+  connection: Connection,
+  deadline_ms: Int,
+) -> Result(Message, Error)

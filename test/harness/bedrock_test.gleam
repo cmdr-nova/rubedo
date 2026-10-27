@@ -41,6 +41,13 @@ pub fn effective_base_url_fails_with_neither_a_url_nor_a_region_test() -> Nil {
   assert string.contains(message, "AWS_REGION")
 }
 
+pub fn bedrock_api_selection_is_explicit_and_unknown_apis_fail_test() -> Nil {
+  assert extension.validate_api("messages") == Ok(Nil)
+  assert extension.validate_api("converse") == Ok(Nil)
+  let assert Error(message) = extension.validate_api("converse-stream-typo")
+  assert string.contains(message, "messages or converse")
+}
+
 // An arbitrary fixed instant; independently cross-checked against the OS
 // calendar (`date -u -r 1700000000`), not derived from this code.
 const epoch = 1_700_000_000

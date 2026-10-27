@@ -18,6 +18,8 @@ type customProvider struct {
 	DefaultName   string
 	DefaultURL    string
 	FixedProtocol string
+	// FixedAPI selects an extension-owned API without changing replay protocol.
+	FixedAPI string
 	// DefaultProtocol preselects a protocol the person can still change, for
 	// a row that shares its extension with the generic OpenAI-compatible one.
 	DefaultProtocol string
@@ -79,6 +81,16 @@ var customProviders = []customProvider{
 		Optional:      true,
 	},
 	{
+		ID:            "add-bedrock-converse",
+		Label:         "Amazon Bedrock Converse",
+		Detail:        "aws credentials · Converse streaming · Bedrock models",
+		Extension:     "bedrock",
+		DefaultName:   "bedrock-converse",
+		FixedProtocol: "chat_completions",
+		FixedAPI:      "converse",
+		Optional:      true,
+	},
+	{
 		ID:            "add-vertex",
 		Label:         "Google Vertex AI",
 		Detail:        "application default credentials · Gemini models",
@@ -123,6 +135,9 @@ func (p customProvider) facts() []loginFact {
 		facts = append(facts, loginFact{"endpoint", p.DefaultURL})
 	case p.FixedEndpoint:
 		facts = append(facts, loginFact{"endpoint", "the extension's own"})
+	}
+	if p.FixedAPI != "" {
+		facts = append(facts, loginFact{"api", p.FixedAPI})
 	}
 	if p.FixedProtocol != "" {
 		facts = append(facts, loginFact{"protocol", p.FixedProtocol})
@@ -232,7 +247,7 @@ func (m *LoginModel) advanceToModels() tea.Cmd {
 
 func (m *LoginModel) startCustomProvider(p customProvider) tea.Cmd {
 	m.Name = p.DefaultName
-	m.Draft = config.Settings{Extension: p.Extension, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
+	m.Draft = config.Settings{Extension: p.Extension, API: p.FixedAPI, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
 	m.Step = StepName
 	m.TextInput.Placeholder = p.DefaultName
 	return m.promptInput("", false)

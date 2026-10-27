@@ -37,6 +37,15 @@ The catalog also lists model ids by provider or endpoint. `/login` and `/model` 
 
 Saved provider profiles carry an `extension` tag. Existing profiles without one migrate as `openai`. Codex profiles use `extension: "codex"` and keep OAuth credentials separately in `$ALBEDO_HOME/creds.json`; see [model authentication](auth.md).
 
+A saved Bedrock profile with `api: "converse"` uses the adapter's verified effort
+allowlist, not another API's catalog effort list. Session effort validation and
+the profile's detailed model picker share this answer. A model without a
+verified mapping has no selectable effort, even if it emits reasoning. The
+model catalog still supplies limits and modalities; a missing limit stays
+unknown. Bedrock Messages profiles and other providers keep their existing
+catalog behavior. Exact supported IDs, ARN rules, levels, and public AWS sources
+are listed under [Converse reasoning effort](auth.md#converse-reasoning-effort).
+
 ## codex models
 
 Codex asks the ChatGPT backend which models it offers each signed-in account: `GET https://chatgpt.com/backend-api/codex/models?client_version=…`. The backend shows a model only to clients at or past its minimal client version, so albedo sends the latest released Codex CLI version, read from npm (`@openai/codex`), rechecked whenever a stale list is refreshed; a forced reload always rechecks it, so a released client version unlocks its models the moment you reload. A model OpenAI releases to Codex appears in `/model` without an albedo update, and no model name is hardcoded. The list is cached per account in `$ALBEDO_HOME/codex-models.json`: `/model` refreshes it when it is over an hour old, conditionally with the backend's ETag, and a Codex session start refreshes it in the background. Lookups read only the cache.

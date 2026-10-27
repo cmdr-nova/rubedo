@@ -87,6 +87,141 @@ Only HTTPS AWS `bedrock-runtime`/`bedrock-mantle` hosts are accepted; embedded c
 
 Replay keeps assistant text and tool calls only; signed extended-thinking blocks are not carried across turns, so multi-turn thinking context starts fresh each turn. The SSE reducer is `claude`'s own (`harness/extensions/claude/stream.gleam`): Bedrock's Messages route emits the identical event shape.
 
+### Converse and ConverseStream
+
+A Bedrock profile may opt into the cross-model messages API with `"api":
+"converse"`. `/login` offers a separate **Amazon Bedrock Converse** row. The
+existing Bedrock row and profiles without `api` retain the Claude Messages
+route; `"api": "messages"` selects it explicitly.
+
+```json
+{
+  "active": "bedrock-converse",
+  "providers": {
+    "bedrock-converse": {
+      "extension": "bedrock",
+      "api": "converse",
+      "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "model": "amazon.nova-pro-v1:0",
+      "protocol": "chat_completions"
+    }
+  }
+}
+```
+
+`protocol` describes Albedo's durable replay envelope, not the AWS wire API.
+The provider uses `ConverseStream` at `/model/{modelId}/converse-stream` and
+accepts foundation-model IDs or inference-profile IDs/ARNs. It signs the actual
+encoded path with SigV4, or sends a Bedrock API key as `Authorization: Bearer`.
+Credentials are still resolved afresh on each request. Converse is supported on
+`bedrock-runtime`, not `bedrock-mantle`; an invalid target fails before auth.
+
+The adapter maps text, images, tools, tool results, stop reasons, and usage to
+Albedo's existing events. Client tool calls may omit `toolUse.type` or use the
+exact `"tool_use"` marker returned by Claude. That marker and native metadata
+are preserved for same-model replay. Server-managed `"server_tool_use"`, unknown
+types, and malformed type values remain refused, never local tool proposals. AWS's binary EventStream framing is checked for
+lengths, header validity, both CRCs, and UTF-8. A tool proposal is published only
+once the HTTP stream ends with a complete message, closed content blocks, and
+usage metadata; a truncated stream or a late provider exception fails the turn.
+Cancellation closes an unfinished response rather than returning it to the
+connection pool.
+
+Converse supports only models and features AWS exposes through this API. Text
+and automatic tool choice work across supported model families; forced tool
+choices have model-specific restrictions. Reasoning signatures and opaque
+reasoning blocks are preserved in native replay and bound to the exact model
+ID. Replaying those native blocks with another model is refused; start a new
+session rather than silently losing signed reasoning. Verified reasoning-effort
+controls are described below. Structured-output and parallel-tool controls are
+still refused rather than guessed.
+The tool definition's `strict` flag remains a provider-specific hint, as in
+Albedo's existing Claude Messages adapter. This adapter sends the original
+schema but does not request or promise Bedrock strict-tool enforcement. This
+keeps ordinary tools usable across Converse model families; Albedo still
+validates a complete tool call before execution. Bedrock strict-tool support
+and its restricted schemas need a separate explicit mapping.
+Prompt-cache options are not yet mapped to explicit Converse cache points.
+Documents, video, and audio are not exposed by Albedo's request type.
+
+The existing Claude Messages transport remains separate and keeps its current
+behavior. Converse support is covered with fake credentials and loopback
+protocol fixtures; no live AWS inference is implied by those tests.
+
+
+### Converse reasoning effort
+
+An explicit effort uses `additionalModelRequestFields` on both Converse
+operations. No effort leaves the request body byte-for-byte unchanged. Effort
+is a provider-specific behavior setting, **not a thinking-token budget**.
+Albedo never invents a budget, raises `maxTokens`, changes the selected model,
+or removes incompatible options to make a request pass.
+
+The following mappings were checked against public provider documentation on
+2026-10-27. IDs and geographic profile prefixes must match the published model
+cards exactly; a newer-looking name is not evidence of capability.
+
+| Model IDs (before a documented geographic prefix) | Accepted efforts | Additional request fields |
+| --- | --- | --- |
+| `anthropic.claude-opus-4-5-20251101-v1:0` | `low`, `medium`, `high` | `output_config.effort`; `anthropic_beta: ["effort-2025-11-24"]` |
+| `anthropic.claude-opus-4-6-v1`, `anthropic.claude-sonnet-4-6` | `low`, `medium`, `high`, `max` | `thinking: {"type": "adaptive"}`; `output_config.effort` |
+| `anthropic.claude-opus-4-7`, `anthropic.claude-opus-4-8`, `anthropic.claude-opus-5`, `anthropic.claude-opus-5-5`, `anthropic.claude-sonnet-5`, `anthropic.claude-sonnet-5-5`, `anthropic.claude-haiku-5-5`, `anthropic.claude-fable-5-1`, `anthropic.claude-mythos-5-1` | `low`, `medium`, `high`, `xhigh`, `max` | `thinking: {"type": "adaptive"}`; `output_config.effort` |
+| `anthropic.claude-fable-5` | `low`, `medium`, `high` | `thinking: {"type": "adaptive"}`; `output_config.effort` |
+| `amazon.nova-2-lite-v1:0` | `low`, `medium`, `high` | `reasoningConfig: {"type": "enabled", "maxReasoningEffort": "…"}` |
+| `openai.gpt-oss-20b-1:0`, `openai.gpt-oss-120b-1:0` | `low`, `medium`, `high` | `reasoning_effort` |
+
+Claude adaptive thinking rejects forced tool choice (`any` or a named tool).
+Its sampling policy depends on the exact model:
+
+| Adaptive models | Explicit sampling with effort |
+| --- | --- |
+| Mapped Opus, Sonnet, and Haiku models | `temperature` and `top_p` are rejected |
+| Fable 5 | `temperature` must be `1.0` or unset; `top_p` must be `>= 0.99` and `< 1.0`, or unset |
+| Fable 5.1 and Mythos 5.1 | `temperature` must be `1.0` or unset; `top_p` must be `0.99` or unset; the two cannot be supplied together |
+
+These policies follow the model cards. Fable 5's card does not specify the
+5.1 models' mutual-exclusion rule; Albedo does not infer that restriction from
+the newer models. AWS's general Claude sampling guidance recommends adjusting
+only one sampling control at a time. Accepted values are kept exactly as
+supplied in `inferenceConfig`, not removed or rewritten.
+
+Nova's `high` effort rejects `temperature` and `top_p`; `low` and `medium` keep
+those values. These conflicts fail locally, not after silently changing the
+request. Opus 4.5's effort does not by itself enable extended thinking. Older
+Claude models with budget-only thinking have no qualitative-effort mapping here.
+
+`minimal`, `auto`, `none`, `adaptive`, and unknown values are not aliases for
+supported effort levels. DeepSeek R1/V3.1, Nova 1, other Nova models, and
+closed-weight GPT models (including GPT-6.1 Sol) have no verified Converse
+effort mapping in this adapter. Reasoning output or a reasoning-summary option
+alone does not establish an effort control. Explicit effort for these models
+fails with `Unsupported`; omitting effort keeps their normal request usable.
+
+A foundation-model ARN is supported only when its resource is an exact mapped
+bare model ID and its account is empty. A system inference-profile ARN must
+contain an exact documented geographic model ID and a 12-digit account.
+Both ARN forms require a region matching AWS's `modelId` grammar:
+`[a-z0-9-]{1,20}` (1–20 lowercase ASCII letters, digits, or hyphens).
+This is a syntax check, not an availability lookup.
+The model ID used in the URL and signature is never rewritten. Application
+inference profiles, custom/imported/provisioned models, prompts, and opaque
+ARN resources cannot reveal their underlying capability reliably; explicit
+effort is refused. Use a documented model or system inference-profile ID when
+requesting effort. The allowlist describes encoding, not region availability,
+account access, or successful live inference.
+
+Sources:
+- AWS [adaptive thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html) documents Claude's Converse fields and levels. AWS [extended thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-extended-thinking.html) documents budget-only thinking and its constraints. AWS [Claude request and response](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-request-response.html#model-parameters-anthropic-claude-effort-parameter) documents Opus 4.5's effort beta.
+- AWS [Anthropic model cards](https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-anthropic.html) document exact IDs, geographic profiles, and the newer models' levels. The [Fable 5](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5.html), [Fable 5.1](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-1.html), and [Mythos 5.1](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-mythos-5-1.html) cards document their distinct sampling constraints. Mythos 5 is not mapped because its card exposes only Mantle, not Converse.
+- AWS [Converse API](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) documents the `modelId` ARN region pattern. AWS [Claude request and response](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-request-response.html) recommends adjusting one sampling control at a time; its hard two-field restriction names Sonnet 4.5 and Haiku 4.5, not Fable 5.
+- AWS [Nova 2 Converse](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-converse-api.html) documents `reasoningConfig` and the high-effort sampling restriction; the [Nova 2 Lite card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) supplies IDs.
+- AWS [OpenAI parameters](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-openai.html) place other OpenAI fields in `additionalModelRequestFields`; the [GPT-OSS 20b](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-20b.html) and [120b](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-120b.html) cards confirm `low`/`medium`/`high`. The [GPT-6.1 Sol card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html) documents reasoning summaries, not an effort mapping used here.
+- AWS [DeepSeek parameters](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-deepseek.html) document reasoning output without a qualitative effort field.
+
+Changing Claude's top-level effort may invalidate provider-side message prompt
+caches. This adapter does not rewrite replay blocks or add cache points,
+per-turn system messages, or beta per-message controls to avoid that cost.
+
 ## google vertex
 
 The enabled-by-default `vertex` extension serves Gemini models through Vertex AI's own `generateContent`/`streamGenerateContent` route — the same request and response body Google documents for the public Gemini API, not Cloud Code Assist's envelope. There is no sign-in flow: `/login` offers **add or update a Google Vertex AI provider**, which asks for the project and location and lists the models.dev `google-vertex` catalog. The extension reads Application Default Credentials from `GOOGLE_APPLICATION_CREDENTIALS` (default `~/.config/gcloud/application_default_credentials.json`) fresh on every call, and the profile's `project` and `location` name the project and region, falling back to `GOOGLE_VERTEX_PROJECT`/`GOOGLE_VERTEX_LOCATION` when blank. A profile needs `extension: "vertex"` and a Gemini model id.

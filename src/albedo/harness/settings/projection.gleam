@@ -263,6 +263,10 @@ fn pinned_key(creds: Dynamic, profile: configuration.SavedProfile) -> Bool {
 fn profile_value(profile: Profile) -> Dynamic {
   object([
     #("extension", dynamic.string(profile.saved.extension)),
+    #("api", case profile.saved.api {
+      None -> null()
+      Some(api) -> dynamic.string(api)
+    }),
     #("endpoint", nonempty(dynamic.string(profile.saved.endpoint))),
     #("protocol", dynamic.string(types.protocol_name(profile.saved.protocol))),
     #("model", dynamic.string(profile.saved.model)),

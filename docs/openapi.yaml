@@ -5617,6 +5617,12 @@ components:
       properties:
         extension:
           $ref: '#/components/schemas/ID'
+        api:
+          anyOf:
+          - type: string
+            enum: [messages, converse]
+          - type: 'null'
+          description: Bedrock API mode. Null or omission means messages; replay protocol is unchanged.
         endpoint:
           anyOf:
           - type: string
@@ -5674,6 +5680,10 @@ components:
       properties:
         extension:
           $ref: '#/components/schemas/ID'
+        api:
+          type: string
+          enum: [messages, converse]
+          description: Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
         endpoint:
           anyOf:
           - type: string

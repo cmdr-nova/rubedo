@@ -10,8 +10,8 @@
 %% last receive read and can tell a reusable connection from a broken one.
 %% The socket closes when its owner exits.
 
--export([open/4, receive_message/1, receive_message/2, close/1, with_connection/2,
-         materialize/1]).
+-export([open/4, receive_message/1, receive_message/2, receive_until/2, close/1, with_connection/2,
+         with_connection_discard_errors/2, with_request_guard/2, materialize/1]).
 -export([unframe/2, setopts/3, close_socket/2, budget_cap/0]).
 
 %% Bounds on what a response may make the client buffer before its body: the
@@ -30,7 +30,8 @@ open(URL, Headers, Body, Timeout)
     EffectiveTimeout = albedo_clock:delay(Timeout),
     case parse_url(URL) of
         {ok, Request} ->
-            case connection(Request, Headers, Body, EffectiveTimeout) of
+            Guard = get({?MODULE, request_guard}),
+            case connection(Request#{guard => Guard}, Headers, Body, EffectiveTimeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),
@@ -42,6 +43,20 @@ open(URL, Headers, Body, Timeout)
 open(_, _, _, _) ->
     {error, invalid_url}.
 
+%% Only the calling process sees this scope. try/after restores nesting even
+%% when Run raises; the request captures its check before acquiring a socket.
+with_request_guard(Guard, Run) when is_function(Guard, 0), is_function(Run, 0) ->
+    Key = {?MODULE, request_guard},
+    Previous = get(Key),
+    put(Key, Guard),
+    try Run()
+    after
+        case Previous of
+            undefined -> erase(Key);
+            _ -> put(Key, Previous)
+        end
+    end.
+
 %% The ms ALBEDO_PROVIDER_TIMEOUT_MS holds every provider budget to, or 0.
 budget_cap() ->
     case string:to_integer(os:getenv("ALBEDO_PROVIDER_TIMEOUT_MS", "")) of
@@ -50,15 +65,19 @@ budget_cap() ->
     end.
 
 %% A pooled connection first. One the server closed while it sat idle fails
-%% its send or closes before answering; either way the request goes out again
-%% on a new connection (see closed/2).
+%% its send or closes before answering; an unguarded request goes out again
+%% on a new connection (see closed/2). Guarded requests never replay implicitly.
 connection(#{transport := Transport, host := Host, port := Port} = Request,
            Headers, Body, Timeout) ->
     case albedo_openai_pool:checkout({Transport, Host, Port}) of
         {ok, Socket} ->
             case start(Request, Socket, Headers, Body, Timeout, true) of
                 {ok, _} = Ok -> Ok;
-                {error, _} -> fresh(Request, Headers, Body, Timeout)
+                {error, _} = Error ->
+                    case maps:get(guard, Request) of
+                        undefined -> fresh(Request, Headers, Body, Timeout);
+                        _ -> Error
+                    end
             end;
         none -> fresh(Request, Headers, Body, Timeout)
     end.
@@ -129,30 +148,52 @@ start(#{transport := Transport, host := Host, port := Port} = Request,
         ok ->
             case setopts(Transport, Socket, [{active, ?ACTIVE}]) of
                 ok ->
-                    Retry = case Pooled of
-                        true -> {Request, Headers, Body};
-                        false -> none
+                    Guard = maps:get(guard, Request),
+                    Retry = case {Pooled, Guard} of
+                        {true, undefined} -> {Request, Headers, Body};
+                        _ -> none
                     end,
                     {ok, #{socket => Socket, transport => Transport,
                            key => {Transport, Host, Port}, timeout => Timeout,
-                           phase => {head, <<>>}, reusable => false, retry => Retry}};
+                           phase => {head, <<>>}, reusable => false,
+                           guard => Guard, retry => Retry}};
                 {error, Reason} ->
-                    close_socket(Transport, Socket),
+                    failed_socket(Request, Transport, Socket),
                     transport_error(<<"request failed">>, Reason)
             end;
+        {error, {request_refused, _}} = Refused ->
+            discard(Transport, Socket),
+            Refused;
         {error, Reason} ->
-            close_socket(Transport, Socket),
+            failed_socket(Request, Transport, Socket),
             {error, {transport_error, Reason}}
     catch
         error:{attested_body, Why} ->
-            close_socket(Transport, Socket),
+            failed_socket(Request, Transport, Socket),
             {error, {transport_error, Why}};
         _Class:_Reason ->
-            close_socket(Transport, Socket),
+            failed_socket(Request, Transport, Socket),
             {error, {transport_error, <<"request failed">>}}
     end.
 
-send_request(Transport, Socket, #{host := Host, port := Port, target := Target},
+failed_socket(#{guard := undefined}, Transport, Socket) ->
+    close_socket(Transport, Socket);
+failed_socket(_, Transport, Socket) ->
+    discard(Transport, Socket).
+
+%% The host supplies only display-safe refusal text. Exceptions and malformed
+%% callback results never leak their details into a provider error.
+request_guard(#{guard := undefined}) -> ok;
+request_guard(#{guard := Guard}) ->
+    try Guard() of
+        {ok, nil} -> ok;
+        {error, Why} when is_binary(Why) -> {error, {request_refused, Why}};
+        _ -> {error, {request_refused, <<"request guard failed">>}}
+    catch
+        _:_ -> {error, {request_refused, <<"request guard failed">>}}
+    end.
+
+send_request(Transport, Socket, #{host := Host, port := Port, target := Target} = Request,
              Headers, Body) ->
     {Segments, Length, Hasher} =
         case segments(Body) of
@@ -177,7 +218,10 @@ send_request(Transport, Socket, #{host := Host, port := Port, target := Target},
                 {error, Message}
         end
     end,
-    then(Send(Head), fun() -> write(Send, Segments, Hasher) end).
+    %% No HTTP head or body bytes precede this check, including on pool reuse.
+    then(request_guard(Request), fun() ->
+        then(Send(Head), fun() -> write(Send, Segments, Hasher) end)
+    end).
 
 host_header(Host, Port, Transport) ->
     Name = case lists:member($:, Host) of
@@ -308,6 +352,30 @@ receive_message({albedo_http, Owner, Ref} = Connection, Timeout)
 receive_message(Connection, _) ->
     receive_message(Connection).
 
+%% An absolute monotonic deadline, including incomplete HTTP framing. Kept
+%% separate from receive_message/2 so existing SSE read budgets are unchanged.
+receive_until({albedo_http, Owner, Ref} = Connection, Deadline)
+        when Owner =:= self(), is_integer(Deadline) ->
+    case get({?MODULE, Ref}) of
+        undefined -> receive_message(Connection);
+        State ->
+            put({?MODULE, Ref}, State#{receive_deadline => Deadline}),
+            Result = case erlang:monotonic_time(millisecond) >= Deadline of
+                true -> {error, timed_out};
+                false -> receive_message(Connection)
+            end,
+            case get({?MODULE, Ref}) of
+                undefined -> ok;
+                After -> put({?MODULE, Ref}, maps:remove(receive_deadline, After))
+            end,
+            case erlang:monotonic_time(millisecond) >= Deadline of
+                true -> {error, timed_out};
+                false -> Result
+            end
+    end;
+receive_until(_, _) ->
+    {error, invalid_url}.
+
 %% The next response headers or body chunk.
 receive_message({albedo_http, Owner, Ref}) when Owner =:= self() ->
     case get({?MODULE, Ref}) of
@@ -369,8 +437,20 @@ next(#{phase := {body, Framing, Buffer}} = State) ->
 %% Waits up to Wait for more bytes after Buffer, then reads on from
 %% Phase(Bytes). A close ends a close-delimited body and fails any other
 %% response.
-await(#{socket := Socket, transport := Transport} = State,
-      Buffer, Phase, OnClose, Wait) ->
+await(State, Buffer, Phase, OnClose, Wait) ->
+    case maps:find(receive_deadline, State) of
+        {ok, Deadline} ->
+            Remaining = Deadline - erlang:monotonic_time(millisecond),
+            case Remaining =< 0 of
+                true -> {error, timed_out, State};
+                false -> await_bytes(State, Buffer, Phase, OnClose,
+                                     min(Wait, Remaining))
+            end;
+        error -> await_bytes(State, Buffer, Phase, OnClose, Wait)
+    end.
+
+await_bytes(#{socket := Socket, transport := Transport} = State,
+            Buffer, Phase, OnClose, Wait) ->
     {Data, Passive, Closed, Error} = tags(Transport),
     receive
         {Data, Socket, Bytes} ->
@@ -402,7 +482,12 @@ closed(#{retry := {Request, Headers, Body}, transport := Transport,
     %% so the request never reached it.
     discard(Transport, Socket),
     case fresh(Request, Headers, Body, Timeout) of
-        {ok, Fresh} -> next(Fresh);
+        {ok, Fresh} ->
+            DeadlineState = case maps:find(receive_deadline, State) of
+                {ok, Deadline} -> Fresh#{receive_deadline => Deadline};
+                error -> Fresh
+            end,
+            next(DeadlineState);
         {error, Reason} -> {error, Reason, State}
     end;
 closed(State, closed_early) ->
@@ -428,6 +513,28 @@ with_connection(Connection, Run) ->
     end,
     close(Connection, is_tuple(Result) andalso element(1, Result) =:= ok),
     Result.
+
+%% A protocol that settles only at HTTP EOF may still reject that complete
+%% body (bad framing, a late exception, or callback cancellation). Never pool
+%% its connection on an error, even when HTTP framing itself is already done.
+with_connection_discard_errors(Connection, Run) ->
+    Result = try Run()
+    catch Class:Reason:Stack ->
+        discard_connection(Connection),
+        erlang:raise(Class, Reason, Stack)
+    end,
+    case Result of
+        {ok, _} -> close(Connection, true);
+        _ -> discard_connection(Connection)
+    end,
+    Result.
+
+discard_connection({albedo_http, Owner, Ref}) when Owner =:= self() ->
+    case erase({?MODULE, Ref}) of
+        #{transport := Transport, socket := Socket} -> discard(Transport, Socket);
+        undefined -> ok
+    end;
+discard_connection(_) -> ok.
 
 close({albedo_http, Owner, Ref}, Finished) when Owner =:= self() ->
     case erase({?MODULE, Ref}) of
