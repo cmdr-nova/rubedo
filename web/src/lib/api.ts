@@ -232,8 +232,17 @@ export async function profiles(): Promise<{ fallback: string | null; profiles: P
 
 export type Model = components['schemas']['Model'];
 
-export function models(profile: string): Promise<Model[]> {
-  return get<Page<Model>>(`/models?provider_profile=${encodeURIComponent(profile)}`).then((page) => page.items);
+/** A profile's whole catalogue, every page of it. */
+export async function models(profile: string): Promise<Model[]> {
+  const items: Model[] = [];
+  let next: string | null = null;
+  do {
+    const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
+    const page: Page<Model> = await get(`/models?provider_profile=${encodeURIComponent(profile)}${query}`);
+    items.push(...page.items);
+    next = page.next;
+  } while (next);
+  return items;
 }
 
 export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'>;
