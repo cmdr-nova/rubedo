@@ -33,7 +33,7 @@
     {#if detail && shown}
       <label class="version nodrag" title={data.version === null ? 'following the newest version' : 'pinned to this version'}>
         <span>v{shown}</span>
-        {#if detail.versions > 1}<span class="how">{data.version === null ? 'latest' : 'pinned'}</span>{/if}
+        {#if detail.versions > 1 && data.version !== null}<span class="how">pinned</span>{/if}
         <select aria-label="version" value={data.version ?? ''} onchange={choose}>
           <option value="">follow the newest (v{detail.version})</option>
           {#each detail.history as item (item.version)}

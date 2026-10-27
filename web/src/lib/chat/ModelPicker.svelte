@@ -310,7 +310,7 @@
     <div class="m2-head">
       <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
       {#if ttlBadgeText}
-        <span class="ttl-badge" class:warm>{warm ? '●' : '○'} {ttlBadgeText}</span>
+        <span class="ttl-badge" class:warm>{ttlBadgeText}</span>
       {/if}
     </div>
     <div class="m2-bar-wrap">
@@ -338,7 +338,6 @@
       </div>
       <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
         {#if activeSeg}
-          <span class="swatch" style:background={activeSeg.color}></span>
           {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
         {:else if untilCompactTokens !== null}
           {shortCount(untilCompactTokens)} until compaction
@@ -412,7 +411,7 @@
       {#if tier && tier.total > 0}
         <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
           {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
-            <span class={step <= tier.n ? `lit ${tier.tone}` : ''}></span>
+            <span class={step <= tier.n ? `lit step-${Math.min(4, Math.ceil((step / tier.total) * 4))}` : ''}></span>
           {/each}
         </span>
       {/if}
@@ -544,29 +543,49 @@
   .effort-capsules {
     position: absolute;
     right: 8px;
-    bottom: 2.5px;
+    bottom: 2px;
     left: 8px;
     display: grid;
     grid-template-columns: repeat(var(--steps, 3), 1fr);
+    align-items: end;
     gap: 4px;
-    height: 3px;
+    height: 4px;
     pointer-events: none;
   }
   .effort-capsules span {
-    background: color-mix(in oklab, var(--text) 15%, transparent);
+    height: 3px;
+    background: color-mix(in oklab, var(--text) 12%, transparent);
     border-radius: 999px;
   }
-  .effort-capsules span.lit.low {
-    background: var(--you);
+  .effort-capsules span.lit.step-1 {
+    height: 2px;
+    background: oklch(from var(--accent) 0.44 calc(c * 0.6) calc(h - 14));
   }
-  .effort-capsules span.lit.medium {
-    background: var(--accent);
+  .effort-capsules span.lit.step-2 {
+    height: 2.6px;
+    background: oklch(from var(--accent) 0.61 calc(c * 1.05) h);
   }
-  .effort-capsules span.lit.high {
-    background: oklch(from var(--accent) l calc(c * 1.25) calc(h + 28));
+  .effort-capsules span.lit.step-3 {
+    height: 3.3px;
+    background: oklch(from var(--accent) 0.78 calc(c * 1.45) calc(h + 14));
   }
-  .effort-capsules span.lit.xhigh {
-    background: var(--danger);
+  .effort-capsules span.lit.step-4 {
+    height: 4px;
+    background: oklch(from var(--accent) 0.93 calc(c * 1.7) calc(h + 26));
+    box-shadow: 0 0 6px oklch(from var(--accent) 0.86 calc(c * 1.6) calc(h + 22));
+  }
+  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-1 {
+    background: oklch(from var(--accent) 0.76 calc(c * 0.55) calc(h - 10));
+  }
+  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-2 {
+    background: oklch(from var(--accent) 0.64 calc(c * 0.95) h);
+  }
+  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-3 {
+    background: oklch(from var(--accent) 0.52 calc(c * 1.3) calc(h + 12));
+  }
+  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-4 {
+    background: oklch(from var(--accent) 0.42 calc(c * 1.6) calc(h + 22));
+    box-shadow: none;
   }
   .tip {
     position: absolute;
@@ -643,7 +662,6 @@
   .ttl-badge {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
     padding: 1.5px 6px;
     border-radius: 5px;
     font-family: var(--mono);
@@ -709,16 +727,6 @@
     bottom: 0;
     font-family: var(--mono);
     font-size: calc(10px * var(--ui-scale));
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .swatch {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    flex: none;
   }
   .compact-lbl {
     position: absolute;

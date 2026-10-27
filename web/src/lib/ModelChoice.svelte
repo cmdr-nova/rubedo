@@ -339,7 +339,6 @@
           ? item.profile === currentProfile && item.model.id === currentModel
           : item.profile === profile && item.model.id === model}
         {@const isSelected = item.profile === profile && item.model.id === model}
-        {@const isDefault = !isCurrent && group.profile.model === item.model.id}
         {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
         <button
           type="button"
@@ -359,8 +358,6 @@
             </span>
             {#if isCurrent}
               <span class="tag current">current</span>
-            {:else if isDefault}
-              <span class="tag def">default</span>
             {/if}
           </span>
           {#if ctx}
@@ -375,7 +372,6 @@
 
   {#if efforts.length}
     <div class="foot">
-      <span class="foot-label">effort</span>
       <div class="efforts" role="radiogroup" aria-label="effort">
         {#each efforts as option (option.id)}
           <button
@@ -534,11 +530,6 @@
     color: var(--added);
     background: color-mix(in oklab, var(--added) 16%, transparent);
   }
-  .tag.def {
-    color: var(--faint);
-    font-weight: 500;
-    background: var(--well);
-  }
   .ctx {
     flex: none;
     color: var(--faint);
@@ -556,29 +547,28 @@
   .foot {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     padding: 7px 11px;
     background: var(--title-bar);
     border-top: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
   }
-  .foot-label {
-    color: var(--faint);
-    font-size: calc(11px * var(--ui-scale));
-  }
   .efforts {
     display: flex;
-    flex-wrap: wrap;
+    flex: 1;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
+    padding: 2.5px;
+    background: var(--well);
+    border-radius: 8px;
   }
   .efforts button {
-    padding: 3px 9px;
+    flex: 1;
+    padding: 3.5px 8px;
     color: var(--muted);
     font: inherit;
     font-family: var(--mono);
     font-size: calc(11px * var(--ui-scale));
-    background: var(--well);
+    text-align: center;
+    background: none;
     border: 0;
     border-radius: 6px;
     cursor: pointer;
@@ -586,32 +576,64 @@
   }
   .efforts button:hover {
     color: var(--text);
-    background: var(--field);
+  }
+  .efforts button.tone-none {
+    font-weight: 400;
+  }
+  .efforts button.tone-low {
+    font-weight: 430;
+  }
+  .efforts button.tone-medium {
+    font-weight: 540;
+  }
+  .efforts button.tone-high {
+    font-weight: 660;
+  }
+  .efforts button.tone-xhigh {
+    font-weight: 800;
+    letter-spacing: 0.01em;
   }
   .efforts [aria-checked='true'] {
     --tone: var(--accent);
+    --pill-mix: 18%;
     color: var(--tone);
-    font-weight: 650;
-    background: color-mix(in oklab, var(--tone) 18%, var(--well));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 55%, transparent);
+    background: color-mix(in oklab, var(--tone) var(--pill-mix), var(--surface));
   }
   .efforts button.tone-none[aria-checked='true'] {
-    --tone: var(--text);
+    --tone: var(--muted);
+    --pill-mix: 10%;
   }
   .efforts button.tone-low[aria-checked='true'] {
-    --tone: var(--you);
+    --tone: oklch(from var(--accent) 0.68 calc(c * 0.6) calc(h - 14));
+    --pill-mix: 10%;
   }
   .efforts button.tone-medium[aria-checked='true'] {
-    --tone: var(--accent);
+    --tone: oklch(from var(--accent) 0.76 calc(c * 1) h);
+    --pill-mix: 18%;
   }
   .efforts button.tone-high[aria-checked='true'] {
-    --tone: oklch(from var(--accent) l calc(c * 1.25) calc(h + 28));
-  }
-  :global(:root:not([data-theme='dark'])) .efforts button.tone-high[aria-checked='true'] {
-    --tone: oklch(from var(--accent) 0.52 0.2 calc(h + 28));
+    --tone: oklch(from var(--accent) 0.84 calc(c * 1.45) calc(h + 14));
+    --pill-mix: 26%;
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 38%, transparent);
   }
   .efforts button.tone-xhigh[aria-checked='true'] {
-    --tone: var(--danger);
+    --tone: oklch(from var(--accent) 0.93 calc(c * 1.75) calc(h + 26));
+    --pill-mix: 38%;
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in oklab, var(--tone) 68%, transparent),
+      0 0 10px color-mix(in oklab, var(--tone) 22%, transparent);
+  }
+  :global(:root[data-albedo-theme='light']) .efforts button.tone-low[aria-checked='true'] {
+    --tone: oklch(from var(--accent) 0.58 calc(c * 0.7) calc(h - 10));
+  }
+  :global(:root[data-albedo-theme='light']) .efforts button.tone-medium[aria-checked='true'] {
+    --tone: oklch(from var(--accent) 0.5 calc(c * 1.05) h);
+  }
+  :global(:root[data-albedo-theme='light']) .efforts button.tone-high[aria-checked='true'] {
+    --tone: oklch(from var(--accent) 0.43 calc(c * 1.35) calc(h + 12));
+  }
+  :global(:root[data-albedo-theme='light']) .efforts button.tone-xhigh[aria-checked='true'] {
+    --tone: oklch(from var(--accent) 0.36 calc(c * 1.6) calc(h + 22));
   }
   .problem {
     margin: 0;

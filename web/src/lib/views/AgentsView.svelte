@@ -54,13 +54,14 @@
     return model.replace(/^claude-/, '');
   }
 
-  function snippetOf(session: Session): string {
+  function snippetOf(session: Session, hideModel = false): string {
     const progress = session.current_progress?.findLast((item) => item.title?.trim());
     if (progress?.title) return progress.title.trim();
     const line = session.activity?.lines.findLast((item) => item.text.trim());
     if (line?.text) return line.text.trim();
     if (session.role?.trim()) return session.role.trim();
-    return session.model ?? 'no model yet';
+    if (hideModel) return 'starting…';
+    return shortModel(session.model);
   }
 
   function makeWanted() {
@@ -77,11 +78,11 @@
     return (session: Session) => {
       const name = measure(session.name || 'untitled session', `600 12px ${sans}`);
       if (session.id.startsWith('fold:')) {
-        const sub = measure(`${shortModel(session.model)} · unfold`, `10px ${mono}`);
+        const sub = measure(shortModel(session.model), `10px ${mono}`);
         return Math.max(name, sub) + CARD_PAD * 2 + 16;
       }
       const tag = measure(shortModel(session.model), `10px ${mono}`);
-      const top = name + (session.closed ? 48 : Math.max(48, tag + 14));
+      const top = name + (session.closed ? 16 : Math.max(48, tag + 14));
       const sub = session.closed ? 0 : Math.min(220, measure(snippetOf(session), `11px ${sans}`));
       return Math.max(top, sub) + CARD_PAD * 2 + 8;
     };
@@ -290,20 +291,21 @@
         >
           {#if fold}
             <span class="name fold-name">{session.name}</span>
-            <span class="fold-sub">{shortModel(fold.model)} · {fold.expanded ? 'fold' : 'unfold'}</span>
+            <span class="fold-sub">{shortModel(fold.model)}</span>
           {:else if compact}
             <span class="name">{session.name || 'untitled session'}</span>
-            <span class="meta-tag">{stateOf(session)}</span>
+            {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag">{stateOf(session)}</span>{/if}
           {:else}
+            {@const topShowsModel = !isLead && working.has(session.id)}
             <span class="top-row">
               <span class="name">{session.name || 'untitled session'}</span>
               {#if isLead && working.has(session.id)}
                 <span class="face-inline"><LiveFace {session} /></span>
               {:else}
-                <span class="meta-tag">{working.has(session.id) ? shortModel(session.model) : stateOf(session)}</span>
+                <span class="meta-tag">{topShowsModel ? shortModel(session.model) : stateOf(session)}</span>
               {/if}
             </span>
-            <span class="activity-snip">{snippetOf(session)}</span>
+            <span class="activity-snip">{snippetOf(session, topShowsModel)}</span>
           {/if}
         </button>
       {/each}

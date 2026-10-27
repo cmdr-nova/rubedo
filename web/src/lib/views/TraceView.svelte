@@ -679,7 +679,7 @@
       </div>
       <div class="key">
         {#each named as part (part.kind)}
-          <span class="item"><i class="swatch {part.kind}"></i>{part.label} <b>{span(part.ms)}</b></span>
+          <span class="item {part.kind}">{part.label} <b>{span(part.ms)}</b></span>
         {/each}
         {#if sums}
           <span class="sums">
@@ -878,8 +878,7 @@
             {@const content = bodies.get(chosen.id)}
             <div class="drawer" transition:slide={{ duration: reduced ? 0 : 220, easing: cubicOut }} style:--hue={hue.get(lane.id)}>
               <div class="drawer-head">
-                <span class="kind {chosen.kind}" class:failed={chosen.failed}></span>
-                <strong>{chosen.kind === 'waiting' ? `waiting for ${nameOf(trace.lanes.find((other) => other.parent === lane.id)?.id ?? '')}` : chosen.name}</strong>
+                <strong class="kind-{chosen.kind}" class:failed={chosen.failed}>{chosen.kind === 'waiting' ? `waiting for ${nameOf(trace.lanes.find((other) => other.parent === lane.id)?.id ?? '')}` : chosen.name}</strong>
                 <span class="facts">
                   {chosen.open ? 'running for' : 'took'} {span(chosen.end - chosen.start)} · at {label(chosen.start - trace.start)}
                 </span>
@@ -1141,19 +1140,19 @@
   .part:last-child {
     border-radius: 0 4px 4px 0;
   }
-  .thinking {
+  .part.thinking {
     background: var(--model);
   }
-  .running {
+  .part.running {
     background: var(--accent);
   }
-  .agents {
+  .part.agents {
     background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--accent) 45%, transparent) 0 3px, color-mix(in oklab, var(--accent) 15%, transparent) 3px 6px);
   }
-  .you {
+  .part.you {
     background: var(--you);
   }
-  .between {
+  .part.between {
     background: var(--line);
   }
   .key {
@@ -1168,19 +1167,25 @@
   .item {
     display: inline-flex;
     align-items: baseline;
-    gap: 6px;
+    gap: 5px;
     white-space: nowrap;
+  }
+  .item.thinking {
+    color: var(--model);
+  }
+  .item.running {
+    color: var(--accent);
+  }
+  .item.agents {
+    color: color-mix(in oklab, var(--accent) 72%, var(--muted));
+  }
+  .item.you {
+    color: var(--you);
   }
   .item b {
     color: var(--text);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-  }
-  .swatch {
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
-    translate: 0 -1px;
   }
   .sums {
     margin-left: auto;
@@ -1794,25 +1799,19 @@
     min-width: 0;
     margin-bottom: 8px;
   }
-  .kind {
-    flex: none;
-    width: 14px;
-    height: 8px;
-    background: color-mix(in oklab, var(--lane) 78%, var(--surface));
-    border-radius: 3px;
-  }
-  .kind.model {
-    background: var(--model);
-  }
-  .kind.waiting {
-    background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--lane) 45%, transparent) 0 2px, transparent 2px 4px);
-  }
-  .kind.failed {
-    background: var(--danger);
-  }
   .drawer-head strong {
     flex: none;
     font-weight: 600;
+    color: var(--lane);
+  }
+  .drawer-head strong.kind-model {
+    color: var(--model);
+  }
+  .drawer-head strong.kind-waiting {
+    color: var(--muted);
+  }
+  .drawer-head strong.failed {
+    color: var(--danger);
   }
   .facts {
     overflow: hidden;
