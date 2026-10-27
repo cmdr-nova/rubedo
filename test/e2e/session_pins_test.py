@@ -15,8 +15,13 @@ import urllib.parse
 from harness import Albedo, Provider, exclusive, text, wait_until
 
 
+_pin_lock = threading.Lock()
+
+
 class SessionPinsTests(unittest.TestCase):
     def setUp(self):
+        _pin_lock.acquire()
+        self.addCleanup(_pin_lock.release)
         provider = Provider(lambda _request: text("done"))
         self.addCleanup(provider.close)
         self.app = Albedo(provider).__enter__()
