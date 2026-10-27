@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { configureSession, getContextWindow, type Session } from '../api';
+  import { ApiError, configureSession, getContextWindow, models, type Choice, type Session } from '../api';
   import { cachedNow, contextTokens, NEAR, nextFade, share, shortCount, stale, type Usage } from '../context';
+  import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import { sessions } from '../sessions.svelte';
 
   // The session's model, reasoning effort and context fill in one pill; it
-  // opens a pane to change the provider, model and effort for this session.
+  // opens a filterable palette of all providers and models to switch the
+  // session's model or effort. When picked while the session is busy, the
+  // choice is queued for the next turn and applied as soon as the turn finishes.
   let {
     session,
     usage = null,
@@ -20,13 +23,46 @@
   let profile = $state<string | null>(null);
   let model = $state<string | null>(null);
   let effort = $state<string | null>(null);
-  let saving = $state(false);
+  /** Choice queued while a turn is running; applied once the session returns to idle. */
+  let queued = $state<Choice | null>(null);
   let problem = $state('');
   let picker = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
   let shift = $state(0);
 
-  const changed = $derived(profile !== session.provider_profile || model !== session.model || effort !== session.effort);
+  const shownProfile = $derived(queued ? queued.provider_profile : session.provider_profile);
+  const shownModel = $derived(queued ? queued.model : session.model);
+  const shownEffort = $derived(queued ? queued.effort : session.effort);
+
+  // When a busy session finishes its turn, apply the queued model change for the next turn.
+  $effect(() => {
+    const pending = queued;
+    if (!pending || busy(session)) return;
+    queued = null;
+    configureSession(session.id, pending)
+      .then(() => sessions.refresh())
+      .catch((error) => (problem = String((error as Error).message ?? error)));
+  });
+
+  // Read the active profile's model catalog so the effort strip has the exact
+  // number of effort capsules that this model actually supports.
+  let modelEfforts = $state<{ profile: string; byModel: Map<string, string[]> } | null>(null);
+
+  $effect(() => {
+    const prof = shownProfile;
+    if (!prof || modelEfforts?.profile === prof) return;
+    const controller = new AbortController();
+    models(prof)
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        modelEfforts = {
+          profile: prof,
+          byModel: new Map(list.map((m) => [m.id, m.efforts.map((e) => e.id)])),
+        };
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  });
 
   // Context fill and cache fade, as in the terminal footer.
   let window = $state<{ model: string; tokens: number | null } | null>(null);
@@ -50,7 +86,7 @@
     return () => clearTimeout(timer);
   });
 
-  const unknown = $derived(usage !== null && stale(usage, session.model));
+  const unknown = $derived(usage !== null && stale(usage, shownModel));
   const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
   const size = $derived(usage && window && window.model === usage.model ? window.tokens : (usage?.context_window_tokens ?? null));
   const percent = $derived(tokens !== null && size ? share(tokens, size) : null);
@@ -64,30 +100,56 @@
   );
   const RING = 2 * Math.PI * 5.2;
 
-  const tier = $derived.by(() => {
-    switch (session.effort) {
+  function effortTone(level: string | null): string | null {
+    switch (level) {
+      case 'none':
+      case 'off':
+        return 'none';
       case 'minimal':
       case 'extra-low':
       case 'low':
-        return { n: 1, tone: 'low' };
+        return 'low';
       case 'medium':
-        return { n: 2, tone: 'medium' };
+        return 'medium';
       case 'high':
-        return { n: 3, tone: 'high' };
+        return 'high';
       case 'xhigh':
       case 'max':
-        return { n: 4, tone: 'xhigh' };
+        return 'xhigh';
       default:
         return null;
     }
+  }
+
+  const tier = $derived.by(() => {
+    const tone = effortTone(shownEffort);
+    if (!tone) return null;
+    const known = shownModel && modelEfforts?.profile === shownProfile ? modelEfforts.byModel.get(shownModel) : undefined;
+    // Like TUI's effortSteps: 'none' and 'off' fill 0 capsules; positive tiers fill 1..steps.length.
+    const steps = known ? known.filter((id) => id !== 'none' && id !== 'off') : null;
+    if (steps && steps.length > 0) {
+      const idx = shownEffort ? steps.indexOf(shownEffort) : -1;
+      const n = tone === 'none' ? 0 : idx >= 0 ? idx + 1 : Math.min(steps.length, 2);
+      return { n, total: steps.length, tone };
+    }
+    const fallbackN = tone === 'none' ? 0 : tone === 'low' ? 1 : tone === 'medium' ? 2 : 3;
+    const fallbackTotal = tone === 'xhigh' ? 4 : 3;
+    return { n: tone === 'xhigh' ? 4 : fallbackN, total: fallbackTotal, tone };
   });
 
   const label = $derived(
-    [session.model ?? 'model', session.effort ? `effort: ${session.effort}` : null, contextLine].filter(Boolean).join(' · '),
+    [
+      shownModel ?? 'model',
+      shownEffort ? `effort: ${shownEffort}` : null,
+      queued ? 'queued for next turn' : null,
+      contextLine,
+    ]
+      .filter(Boolean)
+      .join(' · '),
   );
 
   function show() {
-    [profile, model, effort, problem] = [session.provider_profile, session.model, session.effort, ''];
+    [profile, model, effort, problem] = [shownProfile, shownModel, shownEffort, ''];
     open = !open;
   }
 
@@ -111,17 +173,26 @@
     };
   });
 
-  async function apply() {
-    saving = true;
+  async function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, closeAfter: boolean) {
     problem = '';
+    const choice: Choice = { provider_profile: nextProfile, model: nextModel, effort: nextEffort };
+    if (busy(session)) {
+      queued = choice;
+      if (closeAfter) open = false;
+      return;
+    }
     try {
-      await configureSession(session.id, { provider_profile: profile, model, effort });
+      await configureSession(session.id, choice);
+      queued = null;
       await sessions.refresh();
-      open = false;
+      if (closeAfter) open = false;
     } catch (error) {
+      if (error instanceof ApiError && (error.code === 'session_busy' || error.status === 409)) {
+        queued = choice;
+        if (closeAfter) open = false;
+        return;
+      }
       problem = String((error as Error).message ?? error);
-    } finally {
-      saving = false;
     }
   }
 </script>
@@ -136,7 +207,7 @@
     title={label}
     onclick={show}
   >
-    <span class="name">{session.model ?? 'model'}</span>
+    <span class="name">{shownModel ?? 'model'}</span>
     {#if usage}
       <span class="sep" aria-hidden="true">·</span>
       <span class="ctx" class:near={percent !== null && percent >= NEAR}>
@@ -147,22 +218,34 @@
         <span class="share">{percent === null ? '—' : `${percent}%`}</span>
       </span>
     {/if}
-    {#if tier}
-      <span class="effort-capsules" aria-hidden="true">
-        {#each [1, 2, 3, 4] as step (step)}
+    {#if tier && tier.total > 0}
+      <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
+        {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
           <span class={step <= tier.n ? `lit ${tier.tone}` : ''}></span>
         {/each}
       </span>
     {/if}
   </button>
   {#if open}
-    <div class="pane nowheel holds-wheel" class:down bind:this={pane} style:transform={shift ? `translateX(${shift}px)` : undefined} role="dialog" aria-label="model for this session">
-      <ModelChoice bind:profile bind:model bind:effort />
+    <div
+      class="pane nowheel holds-wheel"
+      class:down
+      bind:this={pane}
+      style:transform={shift ? `translateX(${shift}px)` : undefined}
+      role="dialog"
+      aria-label="model for this session"
+    >
+      <ModelChoice
+        bind:profile
+        bind:model
+        bind:effort
+        currentProfile={shownProfile}
+        currentModel={shownModel}
+        autofocus
+        onpick={(p, m, e) => save(p, m, e, true)}
+        oneffort={(e) => save(profile, model, e, false)}
+      />
       {#if problem}<p class="problem">{problem}</p>{/if}
-      <div class="actions">
-        <span class="note">from the next turn on</span>
-        <button type="button" class="apply" disabled={!changed || saving} onclick={apply}>{saving ? 'switching…' : 'switch'}</button>
-      </div>
     </div>
   {/if}
 </span>
@@ -234,14 +317,14 @@
     stroke-linecap: round;
     transition: stroke-dasharray 300ms ease;
   }
-  /* Four individually rounded capsules along the bottom edge of the chip. */
+  /* Individually rounded capsules along the bottom edge of the chip, one per effort step the model supports. */
   .effort-capsules {
     position: absolute;
     right: 8px;
     bottom: 2.5px;
     left: 8px;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(var(--steps, 3), 1fr);
     gap: 4px;
     height: 3px;
     pointer-events: none;
@@ -267,8 +350,7 @@
     bottom: calc(100% + 8px);
     left: 0;
     z-index: 20;
-    width: min(340px, calc(100vw - 24px));
-    padding: 14px;
+    width: min(356px, calc(100vw - 24px));
     background: var(--surface);
     border-radius: 14px;
     box-shadow: var(--shadow-lg);
@@ -276,37 +358,11 @@
   .pane.down {
     top: calc(100% + 6px);
     bottom: auto;
-    left: 0;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 12px;
-  }
-  .note {
-    color: var(--faint);
-    font-size: calc(11.5px * var(--ui-scale));
-  }
-  .apply {
-    height: 30px;
-    padding: 0 14px;
-    color: var(--surface);
-    font: inherit;
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 560;
-    background: var(--accent);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .apply:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
   .problem {
-    margin: 8px 0 0;
+    margin: 0;
+    padding: 6px 12px 10px;
     color: var(--danger);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(12px * var(--ui-scale));
   }
 </style>
