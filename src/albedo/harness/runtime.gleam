@@ -155,8 +155,14 @@ pub fn observe_catalog(
 pub fn observe_loaded(
   runtime: Runtime,
   id: String,
+  waiting timeout: Int,
 ) -> Result(LoadedObservation, String) {
-  ask(runtime, 5000, runtime_state.ObserveLoaded(id, _), "loaded observation")
+  ask(
+    runtime,
+    timeout,
+    runtime_state.ObserveLoaded(id, _),
+    "loaded observation",
+  )
 }
 
 pub fn start(database: String) -> Result(Runtime, actor.StartError) {
@@ -455,7 +461,7 @@ pub fn resume_kernels(runtime: Runtime, awaited: fn(String) -> Nil) -> Nil {
 /// say. Answers without the session's actor, so any session may ask it of
 /// another.
 pub fn awaiting_jobs(runtime: Runtime, id: String) -> Bool {
-  case observe_loaded(runtime, id) {
+  case observe_loaded(runtime, id, waiting: 5000) {
     Ok(runtime_state.LoadedObservation(kernel: Some(observed), ..)) ->
       python.awaits_jobs(observed)
     _ -> False

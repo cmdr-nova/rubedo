@@ -1642,7 +1642,7 @@ pub fn reload(
           |> result.map_error(http_api.failure),
         )
         let changed = session.reload(worker)
-        let observed = runtime.observe_loaded(host, id)
+        let observed = runtime.observe_loaded(host, id, waiting: 5000)
         let loaded_revision = case changed {
           Ok(value) -> value.loaded_revision
           Error(_) ->

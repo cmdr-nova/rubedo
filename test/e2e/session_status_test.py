@@ -11,7 +11,8 @@ import urllib.error
 import urllib.parse
 import uuid
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text
+from harness import ROOT, Albedo, Provider, exclusive, latest_user, python, text
+from inspect_support import Inspection
 
 # Long enough for the daemon's sidebar pace plus a loaded test host.
 PUSH_SECONDS = 25
@@ -178,6 +179,47 @@ class SessionStatusPushTests(unittest.TestCase):
                 if glance["extension"] == "work"
             )
             self.assertEqual(glance["title"], "active work")
+
+
+# exclusive: holds the daemon's one runtime actor still
+@exclusive
+class RuntimeStallTests(unittest.TestCase):
+    def test_status_reads_wait_out_a_busy_runtime(self):
+        # The runtime stops kernels inline, so on a loaded host it can take
+        # seconds to answer. A session without a kernel asks it what is loaded;
+        # asking from the session's own actor failed every read of that session
+        # ("session capture unavailable") once the runtime took 5 s.
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(prepare=prepare) as app:
+            probe = Inspection(app, ROOT / "test/e2e/albedo_runtime_stall_probe.erl")
+            session = app.session()
+            reads = {}
+
+            def read(view):
+                try:
+                    with app.api(f"/sessions/{session}{view}") as response:
+                        reads[view] = (response.status, json.load(response))
+                except urllib.error.HTTPError as error:
+                    reads[view] = (error.code, json.load(error))
+
+            self.assertEqual(probe.call_json("suspend_json"), {"suspended": True})
+            try:
+                readers = [
+                    threading.Thread(target=read, args=(view,))
+                    for view in ("", "?view=status")
+                ]
+                for reader in readers:
+                    reader.start()
+                time.sleep(7)
+            finally:
+                self.assertEqual(probe.call_json("resume_json"), {"resumed": True})
+            for reader in readers:
+                reader.join(30)
+            self.assertEqual(reads[""][0], 200, reads[""])
+            self.assertEqual(reads["?view=status"][0], 200, reads["?view=status"])
+            self.assertEqual(reads["?view=status"][1]["kernel"]["state"], "none")
 
 
 if __name__ == "__main__":

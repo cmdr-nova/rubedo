@@ -83,59 +83,95 @@ pub fn announce_kernel(
 pub fn observe_kernel(
   state: session_state.State(message),
 ) -> Result(KernelObservation, String) {
+  kernel_observer(state)()
+}
+
+/// The kernel's facts as a read the caller finishes. A held kernel is observed
+/// now; without one only the runtime knows what is loaded, and the runtime
+/// stops kernels inline, so it can take seconds to answer: the caller waits
+/// for it, never the session's actor.
+pub fn kernel_observer(
+  state: session_state.State(message),
+) -> fn() -> Result(KernelObservation, String) {
   case state.kernel {
     None -> {
-      use loaded <- result.try(runtime.observe_loaded(state.host, state.info.id))
-      let phase = case state.booting {
-        Some(_) -> "booting"
-        None -> loaded.phase
-      }
-      Ok(
-        KernelObservation(
-          option.map(loaded.kernel, fn(observed) { observed.instance_id })
-            |> option.or(loaded.recorded_kernel_id),
-          option.then(loaded.kernel, fn(observed) { observed.build }),
-          phase,
-          preparation_stage(state.info.cwd, phase == "booting"),
-          option.then(loaded.kernel, fn(observed) { observed.stale }),
-          case loaded.kernel, phase {
-            Some(observed), _ -> Some(observed.live_job_count)
-            None, "none" -> Some(0)
-            _, _ -> None
-          },
-          case loaded.kernel, phase {
-            Some(observed), _ -> Some(observed.running_jobs)
-            None, "none" -> Some([])
-            _, _ -> None
-          },
-        ),
+      let #(host, id, cwd, booting) = #(
+        state.host,
+        state.info.id,
+        state.info.cwd,
+        state.booting != None,
       )
+      fn() {
+        use loaded <- result.try(runtime.observe_loaded(
+          host,
+          id,
+          waiting: runtime_state.observe_call_ms,
+        ))
+        Ok(loaded_observation(loaded, cwd, booting))
+      }
     }
     Some(kernel) -> {
-      let stage = preparation_stage(state.info.cwd, state.booting != None)
-      case runtime.kernel_observation(kernel) {
-        Ok(observed) ->
-          Ok(KernelObservation(
-            Some(observed.instance_id),
-            observed.build,
-            case state.booting, observed.linked {
-              Some(_), _ -> "booting"
-              None, True -> "attached"
-              None, False -> "reattaching"
-            },
-            stage,
-            observed.stale,
-            Some(observed.live_job_count),
-            Some(observed.running_jobs),
-          ))
-        Error(_) ->
-          case runtime.alive(kernel) {
-            True -> Error("kernel observation unavailable")
-            False ->
-              Ok(KernelObservation(None, None, "lost", stage, None, None, None))
-          }
-      }
+      let observed = held_observation(state, kernel)
+      fn() { observed }
     }
+  }
+}
+
+fn loaded_observation(
+  loaded: runtime_state.LoadedObservation,
+  cwd: String,
+  booting: Bool,
+) -> KernelObservation {
+  let phase = case booting {
+    True -> "booting"
+    False -> loaded.phase
+  }
+  KernelObservation(
+    option.map(loaded.kernel, fn(observed) { observed.instance_id })
+      |> option.or(loaded.recorded_kernel_id),
+    option.then(loaded.kernel, fn(observed) { observed.build }),
+    phase,
+    preparation_stage(cwd, phase == "booting"),
+    option.then(loaded.kernel, fn(observed) { observed.stale }),
+    case loaded.kernel, phase {
+      Some(observed), _ -> Some(observed.live_job_count)
+      None, "none" -> Some(0)
+      _, _ -> None
+    },
+    case loaded.kernel, phase {
+      Some(observed), _ -> Some(observed.running_jobs)
+      None, "none" -> Some([])
+      _, _ -> None
+    },
+  )
+}
+
+fn held_observation(
+  state: session_state.State(message),
+  kernel: runtime.Session,
+) -> Result(KernelObservation, String) {
+  let stage = preparation_stage(state.info.cwd, state.booting != None)
+  case runtime.kernel_observation(kernel) {
+    Ok(observed) ->
+      Ok(KernelObservation(
+        Some(observed.instance_id),
+        observed.build,
+        case state.booting, observed.linked {
+          Some(_), _ -> "booting"
+          None, True -> "attached"
+          None, False -> "reattaching"
+        },
+        stage,
+        observed.stale,
+        Some(observed.live_job_count),
+        Some(observed.running_jobs),
+      ))
+    Error(_) ->
+      case runtime.alive(kernel) {
+        True -> Error("kernel observation unavailable")
+        False ->
+          Ok(KernelObservation(None, None, "lost", stage, None, None, None))
+      }
   }
 }
 

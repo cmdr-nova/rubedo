@@ -71,7 +71,7 @@ pub fn kernel_host_ownership_does_not_grow_with_the_swarm_test() -> Nil {
     let id = "dormant-" <> int.to_string(n)
     session_fixture.create(host, id, workspace)
     let assert Ok(_) = runtime.peek_commands(host, id, workspace)
-    let assert Ok(observed) = runtime.observe_loaded(host, id)
+    let assert Ok(observed) = runtime.observe_loaded(host, id, waiting: 5000)
     observed.kernel |> should.equal(None)
     observed.phase |> should.equal("none")
   })
@@ -247,7 +247,8 @@ pub fn failed_publication_never_restores_a_dead_kernel_test() -> Nil {
   retained |> should.equal(None)
   runtime.alive(old) |> should.be_false
   string.contains(reason, "publication refused") |> should.be_true
-  let assert Ok(loaded) = runtime.observe_loaded(host, "publication")
+  let assert Ok(loaded) =
+    runtime.observe_loaded(host, "publication", waiting: 5000)
   loaded.loaded_revision |> should.equal(None)
   loaded.kernel |> should.equal(None)
   let assert Ok(chosen) = selection.overrides(ledger, "publication")
