@@ -443,25 +443,28 @@
   }
   .group-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
-    padding: 6px 8px 3px;
-    color: var(--muted);
+    padding: 7px 10px 3px;
+    color: color-mix(in oklab, var(--text) 65%, var(--muted));
     font-size: calc(11px * var(--ui-scale));
     font-weight: 600;
+    line-height: 1.2;
     letter-spacing: -0.01em;
   }
   .group-head .count {
-    color: var(--faint);
+    color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
+    font-size: calc(10.5px * var(--ui-scale));
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
   .group-head::after {
     content: '';
     flex: 1;
+    align-self: center;
     height: 1px;
-    background: color-mix(in oklab, var(--text) 8%, transparent);
+    background: color-mix(in oklab, var(--text) 12%, transparent);
   }
   .row {
     position: relative;
@@ -532,7 +535,7 @@
   }
   .ctx {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-family: var(--mono);
     font-size: calc(11px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
