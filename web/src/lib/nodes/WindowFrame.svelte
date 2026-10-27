@@ -66,6 +66,9 @@
   .window.auto-height {
     height: auto;
   }
+  .window.auto-height .body {
+    overflow: visible;
+  }
   header {
     position: relative;
     z-index: 10;

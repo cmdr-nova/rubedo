@@ -26,15 +26,9 @@
 </script>
 
 <WindowFrame {id} selected={!!selected} {title} autoHeight minWidth={CHIP.minWidth} minHeight={CHIP.minHeight}>
-  {#snippet meta()}
-    {#if data.chip === 'model' && session}
-      <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down undocked />
-    {/if}
-  {/snippet}
-
   {#if data.chip === 'model'}
     {#if session}
-      <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} inline />
+      <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down inline />
     {/if}
   {:else if data.chip === 'artifacts'}
     <ArtifactsButton

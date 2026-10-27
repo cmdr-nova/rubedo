@@ -11,6 +11,30 @@ export type HistoryEntry = components['schemas']['HistoryEntry'];
 /** Where compaction starts when no strategy threshold was observed; the share turns to a warning from here. */
 export const NEAR = 90;
 
+export type EffortTone = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+
+/** Maps a provider effort identifier to one of the five visual effort tiers. */
+export function effortTone(level: string | null | undefined): EffortTone | null {
+  switch (level) {
+    case 'none':
+    case 'off':
+      return 'none';
+    case 'minimal':
+    case 'extra-low':
+    case 'low':
+      return 'low';
+    case 'medium':
+      return 'medium';
+    case 'high':
+      return 'high';
+    case 'xhigh':
+    case 'max':
+      return 'xhigh';
+    default:
+      return null;
+  }
+}
+
 export type SegmentKey = 'sys' | 'msg' | 'tool' | 'img';
 
 export interface ContextSegment {

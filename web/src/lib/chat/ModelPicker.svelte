@@ -5,6 +5,7 @@
     cacheExpiryAt,
     computeSegments,
     contextTokens,
+    effortTone,
     formatCountdown,
     isCacheWarm,
     NEAR,
@@ -17,6 +18,7 @@
     type SegmentKey,
     type Usage,
   } from '../context';
+  import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import { sessions } from '../sessions.svelte';
@@ -30,7 +32,6 @@
     usage = null,
     entries = [],
     down = false,
-    undocked = false,
     inline = false,
   }: {
     session: Session;
@@ -38,9 +39,7 @@
     entries?: HistoryEntry[];
     /** Opens the pane below the chip (window title bar, phone top bar) rather than above it. */
     down?: boolean;
-    /** In the undocked context window's title bar: keeps the model selector popout, omits the hover tooltip. */
-    undocked?: boolean;
-    /** In the undocked context window's body: renders the interactive context meter directly. */
+    /** In the undocked context window's body: renders the interactive context meter and model pill directly. */
     inline?: boolean;
   } = $props();
   let open = $state(false);
@@ -77,7 +76,7 @@
 
   $effect(() => {
     const prof = shownProfile;
-    if (inline || !prof || modelEfforts?.profile === prof) return;
+    if (!prof || modelEfforts?.profile === prof) return;
     const controller = new AbortController();
     models(prof)
       .then((list) => {
@@ -197,31 +196,14 @@
     });
   });
 
-  function effortTone(level: string | null): string | null {
-    switch (level) {
-      case 'none':
-      case 'off':
-        return 'none';
-      case 'minimal':
-      case 'extra-low':
-      case 'low':
-        return 'low';
-      case 'medium':
-        return 'medium';
-      case 'high':
-        return 'high';
-      case 'xhigh':
-      case 'max':
-        return 'xhigh';
-      default:
-        return null;
-    }
-  }
+  const knownEfforts = $derived(
+    (shownModel && modelEfforts?.profile === shownProfile ? modelEfforts.byModel.get(shownModel) : undefined) ?? [],
+  );
 
   const tier = $derived.by(() => {
     const tone = effortTone(shownEffort);
     if (!tone) return null;
-    const known = shownModel && modelEfforts?.profile === shownProfile ? modelEfforts.byModel.get(shownModel) : undefined;
+    const known = knownEfforts.length ? knownEfforts : undefined;
     // Like TUI's effortSteps: 'none' and 'off' fill 0 capsules; positive tiers fill 1..steps.length.
     const steps = known ? known.filter((id) => id !== 'none' && id !== 'off') : null;
     if (steps && steps.length > 0) {
@@ -261,7 +243,7 @@
   }
 
   $effect(() => {
-    if (!hoveredPill || open || undocked || inline) return;
+    if (!hoveredPill || open || inline) return;
     shift = 0;
     queueMicrotask(() => (shift = clampX(tipEl)));
   });
@@ -356,9 +338,52 @@
   {/if}
 {/snippet}
 
+{#snippet choicePane()}
+  {#if open}
+    <div
+      class="pane nowheel holds-wheel"
+      class:down
+      bind:this={pane}
+      style:transform={shift ? `translateX(${shift}px)` : undefined}
+      role="dialog"
+      aria-label="model for this session"
+    >
+      <ModelChoice
+        bind:profile
+        bind:model
+        bind:effort
+        currentProfile={shownProfile}
+        currentModel={shownModel}
+        autofocus
+        onpick={(p, m, e) => save(p, m, e, true)}
+        oneffort={(e) => save(profile, model, e, false)}
+      />
+      {#if problem}<p class="problem">{problem}</p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#if inline}
-  <div class="picker inline-meter nodrag" role="group" onmouseleave={() => (hoveredSeg = null)}>
+  <div class="picker inline-meter nodrag" class:open bind:this={picker} role="group" onmouseleave={() => (hoveredSeg = null)}>
     {@render meterContent()}
+    <div class="inline-controls">
+      <div class="model-pick-wrap">
+        <button type="button" class="model-pick-row model-chip" aria-expanded={open} aria-label={label} onclick={show}>
+          <span class="mp-left">
+            <span class="mp-name">{shownModel ?? 'model'}</span>
+            {#if shownProfile}
+              <span class="mp-prof">{shownProfile}</span>
+            {/if}
+          </span>
+          <span class="mp-chev" aria-hidden="true">▾</span>
+        </button>
+        {@render choicePane()}
+      </div>
+      {#if knownEfforts.length > 0}
+        <EffortBar efforts={knownEfforts} value={shownEffort} onpick={(opt) => save(shownProfile, shownModel, opt, false)} />
+      {/if}
+      {#if problem && !open}<p class="problem">{problem}</p>{/if}
+    </div>
   </div>
 {:else}
   <span
@@ -418,7 +443,7 @@
         </span>
       {/if}
     </button>
-    {#if !open && !undocked && contextLine}
+    {#if !open && contextLine}
       <div
         class="tip"
         class:down
@@ -430,28 +455,7 @@
         {@render meterContent()}
       </div>
     {/if}
-    {#if open}
-      <div
-        class="pane nowheel holds-wheel"
-        class:down
-        bind:this={pane}
-        style:transform={shift ? `translateX(${shift}px)` : undefined}
-        role="dialog"
-        aria-label="model for this session"
-      >
-        <ModelChoice
-          bind:profile
-          bind:model
-          bind:effort
-          currentProfile={shownProfile}
-          currentModel={shownModel}
-          autofocus
-          onpick={(p, m, e) => save(p, m, e, true)}
-          oneffort={(e) => save(profile, model, e, false)}
-        />
-        {#if problem}<p class="problem">{problem}</p>{/if}
-      </div>
-    {/if}
+    {@render choicePane()}
   </span>
 {/if}
 
@@ -502,6 +506,56 @@
     height: 28px;
     padding-bottom: 4px;
   }
+  .inline-controls {
+    --effort-track: color-mix(in oklab, var(--surface) 55%, var(--well));
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    background: var(--well);
+    border-radius: 10px;
+  }
+  .model-pick-wrap {
+    position: relative;
+  }
+  .model-chip.model-pick-row {
+    width: 100%;
+    height: auto;
+    justify-content: space-between;
+    padding: 6px 8px;
+    line-height: 1.25;
+    background: none;
+    border-radius: 7px;
+  }
+  .model-chip.model-pick-row:hover,
+  .model-chip.model-pick-row[aria-expanded='true'] {
+    background: var(--hover);
+  }
+  .mp-left {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mp-name {
+    font-size: calc(12px * var(--ui-scale));
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mp-prof {
+    flex: none;
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--ui-scale));
+    color: var(--muted);
+  }
+  .mp-chev {
+    flex: none;
+    color: var(--muted);
+    font-size: calc(11px * var(--ui-scale));
+  }
+
   .model-chip:hover,
   .model-chip[aria-expanded='true'] {
     color: var(--text);
