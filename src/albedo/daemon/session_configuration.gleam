@@ -319,9 +319,12 @@ pub fn commit_in(
   })
 }
 
-/// Puts a pinned session before another pinned one, or last, and numbers the
-/// pins from 0 again. Only rows whose number changes are written; the other
-/// sessions among them are returned, for the caller to announce.
+/// Puts a pinned session before another pinned one, or last. Only the pins
+/// whose number must change are written: the moved one alone when a free
+/// number lies between its new neighbours, else the fewest neighbours shifted
+/// toward a free number. Returns the other sessions it renumbered, for the
+/// caller to announce. Their configuration revision stays: a pin number is
+/// never written from what a client read, so it cannot conflict with an edit.
 fn move_pin(
   db: sqlight.Connection,
   id: String,
@@ -344,43 +347,30 @@ fn move_pin(
           },
         ),
       )
-      let others =
-        list.filter_map(pins, fn(pin) {
-          case pin.0 == id {
-            True -> Error(Nil)
-            False -> Ok(pin.0)
-          }
-        })
-      use placed <- result.try(case target {
-        None -> Ok(list.append(others, [id]))
+      let #(moved, others) = list.partition(pins, fn(pin) { pin.0 == id })
+      let current = case moved {
+        [#(_, order), ..] -> order
+        [] -> -1
+      }
+      use #(earlier, later) <- result.try(case target {
+        None -> Ok(#(others, []))
         Some(target) ->
-          case list.contains(others, target) {
-            False -> Error("pin_target_invalid")
-            True ->
-              Ok(
-                list.flat_map(others, fn(pin) {
-                  case pin == target {
-                    True -> [id, pin]
-                    False -> [pin]
-                  }
-                }),
-              )
+          case list.split_while(others, fn(pin) { pin.0 != target }) {
+            #(_, []) -> Error("pin_target_invalid")
+            split -> Ok(split)
           }
       })
-      let moved =
-        list.index_map(placed, fn(pin, order) { #(pin, order) })
-        |> list.filter(fn(entry) { !list.contains(pins, entry) })
+      let changed = place(id, current, list.reverse(earlier), later)
       use _ <- result.try(
-        list.try_each(moved, fn(entry) {
-          store.run(
-            db,
-            "UPDATE sessions SET pin_order=?,config_revision=config_revision+1 WHERE id=?",
-            [sqlight.int(entry.1), sqlight.text(entry.0)],
-          )
+        list.try_each(changed, fn(entry) {
+          store.run(db, "UPDATE sessions SET pin_order=? WHERE id=?", [
+            sqlight.int(entry.1),
+            sqlight.text(entry.0),
+          ])
         }),
       )
       Ok(
-        list.filter_map(moved, fn(entry) {
+        list.filter_map(changed, fn(entry) {
           case entry.0 == id {
             True -> Error(Nil)
             False -> Ok(entry.0)
@@ -388,6 +378,69 @@ fn move_pin(
         }),
       )
     }
+  }
+}
+
+/// The new numbers when `id`, numbered `current`, goes after `before` (nearest
+/// first) and ahead of `after`. Pin numbers are never negative.
+pub fn place(
+  id: String,
+  current: Int,
+  before: List(#(String, Int)),
+  after: List(#(String, Int)),
+) -> List(#(String, Int)) {
+  let low = case before {
+    [#(_, order), ..] -> order + 1
+    [] -> 0
+  }
+  case after {
+    [] if current >= low -> []
+    [] -> [#(id, low)]
+    [#(_, next), ..] if current >= low && current < next -> []
+    [#(_, next), ..] if low < next -> [#(id, { low + next - 1 } / 2)]
+    [#(_, next), ..] -> {
+      let up = shift_up(after, low, [#(id, low)])
+      let down = case next > 0 {
+        True -> shift_down(before, next - 1, [#(id, next - 1)])
+        False -> Error(Nil)
+      }
+      case down {
+        Ok(down) ->
+          case list.length(down) < list.length(up) {
+            True -> down
+            False -> up
+          }
+        Error(Nil) -> up
+      }
+    }
+  }
+}
+
+/// Numbers the pins above `previous` until one already is.
+fn shift_up(
+  pins: List(#(String, Int)),
+  previous: Int,
+  shifted: List(#(String, Int)),
+) -> List(#(String, Int)) {
+  case pins {
+    [#(pin, order), ..rest] if order <= previous ->
+      shift_up(rest, previous + 1, [#(pin, previous + 1), ..shifted])
+    _ -> shifted
+  }
+}
+
+/// Numbers the pins, nearest first, below `next` until one already is; an
+/// error when that would go below 0.
+fn shift_down(
+  pins: List(#(String, Int)),
+  next: Int,
+  shifted: List(#(String, Int)),
+) -> Result(List(#(String, Int)), Nil) {
+  case pins {
+    [#(_, order), ..] if order >= next && next == 0 -> Error(Nil)
+    [#(pin, order), ..rest] if order >= next ->
+      shift_down(rest, next - 1, [#(pin, next - 1), ..shifted])
+    _ -> Ok(shifted)
   }
 }
 

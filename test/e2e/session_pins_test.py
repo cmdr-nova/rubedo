@@ -12,7 +12,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, text, wait_until
+from harness import Albedo, Provider, exclusive, text, wait_until
 
 
 class SessionPinsTests(unittest.TestCase):
@@ -129,6 +129,24 @@ class SessionPinsTests(unittest.TestCase):
         self.patch(second, {"pinned": True, "pin_before": first})
         self.assertEqual(self.pinned(), [second, first])
 
+    def test_a_move_leaves_the_pins_outside_it_alone(self):
+        first, second, third = self.sessions
+        gap = self.app.session()
+        for session in (first, gap, second, third):
+            self.patch(session, {"pinned": True})
+        self.patch(gap, {"pinned": False})
+        route = f"/sessions/{third}?view=configuration"
+        with self.app.api(route) as response:
+            response.read()
+            stale = response.headers["ETag"]
+        self.patch(second, {"pin_before": first})
+        self.assertEqual(self.pinned(), [second, first, third])
+        # The third pin kept its number, so an edit against its read still lands.
+        self.patch(third, {"archived": True}, etag=stale)
+
+    # Pin numbers are daemon-wide: on the shared daemon another test's pins can
+    # leave a free number before ours, and the move would need no renumbering.
+    @exclusive
     def test_a_move_announces_the_sessions_it_renumbered(self):
         first, second, third = self.sessions
         for session in self.sessions:
@@ -152,6 +170,7 @@ class SessionPinsTests(unittest.TestCase):
         # The third pin kept its number, so there is nothing to tell its readers.
         self.assertNotIn(third, announced())
 
+    @exclusive
     def test_a_move_renumbers_the_pins_other_clients_read(self):
         first, second, _ = self.sessions
         self.patch(first, {"pinned": True})
