@@ -58,7 +58,7 @@
     const read = () => {
       const chosen = document.getSelection();
       const range = chosen?.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
-      const typing = document.activeElement?.matches('textarea, input');
+      const typing = document.activeElement?.matches('textarea, input, [contenteditable]:not([contenteditable="false"])');
       const target = range && !typing ? textTarget(range) : undefined;
       if (target) selection.current = { target, range: range!.cloneRange() };
       else if (selection.current?.range) selection.current = null;

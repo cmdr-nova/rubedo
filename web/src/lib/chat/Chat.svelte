@@ -3,6 +3,7 @@
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { copyText, interruptSession, uuidv7, type Session } from '../api';
+  import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
   import { compose, drafts } from '../notes';
@@ -20,7 +21,6 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
-  import ContextMeter from './ContextMeter.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { catalogue, invoke, type Command } from '../commands';
 
@@ -34,7 +34,15 @@
     windowId,
     inline = false,
     handle,
-  }: { sessionId: string; session: Session | undefined; windowId: string; inline?: boolean; handle?: Snippet } = $props();
+    onusage,
+  }: {
+    sessionId: string;
+    session: Session | undefined;
+    windowId: string;
+    inline?: boolean;
+    handle?: Snippet;
+    onusage?: (usage: Usage | null) => void;
+  } = $props();
 
   let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
   /** A job's output opened inside the phone's chat, where there is no canvas to put a window on. */
@@ -61,6 +69,9 @@
   const running = $derived(busy(view));
   $effect(() => {
     transcript.running = running;
+  });
+  $effect(() => {
+    onusage?.(transcript.usage);
   });
   let copied = $state<string | null>(null);
 
@@ -164,7 +175,10 @@
 
   async function toBottom() {
     await tick();
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    autoScrolling = true;
+    scroller.scrollTop = scroller.scrollHeight;
+    requestAnimationFrame(() => (autoScrolling = false));
   }
 
   // On a phone the composer floats over the thread, which scrolls on under it;
@@ -175,13 +189,36 @@
     if (pinned) toBottom();
   });
 
+  let scrolling = $state(false);
+  let selecting = $state(false);
+  let autoScrolling = false;
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+
   function scrolled() {
     if (!scroller) return;
+    if (inline && settled && !autoScrolling) {
+      scrolling = true;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => (scrolling = false), 550);
+    }
     const was = pinned;
     pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
     if (was && !pinned) leftAt = end;
     else if (pinned) leftAt = null;
   }
+
+  $effect(() => {
+    if (!inline) return;
+    const checkSelection = () => {
+      const sel = document.getSelection();
+      selecting = Boolean(sel && sel.rangeCount > 0 && !sel.isCollapsed);
+    };
+    document.addEventListener('selectionchange', checkSelection);
+    return () => {
+      clearTimeout(scrollTimer);
+      document.removeEventListener('selectionchange', checkSelection);
+    };
+  });
 
   // Back to the end in a quarter second however far it is (the browser's own
   // smooth scroll crawls over a long chat); a wheel or touch takes over.
@@ -263,9 +300,16 @@
   }
 </script>
 
-{#snippet modelChip()}<ModelPicker session={session!} /><ContextMeter session={session!} {transcript} />{/snippet}
-
 <div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
+  {#if inline}
+    <div class="top-chips" class:hidden={scrolling || selecting}>
+      {#if session}<ModelPicker {session} usage={transcript.usage} down />{:else}<span></span>{/if}
+      <span class="top-tools">
+        <ArtifactsButton {sessionId} busy={running} onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
+        <JobsButton {sessionId} onopen={(job) => (terminal = { job, command: '' })} />
+      </span>
+    </div>
+  {/if}
   <div class="scroller nowheel" bind:this={scroller} onscroll={scrolled}>
     {#if !settled && !transcript.error}
       <!-- Shaped like the end of a typical chat, as measured at phone width:
@@ -412,12 +456,8 @@
           {/key}
         </section>
       {/if}
-      <span class="jobs">
-        <ArtifactsButton {sessionId} busy={running} up onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
-        <JobsButton {sessionId} up onopen={(job) => (terminal = { job, command: '' })} />
-      </span>
     {/if}
-    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommand={command} compact={inline} extra={session && !inline ? modelChip : undefined} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 
@@ -437,12 +477,48 @@
     position: relative;
     zoom: 1;
   }
-  /* The thread ends clear of the floating composer and the handle above it. */
+  /* The thread starts clear of the top chips and ends clear of the floating composer and handle. */
   .inline .thread {
     gap: 12px;
-    padding: 12px 16px calc(var(--dock, 0px) + 32px);
+    padding: 46px 16px calc(var(--dock, 0px) + 32px);
     font-size: calc(16px * var(--canvas-scale));
     line-height: 1.55;
+  }
+  .top-chips {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    left: 12px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    pointer-events: none;
+    transition: opacity 200ms ease, transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .top-chips > :global(*) {
+    pointer-events: auto;
+  }
+  .top-chips.hidden {
+    opacity: 0;
+    transform: translateY(-10px);
+    pointer-events: none;
+  }
+  .top-chips.hidden > :global(*) {
+    pointer-events: none;
+  }
+  .top-tools {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+  }
+  /* Opaque floating pill surface so scrolling text underneath never collides with the chip ink. */
+  .top-chips :global(.model-chip),
+  .top-chips :global(.menu .icon) {
+    background: var(--field);
+    box-shadow: var(--shadow);
   }
   .inline .dock {
     position: absolute;
@@ -735,12 +811,6 @@
   .inline-artifact header button:hover {
     color: var(--text);
     background: var(--hover);
-  }
-  .jobs {
-    display: flex;
-    gap: 2px;
-    align-self: flex-start;
-    margin: 0 0 4px 6px;
   }
   .bubble {
     max-width: 85%;

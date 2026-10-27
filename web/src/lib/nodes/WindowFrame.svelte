@@ -80,7 +80,7 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     color: var(--muted);
     font-size: calc(12px * var(--canvas-scale));
   }

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onMount } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
   import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
   import type { Draft } from './drafts';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
   // sent, in `draft`, which outlives this composer. Images come by paste,
-  // drop or the picker; each leaves a marker in the text where it was attached.
+  // drop or the picker; each sits inline in the sentence as a 36×28 tile
+  // that serializes back to `[Image #n]`.
   let {
     draft,
     onsend,
@@ -14,7 +15,6 @@
     onstop,
     busy,
     compact = false,
-    extra,
     commands = [],
     oncommand,
     placeholder = 'message albedo…',
@@ -26,10 +26,8 @@
     onpopout?: (text: string) => void;
     onstop?: () => Promise<void>;
     busy: boolean;
-    /** One row, as a phone wants it: the working note moves into the placeholder. */
+    /** Phone composer: compact floating beam with mobile font sizing. */
     compact?: boolean;
-    /** More controls for the bar, after the picture button: the chat's model chip. */
-    extra?: Snippet;
     /** The session's slash commands; a line starting with one runs it instead of sending. */
     commands?: Command[];
     oncommand?: (command: Command, rest: string) => void;
@@ -55,10 +53,12 @@
   $effect(() => {
     draft.text = text;
   });
-  let field = $state<HTMLTextAreaElement>();
+  let editor = $state<HTMLDivElement>();
   let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
   let notice = $state('');
+  let hovered = $state<{ n: number; left: number; bottom: number } | null>(null);
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   // svelte-ignore state_referenced_locally
   const images = draft.images;
 
@@ -71,29 +71,148 @@
     highlighted = 0;
   });
 
-  function complete(command: Command) {
-    text = command.slash_name + (command.arguments.length || commands.some((other) => other.slash_name === command.slash_name && other.arguments.length) ? ' ' : '');
-    field?.focus();
-  }
   const ready = $derived(text.trim().length > 0 || marked.length > 0 || attached > 0);
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
+
+  const MARKER_SPLIT = /(\[Image #\d+\])/g;
+  const MARKER_EXACT = /^\[Image #(\d+)\]$/;
+
+  function makeTile(n: number, image: Attached): HTMLSpanElement {
+    const tile = document.createElement('span');
+    tile.className = 'inline-tile';
+    tile.contentEditable = 'false';
+    tile.dataset.image = String(n);
+    const img = document.createElement('img');
+    img.src = image.preview;
+    img.alt = marker(n);
+    const num = document.createElement('span');
+    num.className = 'tile-num';
+    num.textContent = `#${n}`;
+    tile.append(img, num);
+    tile.addEventListener('pointerenter', () => showHover(n, tile));
+    tile.addEventListener('pointerleave', scheduleHideHover);
+    tile.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (hovered?.n === n) hovered = null;
+      else showHover(n, tile);
+    });
+    return tile;
+  }
+
+  function showHover(n: number, tile: HTMLElement) {
+    clearTimeout(hoverTimer);
+    if (!editor) return;
+    const host = editor.closest('.composer')?.getBoundingClientRect();
+    const rect = tile.getBoundingClientRect();
+    if (!host) return;
+    const center = rect.left - host.left + rect.width / 2;
+    const clamped = Math.max(82, Math.min(host.width - 82, center));
+    const bottom = host.bottom - rect.top + 8;
+    hovered = { n, left: clamped, bottom };
+  }
+
+  function scheduleHideHover() {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => (hovered = null), 140);
+  }
+
+  /** Serializes the contenteditable DOM back into plain text + `[Image #n]` markers. */
+  function serialize(root: Node): string {
+    let out = '';
+    const children = root.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i];
+      if (node.nodeType === Node.TEXT_NODE) {
+        out += (node.textContent ?? '').replace(/ /g, ' ');
+      } else if (node instanceof HTMLElement) {
+        const imgN = node.dataset.image;
+        if (imgN) {
+          out += marker(Number(imgN));
+        } else if (node.tagName === 'BR') {
+          // A trailing <br> added by the browser at the end of a block is not an extra newline.
+          if (i < children.length - 1 || root !== editor) out += '\n';
+        } else if (node.tagName === 'DIV' || node.tagName === 'P') {
+          if (out.length > 0 && !out.endsWith('\n')) out += '\n';
+          out += serialize(node);
+        } else {
+          out += serialize(node);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Renders `value` (including `[Image #n]` tiles) into the contenteditable element. */
+  function renderToDom(value: string, focusEnd = false) {
+    if (!editor) return;
+    editor.replaceChildren();
+    if (value) {
+      for (const part of value.split(MARKER_SPLIT)) {
+        if (!part) continue;
+        const match = MARKER_EXACT.exec(part);
+        const n = match ? Number(match[1]) : 0;
+        const image = n ? images.get(n) : undefined;
+        if (n && image) editor.append(makeTile(n, image));
+        else editor.append(document.createTextNode(part));
+      }
+    }
+    if (focusEnd) placeCaretAtEnd();
+  }
+
+  function placeCaretAtEnd() {
+    if (!editor) return;
+    editor.focus();
+    const sel = document.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function onInput() {
+    if (!editor) return;
+    const next = serialize(editor);
+    // When everything is deleted, the browser leaves a lone <br> that pushes
+    // ::after onto a second line; clearing it keeps the empty beam 1 line tall.
+    if (!next && editor.childNodes.length) editor.replaceChildren();
+    text = next;
+    if (hovered && !images.has(hovered.n)) hovered = null;
+  }
+
+  onMount(() => {
+    renderToDom(text, false);
+    return () => clearTimeout(hoverTimer);
+  });
+
+  function setText(next: string, focusEnd = false) {
+    text = next;
+    renderToDom(next, focusEnd);
+  }
+
+  function complete(command: Command) {
+    const next = command.slash_name + (command.arguments.length || commands.some((other) => other.slash_name === command.slash_name && other.arguments.length) ? ' ' : '');
+    setText(next, true);
+  }
 
   function send() {
     if (!ready) return;
     const typed = oncommand && !marked.length ? parse(commands, text) : null;
     if (typed) {
       oncommand!(typed.command, typed.rest);
-      text = '';
+      setText('', false);
       notice = '';
+      hovered = null;
       return;
     }
     const message = resolve(text, images);
     onsend(message.text, message.images);
-    text = '';
     images.clear();
     draft.next = 0;
     notice = '';
-    field?.focus();
+    hovered = null;
+    setText('', true);
   }
 
   async function attach(files: Iterable<File>) {
@@ -103,25 +222,78 @@
     notice = chosen.length > room ? `a message carries at most ${MAX_IMAGES} images` : '';
     for (const file of chosen.slice(0, Math.max(0, room))) {
       const image = await readImage(file);
-      images.set(++draft.next, image);
-      insert(marker(draft.next));
+      const n = ++draft.next;
+      images.set(n, image);
+      insertTile(n, image);
     }
   }
 
-  /** Puts text at the cursor, spaced from its neighbours. */
-  function insert(piece: string) {
-    const at = field?.selectionStart ?? text.length;
-    const end = field?.selectionEnd ?? at;
-    const before = text.slice(0, at);
-    const spaced = (before && !/\s$/.test(before) ? ' ' : '') + piece + ' ';
-    text = before + spaced + text.slice(end);
-    const cursor = at + spaced.length;
-    queueMicrotask(() => field?.setSelectionRange(cursor, cursor));
+  /** Inserts an inline tile at the caret (or at the end of the field), spaced from neighbours. */
+  function insertTile(n: number, image: Attached) {
+    if (!editor) {
+      const prefix = text && !/\s$/.test(text) ? ' ' : '';
+      text = `${text}${prefix}${marker(n)} `;
+      return;
+    }
+    editor.focus();
+    const sel = document.getSelection();
+    const tile = makeTile(n, image);
+    const after = document.createTextNode(' ');
+    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const before = range.startContainer.nodeType === Node.TEXT_NODE
+        ? (range.startContainer.textContent ?? '').slice(0, range.startOffset)
+        : '';
+      if (before && !/\s$/.test(before)) {
+        const lead = document.createTextNode(' ');
+        range.insertNode(lead);
+        range.setStartAfter(lead);
+        range.collapse(true);
+      }
+      range.insertNode(tile);
+      range.setStartAfter(tile);
+      range.collapse(true);
+      range.insertNode(after);
+      range.setStartAfter(after);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } else {
+      if (editor.childNodes.length && !(editor.lastChild?.textContent ?? '').endsWith(' ')) {
+        editor.append(document.createTextNode(' '));
+      }
+      editor.append(tile, after);
+      placeCaretAtEnd();
+    }
+    text = serialize(editor);
+  }
+
+  /** Inserts plain text at the current caret inside the contenteditable field. */
+  function insertPlainText(plain: string) {
+    if (!editor) return;
+    editor.focus();
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount || !editor.contains(sel.anchorNode)) {
+      editor.append(document.createTextNode(plain));
+      placeCaretAtEnd();
+    } else {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const node = document.createTextNode(plain);
+      range.insertNode(node);
+      range.setStartAfter(node);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    text = serialize(editor);
   }
 
   function remove(n: number) {
-    text = unmark(text, n);
+    hovered = null;
     images.delete(n);
+    setText(unmark(text, n), true);
   }
 
   function keydown(event: KeyboardEvent) {
@@ -139,7 +311,7 @@
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        text = '';
+        setText('', false);
         return;
       }
     }
@@ -152,14 +324,26 @@
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       send();
+      return;
+    }
+    if (event.key === 'Enter' && event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      insertPlainText('\n');
     }
   }
 
   function paste(event: ClipboardEvent) {
     const files = [...(event.clipboardData?.files ?? [])].filter(attachable);
-    if (!files.length) return;
-    event.preventDefault();
-    attach(files);
+    if (files.length) {
+      event.preventDefault();
+      attach(files);
+      return;
+    }
+    const plain = event.clipboardData?.getData('text/plain');
+    if (plain !== undefined) {
+      event.preventDefault();
+      insertPlainText(plain);
+    }
   }
 
   function drop(event: DragEvent) {
@@ -168,6 +352,13 @@
     event.preventDefault();
     attach(event.dataTransfer.files);
   }
+
+  // Keep DOM in sync if draft.text is reset externally.
+  $effect(() => {
+    if (editor && text !== serialize(editor)) {
+      renderToDom(text, false);
+    }
+  });
 </script>
 
 <form
@@ -195,51 +386,74 @@
       {/each}
     </ul>
   {/if}
-  {#if marked.length}
-    <ul class="images" aria-label="attached images">
-      {#each marked as n (n)}
-        <li>
-          <img src={images.get(n)!.preview} alt={marker(n)} />
-          <span class="number">#{n}</span>
-          <button type="button" class="drop" aria-label="remove image {n}" title="remove" onclick={() => remove(n)}>
-            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
-          </button>
-        </li>
-      {/each}
-    </ul>
+
+  {#if hovered && images.has(hovered.n)}
+    <div
+      class="tile-loupe"
+      role="group"
+      aria-label="attached image {hovered.n}"
+      style:left="{hovered.left}px"
+      style:bottom="{hovered.bottom}px"
+      onpointerenter={() => clearTimeout(hoverTimer)}
+      onpointerleave={scheduleHideHover}
+    >
+      <img src={images.get(hovered.n)!.preview} alt={marker(hovered.n)} />
+      <span class="loupe-num">#{hovered.n}</span>
+      <button type="button" class="loupe-drop" aria-label="remove image {hovered.n}" title="remove" onclick={() => remove(hovered!.n)}>
+        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+      </button>
+    </div>
   {/if}
-  <textarea bind:this={field} bind:value={text} onkeydown={keydown} onpaste={paste} {placeholder} rows="1" spellcheck="true" aria-label="message"></textarea>
-  <div class="bar">
-    <button type="button" class="attach" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
+
+  <div
+    bind:this={editor}
+    class="editor"
+    class:empty={!text && !marked.length}
+    class:with-popout={!!onpopout}
+    class:with-stop={busy && !!onstop}
+    class:with-notes={attached > 0}
+    contenteditable="true"
+    role="textbox"
+    aria-multiline="true"
+    aria-label="message"
+    data-placeholder={placeholder}
+    spellcheck="true"
+    tabindex="0"
+    oninput={onInput}
+    onkeydown={keydown}
+    onpaste={paste}
+  ></div>
+
+  <input
+    bind:this={picker}
+    type="file"
+    accept="image/png,image/jpeg,image/gif,image/webp"
+    multiple
+    hidden
+    onchange={(event) => {
+      const input = event.currentTarget;
+      attach(input.files ?? []).then(() => (input.value = ''));
+    }}
+  />
+
+  <div class="actions">
+    <button type="button" class="tool" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
     </button>
-    {@render extra?.()}
-    <input
-      bind:this={picker}
-      type="file"
-      accept="image/png,image/jpeg,image/gif,image/webp"
-      multiple
-      hidden
-      onchange={(event) => {
-        const input = event.currentTarget;
-        attach(input.files ?? []).then(() => (input.value = ''));
-      }}
-    />
     {#if onpopout}
       <button
         type="button"
-        class="attach"
+        class="tool"
         aria-label="pop out into a note"
         title="pop out into a note on the canvas"
         onclick={() => {
           onpopout(text);
-          text = '';
+          setText('', false);
         }}
       >
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
     {/if}
-    <span class="hint">{notice}</span>
     {#if busy && onstop}
       <button type="button" class="stop" disabled={stopping} aria-label="Stop" title="stop albedo (Esc)" onclick={stop}>
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor" /></svg>
@@ -250,6 +464,8 @@
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
     </button>
   </div>
+
+  {#if notice}<span class="hint">{notice}</span>{/if}
 </form>
 
 <style>
@@ -305,65 +521,16 @@
   }
   .composer {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px 10px 8px 14px;
+    display: block;
+    padding: 7px 12px;
     background: var(--field);
-    border-radius: 16px;
+    border-radius: 14px;
     transition: box-shadow 120ms ease;
   }
-  /* One row: the picture button, the field, then stop and send. */
   .composer.compact {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    grid-template-areas: 'images images' 'bar text';
-    align-items: end;
-    gap: 2px 6px;
-    padding: 6px 6px 6px 8px;
-    border-radius: 24px;
-  }
-  .compact .images {
-    grid-area: images;
-    margin: 4px 4px 4px;
-  }
-  .compact textarea {
-    grid-area: text;
-    order: 2;
-    align-self: center;
-    padding: 6px 76px 6px 0;
-    /* Below 16px, iOS zooms the page when the field takes focus. */
-    font-size: max(16px, calc(16px * var(--canvas-scale)));
-  }
-  .compact .bar {
-    display: contents;
-  }
-  .compact .hint:empty {
-    display: none;
-  }
-  .compact .attach {
-    grid-area: bar;
-    width: 34px;
-    height: 34px;
-    margin: 0;
-  }
-  .compact .stop,
-  .compact .send {
-    position: absolute;
-    bottom: 9px;
-    width: 32px;
-    height: 32px;
-  }
-  .compact .send {
-    right: 9px;
-  }
-  .compact .stop {
-    right: 45px;
-  }
-  .compact .hint {
-    position: absolute;
-    left: 50px;
-    bottom: -18px;
+    padding: 7px 12px;
+    border-radius: 16px;
+    box-shadow: var(--shadow);
   }
   .composer:focus-within {
     box-shadow: 0 0 0 2px var(--focus-ring);
@@ -371,81 +538,166 @@
   .composer.dragging {
     box-shadow: 0 0 0 2px var(--accent);
   }
-  .images {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0 0 6px;
-    padding: 0;
-    list-style: none;
-  }
-  .images li {
-    position: relative;
-  }
-  .images img {
+
+  /* 100%-width text container: upper lines span the full width of the beam,
+     and the trailing inline ::after spacer reserves space ONLY at the end of
+     the last line for the bottom-right buttons. */
+  .editor {
     display: block;
-    width: 56px;
-    height: 56px;
+    width: 100%;
+    min-height: 24px;
+    max-height: 240px;
+    margin: 0;
+    padding: 1px 0;
+    overflow-y: auto;
+    color: var(--text);
+    font: inherit;
+    font-size: calc(14px * var(--canvas-scale));
+    line-height: 24px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    outline: 0;
+  }
+  .compact .editor {
+    /* Below 16px, iOS zooms the page when the field takes focus. */
+    font-size: max(16px, calc(16px * var(--canvas-scale)));
+  }
+  .editor.empty::before {
+    content: attr(data-placeholder);
+    color: var(--faint);
+    pointer-events: none;
+  }
+  /* Reserves space ONLY at the end of the last line for the bottom-right buttons. */
+  .editor::after {
+    content: '';
+    display: inline-block;
+    width: 64px;
+    height: 24px;
+    vertical-align: bottom;
+  }
+  .editor.with-popout::after {
+    width: 92px;
+  }
+  .editor.with-stop::after {
+    width: 94px;
+  }
+  .editor.with-popout.with-stop::after {
+    width: 122px;
+  }
+  .editor.with-notes::after {
+    width: 118px;
+  }
+
+  /* Inline 36×28 image tiles on tight line-height (-3px vertical margin). */
+  .editor :global(.inline-tile) {
+    position: relative;
+    display: inline-block;
+    width: 36px;
+    height: 28px;
+    margin: -3px 5px -3px 2px;
+    vertical-align: middle;
+    border-radius: 6.5px;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.34), inset 0 0 0 1px rgb(255 255 255 / 0.16);
+    cursor: pointer;
+    user-select: none;
+    transition: transform 120ms ease, box-shadow 120ms ease;
+  }
+  .editor :global(.inline-tile:hover) {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 0 0 1.5px var(--accent);
+  }
+  .editor :global(.inline-tile > img) {
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    border-radius: 8px;
+    border-radius: inherit;
   }
-  .number {
+  .editor :global(.tile-num) {
     position: absolute;
-    left: 4px;
-    bottom: 4px;
-    padding: 0 4px;
+    right: -3px;
+    bottom: -2px;
+    min-width: 14px;
+    height: 13px;
+    padding: 0 3px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    text-align: center;
+    background: var(--surface);
+    border-radius: 4.5px;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 0 0 1px color-mix(in oklab, var(--text) 14%, transparent);
+    pointer-events: none;
+  }
+
+  /* Tight photo frame hover loupe (H1) with corner #n and top-right remove × */
+  .tile-loupe {
+    position: absolute;
+    z-index: 25;
+    padding: 3px;
+    background: var(--surface);
+    border-radius: 10px;
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-50%);
+  }
+  .tile-loupe img {
+    display: block;
+    width: 148px;
+    height: 98px;
+    object-fit: cover;
+    border-radius: 7px;
+  }
+  .loupe-num {
+    position: absolute;
+    bottom: 7px;
+    left: 8px;
+    padding: 0 5px;
     color: #fff;
-    font-size: calc(10px * var(--canvas-scale));
-    background: rgb(0 0 0 / 0.5);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    background: rgb(0 0 0 / 0.6);
     border-radius: 4px;
+    backdrop-filter: blur(4px);
+    pointer-events: none;
   }
-  .drop {
+  .loupe-drop {
     position: absolute;
-    top: -5px;
-    right: -5px;
+    top: -6px;
+    right: -6px;
     display: grid;
     place-items: center;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     padding: 0;
     color: var(--surface);
     background: var(--text);
     border: 0;
     border-radius: 50%;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
     cursor: pointer;
-    opacity: 0;
-    transition: opacity 120ms ease;
   }
-  .images li:hover .drop,
-  .drop:focus-visible {
-    opacity: 1;
+  .loupe-drop:hover {
+    background: var(--danger);
   }
-  textarea {
-    min-height: 22px;
-    max-height: 240px;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(14px * var(--canvas-scale));
-    line-height: 1.5;
-    background: none;
-    border: 0;
-    outline: 0;
-    resize: none;
-    field-sizing: content;
-    scrollbar-width: thin;
-  }
-  .bar {
+
+  /* Bottom-right action cluster */
+  .actions {
+    position: absolute;
+    right: 6px;
+    bottom: 5px;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 2px;
   }
-  .attach {
+  .tool {
     display: grid;
     place-items: center;
     width: 28px;
     height: 28px;
-    margin-left: -6px;
     padding: 0;
     color: var(--muted);
     background: none;
@@ -454,69 +706,60 @@
     cursor: pointer;
     transition: background-color 120ms ease, color 120ms ease;
   }
-  .attach:hover {
+  .tool:hover {
     color: var(--text);
     background: var(--hover);
   }
-  .hint {
-    flex: 1;
-    color: var(--muted);
-    font-size: calc(11.5px * var(--canvas-scale));
-  }
+  .stop,
   .send {
-    display: grid;
-    place-items: center;
-    width: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
     height: 28px;
-    padding: 0;
-    color: var(--surface);
-    background: var(--text);
+    padding: 0 7px;
     border: 0;
-    border-radius: 50%;
+    border-radius: 8px;
     cursor: pointer;
-    transition: opacity 120ms ease, transform 120ms ease;
+    transition: opacity 120ms ease, transform 100ms ease, background-color 120ms ease;
   }
   .stop {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    color: var(--text);
-    background: var(--well);
-    border: 0;
-    border-radius: 50%;
-    cursor: pointer;
-    transition: background-color 120ms ease, transform 120ms ease;
+    color: var(--danger);
+    background: color-mix(in oklab, var(--danger) 16%, var(--well));
   }
   .stop:hover:not(:disabled) {
-    color: var(--danger);
-    background: color-mix(in oklab, var(--danger) 14%, var(--well));
+    background: color-mix(in oklab, var(--danger) 24%, var(--well));
   }
-  .stop:active:not(:disabled) {
-    transform: scale(0.94);
-  }
-  .stop:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  /* Notes going with the message widen the button to say how many. */
-  .send.notes {
-    display: flex;
+  .send {
     gap: 4px;
-    width: auto;
-    padding: 0 9px 0 8px;
+    color: var(--accent);
     font: inherit;
     font-size: calc(12px * var(--canvas-scale));
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    border-radius: 999px;
+    background: color-mix(in oklab, var(--accent) 18%, var(--well));
   }
+  .send:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--accent) 26%, var(--well));
+  }
+  .send.notes {
+    padding: 0 9px;
+  }
+  .stop:active:not(:disabled),
   .send:active:not(:disabled) {
-    transform: scale(0.94);
+    transform: scale(0.95);
   }
+  .stop:disabled,
   .send:disabled {
+    color: var(--faint);
+    background: transparent;
+    opacity: 0.45;
     cursor: default;
-    opacity: 0.25;
+  }
+  .hint {
+    display: block;
+    margin-top: 4px;
+    color: var(--danger);
+    font-size: calc(11.5px * var(--canvas-scale));
   }
 </style>

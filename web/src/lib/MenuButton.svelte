@@ -53,8 +53,8 @@
     padding: 0 7px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
-    background: none;
+    font-size: calc(11.5px * var(--ui-scale));
+    background: var(--well);
     border: 0;
     border-radius: 8px;
     cursor: pointer;
@@ -63,7 +63,7 @@
   .icon:hover,
   .icon[aria-expanded='true'] {
     color: var(--text);
-    background: var(--hover);
+    background: var(--field);
   }
   .icon.live {
     color: var(--accent);

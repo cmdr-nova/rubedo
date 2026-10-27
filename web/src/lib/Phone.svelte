@@ -176,7 +176,7 @@
   function pullStart(event: TouchEvent) {
     const target = event.target as Element;
     if (!target.closest('.composer')) return;
-    const field = target.closest('textarea');
+    const field = target.closest('textarea, .editor');
     if (field && field.scrollTop + field.clientHeight < field.scrollHeight - 1) return;
     const touch = event.touches[0];
     pulling = { x: touch.clientX, y: touch.clientY, at: event.timeStamp, on: false };
