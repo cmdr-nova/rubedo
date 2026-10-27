@@ -18,7 +18,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
-import gleam/http.{Get, Patch, Put}
+import gleam/http.{Delete, Get, Patch, Put}
 import gleam/http/request
 import gleam/http/response
 import gleam/json
@@ -234,6 +234,38 @@ fn follow_renames(
   })
 }
 
+pub fn keys(
+  config: Config,
+  req: request.Request(BitArray),
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use submitted <- result.try(
+      http_api.body(req, ["provider", "endpoint", "api_key", "label"], {
+        use provider <- decode.field("provider", decode.string)
+        use endpoint <- decode.field("endpoint", decode.string)
+        use api_key <- decode.field("api_key", decode.string)
+        use label <- decode.optional_field("label", "", decode.string)
+        decode.success(#(provider, endpoint, api_key, label))
+      }),
+    )
+    let #(provider, endpoint, api_key, label) = submitted
+    use value <- result.try(
+      oauth.put_key(config.home, provider, id, endpoint, api_key, label)
+      |> result.map_error(http_api.native_failure),
+    )
+    Ok(http_api.raw(
+      case value.0 {
+        True -> 201
+        False -> 200
+      },
+      value.1,
+    ))
+  }
+  http_api.answer(outcome)
+}
+
 pub fn auth(
   config: Config,
   registry: Subject(Message),
@@ -385,21 +417,40 @@ pub fn account(
   id: String,
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
-  let outcome = {
-    use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
-    use logins <- result.try(
-      registry.logins(registry) |> result.map_error(http_api.failure),
-    )
-    use _ <- result.try(
-      oauth.remove_account(config.home, logins, id)
-      |> result.map_error(http_api.native_failure),
-    )
-    Ok(
-      response.new(204)
-      |> response.set_body(mist.Bytes(bytes_tree.new()))
-      |> response.set_header("cache-control", "no-store"),
-    )
+  let outcome = case req.method {
+    Patch -> {
+      use submitted <- result.try(http_api.body(
+        req,
+        ["label"],
+        decode.field("label", decode.string, decode.success),
+      ))
+      use _ <- result.try(http_api.json_parameters(req, []))
+      use logins <- result.try(
+        registry.logins(registry) |> result.map_error(http_api.failure),
+      )
+      use value <- result.try(
+        oauth.rename_account(config.home, logins, id, submitted)
+        |> result.map_error(http_api.native_failure),
+      )
+      Ok(http_api.raw(200, value))
+    }
+    Delete -> {
+      use _ <- result.try(http_api.json_parameters(req, []))
+      use _ <- result.try(http_api.empty_body(req))
+      use logins <- result.try(
+        registry.logins(registry) |> result.map_error(http_api.failure),
+      )
+      use _ <- result.try(
+        oauth.remove_account(config.home, logins, id)
+        |> result.map_error(http_api.native_failure),
+      )
+      Ok(
+        response.new(204)
+        |> response.set_body(mist.Bytes(bytes_tree.new()))
+        |> response.set_header("cache-control", "no-store"),
+      )
+    }
+    _ -> Error(http_api.invalid("method not allowed"))
   }
   http_api.answer(outcome)
 }

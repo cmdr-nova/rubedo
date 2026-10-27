@@ -81,6 +81,9 @@ func (m *LoginModel) buildChoosePicker() {
 	}
 	for index, account := range m.Accounts {
 		note := "enter picks the profile this account signs in for"
+		if account.Kind == "key" {
+			note = "enter chooses a profile to use this key"
+		}
 		if account.Kind == "service" {
 			note = "service account for tools; its tokens stay in creds.json"
 		}
@@ -89,7 +92,8 @@ func (m *LoginModel) buildChoosePicker() {
 			Label:   account.Label,
 			Detail:  accountDetail(account),
 			section: sectionAccounts,
-			lead:    DefaultStyles.Success.Render("●"),
+			lead:    accountLead(account),
+			tag:     accountTag(account),
 			facts:   m.accountFacts(account),
 			note:    note,
 		})
@@ -148,16 +152,37 @@ func (m LoginModel) profileDetail(settings config.Settings, extension string) st
 // profileFacts are what a profile's pane says: what it sends, with what, and
 // where its credentials stand.
 func (m LoginModel) profileFacts(settings config.Settings, extension string) []loginFact {
-	// The model and the extension are the pane's subtitle, so the facts start
-	// below them.
-	facts := []loginFact{{"protocol", cmp.Or(settings.Protocol, "not set")}}
+	var facts []loginFact
 	_, signIn := m.signInFor(extension)
 	switch {
+	case len(settings.AccountIDs) > 0:
+		labels := make([]string, 0, len(settings.AccountIDs))
+		for _, id := range settings.AccountIDs {
+			labels = append(labels, m.accountLabel(id))
+		}
+		facts = append(facts, loginFact{"rotates", strings.Join(labels, ", ")})
 	case settings.AccountID != nil:
 		facts = append(facts, loginFact{"account", m.accountLabel(*settings.AccountID)})
-	case signIn && !hasKey(settings):
-		facts = append(facts, loginFact{"account", "rotates between signed-in accounts"})
+	case hasKey(settings):
+		facts = append(facts, loginFact{"key", "held by the daemon"})
+	case signIn:
+		accounts := m.accountsFor(extension)
+		label := "none saved"
+		if len(accounts) > 0 {
+			label = accounts[0].Label
+		}
+		facts = append(facts, loginFact{"account", "one account " + label})
+	default:
+		label := "not saved"
+		for _, a := range m.accountsFor(extension) {
+			if a.Source == "env" && a.Endpoint != nil && *a.Endpoint == settings.BaseURL {
+				label = a.Label
+				break
+			}
+		}
+		facts = append(facts, loginFact{"key", label})
 	}
+	facts = append(facts, loginFact{"protocol", cmp.Or(settings.Protocol, "not set")})
 	if settings.Project != nil {
 		facts = append(facts, loginFact{"project", *settings.Project})
 	}
@@ -166,12 +191,6 @@ func (m LoginModel) profileFacts(settings config.Settings, extension string) []l
 	}
 	if settings.BaseURL != "" {
 		facts = append(facts, loginFact{"endpoint", settings.BaseURL})
-	}
-	switch {
-	case hasKey(settings):
-		facts = append(facts, loginFact{"key", "held by the daemon"})
-	case !signIn:
-		facts = append(facts, loginFact{"key", "not saved"})
 	}
 	return facts
 }
@@ -188,10 +207,19 @@ func (m LoginModel) accountLabel(id string) string {
 // for tools rather than sessions, and whatever the daemon says about it.
 func accountDetail(account daemon.Account) string {
 	parts := []string{account.Provider}
-	if account.Kind == "service" {
+	if account.Kind == "key" {
+		host := account.Detail
+		parts = []string{"key"}
+		if host != "" {
+			parts = append(parts, host)
+		}
+	} else if account.Kind == "service" {
 		parts = append(parts, "service")
 	}
-	if account.Detail != "" {
+	if account.Source == "env" {
+		parts = append(parts, "env")
+	}
+	if account.Detail != "" && account.Kind != "key" {
 		parts = append(parts, account.Detail)
 	}
 	return strings.Join(parts, " · ")
@@ -203,6 +231,12 @@ func (m LoginModel) accountFacts(account daemon.Account) []loginFact {
 	facts := []loginFact{
 		{"provider", account.Provider},
 		{"used by", joinOr(account.SelectedByProfiles, ", ", "no profile yet")},
+	}
+	if account.Source == "env" {
+		facts = append([]loginFact{{"source", "read-only; re-read for each request"}}, facts...)
+	}
+	if len(account.RotatedByProfiles) > 0 {
+		facts = append(facts, loginFact{"rotates in", strings.Join(account.RotatedByProfiles, ", ")})
 	}
 	if m.sharedAccountLabel(account) {
 		facts = append(facts, loginFact{"id", accountIDPrefix(account.ID)})
@@ -263,7 +297,12 @@ func (m LoginModel) removalFor(id string) (removal, bool) {
 func (m *LoginModel) confirmRemoval(target removal) tea.Cmd {
 	detail := "This removes the provider and its saved key"
 	if target.Kind == "account" {
-		detail = "This removes its saved tokens"
+		detail = "This removes its saved credential"
+		for _, a := range m.Accounts {
+			if a.ID == target.ID && len(a.RotatedByProfiles) > 0 {
+				detail += "; it leaves rotations " + strings.Join(a.RotatedByProfiles, ", ")
+			}
+		}
 	}
 	m.Removing = target
 	m.Step = StepRemove
@@ -371,6 +410,8 @@ func providerProtocol(provider string) string {
 
 func (m *LoginModel) backToChoose() tea.Cmd {
 	m.Step = StepChoose
+	m.RenameAccountID = ""
+	m.CredentialTicks = nil
 	m.Editing = false
 	m.SelectedAccount = nil
 	m.buildChoosePicker()
@@ -574,4 +615,23 @@ func (m LoginModel) initWithProfiles(profiles config.Profiles) tea.Cmd {
 		listed, err := daemon.SignInList(ctx, conn)
 		return signInsLoadedMsg{Listed: listed, Profiles: &profiles, Err: err, Gen: gen}
 	}
+}
+
+func accountLimit(a daemon.Account) string {
+	until, err := time.Parse(time.RFC3339, a.LimitedUntil)
+	if err != nil || !until.After(time.Now()) {
+		return ""
+	}
+	return "limited until " + until.Local().Format("15:04")
+}
+
+func accountLead(a daemon.Account) string {
+	if accountLimit(a) != "" {
+		return DefaultStyles.Warning.Render("!")
+	}
+	return DefaultStyles.Success.Render("●")
+}
+
+func accountTag(a daemon.Account) string {
+	return DefaultStyles.Warning.Render(accountLimit(a))
 }

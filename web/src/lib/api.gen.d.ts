@@ -666,9 +666,33 @@ export interface paths {
         post?: never;
         /**
          * Remove an unreferenced provider account
-         * @description Reject if a saved provider profile references it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+         * @description Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
          */
         delete: operations["deleteAccount"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a saved provider account
+         * @description Environment accounts cannot be renamed (`account_external`). Requires capability `provider_auth: 1`.
+         */
+        patch: operations["patchAccount"];
+        trace?: never;
+    };
+    "/auth/keys/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save an API key as a provider account
+         * @description The client chooses the account id (a UUIDv7). Replaying the same request returns the account; different content at a used id is `409 conflict`. Requires capability `provider_auth: 1`.
+         */
+        put: operations["putKeyAccount"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1583,6 +1607,8 @@ export interface components {
             effort: string | null;
             image_edge: number | null;
             account_id: components["schemas"]["ID"] | null;
+            /** @description Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. */
+            account_ids: components["schemas"]["ID"][] | null;
             project: string | null;
             location: string | null;
             has_key: boolean;
@@ -1597,6 +1623,8 @@ export interface components {
             effort?: string | null;
             image_edge?: number | null;
             account_id?: components["schemas"]["ID"] | null;
+            /** @description Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. */
+            account_ids?: components["schemas"]["ID"][] | null;
             project?: string | null;
             location?: string | null;
             api_key?: string | null;
@@ -3615,11 +3643,36 @@ export interface components {
             label: string;
             detail: string;
             /**
+             * @description `key` is an API key: saved in creds.json, or read from the daemon environment on every request when `source` is `env`.
              * @default model
              * @enum {string}
              */
-            kind: "model" | "service";
+            kind: "model" | "service" | "key";
+            /**
+             * @description `env` accounts are never stored and cannot be removed or renamed; their label names the variable, as `$OPENROUTER_API_KEY`.
+             * @enum {string}
+             */
+            source: "saved" | "env";
+            /** @description The base url a key account sends to; null for sign-in accounts. */
+            endpoint: string | null;
+            /** @description When a rate or usage limit recorded against this account ends; null when it has room. */
+            limited_until: string | null;
+            /** @description Profiles pinned to this account by `account_id`. */
             selected_by_profiles: components["schemas"]["ID"][];
+            /** @description Profiles that list this account in `account_ids`. */
+            rotated_by_profiles: components["schemas"]["ID"][];
+        };
+        /** @description Saves an API key as an account. A key already saved for the same endpoint is refused with `key_exists`; its account id is in the problem detail. */
+        KeyAccountRequest: {
+            /** @description The profile extension the key serves, such as `openai` or `opencode-go`. */
+            provider: components["schemas"]["ID"];
+            /** Format: uri */
+            endpoint: string;
+            api_key: string;
+            label?: string;
+        };
+        AccountPatch: {
+            label: string;
         };
         LoginProvider: {
             id: components["schemas"]["ID"];
@@ -6469,6 +6522,87 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    patchAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    putKeyAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description The same request again; the account it created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
             };
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];

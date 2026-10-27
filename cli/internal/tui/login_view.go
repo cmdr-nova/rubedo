@@ -68,7 +68,7 @@ func (m LoginModel) View() string {
 	width := cmp.Or(m.Width, 80)
 	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/login")
 	right := m.Name
-	if m.Step == StepChoose || m.Step == StepRemove {
+	if m.Step == StepChoose || (m.Step == StepRemove || m.Step == StepRotationPrompt) {
 		right = homePath(config.HomeDir())
 	}
 	if right != "" {
@@ -77,7 +77,7 @@ func (m LoginModel) View() string {
 	footer := m.footer(width)
 	// A removal question keeps the list it asks about on screen, the way every
 	// other confirm does.
-	if m.listing() || m.Step == StepRemove {
+	if m.listing() || (m.Step == StepRemove || m.Step == StepRotationPrompt) {
 		lv := m.pickerFor().listView
 		lv.Empty = "nothing to choose"
 		return lv.frame(title, right, footer).view(m.Width, m.Height)
@@ -153,6 +153,9 @@ func (m LoginModel) question() (string, []string) {
 		}
 		return "profile name", append(notes, "naming a "+m.Provider+" profile you have updates it")
 	case StepRename:
+		if m.RenameAccountID != "" {
+			return "new label", []string{"changes only the label of " + m.Name}
+		}
 		return "new name", []string{"renames " + m.Name + "; the default and the sessions using it follow"}
 	case StepName:
 		notes := []string{"a name for this provider profile"}
@@ -189,6 +192,8 @@ func (m LoginModel) hints() []hint {
 		return nil
 	case (m.Step == StepModels || m.Step == StepOAuthModels) && !m.listing():
 		return []hint{{"esc", "back"}}
+	case m.Step == StepCredential:
+		return []hint{{"space", "tick"}, {"enter", m.enterVerb()}, {"↑↓", "move"}, {"esc", "back"}}
 	case m.listing():
 		hints := []hint{{"↑↓", "move"}}
 		if verb := m.enterVerb(); verb != "" {
@@ -201,7 +206,12 @@ func (m LoginModel) hints() []hint {
 				}
 				hints = append(hints, hint{"ctrl+r", "rename"})
 			}
-			if _, removable := m.removalFor(item.ID); removable {
+			account, isAccount := m.accountAt(item.ID)
+			external := isAccount && account.Source == "env"
+			if isAccount && !external {
+				hints = append(hints, hint{"ctrl+r", "rename"})
+			}
+			if _, removable := m.removalFor(item.ID); removable && !external {
 				hints = append(hints, hint{"ctrl+d", "remove"})
 			}
 		}
@@ -237,9 +247,23 @@ func (m LoginModel) enterVerb() string {
 		return "use"
 	case StepCredential:
 		if highlighted && item.ID == anotherAccount {
+			if m.keyAccounts() {
+				return "add key"
+			}
 			return "sign in"
 		}
-		return "use"
+		if n := len(m.tickedCredentials()); n >= 2 {
+			return "save rotation"
+		} else if n == 1 {
+			return "pin"
+		}
+		if highlighted && item.ID == anotherAccount {
+			if m.keyAccounts() {
+				return "add key"
+			}
+			return "sign in"
+		}
+		return "pin"
 	case StepOAuthFlow:
 		return "sign in"
 	case StepModels, StepOAuthModels:
@@ -299,6 +323,9 @@ func (m LoginModel) signInHint() string {
 
 // footer is the keys, with an error or the catalog's note beside them.
 func (m LoginModel) footer(width int) string {
+	if m.Step == StepRotationPrompt {
+		return footerLine(width, []hint{{"↑↓", "choose"}, {"enter", "continue"}, {"esc", "no"}}, DefaultStyles.Warning.Render(m.confirm.prompt), true)
+	}
 	if m.Step == StepRemove {
 		return m.confirm.footer(width, m.Error)
 	}
@@ -311,5 +338,5 @@ func (m LoginModel) footer(width int) string {
 	} else if m.Status != "" && m.Step == StepChoose {
 		status = DefaultStyles.Faint.Render(m.Status)
 	}
-	return footerLine(width, m.hints(), status, false)
+	return footerLine(width, m.hints(), status, m.Status != "" && m.Step == StepChoose)
 }

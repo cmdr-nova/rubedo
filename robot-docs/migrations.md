@@ -14,7 +14,7 @@ decision to stop supporting that upgrade path.
 | Inline image records and TEXT image payloads | Image-store and cell-image migrations | [image-store tests](../test/daemon/image_store_test.gleam), [cell image readers](../test/harness/tool_image_test.gleam) |
 | Legacy item-count compaction state | Rolling's lazy compatibility reader | [rolling tests](../test/harness/rolling_test.gleam) |
 | Older Python namespace snapshots | Kernel snapshot reader | [kernel state scenarios](../test/e2e/kernel_state_test.py) |
-| Flat provider configuration and relocated credentials | Provider configuration and credential migration | [settings scenarios](../test/e2e/settings_test.py), [startup integration](../test/e2e/integration_test.py), [credential migration](../test/e2e/credentials_test.py) |
+| Flat provider configuration, relocated credentials, and implicit account rotation | Provider configuration and credential migration | [settings scenarios](../test/e2e/settings_test.py), [startup integration](../test/e2e/integration_test.py), [credential migration](../test/e2e/credentials_test.py), [account migration](../test/e2e/account_migration_test.py) |
 | Older layouts inspected offline | Daemon storage helper compatibility reader | [storage compatibility scenarios](../test/e2e/storage_test.py) |
 
 These are groups within feature suites, not a separate test lane. The normal
@@ -122,6 +122,32 @@ drops the observation table rolling used to write and read straight back. these 
 after their owner's table creation, so later extension initialisers can use
 the upgraded schema. embedding hosts call
 `runtime.migrate` after preparing core storage and before opening sessions.
+
+## provider configuration and credential migration
+
+Before sessions start, `albedo_credentials.migrate` moves legacy secrets and then
+runs `albedo_account_migration` under the shared settings lock. Only an existing
+`config.json` without the account marker is upgraded; startup never creates
+config or credential files just to mark a fresh home. Settings API config writes
+set the marker, so profiles created after this upgrade are not legacy pools.
+The upgrade writes `config.json`, `creds.json`, and the top-level config marker
+`accountsVersion: 2` in one settings recovery journal. Interrupted publication
+finishes before the next settings read. Unreadable settings are left intact.
+
+The upgrade assigns public IDs to stored sign-in accounts and makes old implicit
+pools explicit: one account becomes `accountId`, several become `accountIds`.
+Existing explicit pins and lists stay unchanged. OpenAI-compatible profile keys
+become deduplicated endpoint/key accounts; their profile secrets are removed.
+OpenCode Go keeps its former sibling-key/account pool as an explicit list.
+Alibaba profiles become OpenAI profiles on chat completions; their profile keys
+and stored Alibaba keys move into `accounts.openai`, retaining stored endpoints
+and limit marks. Their bindings include the former pool's environment account
+IDs when those variables are set, but never store the environment values.
+
+Later starts do not expand deliberately plain profiles. They still move newly
+hand-written profile keys into key accounts, replacing an old pin or rotation
+with the new key's pin.
+Legacy secret-file backups and their migration notices are unchanged.
 
 ## compatibility and interruption
 

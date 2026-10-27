@@ -27,14 +27,16 @@ func TestLoginDefaultProtocolIsPreselectedAndStillAChoice(t *testing.T) {
 	m.TextInput.SetValue("ollama-cloud")
 	m, _ = pressEnter(m)
 	m, _ = pressEnter(m)
+	m, _ = m.Update(PickerSelectMsg{ID: anotherAccount})
 	m.TextInput.SetValue("test-key")
-	m, _ = pressEnter(m)
+	m, cmd := pressEnter(m)
+	m, _ = m.Update(cmd())
 	if item, ok := m.ProtocolPicker.Highlighted(); m.Step != StepProtocol || !ok || item.ID != "chat_completions" {
 		t.Fatalf("the row asked %v with %+v highlighted, want the protocol picker on chat_completions", m.Step, item)
 	}
 	m, _ = m.Update(PickerSelectMsg{ID: "responses"})
 	m, _ = m.Update(loginModelsLoadedMsg{Models: []string{"gpt-oss:120b"}, Gen: m.Generation})
-	_, cmd := m.Update(PickerSelectMsg{ID: "model:gpt-oss:120b"})
+	_, cmd = m.Update(PickerSelectMsg{ID: "model:gpt-oss:120b"})
 	cmd()
 	profile, _ := (<-patches).body["profiles"].(map[string]any)["ollama-cloud"].(map[string]any)
 	if profile["protocol"] != "responses" || profile["endpoint"] != "https://ollama.com/v1" {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,9 +57,14 @@ func TestTUILoginAddsAManualProviderThroughTheDaemon(t *testing.T) {
 
 	d.App.Login.TextInput.SetValue(baseURL)
 	d.Key(tea.KeyEnter)
+	// The suite daemon may already hold a key for this endpoint; the
+	// chooser then opens, and this wizard adds its own.
+	if d.App.Login.Step == tui.StepCredential {
+		d.Dispatch(tui.PickerSelectMsg{ID: "signin"})
+	}
 	expect(tui.StepAPIKey)
 	d.App.Login.TextInput.SetValue(key)
-	d.Key(tea.KeyEnter)
+	d.Dispatch(d.Key(tea.KeyEnter))
 	expect(tui.StepProtocol)
 
 	// The keyboard alone moves the protocol picker off the default responses.
@@ -101,7 +107,11 @@ func TestTUILoginAddsAManualProviderThroughTheDaemon(t *testing.T) {
 	}
 	got := profiles.Providers[name]
 	want := config.Settings{ProfileName: name, Extension: "openai", BaseURL: baseURL, Model: model, Protocol: "chat_completions", HasKey: true}
-	if got != want {
+	if got.AccountID == nil {
+		t.Fatal("saved key was not pinned")
+	}
+	want.AccountID = got.AccountID
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("config.json kept %+v, want %+v", got, want)
 	}
 	if profiles.Active != name {
@@ -284,7 +294,7 @@ func TestTUILoginSavesAnAnthropicAPIKeyProfile(t *testing.T) {
 		t.Fatalf("saved config: %v", err)
 	}
 	want := config.Settings{ProfileName: name, Extension: "claude", Model: model, Protocol: "chat_completions", HasKey: true}
-	if got := profiles.Providers[name]; got != want {
+	if got := profiles.Providers[name]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("config.json kept %+v, want %+v", got, want)
 	}
 	held, err := daemon.GetSettings(context.Background(), conn(t))

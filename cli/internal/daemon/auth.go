@@ -19,9 +19,11 @@ type SignIn struct {
 	Fields                                  []FormField
 }
 type Account struct {
-	Provider, ID, Label, Detail, Kind string
-	Selected                          bool
-	SelectedByProfiles                []string
+	Provider, ID, Label, Detail, Kind, Source, LimitedUntil string
+	Endpoint                                                *string
+	RotatedByProfiles                                       []string
+	Selected                                                bool
+	SelectedByProfiles                                      []string
 }
 type SignIns struct {
 	Logins   []SignIn
@@ -34,13 +36,61 @@ type SignInStatus struct {
 }
 
 func accountValue(w protocol.Account) Account {
-	return Account{Provider: w.Provider, ID: w.ID, Label: w.Label, Detail: w.Detail, Kind: w.Kind, Selected: len(w.SelectedByProfiles) > 0, SelectedByProfiles: w.SelectedByProfiles}
+	return Account{Provider: string(w.Provider), ID: string(w.ID), Label: w.Label, Detail: w.Detail, Kind: w.Kind, Source: w.Source, Endpoint: w.Endpoint, LimitedUntil: value(w.LimitedUntil), RotatedByProfiles: idsToStrings(w.RotatedByProfiles), Selected: len(w.SelectedByProfiles) > 0, SelectedByProfiles: idsToStrings(w.SelectedByProfiles)}
 }
+func idsToStrings(ids []protocol.ID) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	result := make([]string, len(ids))
+	for i, id := range ids {
+		result[i] = string(id)
+	}
+	return result
+}
+
+// PutKeyAccount stores a key under a client-generated UUIDv7.
+func PutKeyAccount(ctx context.Context, conn *Connection, provider, endpoint, key, label string) (Account, error) {
+	id, err := operationID()
+	if err != nil {
+		return Account{}, err
+	}
+	body := protocol.KeyAccountRequest{Provider: protocol.ID(provider), APIKey: &key, Endpoint: endpoint, Label: optionalText(label)}
+	var result Account
+	err = executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "save API key", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPutKeyAccountRequestWithBody(base, protocol.UUIDv7(id), "application/json", body)
+	}, Body: body, Policy: noRecovery}, []int{200, 201}, func(data []byte, _ int) error {
+		var wire protocol.Account
+		if err := decodeRequired(data, &wire); err != nil {
+			return err
+		}
+		result = accountValue(wire)
+		return nil
+	})
+	return result, err
+}
+
+// RenameAccount changes a saved account label; the daemon rejects env accounts.
+func RenameAccount(ctx context.Context, conn *Connection, id, label string) (Account, error) {
+	var result Account
+	err := executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "rename provider account", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPatchAccountRequestWithBody(base, id, "application/json", body)
+	}, Body: protocol.AccountPatch{Label: label}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+		var wire protocol.Account
+		if err := decodeRequired(data, &wire); err != nil {
+			return err
+		}
+		result = accountValue(wire)
+		return nil
+	})
+	return result, err
+}
+
 func SignInList(ctx context.Context, conn *Connection) (SignIns, error) {
 	var result SignIns
 	err := executeRead(ctx, conn, operation{Capability: "provider_auth", Name: "list provider accounts", BuildRequest: func(base string, body io.Reader) (*http.Request, error) { return protocol.NewGetAuthRequest(base) }, Policy: readRecovery}, func(data []byte) error {
 		var w protocol.Auth
-		if err := decodeRequired(data, &w); err != nil {
+		if err := json.Unmarshal(data, &w); err != nil {
 			return err
 		}
 		if w.Providers == nil || w.Accounts == nil {
@@ -100,7 +150,7 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 	for attempt := range 2 {
 		err = executeMutation(ctx, conn, op, []int{201, 200}, func(data []byte, _ int) error {
 			var w protocol.Login
-			if err := decodeRequired(data, &w); err != nil {
+			if err := json.Unmarshal(data, &w); err != nil {
 				return err
 			}
 			if w.ID != id || w.Provider != provider {
@@ -144,7 +194,7 @@ func PollSignIn(ctx context.Context, conn *Connection, id string) (SignInStatus,
 	var etag string
 	err := executeRead(ctx, conn, operation{Capability: "provider_auth", Name: "read provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) { return protocol.NewGetLoginRequest(base, id) }, Validator: &etag, Policy: readRecovery, Timeout: signInTimeout}, func(data []byte) error {
 		var w protocol.Login
-		if err := decodeRequired(data, &w); err != nil {
+		if err := json.Unmarshal(data, &w); err != nil {
 			return err
 		}
 		if w.ID != id {
@@ -166,7 +216,7 @@ func SignInInput(ctx context.Context, conn *Connection, id, input, etag string) 
 		return protocol.NewAnswerLoginRequestWithBody(base, id, &protocol.AnswerLoginParams{IfMatch: etag}, "application/merge-patch+json", body)
 	}, Body: protocol.LoginPatch{Response: &input}, Headers: headers, Validator: &next, Policy: noRecovery, Timeout: signInTimeout}, []int{200}, func(data []byte, _ int) error {
 		var w protocol.Login
-		if err := decodeRequired(data, &w); err != nil {
+		if err := json.Unmarshal(data, &w); err != nil {
 			return err
 		}
 		_, err := loginValue(w, next)
@@ -184,6 +234,7 @@ func SelectProfileAccount(ctx context.Context, conn *Connection, profile string,
 		return errors.New("select a profile for this account provider")
 	}
 	saved.AccountID = &account.ID
+	saved.AccountIDs = nil
 	return SaveProvider(ctx, conn, profile, saved, profiles.ETag)
 }
 func RemoveAccount(ctx context.Context, conn *Connection, id string) error {

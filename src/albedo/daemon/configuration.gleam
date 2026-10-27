@@ -21,6 +21,7 @@ pub type Provider {
     effort: Option(String),
     image_edge: Option(Int),
     account_id: Option(String),
+    account_ids: Option(List(String)),
   )
 }
 
@@ -150,6 +151,11 @@ fn provider_decoder() -> decode.Decoder(Provider) {
     None,
     decode.optional(decode.string),
   )
+  use account_ids <- decode.optional_field(
+    "accountIds",
+    None,
+    decode.optional(decode.list(decode.string)),
+  )
   decode.success(Provider(
     "",
     provider_extension,
@@ -158,6 +164,7 @@ fn provider_decoder() -> decode.Decoder(Provider) {
     effort,
     image_edge,
     account_id,
+    account_ids,
   ))
 }
 
@@ -257,6 +264,8 @@ pub type SavedProfile {
     model: String,
     protocol: types.Protocol,
     api_key: Option(String),
+    account_id: Option(String),
+    account_ids: Option(List(String)),
   )
 }
 
@@ -275,8 +284,8 @@ pub fn named_config(config: Dynamic) -> Result(Dict(String, Dynamic), String) {
       Ok(fields)
     }
     Error(_) ->
-      case dict.size(fields) {
-        0 -> Ok(dict.from_list([#("providers", dynamic.properties([]))]))
+      case dict.size(dict.delete(fields, "accountsVersion")) {
+        0 -> Ok(dict.insert(fields, "providers", dynamic.properties([])))
         _ ->
           Ok(
             fields
@@ -305,6 +314,19 @@ pub fn normalize_profile(
       #("model", dynamic.string(profile.model)),
       #("protocol", dynamic.string(types.protocol_name(profile.protocol))),
     ])
+  let fields = case profile.account_id {
+    None -> fields
+    Some(id) -> dict.insert(fields, "accountId", dynamic.string(id))
+  }
+  let fields = case profile.account_ids {
+    None -> fields
+    Some(ids) ->
+      dict.insert(
+        fields,
+        "accountIds",
+        dynamic.list(list.map(ids, dynamic.string)),
+      )
+  }
   case profile.api_key {
     None -> fields
     Some(key) -> dict.insert(fields, "apiKey", dynamic.string(key))
@@ -338,7 +360,25 @@ fn saved_profile_decoder() -> decode.Decoder(SavedProfile) {
     None,
     decode.string |> decode.map(Some),
   )
-  decode.success(SavedProfile(extension, endpoint, model, protocol, api_key))
+  use account_id <- decode.optional_field(
+    "accountId",
+    None,
+    decode.optional(decode.string),
+  )
+  use account_ids <- decode.optional_field(
+    "accountIds",
+    None,
+    decode.optional(decode.list(decode.string)),
+  )
+  decode.success(SavedProfile(
+    extension,
+    endpoint,
+    model,
+    protocol,
+    api_key,
+    account_id,
+    account_ids,
+  ))
 }
 
 fn valid_provider_name(name: String) -> Bool {

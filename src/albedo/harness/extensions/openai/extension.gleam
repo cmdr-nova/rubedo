@@ -2,6 +2,7 @@
 
 import albedo/daemon/configuration
 import albedo/harness/extension
+import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/openai_api
 import albedo/openai_api/types
@@ -10,10 +11,9 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 type Config {
-  Config(base_url: String, api_key: String, image_edge: Int)
+  Config(image_edge: Int)
 }
 
 pub fn extension() -> extension.Extension {
@@ -55,49 +55,100 @@ fn resolve(
       context.profile,
       config_decoder(),
     ))
-    case
-      string.trim(config.base_url) == ""
-      || string.trim(config.api_key) == ""
-      || string.contains(config.api_key, "\r")
-      || string.contains(config.api_key, "\n")
-    {
-      True -> Error("OpenAI provider configuration is invalid; run /login")
-      False if config.image_edge < 1 ->
-        Error("imageEdge in config.json must be a positive number of pixels")
-      False -> {
-        let upstream =
-          openai_api.client(context.protocol, config.base_url, config.api_key)
-          |> upstream(fn(_) { None })
-        let images =
-          types.ImageLimits(
-            int.min(config.image_edge, types.max_image_edge),
-            None,
+    use <- bool.guard(
+      config.image_edge < 1,
+      Error("imageEdge in config.json must be a positive number of pixels"),
+    )
+    let pool =
+      pool(context.home, context.profile, context.session, context.protocol)
+    use client <- result.map(pool.current())
+    let upstream =
+      rotation.client_upstream(
+        pool,
+        client,
+        fn(_, error) { explain(error) },
+        fn(client) {
+          native_label(
+            context.home,
+            context.profile,
+            client.base_url,
+            client.api_key,
           )
-        Ok(extension.Upstream(..upstream, images:))
-      }
-    }
+        },
+      )
+    extension.Upstream(
+      ..upstream,
+      images: types.ImageLimits(
+        int.min(config.image_edge, types.max_image_edge),
+        None,
+      ),
+    )
   })
 }
 
-/// An upstream served by the shared OpenAI stream.
-fn upstream(
-  client: types.Client,
-  explain: fn(types.Error) -> Option(String),
-) -> extension.Upstream {
-  extension.Upstream(
-    client.base_url,
-    client.protocol,
-    fn(request, on_event) { openai_api.stream(client, request, on_event) },
-    explain,
-    fn() { None },
-    fn(_) { [] },
-    types.any_images,
+/// The profile's chosen keys; a plain profile never includes sibling accounts.
+pub fn pool(
+  home: String,
+  profile: String,
+  session: String,
+  protocol: types.Protocol,
+) -> rotation.Pool(types.Client) {
+  rotation.Pool(
+    current: fn() {
+      use #(endpoint, key) <- result.map(native_access(home, profile, session))
+      openai_api.client(protocol, endpoint, key)
+    },
+    mark: fn(client, body) {
+      native_limited(
+        home,
+        profile,
+        client.base_url,
+        client.api_key,
+        rotation.key_lasting(body),
+      )
+      |> rotation.mark_limit
+    },
+    same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
+    stream: openai_api.stream,
+    reject: fn(_) { Nil },
   )
 }
 
+fn explain(error: types.Error) -> Option(String) {
+  case error {
+    types.HttpError(401, _) ->
+      Some("The provider rejected this API key; update it in /login")
+    types.HttpError(429, body) ->
+      Some("Provider limit reached: " <> rotation.error_message(body))
+    _ -> None
+  }
+}
+
+@external(erlang, "albedo_openai", "access")
+fn native_access(
+  home: String,
+  profile: String,
+  session: String,
+) -> Result(#(String, String), String)
+
+@external(erlang, "albedo_openai", "limited")
+fn native_limited(
+  home: String,
+  profile: String,
+  endpoint: String,
+  key: String,
+  lasting: Bool,
+) -> Result(rotation.Limited, String)
+
+@external(erlang, "albedo_openai", "label")
+fn native_label(
+  home: String,
+  profile: String,
+  endpoint: String,
+  key: String,
+) -> String
+
 fn config_decoder() -> decode.Decoder(Config) {
-  use base_url <- decode.field("baseUrl", decode.string)
-  use api_key <- decode.field("apiKey", decode.string)
   // An endpoint that takes smaller images than albedo's own bound says so, and
   // images over it are refused or scaled like they are for Claude.
   use image_edge <- decode.optional_field(
@@ -105,9 +156,5 @@ fn config_decoder() -> decode.Decoder(Config) {
     None,
     decode.optional(decode.int),
   )
-  decode.success(Config(
-    base_url,
-    api_key,
-    option.unwrap(image_edge, types.max_image_edge),
-  ))
+  decode.success(Config(option.unwrap(image_edge, types.max_image_edge)))
 }

@@ -289,51 +289,83 @@ fn report(owner: Subject(message), make: fn(Subject(Nil)) -> message) -> Nil {
 /// settles within one interval of the latch going up.
 const stop_poll_ms = 25
 
-/// Run the transport in a linked helper so cancellation and owner death can
-/// interrupt even an idle stream. Subjects and monitors are created by the
-/// worker that receives them, never by the session actor constructing its loop.
+type ServedCall {
+  ServedCall(account: Option(String), explanation: Option(String))
+}
+
+type CallSlot
+
+@external(erlang, "erlang", "make_ref")
+fn call_slot() -> CallSlot
+
+@external(erlang, "albedo_accounts", "served")
+fn save_call(slot: CallSlot, call: ServedCall) -> Nil
+
+@external(erlang, "albedo_accounts", "last_served")
+fn read_call(slot: CallSlot, fallback: ServedCall) -> ServedCall
+
+/// Runs the stream in a linked helper and returns its account and error metadata.
+/// Subjects and monitors are created by the worker that receives them.
 pub fn stoppable(
   upstream: extension.Upstream,
   owner: Subject(message),
   stop: turn.Latch,
 ) -> extension.Upstream {
-  extension.Upstream(..upstream, stream: fn(request, on_event) {
-    case process.subject_owner(owner), turn.raised(stop) {
-      Error(_), _ | _, True -> Error(types.Cancelled)
-      Ok(owner_pid), False -> {
-        let monitor = process.monitor(owner_pid)
-        let answer = process.new_subject()
-        let helper =
-          process.spawn(fn() {
-            process.send(answer, upstream.stream(request, on_event))
-          })
-        let selector =
-          process.new_selector()
-          |> process.select_map(answer, fn(outcome) { outcome })
-          |> process.select_specific_monitor(monitor, fn(_) {
-            process.unlink(helper)
-            process.kill(helper)
-            Error(types.Cancelled)
-          })
-        let outcome = await_stream(helper, selector, stop)
-        process.demonitor_process(monitor)
-        outcome
+  let slot = call_slot()
+  extension.Upstream(
+    ..upstream,
+    account: fn() {
+      read_call(slot, ServedCall(upstream.account(), None)).account
+    },
+    explain: fn(_) { read_call(slot, ServedCall(None, None)).explanation },
+    stream: fn(request, on_event) {
+      save_call(slot, ServedCall(None, None))
+      case process.subject_owner(owner), turn.raised(stop) {
+        Error(_), _ | _, True -> Error(types.Cancelled)
+        Ok(owner_pid), False -> {
+          let monitor = process.monitor(owner_pid)
+          let answer = process.new_subject()
+          let helper =
+            process.spawn(fn() {
+              let outcome = upstream.stream(request, on_event)
+              let explanation = case outcome {
+                Error(error) -> upstream.explain(error)
+                Ok(_) -> None
+              }
+              process.send(answer, #(
+                outcome,
+                ServedCall(upstream.account(), explanation),
+              ))
+            })
+          let selector =
+            process.new_selector()
+            |> process.select_map(answer, fn(outcome) { outcome })
+            |> process.select_specific_monitor(monitor, fn(_) {
+              process.unlink(helper)
+              process.kill(helper)
+              #(Error(types.Cancelled), ServedCall(None, None))
+            })
+          let #(outcome, served) = await_stream(helper, selector, stop)
+          save_call(slot, served)
+          process.demonitor_process(monitor)
+          outcome
+        }
       }
-    }
-  })
+    },
+  )
 }
 
 fn await_stream(
   helper: process.Pid,
-  selector: process.Selector(Result(types.Turn, types.Error)),
+  selector: process.Selector(#(Result(types.Turn, types.Error), ServedCall)),
   stop: turn.Latch,
-) -> Result(types.Turn, types.Error) {
+) -> #(Result(types.Turn, types.Error), ServedCall) {
   case turn.raised(stop) {
     True -> {
       // Unlink before killing so the helper's forced exit cannot kill its worker.
       process.unlink(helper)
       process.kill(helper)
-      Error(types.Cancelled)
+      #(Error(types.Cancelled), ServedCall(None, None))
     }
     False ->
       case process.selector_receive(selector, stop_poll_ms) {

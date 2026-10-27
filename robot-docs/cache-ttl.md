@@ -9,7 +9,7 @@ The table is data, not code: `priv/cache-ttl.json` ships with the daemon, and no
 A file is `{"version": 1, "entries": [...]}`. One entry:
 
 - `id` — unique within a layer. Layers replace entries by it.
-- `match` — which requests the entry describes: `extension` (albedo's extension name: claude, codex, openai, antigravity, alibaba, ...), `host` (endpoint host), `model` (model id). Each is one string or a list; each string is a glob where only `*` is special: it matches any run of Unicode graphemes, case-insensitively. Matching has bounded polynomial work even for repeated wildcards. An absent field matches anything; a list matches if any element does.
+- `match` — which requests the entry describes: `extension` (albedo's extension name: claude, codex, openai, antigravity, ...), `host` (endpoint host), `model` (model id). Each is one string or a list; each string is a glob where only `*` is special: it matches any run of Unicode graphemes, case-insensitively. Matching has bounded polynomial work even for repeated wildcards. An absent field matches anything; a list matches if any element does.
 - `policy` — `refresh` (every hit restarts the lifetime), `fixed` (lifetime runs from the write), `evict` (no clock, best-effort, only survival windows are known), or `unknown`.
 - `clock` — `request` or `response` (default `response`): whether a lifetime counts from request start or response end. Anthropic counts from request start, so streaming time uses the cache up.
 - `tiers` — the TTLs a request can ask for, each `{seconds, write}` with the write-price multiplier.

@@ -25,7 +25,7 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
         match_group(Group, Match, Prior, Revisions),
         {ok, Patch} = albedo_http_api:parse(PatchJSON),
         {Next, Validation} = candidate(Home, Group, Patch, Docs, Resolve, Defaults, Declared),
-        case Group of <<"providers">> -> validate_provider_accounts(Next, Providers, Logins); _ -> ok end,
+        case Group of <<"providers">> -> validate_provider_accounts(Home, Next, Providers, Logins); _ -> ok end,
         case Group =:= <<"mcp">> andalso maps:get(<<"validate_connection">>, Patch, true) of
             true -> {ok, {probe, Patch, checked_candidates(Patch, Next)}};
             false -> {ok, {complete, publish(Home, Group, Docs, Next, Validation, Revisions, Declared)}}
@@ -95,7 +95,7 @@ observed(_, Value) -> Value.
 encode(Value) -> iolist_to_binary(json:encode(Value)).
 nonempty(<<>>) -> null; nonempty(Value) -> Value.
 
-candidate(_, <<"providers">>, Patch, Docs, _, _, _) ->
+candidate(Home, <<"providers">>, Patch, Docs, _, _, _) ->
     fields(Patch, [<<"profiles">>, <<"default_profile">>, <<"renames">>]),
     Config = saved_config(maps:get(<<"config.json">>, Docs)), Creds = maps:get(<<"creds.json">>, Docs),
     Changes = object(<<"profiles">>, Patch),
@@ -108,36 +108,33 @@ candidate(_, <<"providers">>, Patch, Docs, _, _, _) ->
     end, {#{}, object(<<"providers">>, Creds)}, object(<<"providers">>, Config)),
     {RenamedProfiles, RenamedKeys, Active} = rename_profiles(object(<<"renames">>, Patch),
         SavedProfiles, SavedKeys, nonempty(maps:get(<<"active">>, Config, null))),
-    {Profiles, Keys} = maps:fold(fun(Name, Change, {Profiles0, Keys0}) ->
+    {Profiles, Keys, Accounts} = maps:fold(fun(Name, Change, {Profiles0, Keys0, Accounts0}) ->
         text(Name, 1, 64),
         case Change of
-            null -> {maps:remove(Name, Profiles0), maps:remove(Name, Keys0)};
+            null -> {maps:remove(Name, Profiles0), maps:remove(Name, Keys0), Accounts0};
             _ ->
-                fields(Change, [<<"extension">>, <<"endpoint">>, <<"protocol">>, <<"model">>, <<"effort">>, <<"image_edge">>, <<"account_id">>, <<"project">>, <<"location">>, <<"api_key">>]),
+                fields(Change, [<<"extension">>, <<"endpoint">>, <<"protocol">>, <<"model">>, <<"effort">>, <<"image_edge">>, <<"account_id">>, <<"account_ids">>, <<"project">>, <<"location">>, <<"api_key">>]),
                 Old = maps:get(Name, Profiles0, #{}),
                 Public = translate(maps:remove(<<"api_key">>, Change), provider_fields()),
                 Complete = maps:merge(Old, Public),
                 Standard = Complete#{<<"baseUrl">> => case maps:get(<<"baseUrl">>, Complete, <<>>) of null -> <<>>; Endpoint -> Endpoint end, <<"protocol">> => maps:get(<<"protocol">>, Complete, <<"responses">>)},
                 {ok, Validated} = 'albedo@daemon@configuration':normalize_profile(Name, Standard),
                 Valid = maps:merge(maps:remove(<<"apiKey">>, Standard), maps:remove(<<"apiKey">>, Validated)),
-                nullable_text(maps:get(<<"effort">>, Valid, null), 100), nullable_text(maps:get(<<"accountId">>, Valid, null), 512),
-                nullable_text(maps:get(<<"project">>, Valid, null), 256), nullable_text(maps:get(<<"location">>, Valid, null), 256),
-                case maps:get(<<"imageEdge">>, Valid, null) of null -> ok; Edge -> counter(Edge, 1, 65536) end,
-                NewKeys = case maps:find(<<"api_key">>, Change) of
-                    error -> case maps:find(<<"apiKey">>, Standard) of
-                        {ok, <<_, _/binary>> = Key} -> Keys0#{Name => #{<<"apiKey">> => Key}};
-                        _ -> Keys0
-                    end;
-                    {ok, null} -> maps:remove(Name, Keys0);
-                    {ok, Key} -> text(Key, 1, 16384), {ok, _} = 'albedo@daemon@configuration':normalize_profile(Name, Standard#{<<"apiKey">> => Key}), Keys0#{Name => #{<<"apiKey">> => Key}}
-                end,
-                {Profiles0#{Name => Valid}, NewKeys}
+                {Bound, NewKeys, NewAccounts} = profile_key(Home, Change, Name, Valid, Keys0, Accounts0),
+                nullable_text(maps:get(<<"effort">>, Bound, null), 100), nullable_text(maps:get(<<"accountId">>, Bound, null), 512),
+                AccountIds = maps:get(<<"accountIds">>, Bound, null),
+                case AccountIds of null -> ok; Ids -> strings(Ids, 50, 512), ensure(Ids =/= [], 400, <<"invalid_request">>, <<"account_ids must not be empty">>) end,
+                ensure(not (maps:get(<<"accountId">>, Bound, null) =/= null andalso AccountIds =/= null), 400,
+                    <<"credential_conflict">>, <<"Clear account_id before selecting a rotation">>),
+                nullable_text(maps:get(<<"project">>, Bound, null), 256), nullable_text(maps:get(<<"location">>, Bound, null), 256),
+                case maps:get(<<"imageEdge">>, Bound, null) of null -> ok; Edge -> counter(Edge, 1, 65536) end,
+                {Profiles0#{Name => Bound}, NewKeys, NewAccounts}
         end
-    end, {RenamedProfiles, RenamedKeys}, Changes),
+    end, {RenamedProfiles, RenamedKeys, object(<<"accounts">>, Creds)}, Changes),
     Default = maps:get(<<"default_profile">>, Patch, Active),
     ensure(Default =:= null orelse maps:is_key(Default, Profiles), 409, <<"invalid_default_profile">>, <<"replace or clear the selected profile">>),
-    {Docs#{<<"config.json">> => Config#{<<"providers">> => Profiles, <<"active">> => case Default of null -> <<>>; _ -> Default end},
-           <<"creds.json">> => Creds#{<<"providers">> => Keys}}, <<"not_applicable">>};
+    {Docs#{<<"config.json">> => Config#{<<"accountsVersion">> => 2, <<"providers">> => Profiles, <<"active">> => case Default of null -> <<>>; _ -> Default end},
+           <<"creds.json">> => Creds#{<<"providers">> => Keys, <<"accounts">> => Accounts}}, <<"not_applicable">>};
 candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _) ->
     fields(Patch, [<<"defaults">>]), Ext = maps:get(<<"extensions.json">>, Docs),
     Current = object(<<"enabled">>, Ext), Changes = object(<<"defaults">>, Patch),
@@ -229,7 +226,7 @@ rename_profiles(Renames, Profiles0, Keys0, Default0) ->
     end, {Profiles0, Keys0, Default0}, lists:sort(maps:to_list(Renames))).
 
 provider_fields() -> [{<<"extension">>, <<"extension">>}, {<<"endpoint">>, <<"baseUrl">>}, {<<"protocol">>, <<"protocol">>},
-    {<<"model">>, <<"model">>}, {<<"effort">>, <<"effort">>}, {<<"image_edge">>, <<"imageEdge">>}, {<<"account_id">>, <<"accountId">>},
+    {<<"model">>, <<"model">>}, {<<"effort">>, <<"effort">>}, {<<"image_edge">>, <<"imageEdge">>}, {<<"account_id">>, <<"accountId">>}, {<<"account_ids">>, <<"accountIds">>},
     {<<"project">>, <<"project">>}, {<<"location">>, <<"location">>}].
 translate(Map, Names) -> maps:from_list([{Stored, maps:get(Wire, Map)} || {Wire, Stored} <- Names, maps:is_key(Wire, Map)]).
 
@@ -297,23 +294,71 @@ guarded(Run) -> try Run() catch
     _:_ -> {error, {400, <<"invalid_request">>, <<"invalid settings candidate">>}}
 end.
 
-validate_provider_accounts(Docs, Providers, Logins) ->
+profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
+    Extension = maps:get(<<"extension">>, Profile, <<"openai">>),
+    case {lists:member(Extension, [<<"openai">>, <<"opencode-go">>]), maps:find(<<"api_key">>, Change)} of
+        {_, error} -> {Profile, Keys, Accounts};
+        {true, {ok, null}} ->
+            Id = maps:get(<<"accountId">>, Profile, null),
+            Values = albedo_credentials:values(Accounts, Extension) ++
+                albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Profile, <<>>)),
+            IsKey = lists:any(fun(V) -> maps:get(<<"_albedo_account_id">>, V, null) =:= Id andalso
+                maps:get(<<"type">>, V, null) =:= <<"key">> end, Values),
+            Bound = case IsKey of true -> maps:remove(<<"accountId">>, Profile); false -> Profile end,
+            {Bound, maps:remove(Name, Keys), Accounts};
+        {true, {ok, Key}} ->
+            text(Key, 1, 16384),
+            {ok, _} = 'albedo@daemon@configuration':normalize_profile(Name, Profile#{<<"apiKey">> => Key}),
+            Endpoint = maps:get(<<"baseUrl">>, Profile, <<>>),
+            Values = albedo_credentials:values(Accounts, Extension),
+            Existing = [V || V <- Values, maps:get(<<"type">>, V, null) =:= <<"key">>,
+                maps:get(<<"apiKey">>, V, null) =:= Key, maps:get(<<"endpoint">>, V, null) =:= Endpoint],
+            {Id, Updated} = case Existing of
+                [V | _] -> {maps:get(<<"_albedo_account_id">>, V), Accounts};
+                [] ->
+                    NewId = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
+                    Credential = #{<<"type">> => <<"key">>, <<"apiKey">> => Key, <<"endpoint">> => Endpoint,
+                        <<"label">> => albedo_key_accounts:label(Key), <<"_albedo_account_id">> => NewId},
+                    {NewId, albedo_credentials:put_values(Accounts, Extension, Values ++ [Credential])}
+            end,
+            {maps:remove(<<"accountIds">>, Profile#{<<"accountId">> => Id}), maps:remove(Name, Keys), Updated};
+        {false, {ok, null}} -> {Profile, maps:remove(Name, Keys), Accounts};
+        {false, {ok, Key}} ->
+            text(Key, 1, 16384),
+            {ok, _} = 'albedo@daemon@configuration':normalize_profile(Name, Profile#{<<"apiKey">> => Key}),
+            {Profile, Keys#{Name => #{<<"apiKey">> => Key}}, Accounts}
+    end.
+
+validate_provider_accounts(Home, Docs, Providers, Logins) ->
     Config = saved_config(maps:get(<<"config.json">>, Docs)), Creds = maps:get(<<"creds.json">>, Docs),
     Accounts = object(<<"accounts">>, Creds), Keys = object(<<"providers">>, Creds),
     maps:foreach(fun(Name, Profile) ->
         {ok, Normalized} = 'albedo@daemon@configuration':normalize_profile(Name, Profile),
         Extension = maps:get(<<"extension">>, Normalized),
         ensure(lists:member(Extension, Providers), 400, <<"provider_unknown">>, <<"Provider extension is not installed">>),
-        case maps:get(<<"accountId">>, Profile, null) of
+        Stores = lists:usort([element(6, Login) || Login <- Logins, element(2, Login) =:= Extension] ++
+            case Extension of <<"openai">> -> [Extension]; <<"opencode-go">> -> [Extension]; _ -> [] end),
+        Env = case Extension of
+            <<"openai">> -> albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Normalized));
+            <<"opencode-go">> -> albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Normalized));
+            _ -> []
+        end,
+        Values = lists:flatmap(fun(Store) -> albedo_credentials:values(Accounts, Store) end, Stores) ++ Env,
+        Known = fun(Id) -> lists:any(fun(Credential) -> maps:get(<<"_albedo_account_id">>, Credential, null) =:= Id end, Values) end,
+        Pin = maps:get(<<"accountId">>, Profile, null),
+        Rotation = maps:get(<<"accountIds">>, Profile, null),
+        ensure(not (Pin =/= null andalso Rotation =/= null), 400,
+            <<"credential_conflict">>, <<"Choose either account_id or account_ids">>),
+        case Pin of null -> ok; Id -> ensure(Known(Id), 400, <<"account_unknown">>, <<"Account does not belong to this provider">>) end,
+        case Rotation of
             null -> ok;
-            Id ->
-                Matches = [Login || Login <- Logins, element(2, Login) =:= Extension],
-                ensure(lists:any(fun(Login) -> lists:any(fun(Credential) ->
-                    maps:get(<<"_albedo_account_id">>, Credential, null) =:= Id
-                end, albedo_credentials:values(Accounts, element(6, Login))) end, Matches),
-                    400, <<"account_unknown">>, <<"Account does not belong to this provider">>),
-                ensure(not maps:is_key(Name, Keys), 400, <<"credential_conflict">>, <<"Clear the API key before selecting an OAuth account">>)
-        end
+            Ids when is_list(Ids), Ids =/= [] ->
+                strings(Ids, 50, 512),
+                lists:foreach(fun(Id) -> ensure(Known(Id), 400, <<"account_unknown">>, <<"Account does not belong to this provider">>) end, Ids);
+            _ -> refusal(400, <<"invalid_request">>, <<"account_ids must be a nonempty list">>)
+        end,
+        ensure((Pin =:= null andalso Rotation =:= null) orelse not maps:is_key(Name, Keys),
+            400, <<"credential_conflict">>, <<"Clear the API key before selecting accounts">>)
     end, object(<<"providers">>, Config)).
 
 %% Gleam returns native JSON maps so validators retain the existing encoding.

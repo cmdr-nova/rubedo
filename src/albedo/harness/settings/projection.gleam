@@ -25,6 +25,7 @@ type Profile {
     effort: Dynamic,
     image_edge: Dynamic,
     account_id: Dynamic,
+    account_ids: Dynamic,
     project: Dynamic,
     location: Dynamic,
     has_key: Bool,
@@ -230,10 +231,33 @@ fn profile(
     value(fields, "effort", null()),
     value(fields, "imageEdge", null()),
     value(fields, "accountId", null()),
+    value(fields, "accountIds", null()),
     value(fields, "project", null()),
     value(fields, "location", null()),
-    has_key,
+    has_key || pinned_key(creds, saved),
   ))
+}
+
+fn pinned_key(creds: Dynamic, profile: configuration.SavedProfile) -> Bool {
+  case profile.account_id {
+    None -> False
+    Some(id) -> {
+      let accounts = section(creds, "accounts") |> result.unwrap(dict.new())
+      let stored = value(accounts, profile.extension, null())
+      let values =
+        decode.run(stored, decode.list(decode.dynamic))
+        |> result.unwrap([stored])
+      list.any(values, fn(credential) {
+        decode.run(credential, {
+          use kind <- decode.field("type", decode.string)
+          use account_id <- decode.field("_albedo_account_id", decode.string)
+          use key <- decode.field("apiKey", decode.string)
+          decode.success(kind == "key" && account_id == id && key != "")
+        })
+        |> result.unwrap(False)
+      })
+    }
+  }
 }
 
 fn profile_value(profile: Profile) -> Dynamic {
@@ -245,6 +269,7 @@ fn profile_value(profile: Profile) -> Dynamic {
     #("effort", profile.effort),
     #("image_edge", profile.image_edge),
     #("account_id", profile.account_id),
+    #("account_ids", profile.account_ids),
     #("project", profile.project),
     #("location", profile.location),
     #("has_key", dynamic.bool(profile.has_key)),

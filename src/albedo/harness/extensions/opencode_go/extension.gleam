@@ -22,7 +22,7 @@ const provider_name = "opencode-go"
 pub fn extension() -> extension.Extension {
   extension.Extension(
     provider_name,
-    "OpenCode Go subscription provider via OpenCode Console OAuth or API key for Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax, Claude, GPT, Grok, and Gemini models; a rate-limited key hands off to sibling accounts and keys",
+    "OpenCode Go subscription provider via OpenCode Console OAuth or API key for Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax, Claude, GPT, Grok, and Gemini models; explicit account rotations hand off when a key is rate-limited",
     ["models"],
     [
       extension.LoginPlugin(login()),
@@ -71,9 +71,7 @@ fn resolve(
   )
 }
 
-/// Every OpenCode Go credential albedo can see, as a rotation pool: the profile's
-/// own key or selected OAuth account first, then sibling opencode-go profiles,
-/// creds.json's accounts, and the environment.
+/// The profile's pinned account, explicit rotation, or single plain credential.
 pub fn pool(
   home: String,
   profile: String,
@@ -148,7 +146,7 @@ fn limited(
   |> result.replace_error(Nil)
 }
 
-/// A 429 reaching here has already been tried on every sibling key with room.
+/// A 429 reaching here has already tried the profile's rotation members with room.
 pub fn explain_key(
   home: String,
   profile: String,

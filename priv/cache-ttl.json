@@ -212,7 +212,7 @@
     {
       "id": "alibaba",
       "match": {
-        "extension": "alibaba"
+        "host": ["*.aliyuncs.com", "*.aliyun.com"]
       },
       "policy": "evict",
       "survival": {

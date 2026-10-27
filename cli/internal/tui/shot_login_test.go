@@ -5,6 +5,7 @@ package tui
 import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -101,6 +102,81 @@ func init() {
 			m.SignInURL = "https://login.example/authorize?client_id=albedo&state=7f3c"
 			*m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "failed", Message: "The sign-in was denied in the browser (access_denied)."})
 		})},
+		shotState{"chooser-none-ticked", loginShot(func(m *LoginModel) {
+			m.Accounts = append(m.Accounts, daemon.Account{Provider: "claude", ID: "acc-2", Label: "ana@example.com", Detail: "Pro plan"})
+			m.editCredential("claude-team")
+		})},
+		shotState{"chooser-two-ticked", loginShot(func(m *LoginModel) {
+			m.Accounts = append(m.Accounts, daemon.Account{Provider: "claude", ID: "acc-2", Label: "ana@example.com", Detail: "Pro plan"})
+			m.editCredential("claude-team")
+			m.toggleCredentialTick()
+			focusLoginCredential(m, "bind:acc-2")
+			m.toggleCredentialTick()
+		})},
+		shotState{"key-chooser-one-ticked", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.editCredential("work")
+			m.toggleCredentialTick()
+		})},
+		shotState{"key-accounts", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:1")
+		})},
+		shotState{"env-row-highlighted", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:3")
+		})},
+		shotState{"limited-key", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.Accounts[1].LimitedUntil = time.Now().Add(time.Hour).Format(time.RFC3339)
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:1")
+		})},
+		shotState{"rotation-prompt", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			s := m.Profiles.Providers["work"]
+			s.AccountID = nil
+			s.AccountIDs = []string{"key-1", "key-2"}
+			m.Profiles.Providers["work"] = s
+			m.editCredential("work")
+			m.addedCredential(daemon.Account{Provider: "openai", ID: "key-3", Label: "new team key", Kind: "key"})
+		})},
+		shotState{"rename-account", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:1")
+			*m, _ = pressCtrl(*m, 'r')
+		})},
+		shotState{"remove-account-in-rotation-confirm", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.Accounts[1].RotatedByProfiles = []string{"work", "backup"}
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:1")
+			*m, _ = pressCtrl(*m, 'd')
+		})},
+		shotState{"profile-pane-rotating", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			s := m.Profiles.Providers["work"]
+			s.AccountID, s.AccountIDs = nil, []string{"key-1", "key-2"}
+			m.Profiles.Providers["work"] = s
+			m.buildChoosePicker()
+			focusLoginRow(m, "use:work")
+		})},
+		shotState{"profile-pane-pinned", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "use:work")
+		})},
+		shotState{"profile-pane-plain", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			s := m.Profiles.Providers["work"]
+			s.AccountID, s.HasKey = nil, false
+			m.Profiles.Providers["work"] = s
+			m.buildChoosePicker()
+			focusLoginRow(m, "use:work")
+		})},
 		shotState{"removing", loginShot(func(m *LoginModel) {
 			m.Removing = removal{Kind: "account", Label: "mayer@chernobog"}
 			m.enterStep(StepSaving)
@@ -161,4 +237,16 @@ func loginShot(setup func(*LoginModel), keys ...tea.Msg) func(width, height int)
 		}
 		return m.View()
 	}
+}
+
+func loginKeyAccounts(m *LoginModel) {
+	endpoint := "https://api.openai.com/v1"
+	m.Accounts = append(m.Accounts,
+		daemon.Account{Provider: "openai", ID: "key-1", Label: "team", Detail: "api.openai.com", Kind: "key", Source: "saved", Endpoint: &endpoint},
+		daemon.Account{Provider: "openai", ID: "key-2", Label: "backup", Detail: "api.openai.com", Kind: "key", Source: "saved", Endpoint: &endpoint},
+		daemon.Account{Provider: "openai", ID: "env:OPENAI_API_KEY", Label: "$OPENAI_API_KEY", Detail: "api.openai.com", Kind: "key", Source: "env", Endpoint: &endpoint},
+	)
+	s := m.Profiles.Providers["work"]
+	s.AccountID = &m.Accounts[1].ID
+	m.Profiles.Providers["work"] = s
 }

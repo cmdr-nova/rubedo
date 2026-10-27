@@ -33,13 +33,13 @@ type customProvider struct {
 
 var customProviders = []customProvider{
 	{
-		ID:            "add-alibaba",
-		Label:         "Alibaba",
-		Detail:        "api key · token plan · Qwen, DeepSeek, GLM",
-		Extension:     "alibaba",
-		DefaultName:   "alibaba",
-		DefaultURL:    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
-		FixedProtocol: "chat_completions",
+		ID:              "add-alibaba",
+		Label:           "Alibaba",
+		Detail:          "api key · token plan · Qwen, DeepSeek, GLM",
+		Extension:       "openai",
+		DefaultName:     "alibaba",
+		DefaultURL:      "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+		DefaultProtocol: "chat_completions",
 	},
 	{
 		ID:            "add-opencode-go",
@@ -332,6 +332,14 @@ func (m LoginModel) saveProviderCmd(name string, settings config.Settings) tea.C
 		validated, err := settings.Validate()
 		if err != nil {
 			return providerSavedMsg{Gen: m.Generation, Name: name, Settings: settings, Err: err}
+		}
+		if validated.APIKey != "" && (validated.Extension == "openai" || validated.Extension == "opencode-go") {
+			account, saveErr := daemon.PutKeyAccount(context.Background(), m.Conn, validated.Extension, validated.BaseURL, validated.APIKey, name)
+			if saveErr != nil {
+				return providerSavedMsg{Gen: m.Generation, Name: name, Settings: validated, Err: saveErr}
+			}
+			validated.AccountID = &account.ID
+			validated.APIKey = ""
 		}
 		err = daemon.SaveAndSelectProvider(context.Background(), m.Conn, name, validated, m.Profiles.ETag)
 		return providerSavedMsg{Gen: m.Generation, Name: name, Settings: validated, Err: err}

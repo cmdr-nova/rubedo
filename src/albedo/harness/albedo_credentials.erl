@@ -101,10 +101,18 @@ migrate(Home, Stamp0) ->
     Stamp = unicode:characters_to_list(Stamp0),
     Path = creds_path(Home),
     albedo_settings_lock:with_lock(filename:dirname(Path), fun() ->
-        case read(Path) of
+        Result = case read(Path) of
             {error, enoent} -> migrate(Home, Stamp, #{});
             {ok, Document} -> migrate(Home, Stamp, Document);
             {error, _} -> {error, <<"creds.json is unreadable; repair it first">>}
+        end,
+        case Result of
+            {ok, Moved} ->
+                case albedo_account_migration:run(Home) of
+                    {ok, nil} -> {ok, Moved};
+                    Error -> Error
+                end;
+            Error -> Error
         end
     end, fun() -> {error, <<"credential store is busy">>} end).
 
@@ -312,15 +320,37 @@ bound_values(Home, Profile, Values) ->
                     error when Profile =:= <<"default">> -> Config;
                     error -> #{}
                 end,
-                case maps:get(<<"accountId">>, Saved, null) of
-                    null -> {ok, Values};
-                    Id when is_binary(Id), byte_size(Id) > 0 ->
+                case {maps:get(<<"accountId">>, Saved, null), maps:get(<<"accountIds">>, Saved, null)} of
+                    {null, Ids} when is_list(Ids), Ids =/= [] ->
+                        Selected = [V || Id <- Ids, V <- Values,
+                            maps:get(<<"_albedo_account_id">>, V, null) =:= Id],
+                        Missing = [Id || Id <- Ids, not lists:any(fun(V) ->
+                            maps:get(<<"_albedo_account_id">>, V, null) =:= Id end, Selected)],
+                        case {Selected, Missing} of
+                            {[], [Id | _]} -> unavailable_account(Id);
+                            {_, []} -> {ok, Selected};
+                            _ -> case lists:all(fun(Id) -> case Id of <<"env:", _/binary>> -> true; _ -> false end end, Missing) of
+                                true -> {ok, Selected};
+                                false -> {error, <<"Profile's selected accounts are unavailable; run /login">>}
+                            end
+                        end;
+                    {null, null} ->
+                        case [V || V <- Values, maps:get(<<"selected">>, V, false) =:= true] of
+                            [Selected | _] -> {ok, [Selected]};
+                            [] -> case Values of [First | _] -> {ok, [First]}; [] -> {ok, []} end
+                        end;
+                    {Id, null} when is_binary(Id), byte_size(Id) > 0 ->
                         case [V || V <- Values, maps:get(<<"_albedo_account_id">>, V, null) =:= Id] of
-                            [] -> {error, <<"Profile's selected account is unavailable">>};
+                            [] -> unavailable_account(Id);
                             Selected -> {ok, Selected}
                         end;
-                    _ -> {error, <<"Profile's selected account is invalid">>}
+                    {_, _} -> {error, <<"Profile's selected account is invalid">>}
                 end;
             _ -> {error, <<"Provider profile is unavailable">>}
         end
     end, fun() -> {error, <<"Credential store is busy">>} end).
+
+
+unavailable_account(<<"env:", Var/binary>>) ->
+    {error, <<Var/binary, " is not set in the daemon's environment">>};
+unavailable_account(_) -> {error, <<"Profile's selected account is unavailable; run /login">>}.

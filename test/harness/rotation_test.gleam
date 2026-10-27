@@ -4,8 +4,9 @@
 import albedo/clock
 import albedo/harness/accounts
 import albedo/harness/extension as harness_extension
-import albedo/harness/extensions/alibaba/extension as alibaba
 import albedo/harness/extensions/antigravity/extension as antigravity
+import albedo/harness/extensions/codex/extension as codex
+import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
 import albedo/harness/extensions/vertex/stream as vertex_stream
@@ -114,7 +115,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
     )
   upstream.stream(ping, fn(_) { types.Continue })
   |> should.equal(Error(types.HttpError(429, capacity)))
-  drain(tried, []) |> should.equal(["a1"])
+  drain(tried, []) |> should.equal(["a2"])
 }
 
 pub fn antigravity_sessions_spread_and_stick_test() -> Nil {
@@ -444,27 +445,130 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
   cleanup(root)
 }
 
-fn alibaba_config(a: String, b: String) -> String {
-  "{\"providers\":{\"ali-a\":{\"extension\":\"alibaba\",\"baseUrl\":\"http://127.0.0.1:1/a\",\"apiKey\":\""
+const codex_accounts =
+  "{\"accounts\":{\"openai-codex\":[{\"type\":\"oauth\",\"_albedo_account_id\":\"one\",\"access\":\"codex-one\",\"refresh\":\"refresh-one\",\"accountId\":\"acct-one\",\"expires\":9999999999999,\"selected\":true},{\"type\":\"oauth\",\"_albedo_account_id\":\"two\",\"access\":\"codex-two\",\"refresh\":\"refresh-two\",\"accountId\":\"acct-two\",\"expires\":9999999999999},{\"type\":\"oauth\",\"_albedo_account_id\":\"three\",\"access\":\"codex-three\",\"refresh\":\"refresh-three\",\"accountId\":\"acct-three\",\"expires\":9999999999999}]}}"
+
+const codex_profiles =
+  "{\"providers\":{\"plain\":{\"extension\":\"codex\"},\"pinned\":{\"extension\":\"codex\",\"accountId\":\"one\"},\"last\":{\"extension\":\"codex\",\"accountIds\":[\"one\"]},\"rotating\":{\"extension\":\"codex\",\"accountIds\":[\"one\",\"two\"]}}}"
+
+pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", codex_accounts)
+  let _ = write(home, "config.json", codex_profiles)
+  let tried = process.new_subject()
+  let pool =
+    codex.profile_pool(home, "plain-session", "plain", fn(client, _, _) {
+      process.send(tried, client.api_key)
+      Error(types.HttpError(401, "revoked"))
+    })
+  let assert Ok(first) = pool.current()
+  first.api_key |> should.equal("codex-one")
+  rotation.stream(
+    pool,
+    first,
+    request(),
+    fn(_) { types.Continue },
+    rotation.Budget(8, 0, no_wait, False),
+    fn(_) { Nil },
+  )
+  |> should.equal(Error(types.HttpError(401, "revoked")))
+  drain(tried, []) |> should.equal(["codex-one"])
+  let assert Some(message) =
+    codex.profile_failure(home, "plain", first, types.HttpError(401, "revoked"))
+  string.ends_with(message, "run /login") |> should.be_true
+  let assert Ok(again) = pool.current()
+  again.api_key |> should.equal("codex-one")
+  cleanup(root)
+}
+
+pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", codex_accounts)
+  let _ = write(home, "config.json", codex_profiles)
+  let tried = process.new_subject()
+  let pool =
+    codex.profile_pool(home, "rotate-session", "rotating", fn(client, _, _) {
+      process.send(tried, client.api_key)
+      case client.api_key {
+        "codex-one" -> Error(types.HttpError(401, "revoked"))
+        _ -> Error(types.HttpError(500, "sibling answered"))
+      }
+    })
+  let assert Ok(first) = pool.current()
+  rotation.stream(
+    pool,
+    first,
+    request(),
+    fn(_) { types.Continue },
+    rotation.Budget(8, 0, no_wait, False),
+    fn(_) { Nil },
+  )
+  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  drain(tried, []) |> should.equal(["codex-one", "codex-two"])
+  list.each(["pinned", "last"], fn(profile) {
+    let unavailable =
+      codex.profile_pool(home, "unavailable", profile, pool.stream)
+    unavailable.current() |> should.be_error
+  })
+  let assert Ok(second) = pool.current()
+  pool.reject(second)
+  // Account three is still saved but was never a member of this rotation.
+  pool.current() |> should.be_error
+  cleanup(root)
+}
+
+pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", codex_accounts)
+  let _ = write(home, "config.json", codex_profiles)
+  let body =
+    "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
+  list.each(["plain", "pinned"], fn(profile) {
+    let pool = codex.profile_pool(home, "limits", profile, openai_api.stream)
+    let assert Ok(first) = pool.current()
+    pool.mark(first, body)
+    |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
+  })
+  let rotating =
+    codex.profile_pool(home, "limits", "rotating", openai_api.stream)
+  let assert Ok(second) = rotating.current()
+  second.api_key |> should.equal("codex-two")
+  rotating.mark(second, body)
+  |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
+  cleanup(root)
+}
+
+fn key_accounts(provider: String, a: String, b: String) -> String {
+  "{\"accounts\":{\""
+  <> provider
+  <> "\":[{\"type\":\"key\",\"_albedo_account_id\":\"one\",\"apiKey\":\""
   <> a
-  <> "\",\"protocol\":\"chat_completions\"},\"ali-b\":{\"extension\":\"alibaba\",\"baseUrl\":\"http://127.0.0.1:1/b\",\"apiKey\":\""
+  <> "\",\"endpoint\":\"http://127.0.0.1:1/a\",\"label\":\"first\",\"selected\":true},{\"type\":\"key\",\"_albedo_account_id\":\"two\",\"apiKey\":\""
   <> b
-  <> "\",\"protocol\":\"chat_completions\"},\"other\":{\"extension\":\"openai\",\"baseUrl\":\"http://x\",\"apiKey\":\"not-alibaba\"}}}"
+  <> "\",\"endpoint\":\"http://127.0.0.1:1/b\",\"label\":\"second\"}]}}"
+}
+
+fn rotating_config(provider: String) -> String {
+  "{\"providers\":{\"rotating\":{\"extension\":\""
+  <> provider
+  <> "\",\"accountIds\":[\"one\",\"two\"],\"protocol\":\"chat_completions\"}}}"
 }
 
 fn api_key(client: types.Client) -> String {
   client.api_key
 }
 
-pub fn alibaba_rotates_to_another_profiles_key_test() -> Nil {
+pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   let #(root, _, home) = fixture()
   let first_key = "ka-" <> int.to_string(unique())
   let second_key = "kb-" <> int.to_string(unique())
-  let _ = write(home, "config.json", alibaba_config(first_key, second_key))
+  let _ = write(home, "config.json", rotating_config("openai"))
+  let _ =
+    write(home, "creds.json", key_accounts("openai", first_key, second_key))
   let tried = process.new_subject()
   let body =
-    "{\"error\":{\"message\":\"Allocated quota exceeded, please increase your quota limit.\",\"code\":\"Throttling.AllocationQuota\"}}"
-  let pool = alibaba.pool(home, "ali-a", "ali-session")
+    "{\"error\":{\"message\":\"Account billing exhausted.\",\"code\":\"Throttling.AllocationQuota\"}}"
+  let pool = openai.pool(home, "rotating", "key-session", types.ChatCompletions)
   let assert Ok(first) = pool.current()
   first.api_key |> should.equal(first_key)
   first.base_url |> should.equal("http://127.0.0.1:1/a")
@@ -488,23 +592,21 @@ pub fn alibaba_rotates_to_another_profiles_key_test() -> Nil {
   cleanup(root)
 }
 
-fn opencode_go_config(a: String, b: String) -> String {
-  "{\"providers\":{\"go-a\":{\"extension\":\"opencode-go\",\"baseUrl\":\"http://127.0.0.1:1/a\",\"apiKey\":\""
-  <> a
-  <> "\",\"protocol\":\"chat_completions\"},\"go-b\":{\"extension\":\"opencode-go\",\"baseUrl\":\"http://127.0.0.1:1/b\",\"apiKey\":\""
-  <> b
-  <> "\",\"protocol\":\"chat_completions\"},\"other\":{\"extension\":\"openai\",\"baseUrl\":\"http://x\",\"apiKey\":\"not-go\"}}}"
-}
-
 pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let #(root, _, home) = fixture()
   let first_key = "go-a-" <> int.to_string(unique())
   let second_key = "go-b-" <> int.to_string(unique())
-  let _ = write(home, "config.json", opencode_go_config(first_key, second_key))
+  let _ = write(home, "config.json", rotating_config("opencode-go"))
+  let _ =
+    write(
+      home,
+      "creds.json",
+      key_accounts("opencode-go", first_key, second_key),
+    )
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"type\":\"UsageLimit\",\"message\":\"Rolling 5h usage limit reached\"}}"
-  let pool = opencode_go.pool(home, "go-a", "go-session")
+  let pool = opencode_go.pool(home, "rotating", "go-session")
   let assert Ok(first) = pool.current()
   first.api_key |> should.equal(first_key)
   first.base_url |> should.equal("http://127.0.0.1:1/a")
@@ -528,6 +630,67 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let assert Ok(next) = pool.current()
   next.api_key |> should.equal(second_key)
   next.base_url |> should.equal("http://127.0.0.1:1/b")
+  let pinned =
+    "{\"providers\":{\"rotating\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"}}}"
+  let _ = write(home, "config.json", pinned)
+  let fixed = opencode_go.pool(home, "rotating", "pinned")
+  let assert Ok(fixed_first) = fixed.current()
+  let assert Some(rotation.Marked(rotation.Lasting, False)) =
+    fixed.mark(fixed_first, body)
+  cleanup(root)
+}
+
+pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let first_key = "go-fixed-" <> int.to_string(unique())
+  let second_key = "go-unused-" <> int.to_string(unique())
+  let _ =
+    write(
+      home,
+      "creds.json",
+      key_accounts("opencode-go", first_key, second_key),
+    )
+  let _ =
+    write(
+      home,
+      "config.json",
+      "{\"providers\":{\"pinned\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"},\"plain\":{\"extension\":\"opencode-go\",\"apiKey\":\""
+        <> first_key
+        <> "\"},\"sibling\":{\"extension\":\"opencode-go\",\"apiKey\":\""
+        <> second_key
+        <> "\"}}}",
+    )
+  let body = "{\"error\":{\"type\":\"UsageLimit\"}}"
+  list.each(["pinned", "plain"], fn(profile) {
+    let tried = process.new_subject()
+    let pool = opencode_go.pool(home, profile, profile)
+    let assert Ok(first) = pool.current()
+    first.api_key |> should.equal(first_key)
+    rotation.stream(
+      rotation.Pool(
+        ..pool,
+        stream: limited_stream([first_key], body, tried, api_key),
+      ),
+      first,
+      request(),
+      fn(_) { types.Continue },
+      rotation.Budget(8, 0, no_wait, False),
+      fn(_) { Nil },
+    )
+    |> should.equal(Error(types.HttpError(429, body)))
+    drain(tried, []) |> should.equal([first_key])
+    let assert Ok(again) = pool.current()
+    again.api_key |> should.equal(first_key)
+  })
+  cleanup(root)
+}
+
+pub fn opencode_go_missing_rotation_member_is_an_error_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "config.json", rotating_config("opencode-go"))
+  let _ = write(home, "creds.json", "{\"accounts\":{\"opencode-go\":[]}}")
+  let pool = opencode_go.pool(home, "rotating", "missing")
+  pool.current() |> should.be_error
   cleanup(root)
 }
 

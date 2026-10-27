@@ -100,6 +100,18 @@ pub fn require_provider(
   }
 }
 
+/// Whether a compatible API's 429 reports a spent quota or billing failure.
+pub fn key_lasting(body: String) -> Bool {
+  let body = string.lowercase(body)
+  list.any(
+    [
+      "insufficient_quota", "exceeded your current quota", "exhausted",
+      "arrearage", "overdue", "billing",
+    ],
+    fn(marker) { string.contains(body, marker) },
+  )
+}
+
 /// Tests whether two OpenAI client configurations share the same API key.
 pub fn same_client(a: types.Client, b: types.Client) -> Bool {
   a.api_key == b.api_key
@@ -186,13 +198,16 @@ pub fn upstream(
     endpoint,
     protocol,
     fn(request, on_event) {
-      served(slot, first)
+      use account <- result.try(
+        pool.current() |> result.map_error(types.InvalidRequest),
+      )
+      served(slot, account)
       let budget = case request.options.patient {
         True -> budget()
         // No hop left and every wait taken: the first limit ends it.
         False -> Budget(..budget(), hops: 0, waits: list.length(waits))
       }
-      stream(pool, first, request, on_event, budget, fn(account) {
+      stream(pool, account, request, on_event, budget, fn(account) {
         served(slot, account)
       })
     },

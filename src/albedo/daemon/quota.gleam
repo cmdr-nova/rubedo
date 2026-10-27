@@ -173,23 +173,12 @@ fn opencode_go_targets(stored: List(Dynamic)) -> List(Target) {
   })
 }
 
-/// Config profiles: an alibaba profile polls through the signed-in `bl` CLI,
-/// an `opencode-go` profile polls with its API key, and a generic `openai`
-/// profile maps to a feed by its base url host. A profile whose host has no
-/// feed is skipped.
+/// Compatible profiles map to a feed by endpoint host; Alibaba uses `bl`.
 fn profile_targets(home: String) -> List(Target) {
   configuration.providers(home)
   |> result.unwrap([])
   |> list.filter_map(fn(profile) {
     case profile.extension {
-      "alibaba" ->
-        Ok(Target(
-          "alibaba",
-          "alibaba",
-          json.object([
-            #("kind", json.string("cli")),
-          ]),
-        ))
       "opencode-go" -> provider_key_target(home, profile.name, "opencode-go")
       "openai" -> key_target(home, profile.name)
       _ -> Error(Nil)
@@ -202,21 +191,57 @@ fn provider_key_target(
   name: String,
   provider: String,
 ) -> Result(Target, Nil) {
+  use keys <- result.try(
+    profile_keys(home, provider, name) |> result.replace_error(Nil),
+  )
+  use key <- result.try(list.first(keys))
   use #(_, api_key) <- result.try(
-    configuration.settings(home, name, profile_decoder())
-    |> result.replace_error(Nil),
+    decode.run(key, key_decoder()) |> result.replace_error(Nil),
   )
   api_key_target(provider, name, api_key)
 }
 
+@external(erlang, "albedo_key_accounts", "resolve")
+fn profile_keys(
+  home: String,
+  provider: String,
+  profile: String,
+) -> Result(List(Dynamic), String)
+
+fn key_decoder() -> decode.Decoder(#(String, String)) {
+  use endpoint <- decode.field("endpoint", decode.string)
+  use key <- decode.field("apiKey", decode.string)
+  decode.success(#(endpoint, key))
+}
+
 fn key_target(home: String, name: String) -> Result(Target, Nil) {
-  use #(base_url, api_key) <- result.try(
+  use #(base_url, _) <- result.try(
     configuration.settings(home, name, profile_decoder())
     |> result.replace_error(Nil),
   )
   use provider <- result.try(feed_provider(base_url))
-  api_key_target(provider, name, api_key)
+  case provider {
+    "alibaba" ->
+      Ok(Target(
+        "alibaba",
+        "alibaba",
+        json.object([#("kind", json.string("cli"))]),
+      ))
+    _ -> {
+      use #(_, key) <- result.try(
+        key_access(home, name, "quota") |> result.replace_error(Nil),
+      )
+      api_key_target(provider, name, key)
+    }
+  }
 }
+
+@external(erlang, "albedo_openai", "access")
+fn key_access(
+  home: String,
+  profile: String,
+  session: String,
+) -> Result(#(String, String), String)
 
 fn api_key_target(
   provider: String,
@@ -249,6 +274,11 @@ fn feed_provider(base_url: String) -> Result(String, Nil) {
   case string.lowercase(host) {
     "hyper.charm.land" -> Ok("hyper")
     "api.deepseek.com" -> Ok("deepseek")
+    "token-plan.ap-southeast-1.maas.aliyuncs.com"
+    | "dashscope.aliyuncs.com"
+    | "dashscope-intl.aliyuncs.com"
+    | "coding.dashscope.aliyuncs.com"
+    | "coding-intl.dashscope.aliyuncs.com" -> Ok("alibaba")
     _ -> Error(Nil)
   }
 }

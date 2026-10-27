@@ -93,6 +93,24 @@ pub fn cancel_identified(
   logins: List(Login),
 ) -> Result(String, #(Int, String, String))
 
+@external(erlang, "albedo_oauth", "rename_account")
+pub fn rename_account(
+  home: String,
+  logins: List(Login),
+  id: String,
+  label: String,
+) -> Result(String, #(Int, String, String))
+
+@external(erlang, "albedo_oauth", "put_key")
+pub fn put_key(
+  home: String,
+  provider: String,
+  id: String,
+  endpoint: String,
+  key: String,
+  label: String,
+) -> Result(#(Bool, String), #(Int, String, String))
+
 @external(erlang, "albedo_oauth", "auth_snapshot")
 pub fn auth_snapshot(
   home: String,

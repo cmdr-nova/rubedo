@@ -164,7 +164,9 @@ fn resolve(
       openai_api.stream,
     ),
     client_for(access, context.session),
-    fn(client, error) { account_failure(context.home, client, error) },
+    fn(client, error) {
+      profile_failure(context.home, context.profile, client, error)
+    },
     account_label,
   )
 }
@@ -209,7 +211,8 @@ pub fn pool(
   profile_pool(home, session, "", stream)
 }
 
-fn profile_pool(
+/// The profile's pinned account, explicit rotation, or single plain account.
+pub fn profile_pool(
   home: String,
   session: String,
   profile: String,
@@ -219,15 +222,18 @@ fn profile_pool(
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
     mark: fn(client, body) {
-      limited(home, client, body) |> rotation.mark_limit
+      limited(home, profile, client, body) |> rotation.mark_limit
     },
     same: rotation.same_client,
     stream: stream,
-    // A refused ChatGPT sign-in cannot be refreshed; removing it moves the
-    // session to a sibling account when there is one.
     reject: fn(client) {
-      let _ = native_revoke(home, client.api_key)
-      Nil
+      case native_explicit_accounts(home, profile) {
+        True -> {
+          let _ = native_revoke(home, client.api_key)
+          Nil
+        }
+        False -> Nil
+      }
     },
   )
 }
@@ -235,10 +241,11 @@ fn profile_pool(
 /// Records the limit a 429 reports against this client's account.
 fn limited(
   home: String,
+  profile: String,
   client: types.Client,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  native_limited(home, client.api_key, body)
+  native_limited(home, profile, client.api_key, body)
   |> result.replace_error(Nil)
 }
 
@@ -255,8 +262,22 @@ pub fn account_failure(
   client: types.Client,
   error: types.Error,
 ) -> Option(String) {
+  profile_failure(home, "", client, error)
+}
+
+/// Explains a failure using only accounts the profile can request.
+pub fn profile_failure(
+  home: String,
+  profile: String,
+  client: types.Client,
+  error: types.Error,
+) -> Option(String) {
   case client.policy, error {
     types.Codex(_, _), types.HttpError(401, _) -> {
+      use <- bool.guard(
+        !native_explicit_accounts(home, profile),
+        Some("ChatGPT sign-in was revoked; run /login"),
+      )
       let message = case native_revoke(home, client.api_key) {
         Ok("") -> "ChatGPT sign-in was revoked and has been removed"
         Ok(email) ->
@@ -269,7 +290,7 @@ pub fn account_failure(
       Some(message <> "; run /login")
     }
     types.Codex(_, _), types.HttpError(429, body) ->
-      limited(home, client, body)
+      limited(home, profile, client, body)
       |> option.from_result
       |> option.map(limit_message)
     _, _ -> None
@@ -309,12 +330,16 @@ fn native_access(
   profile: String,
 ) -> Result(Access, String)
 
+@external(erlang, "albedo_openai_auth", "codex_explicit_accounts")
+fn native_explicit_accounts(home: String, profile: String) -> Bool
+
 @external(erlang, "albedo_openai_auth", "codex_revoke")
 fn native_revoke(home: String, access: String) -> Result(String, String)
 
 @external(erlang, "albedo_openai_auth", "codex_limited")
 fn native_limited(
   home: String,
+  profile: String,
   access: String,
   body: String,
 ) -> Result(rotation.Limited, String)

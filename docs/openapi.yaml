@@ -2464,14 +2464,116 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
-      description: 'Reject if a saved provider profile references it. Does not interrupt captured credentials
-        in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.'
+      description: 'Reject if a profile pins it by `account_id`, if it is the last account of a profile''s
+        `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves
+        every `account_ids` list naming it. Does not interrupt captured credentials in an active request.
+        Account IDs are never reused. Requires capability `provider_auth: 1`.'
       parameters:
       - name: account_id
         in: path
         required: true
         schema:
           $ref: '#/components/schemas/ID'
+    patch:
+      operationId: patchAccount
+      summary: Rename a saved provider account
+      tags:
+      - auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountPatch'
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      description: 'Environment accounts cannot be renamed (`account_external`). Requires capability
+        `provider_auth: 1`.'
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+  /auth/keys/{account_id}:
+    put:
+      operationId: putKeyAccount
+      summary: Save an API key as a provider account
+      tags:
+      - auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyAccountRequest'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '200':
+          description: The same request again; the account it created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      description: 'The client chooses the account id (a UUIDv7). Replaying the same request returns
+        the account; different content at a used id is `409 conflict`. Requires capability `provider_auth:
+        1`.'
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
   /extensions/work/items:
     get:
       operationId: listWork
@@ -5541,6 +5643,17 @@ components:
           anyOf:
           - $ref: '#/components/schemas/ID'
           - type: 'null'
+        account_ids:
+          description: Accounts this profile rotates between after a limit, by id. Null when it does not
+            rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved
+            key, the environment key, or the provider's selected or first account) and never switches.
+          anyOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/ID'
+            minItems: 1
+            maxItems: 50
+          - type: 'null'
         project:
           anyOf:
           - type: string
@@ -5553,7 +5666,8 @@ components:
           - type: 'null'
         has_key:
           type: boolean
-      required: [extension, endpoint, protocol, model, effort, image_edge, account_id, project, location, has_key]
+      required: [extension, endpoint, protocol, model, effort, image_edge, account_id, account_ids, project,
+        location, has_key]
       additionalProperties: false
     ProviderProfilePatch:
       type: object
@@ -5585,6 +5699,17 @@ components:
         account_id:
           anyOf:
           - $ref: '#/components/schemas/ID'
+          - type: 'null'
+        account_ids:
+          description: Accounts this profile rotates between after a limit, by id. Null when it does not
+            rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved
+            key, the environment key, or the provider's selected or first account) and never switches.
+          anyOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/ID'
+            minItems: 1
+            maxItems: 50
           - type: 'null'
         project:
           anyOf:
@@ -10413,14 +10538,75 @@ components:
           maxLength: 4096
         kind:
           type: string
-          enum: [model, service]
+          enum: [model, service, key]
           default: model
+          description: '`key` is an API key: saved in creds.json, or read from the daemon environment
+            on every request when `source` is `env`.'
+        source:
+          type: string
+          enum: [saved, env]
+          description: '`env` accounts are never stored and cannot be removed or renamed; their label
+            names the variable, as `$OPENROUTER_API_KEY`.'
+        endpoint:
+          description: The base url a key account sends to; null for sign-in accounts.
+          anyOf:
+          - type: string
+            format: uri
+            maxLength: 4096
+          - type: 'null'
+        limited_until:
+          description: When a rate or usage limit recorded against this account ends; null when it
+            has room.
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
         selected_by_profiles:
           type: array
+          description: Profiles pinned to this account by `account_id`.
           items:
             $ref: '#/components/schemas/ID'
           maxItems: 200
-      required: [id, provider, label, detail, kind, selected_by_profiles]
+        rotated_by_profiles:
+          type: array
+          description: Profiles that list this account in `account_ids`.
+          items:
+            $ref: '#/components/schemas/ID'
+          maxItems: 200
+      required: [id, provider, label, detail, kind, source, endpoint, limited_until, selected_by_profiles,
+        rotated_by_profiles]
+      additionalProperties: false
+    KeyAccountRequest:
+      type: object
+      properties:
+        provider:
+          description: The profile extension the key serves, such as `openai` or `opencode-go`.
+          $ref: '#/components/schemas/ID'
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 4096
+        api_key:
+          type: string
+          minLength: 1
+          writeOnly: true
+          maxLength: 16384
+        label:
+          type: string
+          minLength: 1
+          maxLength: 256
+      description: Saves an API key as an account. A key already saved for the same endpoint is refused
+        with `key_exists`; its account id is in the problem detail.
+      required: [provider, endpoint, api_key]
+      additionalProperties: false
+    AccountPatch:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 256
+      required: [label]
       additionalProperties: false
     LoginProvider:
       type: object

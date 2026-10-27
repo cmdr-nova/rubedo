@@ -30,6 +30,12 @@ func loginWithDaemon(t *testing.T) (LoginModel, <-chan providerPatch) {
 	t.Helper()
 	patches := make(chan providerPatch, 4)
 	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/auth/keys/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"key-test","provider":"openai","label":"test","detail":"ollama.com","kind":"key","source":"saved","endpoint":"https://ollama.com/v1","limited_until":null,"selected_by_profiles":[],"rotated_by_profiles":[]}`)
+			return
+		}
 		if r.Method == http.MethodPatch && r.URL.Path == "/settings" {
 			data, _ := io.ReadAll(r.Body)
 			var body map[string]any
@@ -127,13 +133,8 @@ func TestNewSignInProfileSuggestsAFreeNameAndOffersAccounts(t *testing.T) {
 	if m.Step != StepCredential || m.Name != "claude-2" {
 		t.Fatalf("the name step went to %v for %q", m.Step, m.Name)
 	}
-	if ids := pickerIDs(m.ChoosePicker); !slices.Equal(ids, []string{"bind:acc-1", rotateRow, anotherAccount}) {
+	if ids := pickerIDs(m.ChoosePicker); !slices.Equal(ids, []string{"bind:acc-1", anotherAccount}) {
 		t.Fatalf("the credential chooser offers %v", ids)
-	}
-
-	rotated, _ := m.Update(PickerSelectMsg{ID: rotateRow})
-	if rotated.Step != StepOAuthModels || rotated.Draft.AccountID != nil || rotated.Name != "claude-2" {
-		t.Fatalf("rotation went to %v with %+v", rotated.Step, rotated.Draft)
 	}
 
 	m, _ = m.Update(PickerSelectMsg{ID: anotherAccount})
@@ -199,7 +200,7 @@ func TestEditRebindsTheAccountWithoutTouchingModelOrDefault(t *testing.T) {
 	if m.Step != StepCredential || !m.Editing {
 		t.Fatalf("ctrl+e asked %v", m.Step)
 	}
-	if item, ok := m.ChoosePicker.Highlighted(); !ok || item.ID != rotateRow || !strings.Contains(item.tag, "current") {
+	if item, ok := m.ChoosePicker.Highlighted(); !ok || item.ID != "bind:acc-1" {
 		t.Fatalf("the chooser does not start on the profile's current rotation: %+v", item)
 	}
 	m, cmd := m.Update(PickerSelectMsg{ID: "bind:acc-1"})
@@ -221,12 +222,12 @@ func TestEditRebindsTheAccountWithoutTouchingModelOrDefault(t *testing.T) {
 }
 
 // A profile with a key answers its provider's questions again, for its own
-// name, with no name step.
-func TestEditOfAKeyProfileAsksItsEndpointAgain(t *testing.T) {
+// name, with no name step; with no key account to choose, that is the key entry.
+func TestEditOfAKeyProfileOpensCredentialChooser(t *testing.T) {
 	m := loginModel(120, 30)
 	focusLoginRow(&m, "use:work")
 	m, _ = pressCtrl(m, 'e')
-	if m.Step != StepBaseURL || !m.Editing || m.Name != "work" || m.TextInput.Value() != "https://api.openai.com/v1" {
+	if m.Step != StepAPIKey || !m.Editing || m.Name != "work" {
 		t.Fatalf("ctrl+e on a key profile asked %v for %q with %q", m.Step, m.Name, m.TextInput.Value())
 	}
 }
@@ -253,4 +254,97 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestCredentialChooserPinsOrSavesExplicitRotation(t *testing.T) {
+	m := loginModel(120, 30)
+	m.Provider = "claude"
+	m.Name = "claude"
+	m.Draft = m.Profiles.Providers["claude"]
+	m.chooseCredential()
+	_ = m.chooseCredentialRow("bind:acc-1")
+	if m.Draft.AccountID == nil || *m.Draft.AccountID != "acc-1" || m.Draft.AccountIDs != nil {
+		t.Fatalf("pin did not clear rotation: %+v", m.Draft)
+	}
+	m.Accounts = append(m.Accounts, daemon.Account{Provider: "claude", ID: "acc-2", Label: "second"})
+	m.CredentialTicks = map[string]bool{"bind:acc-1": true, "bind:acc-2": true}
+	_ = m.saveCredentialSelection()
+	if len(m.Draft.AccountIDs) != 2 || m.Draft.AccountID != nil {
+		t.Fatalf("ticks did not save rotation: %+v", m.Draft)
+	}
+}
+
+func TestEnvironmentAccountRowsRefuseMutation(t *testing.T) {
+	m := loginModel(120, 30)
+	m.Accounts = append(m.Accounts, daemon.Account{Provider: "openai", ID: "env:KEY", Label: "$KEY", Kind: "key", Source: "env"})
+	m.buildChoosePicker()
+	focusLoginRow(&m, "account:1")
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
+	if !strings.Contains(m.Status, "read-only") {
+		t.Fatalf("env removal was not refused: %q", m.Status)
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if !strings.Contains(m.Status, "read-only") {
+		t.Fatalf("env rename was not refused: %q", m.Status)
+	}
+}
+
+// Keyboard state cannot be exercised through the daemon HTTP e2e suite.
+func TestOneTickPinsTheTickedAccountNotTheCursor(t *testing.T) {
+	m := loginModel(120, 30)
+	m.Accounts = append(m.Accounts, daemon.Account{Provider: "claude", ID: "acc-2", Label: "second"})
+	m.editCredential("claude-team")
+	m, _ = m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	focusLoginCredential(&m, "bind:acc-2")
+	m, _ = pressEnter(m)
+	if m.Draft.AccountID == nil || *m.Draft.AccountID != "acc-1" || len(m.Draft.AccountIDs) != 0 {
+		t.Fatalf("one tick pinned cursor instead: %+v", m.Draft)
+	}
+}
+
+func TestAddedCredentialAsksAndDefaultsToLeavingRotationAlone(t *testing.T) {
+	for _, provider := range []string{"openai", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			m := loginModel(120, 30)
+			m.Draft.Extension, m.Provider, m.Name = provider, provider, "team"
+			m.Draft.AccountIDs = []string{"first", "second"}
+			m.addedCredential(daemon.Account{ID: "third", Provider: provider, Label: "new"})
+			if item, _ := m.ChoosePicker.Highlighted(); m.Step != StepRotationPrompt || item.ID != "no" {
+				t.Fatalf("not default no: step %v row %+v", m.Step, item)
+			}
+			yes := m
+			// Enter on the untouched prompt means no, not add.
+			m, _ = pressEnter(m)
+			if !slices.Equal(m.Draft.AccountIDs, []string{"first", "second"}) || m.Draft.AccountID != nil {
+				t.Fatalf("joined silently: %+v", m.Draft)
+			}
+			yes, _ = yes.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+			yes, _ = pressEnter(yes)
+			if !slices.Equal(yes.Draft.AccountIDs, []string{"first", "second", "third"}) {
+				t.Fatalf("explicit yes failed: %+v", yes.Draft)
+			}
+			if len(m.Draft.AccountIDs) != 2 {
+				t.Fatal("yes changed the original rotation slice")
+			}
+		})
+	}
+}
+
+func TestKeyChooserFiltersEndpointsAndAnotherKeyRemainsReachable(t *testing.T) {
+	m := loginModel(120, 30)
+	loginKeyAccounts(&m)
+	other := "https://other.example/v1"
+	m.Accounts = append(m.Accounts, daemon.Account{Provider: "openai", ID: "elsewhere", Kind: "key", Endpoint: &other})
+	m.editCredential("work")
+	if slices.Contains(pickerIDs(m.ChoosePicker), "bind:elsewhere") {
+		t.Fatal("key from another endpoint is offered")
+	}
+	m.toggleCredentialTick()
+	focusLoginCredential(&m, "bind:key-2")
+	m.toggleCredentialTick()
+	focusLoginCredential(&m, anotherAccount)
+	m, _ = pressEnter(m)
+	if m.Step != StepAPIKey {
+		t.Fatalf("another key saved the rotation instead: %v", m.Step)
+	}
 }

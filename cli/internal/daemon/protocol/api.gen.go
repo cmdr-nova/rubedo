@@ -20,14 +20,35 @@ import (
 type Account struct {
 	Detail string `json:"detail"`
 
+	// Endpoint The base url a key account sends to; null for sign-in accounts.
+	Endpoint *string `json:"endpoint" nullable:"true"`
+
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID    ID     `json:"id"`
+	ID ID `json:"id"`
+
+	// Kind `key` is an API key: saved in creds.json, or read from the daemon environment on every request when `source` is `env`.
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 
+	// LimitedUntil When a rate or usage limit recorded against this account ends; null when it has room.
+	LimitedUntil *string `json:"limited_until" nullable:"true"`
+
 	// Provider Opaque identity. Never infer a resource type or route from its contents.
-	Provider           ID   `json:"provider"`
+	Provider ID `json:"provider"`
+
+	// RotatedByProfiles Profiles that list this account in `account_ids`.
+	RotatedByProfiles []ID `json:"rotated_by_profiles"`
+
+	// SelectedByProfiles Profiles pinned to this account by `account_id`.
 	SelectedByProfiles []ID `json:"selected_by_profiles"`
+
+	// Source `env` accounts are never stored and cannot be removed or renamed; their label names the variable, as `$OPENROUTER_API_KEY`.
+	Source string `json:"source"`
+}
+
+// AccountPatch defines model for AccountPatch.
+type AccountPatch struct {
+	Label string `json:"label"`
 }
 
 // ActionOperation Operation must be declared in this contract, or the installed extension contract version. Bind If-Match from the displayed resource, never from a fresh read. Path, query and header map keys name declared parameters; body map keys are JSON pointers into the request object. Missing optional form values omit their bindings. result_schema is a JSON Schema 2020-12 fragment, with no remote schema retrieval.
@@ -1534,6 +1555,16 @@ type KernelUpgradeResult struct {
 	Warnings Warnings `json:"warnings"`
 }
 
+// KeyAccountRequest Saves an API key as an account. A key already saved for the same endpoint is refused with `key_exists`; its account id is in the problem detail.
+type KeyAccountRequest struct {
+	APIKey   *string `json:"api_key,omitempty"`
+	Endpoint string  `json:"endpoint"`
+	Label    *string `json:"label,omitempty"`
+
+	// Provider The profile extension the key serves, such as `openai` or `opencode-go`.
+	Provider ID `json:"provider"`
+}
+
 // LinkChange defines model for LinkChange.
 type LinkChange struct {
 	NotificationCount Counter                   `json:"notification_count"`
@@ -2018,9 +2049,12 @@ type ProgressPreview struct {
 
 // ProviderProfile defines model for ProviderProfile.
 type ProviderProfile struct {
-	AccountID *ID     `json:"account_id" nullable:"true"`
-	Effort    *string `json:"effort" nullable:"true"`
-	Endpoint  *string `json:"endpoint" nullable:"true"`
+	AccountID *ID `json:"account_id" nullable:"true"`
+
+	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
+	AccountIDs []ID    `json:"account_ids" nullable:"true"`
+	Effort     *string `json:"effort" nullable:"true"`
+	Endpoint   *string `json:"endpoint" nullable:"true"`
 
 	// Extension Opaque identity. Never infer a resource type or route from its contents.
 	Extension ID      `json:"extension"`
@@ -2036,10 +2070,13 @@ type ProviderProfile struct {
 
 // ProviderProfilePatch Partial existing profile; extension and model required when creating a new map entry.
 type ProviderProfilePatch struct {
-	AccountID *ID     `json:"account_id,omitempty" nullable:"true"`
-	APIKey    *string `json:"api_key,omitempty" nullable:"true"`
-	Effort    *string `json:"effort,omitempty" nullable:"true"`
-	Endpoint  *string `json:"endpoint,omitempty" nullable:"true"`
+	AccountID *ID `json:"account_id,omitempty" nullable:"true"`
+
+	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
+	AccountIDs []ID    `json:"account_ids,omitempty" nullable:"true"`
+	APIKey     *string `json:"api_key,omitempty" nullable:"true"`
+	Effort     *string `json:"effort,omitempty" nullable:"true"`
+	Endpoint   *string `json:"endpoint,omitempty" nullable:"true"`
 
 	// Extension Opaque identity. Never infer a resource type or route from its contents.
 	Extension *ID     `json:"extension,omitempty"`
@@ -3978,6 +4015,12 @@ type GetWorkspacesParams struct {
 	Next     *Next      `form:"next,omitempty" json:"next,omitempty"`
 }
 
+// PatchAccountJSONRequestBody defines body for PatchAccount for application/json ContentType.
+type PatchAccountJSONRequestBody = AccountPatch
+
+// PutKeyAccountJSONRequestBody defines body for PutKeyAccount for application/json ContentType.
+type PutKeyAccountJSONRequestBody = KeyAccountRequest
+
 // AnswerLoginApplicationMergePatchPlusJSONRequestBody defines body for AnswerLogin for application/merge-patch+json ContentType.
 type AnswerLoginApplicationMergePatchPlusJSONRequestBody = LoginPatch
 
@@ -4166,10 +4209,46 @@ type ClientInterface interface {
 
 	// DeleteAccount Remove an unreferenced provider account
 	//
-	// Reject if a saved provider profile references it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+	// Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
 	//
 	// Corresponds with DELETE /auth/accounts/{account_id} (the `DeleteAccount` operationId).
 	DeleteAccount(ctx context.Context, accountID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchAccountWithBody Rename a saved provider account
+	//
+	// Environment accounts cannot be renamed (`account_external`). Requires capability `provider_auth: 1`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /auth/accounts/{account_id} (the `PatchAccount` operationId).
+	PatchAccountWithBody(ctx context.Context, accountID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchAccount Rename a saved provider account
+	//
+	// Environment accounts cannot be renamed (`account_external`). Requires capability `provider_auth: 1`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /auth/accounts/{account_id} (the `PatchAccount` operationId).
+	PatchAccount(ctx context.Context, accountID ID, body PatchAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutKeyAccountWithBody Save an API key as a provider account
+	//
+	// The client chooses the account id (a UUIDv7). Replaying the same request returns the account; different content at a used id is `409 conflict`. Requires capability `provider_auth: 1`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /auth/keys/{account_id} (the `PutKeyAccount` operationId).
+	PutKeyAccountWithBody(ctx context.Context, accountID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutKeyAccount Save an API key as a provider account
+	//
+	// The client chooses the account id (a UUIDv7). Replaying the same request returns the account; different content at a used id is `409 conflict`. Requires capability `provider_auth: 1`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /auth/keys/{account_id} (the `PutKeyAccount` operationId).
+	PutKeyAccount(ctx context.Context, accountID UUIDv7, body PutKeyAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelLogin Cancel a login idempotently
 	//
@@ -5204,11 +5283,87 @@ func (c *Client) GetAuth(ctx context.Context, reqEditors ...RequestEditorFn) (*h
 
 // DeleteAccount Remove an unreferenced provider account
 //
-// Reject if a saved provider profile references it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+// Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
 //
 // Corresponds with DELETE /auth/accounts/{account_id} (the `DeleteAccount` operationId).
 func (c *Client) DeleteAccount(ctx context.Context, accountID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteAccountRequest(c.Server, accountID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchAccountWithBody Rename a saved provider account
+//
+// Environment accounts cannot be renamed (`account_external`). Requires capability `provider_auth: 1`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /auth/accounts/{account_id} (the `PatchAccount` operationId).
+func (c *Client) PatchAccountWithBody(ctx context.Context, accountID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchAccountRequestWithBody(c.Server, accountID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchAccount Rename a saved provider account
+//
+// Environment accounts cannot be renamed (`account_external`). Requires capability `provider_auth: 1`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /auth/accounts/{account_id} (the `PatchAccount` operationId).
+func (c *Client) PatchAccount(ctx context.Context, accountID ID, body PatchAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchAccountRequest(c.Server, accountID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutKeyAccountWithBody Save an API key as a provider account
+//
+// The client chooses the account id (a UUIDv7). Replaying the same request returns the account; different content at a used id is `409 conflict`. Requires capability `provider_auth: 1`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /auth/keys/{account_id} (the `PutKeyAccount` operationId).
+func (c *Client) PutKeyAccountWithBody(ctx context.Context, accountID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutKeyAccountRequestWithBody(c.Server, accountID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutKeyAccount Save an API key as a provider account
+//
+// The client chooses the account id (a UUIDv7). Replaying the same request returns the account; different content at a used id is `409 conflict`. Requires capability `provider_auth: 1`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /auth/keys/{account_id} (the `PutKeyAccount` operationId).
+func (c *Client) PutKeyAccount(ctx context.Context, accountID UUIDv7, body PutKeyAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutKeyAccountRequest(c.Server, accountID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7559,6 +7714,100 @@ func NewDeleteAccountRequest(server string, accountID ID) (*http.Request, error)
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewPatchAccountRequest calls the generic PatchAccount builder with application/json body
+func NewPatchAccountRequest(server string, accountID ID, body PatchAccountJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchAccountRequestWithBody(server, accountID, "application/json", bodyReader)
+}
+
+// NewPatchAccountRequestWithBody constructs an http.Request for the PatchAccount method, with any body, and a specified content type
+func NewPatchAccountRequestWithBody(server string, accountID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/accounts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPutKeyAccountRequest calls the generic PutKeyAccount builder with application/json body
+func NewPutKeyAccountRequest(server string, accountID UUIDv7, body PutKeyAccountJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutKeyAccountRequestWithBody(server, accountID, "application/json", bodyReader)
+}
+
+// NewPutKeyAccountRequestWithBody constructs an http.Request for the PutKeyAccount method, with any body, and a specified content type
+func NewPutKeyAccountRequestWithBody(server string, accountID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/keys/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

@@ -1,7 +1,7 @@
 -module(albedo_openai_auth).
 %% Codex sign-in, multi-account credential selection, and refresh.
 
--export([codex_access/2, codex_access/3, codex_revoke/2, codex_limited/3, codex_exchange/3, codex_account/1, accounts/1]).
+-export([codex_access/2, codex_access/3, codex_revoke/2, codex_explicit_accounts/2, codex_limited/3, codex_limited/4, codex_exchange/3, codex_account/1, accounts/1]).
 
 -define(SCOPE, <<"codex">>).
 -define(STORE, <<"openai-codex">>).
@@ -134,14 +134,51 @@ remove_identity(Path, Access, Identity) ->
             end,
             case lists:partition(Revoked, Values) of
                 {[], _} -> {ok, <<>>};
-                {[Removed | _], Kept} ->
-                    case albedo_credentials:put_accounts(Path, albedo_credentials:put_values(Data, ?STORE, Kept)) of
+                {[Removed | _] = Rejected, Kept} ->
+                    Ids = [Id || #{<<"_albedo_account_id">> := Id} <- Rejected],
+                    case remove_accounts(Path, albedo_credentials:put_values(Data, ?STORE, Kept), Ids) of
                         ok -> {ok, email(Removed)};
                         {error, _} -> {error, <<"could not remove revoked Codex credential">>}
                     end
             end;
         {error, enoent} -> {ok, <<>>};
         {error, _} -> {error, <<"stored Codex credentials are unreadable">>}
+    end.
+
+%% Plain profiles retain their rejected account so a later turn cannot switch.
+codex_explicit_accounts(_, <<>>) -> true;
+codex_explicit_accounts(Home, Profile) ->
+    case albedo_credentials:config(Home) of
+        {ok, #{<<"providers">> := #{Profile := Saved}}} ->
+            maps:get(<<"accountId">>, Saved, null) =/= null orelse
+            maps:get(<<"accountIds">>, Saved, null) =/= null;
+        _ -> false
+    end.
+
+remove_accounts(Path, Accounts, RemovedIds) ->
+    Home = unicode:characters_to_binary(filename:dirname(Path)),
+    try
+        Config = albedo_settings_store:read(Home, <<"config.json">>),
+        Creds = albedo_settings_store:read(Home, <<"creds.json">>),
+        Profiles = maps:get(<<"providers">>, Config, #{}),
+        Updated = maps:map(fun(_, Profile) -> prune_rotation(Profile, RemovedIds) end, Profiles),
+        Documents = #{<<"creds.json">> => Creds#{<<"accounts">> => Accounts}},
+        Next = case Updated =:= Profiles of
+            true -> Documents;
+            false -> Documents#{<<"config.json">> => Config#{<<"providers">> => Updated}}
+        end,
+        albedo_settings_store:commit_group(Home, Next)
+    catch _:_ -> {error, <<"could not remove revoked Codex credential">>}
+    end.
+
+prune_rotation(Profile, RemovedIds) ->
+    case maps:get(<<"accountIds">>, Profile, null) of
+        Ids when is_list(Ids), Ids =/= [] ->
+            case [Id || Id <- Ids, not lists:member(Id, RemovedIds)] of
+                [] -> maps:remove(<<"accountIds">>, Profile#{<<"accountId">> => hd(Ids)});
+                Kept -> Profile#{<<"accountIds">> => Kept}
+            end;
+        _ -> Profile
     end.
 
 email(Credential) ->
@@ -221,7 +258,9 @@ selected(Credential) -> maps:get(<<"selected">>, Credential, false) =:= true.
 %% Records a Codex limit response against the account that received it, so
 %% this and later requests move to a sibling. Returns a JSON summary for the
 %% message, or {error, not_usage_limit} when the body is not a limit.
-codex_limited(Home0, Access, Body) ->
+codex_limited(Home0, Access, Body) -> codex_limited(Home0, <<>>, Access, Body).
+
+codex_limited(Home0, Profile, Access, Body) ->
     case usage_limit(Body) of
         {ok, Until, Lasting} ->
             Path = albedo_credentials:creds_path(Home0),
@@ -229,7 +268,11 @@ codex_limited(Home0, Access, Body) ->
             Hit = fun(V) -> maps:get(<<"access">>, V, <<>>) =:= Access orelse
                             (Identity =/= <<>> andalso identity(V) =:= Identity) end,
             case albedo_accounts:mark(Path, ?STORE, Hit, Until) of
-                {ok, Updated} -> summary(credentials(#{?STORE => Updated}), Hit, Until, Lasting);
+                {ok, Updated} ->
+                    case albedo_credentials:bound_values(Home0, Profile, credentials(#{?STORE => Updated})) of
+                        {ok, Bound} -> summary(Bound, Hit, Until, Lasting);
+                        Error -> Error
+                    end;
                 Error -> Error
             end;
         error -> {error, <<"not_usage_limit">>}

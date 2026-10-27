@@ -53,12 +53,20 @@ class CredentialsTest(unittest.TestCase):
         (app.home / "config.json").write_text(json.dumps(config))
         app.restart()
         creds = json.loads((app.home / "creds.json").read_text())
-        self.assertEqual(creds["accounts"]["anthropic"][0]["access"], "old-access")
+        anthropic = creds["accounts"]["anthropic"]
+        anthropic = anthropic[0] if isinstance(anthropic, list) else anthropic
+        self.assertEqual(anthropic["access"], "old-access")
         self.assertEqual(creds["mcp"]["docs"], {"bearerToken": "old-token"})
-        self.assertEqual(creds["providers"][app.profile], {"apiKey": "fixture-key"})
+        accounts = creds["accounts"]["openai"]
+        accounts = accounts if isinstance(accounts, list) else [accounts]
+        key = next(value for value in accounts if value["apiKey"] == "fixture-key")
+        self.assertNotIn(app.profile, creds["providers"])
         self.assertEqual(stat.S_IMODE((app.home / "creds.json").stat().st_mode), 0o600)
         config = json.loads((app.home / "config.json").read_text())
         self.assertNotIn("apiKey", config["providers"][app.profile])
+        self.assertEqual(
+            config["providers"][app.profile]["accountId"], key["_albedo_account_id"]
+        )
         self.assertFalse((app.home / "auth.json").exists())
         self.assertFalse((app.home / "mcp-credentials.json").exists())
         backups = {path.name.split("-before-creds-")[0] for path in self.backups(app)}

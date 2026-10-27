@@ -695,11 +695,14 @@ fn daemon_route(
     Post, ["sessions", id, "compaction"] ->
       http_sessions.compaction(registry, id, req)
     Get, ["auth"] -> http_auth.auth(config, registry, req)
+    Put, ["auth", "keys", id] -> http_auth.keys(config, req, id)
     Put, ["auth", "logins", id] -> http_auth.login(config, registry, id, req)
     Get, ["auth", "logins", id] -> http_auth.login(config, registry, id, req)
     Patch, ["auth", "logins", id] -> http_auth.login(config, registry, id, req)
     Delete, ["auth", "logins", id] -> http_auth.login(config, registry, id, req)
     Delete, ["auth", "accounts", id] ->
+      http_auth.account(config, registry, id, req)
+    Patch, ["auth", "accounts", id] ->
       http_auth.account(config, registry, id, req)
     _, _ -> protocol_method(path)
   }
