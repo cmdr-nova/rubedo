@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
 const source = stripTypeScriptTypes(await readFile(new URL('../src/lib/agentTree.ts', import.meta.url), 'utf8'));
-const { BAR, CARD, FAMILY_MS, descendants, familyDelay, fitView, growInto, layoutTree, refit, shapeOf, withoutInactive } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const { BAR, CARD, FAMILY_MS, descendants, familyDelay, fitView, growInto, hoverLineage, layoutTree, refit, shapeOf, withoutInactive } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const agent = (id, parent_id, created_at) => ({ id, parent_id, created_at, name: id });
 const family = [
@@ -51,7 +51,7 @@ test('sizes the tree to just hold every card, and has nothing to draw without it
   assert.equal(placed.width, 3 * CARD.minWidth + 2 * CARD.gapX);
   assert.equal(placed.height, CARD.height + 2 * (CARD.height + CARD.gapY));
   assert.deepEqual([card(placed, 'root').x, card(placed, 'a1').y], [0, 0]);
-  assert.deepEqual(layoutTree(family.slice(1), 'root'), { nodes: [], links: [], width: 0, height: 0 });
+  assert.deepEqual(layoutTree(family.slice(1), 'root'), { nodes: [], links: [], width: 0, height: 0, fitBox: { x: 0, y: 0, width: 0, height: 0 } });
   assert.deepEqual(layoutTree([agent('solo', null, '2026-10-23T10:00:00Z')], 'solo').links, []);
 });
 
@@ -147,4 +147,64 @@ test('a fitted tree is centred with room around it and stays above the controls 
   assert.equal(roomy.y, 48 + (2000 - 96 - BAR - 300 * 1.5) / 2);
   // It is never scaled below `min`, however small the window.
   assert.equal(fitView({ width: 100, height: 100 }, tree, 48, BAR, 0.25, 1.5).k, 0.25);
+});
+
+test('folds two or more closed leaf agents per parent into a branch node and unfolds only the requested parent', () => {
+  const closed = (id, parent_id, created_at) => ({ id, parent_id, created_at, name: id, closed: true, model: 'claude-opus-4-6' });
+  const mixed = [
+    agent('root', null, '2026-10-23T10:00:00Z'),
+    agent('lead1', 'root', '2026-10-23T10:01:00Z'),
+    closed('c1', 'lead1', '2026-10-23T10:02:00Z'),
+    closed('c2', 'lead1', '2026-10-23T10:03:00Z'),
+    agent('lead2', 'root', '2026-10-23T10:04:00Z'),
+    closed('c3', 'lead2', '2026-10-23T10:05:00Z'),
+    closed('c4', 'lead2', '2026-10-23T10:06:00Z'),
+  ];
+  const folded = layoutTree(mixed, 'root');
+  assert.deepEqual(folded.nodes.map((node) => node.id), ['root', 'lead1', 'fold:lead1', 'lead2', 'fold:lead2']);
+  // Unfolding lead1 expands only lead1's closed leaves and leaves lead2's fold closed.
+  const oneOpen = layoutTree(mixed, 'root', undefined, new Set(['lead1']));
+  assert.deepEqual(oneOpen.nodes.map((node) => node.id), ['root', 'lead1', 'fold:lead1', 'c1', 'c2', 'lead2', 'fold:lead2']);
+  // fitBox and shapeOf ignore unfolded closed pills so unfolding a fold never shrinks the fitted zoom.
+  assert.deepEqual({ width: oneOpen.fitBox.width, height: oneOpen.fitBox.height }, { width: folded.fitBox.width, height: folded.fitBox.height });
+  assert.equal(shapeOf(oneOpen.nodes), shapeOf(folded.nodes));
+});
+
+test('places active branches to the right of the root and finished folds to the left, and staggers large leaf fans without overlap', () => {
+  const swarm = [
+    agent('root', null, '2026-10-23T10:00:00Z'),
+    ...Array.from({ length: 8 }, (_, i) => agent(`w${i}`, 'root', `2026-10-23T10:${String(i + 1).padStart(2, '0')}:00Z`)),
+    ...Array.from({ length: 6 }, (_, i) => ({
+      id: `d${i}`,
+      parent_id: 'root',
+      created_at: `2026-10-23T11:${String(i + 1).padStart(2, '0')}:00Z`,
+      name: `d${i}`,
+      closed: true,
+    })),
+  ];
+  const placed = layoutTree(swarm, 'root');
+  const root = card(placed, 'root');
+  const fold = placed.nodes.find((node) => node.id === 'fold:root');
+  const w0 = card(placed, 'w0');
+  const w5 = card(placed, 'w5');
+  assert.ok(fold.x + fold.width < root.x);
+  assert.ok(w0.x > root.x + root.width);
+  assert.ok(w5.x > w0.x + w0.width);
+  assert.equal(w0.subCol, 0);
+  assert.equal(w5.subCol, 1);
+});
+
+test('hoverLineage lights the ancestor chain up to the root and steps hop counts down across descendants and staggered sub-columns', () => {
+  const swarm = [
+    agent('root', null, '2026-10-23T10:00:00Z'),
+    agent('lead', 'root', '2026-10-23T10:01:00Z'),
+    ...Array.from({ length: 8 }, (_, i) => agent(`w${i}`, 'lead', `2026-10-23T10:${String(i + 2).padStart(2, '0')}:00Z`)),
+  ];
+  const placed = layoutTree(swarm, 'root');
+  const fromLead = hoverLineage(placed.nodes, 'lead');
+  assert.deepEqual([...fromLead.ancestors], ['root']);
+  assert.deepEqual([...fromLead.upEdges], ['root->lead']);
+  // First sub-column is hop 1, second staggered sub-column is hop 2.
+  assert.equal(fromLead.downEdgeHop.get('lead->w0'), 1);
+  assert.equal(fromLead.downEdgeHop.get('lead->w5'), 2);
 });

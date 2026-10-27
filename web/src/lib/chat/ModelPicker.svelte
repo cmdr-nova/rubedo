@@ -54,7 +54,6 @@
   let pane = $state<HTMLElement>();
   let tipEl = $state<HTMLElement>();
   let shift = $state(0);
-  let tipShift = $state(0);
   let hoveredPill = $state(false);
   let hoveredSeg = $state<SegmentKey | null>(null);
 
@@ -78,7 +77,7 @@
 
   $effect(() => {
     const prof = shownProfile;
-    if (!prof || modelEfforts?.profile === prof) return;
+    if (inline || !prof || modelEfforts?.profile === prof) return;
     const controller = new AbortController();
     models(prof)
       .then((list) => {
@@ -251,30 +250,26 @@
     open = !open;
   }
 
+  function clampX(el: HTMLElement | undefined): number {
+    if (!el || !picker) return 0;
+    const win = picker.closest('.window:not(.auto-height)');
+    const box = (win ?? document.documentElement).getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    if (rect.right > box.right - 8) return Math.round(box.right - 8 - rect.right);
+    if (rect.left < box.left + 8) return Math.round(box.left + 8 - rect.left);
+    return 0;
+  }
+
   $effect(() => {
     if (!hoveredPill || open || undocked || inline) return;
-    tipShift = 0;
-    queueMicrotask(() => {
-      if (!tipEl || !picker) return;
-      const win = picker.closest('.window:not(.auto-height)');
-      const box = (win ?? document.documentElement).getBoundingClientRect();
-      const rect = tipEl.getBoundingClientRect();
-      if (rect.right > box.right - 8) tipShift = Math.round(box.right - 8 - rect.right);
-      else if (rect.left < box.left + 8) tipShift = Math.round(box.left + 8 - rect.left);
-    });
+    shift = 0;
+    queueMicrotask(() => (shift = clampX(tipEl)));
   });
 
   $effect(() => {
     if (!open) return;
     shift = 0;
-    queueMicrotask(() => {
-      if (!pane || !picker) return;
-      const win = picker.closest('.window:not(.auto-height)');
-      const box = (win ?? document.documentElement).getBoundingClientRect();
-      const rect = pane.getBoundingClientRect();
-      if (rect.right > box.right - 8) shift = Math.round(box.right - 8 - rect.right);
-      else if (rect.left < box.left + 8) shift = Math.round(box.left + 8 - rect.left);
-    });
+    queueMicrotask(() => (shift = clampX(pane)));
     const away = (event: PointerEvent) => !pane?.contains(event.target as Node) && !(event.target as Element).closest('.model-chip') && (open = false);
     const key = (event: KeyboardEvent) => event.key === 'Escape' && (open = false);
     document.addEventListener('pointerdown', away, true);
@@ -311,6 +306,7 @@
 
 {#snippet meterContent()}
   {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
+    {@const windowShare = Math.min(1, tokens / size)}
     <div class="m2-head">
       <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
       {#if ttlBadgeText}
@@ -328,8 +324,7 @@
         onmouseleave={() => (hoveredSeg = null)}
       >
         {#each segments as seg (seg.key)}
-          {@const windowSharePct = Math.min(100, (tokens / size) * 100)}
-          {@const widthPct = activeSeg ? seg.perceptualPct : (seg.perceptualPct * windowSharePct) / 100}
+          {@const widthPct = activeSeg ? seg.perceptualPct : seg.perceptualPct * windowShare}
           <div
             class="seg"
             class:active={activeSeg?.key === seg.key}
@@ -428,7 +423,7 @@
         class:down
         class:rich={percent !== null && size !== null && segments.length > 0}
         bind:this={tipEl}
-        style:transform={tipShift ? `translateX(${tipShift}px)` : undefined}
+        style:transform={shift ? `translateX(${shift}px)` : undefined}
         role="tooltip"
       >
         {@render meterContent()}

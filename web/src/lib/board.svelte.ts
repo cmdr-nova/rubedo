@@ -416,7 +416,7 @@ export class Board {
     const left = node.position.x * zoom + x;
     const top = node.position.y * zoom + y;
     const right = left + (node.width ?? SIZE.width) * zoom;
-    const bottom = top + (node.height ?? (node.type === 'note' ? NOTE.height : node.type === 'chip' ? CHIP.height : 720)) * zoom;
+    const bottom = top + heightOf(node) * zoom;
     let dx = 0;
     let dy = 0;
     if (right > pane.width - margin) dx = pane.width - margin - right;
@@ -441,7 +441,7 @@ export class Board {
     const left = Math.min(...nodes.map((node) => node.position.x));
     const right = Math.max(...nodes.map((node) => node.position.x + (node.width ?? SIZE.width)));
     const upper = Math.min(...nodes.map((node) => node.position.y));
-    const lower = Math.max(...nodes.map((node) => node.position.y + (node.height ?? 720)));
+    const lower = Math.max(...nodes.map((node) => node.position.y + heightOf(node)));
     const fits = Math.min((pane.width - 2 * margin) / (right - left), (pane.height - top - margin) / (lower - upper));
     const zoom = Math.min(this.viewport.zoom, fits);
     if (zoom < READABLE) return this.reveal(ids.at(-1)!);
@@ -490,8 +490,12 @@ function paneRect() {
   return document.querySelector('.svelte-flow')?.getBoundingClientRect() ?? null;
 }
 
+function heightOf(node: Window): number {
+  return node.height ?? (node.type === 'note' ? NOTE.height : node.type === 'chip' ? CHIP.height : 720);
+}
+
 function overlaps(node: Window, spot: { x: number; y: number }, width: number, height: number) {
   const wide = node.width ?? SIZE.width;
-  const tall = node.height ?? 720;
+  const tall = heightOf(node);
   return spot.x < node.position.x + wide + GAP && spot.x + width + GAP > node.position.x && spot.y < node.position.y + tall && spot.y + height > node.position.y;
 }

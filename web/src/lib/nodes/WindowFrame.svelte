@@ -76,6 +76,7 @@
     height: 42px;
     padding: 0 8px 0 16px;
     background: var(--title-bar);
+    border-radius: 14px 14px 0 0;
     cursor: grab;
     user-select: none;
   }
@@ -86,8 +87,8 @@
     color: var(--text);
   }
   h2 {
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 80px;
+    min-width: 48px;
     margin: 0;
     overflow: hidden;
     color: var(--muted);
@@ -100,7 +101,8 @@
   }
   .meta {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     align-items: center;
     gap: 6px;
     color: var(--muted);
@@ -108,6 +110,7 @@
   }
   .close {
     display: grid;
+    flex: none;
     place-items: center;
     width: 28px;
     height: 28px;

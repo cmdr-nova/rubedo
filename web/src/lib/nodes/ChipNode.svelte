@@ -41,7 +41,7 @@
       sessionId={data.sessionId}
       busy={working}
       inline
-      onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, data.parent ?? id)}
+      onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, data.parent)}
     />
   {:else if data.chip === 'agents'}
     <AgentsButton
@@ -49,10 +49,10 @@
       {rootId}
       busy={working}
       inline
-      onopen={(agent) => (sessions.adopt(agent), boards.board?.openSession(agent.id, data.parent ?? id))}
-      ontree={() => boards.board?.openAgents(rootId, data.parent ?? id)}
+      onopen={(agent) => (sessions.adopt(agent), boards.board?.openSession(agent.id, data.parent))}
+      ontree={() => boards.board?.openAgents(rootId, data.parent)}
     />
   {:else if data.chip === 'jobs'}
-    <JobsButton sessionId={data.sessionId} inline onopen={(job) => boards.board?.openTerminal(data.sessionId, job, data.parent ?? id)} />
+    <JobsButton sessionId={data.sessionId} inline onopen={(job) => boards.board?.openTerminal(data.sessionId, job, data.parent)} />
   {/if}
 </WindowFrame>

@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, configureSession, getSession, listSessions, type PreferencePatch, type Session } from './api';
 import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
@@ -23,13 +24,17 @@ class Sessions {
   // sessions a person started, so a window of one keeps its record here.
   agents = $state.raw(new Map<string, Session>());
   /** The newest usage and history entries each open chat has read, shared with undocked model chips. */
-  readings = $state.raw(new Map<string, { usage: Usage | null; entries: HistoryEntry[] }>());
+  readings = new SvelteMap<string, { usage: Usage | null; entries: HistoryEntry[] }>();
   byId = $derived(new Map([...this.agents, ...this.list.map((session): [string, Session] => [session.id, session])]));
 
   recordReading(sessionId: string, usage: Usage | null, entries: HistoryEntry[]) {
     const prev = this.readings.get(sessionId);
     if (prev && prev.usage === usage && prev.entries === entries) return;
-    this.readings = new Map(this.readings).set(sessionId, { usage, entries });
+    this.readings.set(sessionId, { usage, entries });
+  }
+
+  clearReading(sessionId: string) {
+    this.readings.delete(sessionId);
   }
 
   #timer: ReturnType<typeof setTimeout> | undefined;

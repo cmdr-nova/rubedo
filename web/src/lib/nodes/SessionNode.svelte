@@ -10,20 +10,19 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { sessions } from '../sessions.svelte';
-  import type { HistoryEntry, Usage } from '../context';
   import WindowFrame from './WindowFrame.svelte';
 
   let { id, data, selected }: NodeProps<SessionWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
   const working = $derived(busy(session));
   const rootId = $derived(session?.root_id ?? data.sessionId);
-  let usage = $state<Usage | null>(null);
-  let entries = $state<HistoryEntry[]>([]);
+  const reading = $derived(sessions.readings.get(data.sessionId));
+  const docked = (chip: ChipKind) => !boards.board?.hasChip(id, chip);
 
-  const hasModelChip = $derived(boards.board?.hasChip(id, 'model') ?? false);
-  const hasArtifactsChip = $derived(boards.board?.hasChip(id, 'artifacts') ?? false);
-  const hasAgentsChip = $derived(boards.board?.hasChip(id, 'agents') ?? false);
-  const hasJobsChip = $derived(boards.board?.hasChip(id, 'jobs') ?? false);
+  $effect(() => {
+    const sid = data.sessionId;
+    return () => sessions.clearReading(sid);
+  });
 
   // Dragging a chip >10px out of the title bar tears it off into a tethered
   // window on the canvas; a plain click still opens its normal menu.
@@ -96,17 +95,17 @@
 
 <WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'}>
   {#snippet meta()}
-    {#if session && !hasModelChip}
+    {#if session && docked('model')}
       <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('model', e)}>
-        <ModelPicker {session} {usage} {entries} down />
+        <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down />
       </span>
     {/if}
-    {#if !hasArtifactsChip}
+    {#if docked('artifacts')}
       <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('artifacts', e)}>
         <ArtifactsButton sessionId={data.sessionId} busy={working} onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, id)} />
       </span>
     {/if}
-    {#if !hasAgentsChip}
+    {#if docked('agents')}
       <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('agents', e)}>
         <AgentsButton
           sessionId={data.sessionId}
@@ -117,12 +116,12 @@
         />
       </span>
     {/if}
-    {#if !hasJobsChip}
+    {#if docked('jobs')}
       <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('jobs', e)}>
         <JobsButton sessionId={data.sessionId} onopen={(job) => boards.board?.openTerminal(data.sessionId, job, id)} />
       </span>
     {/if}
-    {#if session}<span class="place" title={session.workspace}>{place(session.workspace)}</span>{/if}
+    {#if session}<span class="place" title={session.workspace}><span class="place-text">{place(session.workspace)}</span></span>{/if}
   {/snippet}
 
   {#if session || !missing}
@@ -130,11 +129,7 @@
       sessionId={data.sessionId}
       {session}
       windowId={id}
-      onusage={(next, items) => {
-        usage = next;
-        entries = items;
-        sessions.recordReading(data.sessionId, next, items);
-      }}
+      onusage={(next, items) => sessions.recordReading(data.sessionId, next, items)}
     />
   {:else}
     <p class="gone">(・_・;) this session is no longer on the daemon</p>
@@ -167,15 +162,23 @@
   }
   .place {
     display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 48px;
+    max-width: 160px;
     align-items: center;
     height: 26px;
     padding: 0 9px;
     color: var(--muted);
     font-size: calc(11.5px * var(--ui-scale));
     line-height: 1;
-    white-space: nowrap;
     background: var(--well);
     border-radius: 8px;
+  }
+  .place-text {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .gone {
     margin: 20px;

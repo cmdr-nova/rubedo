@@ -105,8 +105,9 @@
     position: static;
     width: 100%;
     max-height: 280px;
+    padding: 4px 6px 8px;
     background: none;
-    border-radius: 0;
+    border-radius: 0 0 14px 14px;
     box-shadow: none;
   }
   .list :global(li > button) {
