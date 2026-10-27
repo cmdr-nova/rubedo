@@ -10,7 +10,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { sessions } from '../sessions.svelte';
-  import type { Usage } from '../context';
+  import type { HistoryEntry, Usage } from '../context';
   import WindowFrame from './WindowFrame.svelte';
 
   let { id, data, selected }: NodeProps<SessionWindow> = $props();
@@ -18,6 +18,7 @@
   const working = $derived(busy(session));
   const rootId = $derived(session?.root_id ?? data.sessionId);
   let usage = $state<Usage | null>(null);
+  let entries = $state<HistoryEntry[]>([]);
 
   // An agent's window is not in the list of sessions a person started, so its
   // record is read when the board opens it again.
@@ -30,7 +31,7 @@
 
 <WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'}>
   {#snippet meta()}
-    {#if session}<ModelPicker {session} {usage} down />{/if}
+    {#if session}<ModelPicker {session} {usage} {entries} down />{/if}
     <ArtifactsButton sessionId={data.sessionId} busy={working} onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, id)} />
     <AgentsButton
       sessionId={data.sessionId}
@@ -44,7 +45,7 @@
   {/snippet}
 
   {#if session || !missing}
-    <Chat sessionId={data.sessionId} {session} windowId={id} onusage={(next) => (usage = next)} />
+    <Chat sessionId={data.sessionId} {session} windowId={id} onusage={(next, items) => { usage = next; entries = items; }} />
   {:else}
     <p class="gone">(・_・;) this session is no longer on the daemon</p>
   {/if}

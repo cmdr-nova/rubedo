@@ -90,6 +90,13 @@ export function getContextWindow(sessionId: string, signal?: AbortSignal): Promi
   return get(`/sessions/${sessionId}/context-window`, signal);
 }
 
+export type ContextSummary = components['schemas']['ContextSummary'];
+
+/** The prepared request's section summary and compaction threshold, without preparing a request. */
+export function getContextSummary(sessionId: string, signal?: AbortSignal): Promise<ContextSummary> {
+  return get(`/sessions/${sessionId}/context?view=summary`, signal);
+}
+
 /** The sessions a session started: its child agents, with their own status. */
 export function listChildren(sessionId: string, signal?: AbortSignal): Promise<Session[]> {
   return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);

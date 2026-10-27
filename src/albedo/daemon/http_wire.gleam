@@ -369,12 +369,12 @@ pub fn quota(sample: quota.Sample) -> json.Json {
   ])
 }
 
-fn preview(text: String, count: Int) -> json.Json {
-  let prefix = http_api.scalar_prefix(text, 256)
+fn section_preview(section: context_snapshot.Section) -> json.Json {
+  let #(prefix, truncated) = section.preview_prefix(256)
   json.object([
     #("text", json.string(prefix)),
-    #("transcript_count", json.int(count)),
-    #("truncated", json.bool(string.byte_size(prefix) < string.byte_size(text))),
+    #("transcript_count", json.int(section.item_count)),
+    #("truncated", json.bool(truncated)),
   ])
 }
 
@@ -431,7 +431,6 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
         #(
           "sections",
           json.array(sections, fn(section) {
-            let text = section.content()
             let kind = case section.kind {
               context_snapshot.Instructions -> "instructions"
               context_snapshot.History -> "history"
@@ -445,8 +444,8 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
               #("source", json.string(section.source)),
               #("item_count", json.int(section.item_count)),
               #("utf8_bytes", json.int(section.byte_count)),
-              #("page_count", json.int(context_snapshot.page_count(text))),
-              #("preview", preview(text, section.item_count)),
+              #("page_count", json.int(section.page_count())),
+              #("preview", section_preview(section)),
             ])
           }),
         ),

@@ -1,6 +1,22 @@
 <script lang="ts">
-  import { ApiError, configureSession, getContextWindow, models, type Choice, type Session } from '../api';
-  import { cachedNow, contextTokens, NEAR, nextFade, share, shortCount, stale, type Usage } from '../context';
+  import { ApiError, configureSession, getContextSummary, getContextWindow, models, type Choice, type Session } from '../api';
+  import {
+    cachedNow,
+    cacheExpiryAt,
+    computeSegments,
+    contextTokens,
+    formatCountdown,
+    isCacheWarm,
+    NEAR,
+    nextFade,
+    share,
+    shortCount,
+    stale,
+    type ContextSummary,
+    type HistoryEntry,
+    type SegmentKey,
+    type Usage,
+  } from '../context';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import { sessions } from '../sessions.svelte';
@@ -12,10 +28,12 @@
   let {
     session,
     usage = null,
+    entries = [],
     down = false,
   }: {
     session: Session;
     usage?: Usage | null;
+    entries?: HistoryEntry[];
     /** Opens the pane below the chip (window title bar, phone top bar) rather than above it. */
     down?: boolean;
   } = $props();
@@ -28,7 +46,11 @@
   let problem = $state('');
   let picker = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
+  let tipEl = $state<HTMLElement>();
   let shift = $state(0);
+  let tipShift = $state(0);
+  let hoveredPill = $state(false);
+  let hoveredSeg = $state<SegmentKey | null>(null);
 
   const shownProfile = $derived(queued ? queued.provider_profile : session.provider_profile);
   const shownModel = $derived(queued ? queued.model : session.model);
@@ -64,8 +86,9 @@
     return () => controller.abort();
   });
 
-  // Context fill and cache fade, as in the terminal footer.
+  // Context fill, prepared sections summary, and cache fade.
   let window = $state<{ model: string; tokens: number | null } | null>(null);
+  let summary = $state<ContextSummary | null>(null);
   let now = $state(Date.now());
 
   $effect(() => {
@@ -78,6 +101,27 @@
     return () => controller.abort();
   });
 
+  // Fetch the prepared context summary once per (session, model) once a turn has
+  // run (`usage?.model`), rather than on every tool step (`observed_at`), because
+  // `/sessions/{id}/context?view=summary` renders the history section on the daemon.
+  let summaryKey = $state<string | null>(null);
+  $effect(() => {
+    const usedModel = usage?.model;
+    if (!usedModel) return;
+    const key = `${session.id}:${usedModel}`;
+    if (summaryKey === key && summary?.state === 'ready') return;
+    const controller = new AbortController();
+    getContextSummary(session.id, controller.signal)
+      .then((read) => {
+        if (!controller.signal.aborted) {
+          summary = read;
+          summaryKey = key;
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  });
+
   $effect(() => {
     if (!usage) return;
     const at = nextFade(usage, now);
@@ -86,11 +130,48 @@
     return () => clearTimeout(timer);
   });
 
+  // While the hover card is open and the cache is counting down, tick every second.
+  $effect(() => {
+    if (!hoveredPill || !usage) return;
+    const expiry = cacheExpiryAt(usage);
+    if (expiry === null || expiry <= now) return;
+    const interval = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(interval);
+  });
+
   const unknown = $derived(usage !== null && stale(usage, shownModel));
   const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
   const size = $derived(usage && window && window.model === usage.model ? window.tokens : (usage?.context_window_tokens ?? null));
   const percent = $derived(tokens !== null && size ? share(tokens, size) : null);
   const cached = $derived(usage && !unknown ? cachedNow(usage, now) : null);
+  const warm = $derived(usage && !unknown ? isCacheWarm(usage, now) : false);
+  const expiryAt = $derived(usage && !unknown ? cacheExpiryAt(usage) : null);
+
+  const ttlBadgeText = $derived.by(() => {
+    if (!usage || unknown) return null;
+    if (warm) {
+      if (expiryAt !== null && expiryAt > now) {
+        return `cache warm · ${formatCountdown(expiryAt, now)}`;
+      }
+      if (cached !== null && cached > 0) {
+        return `cache warm · ${shortCount(cached)}`;
+      }
+      return 'cache warm';
+    }
+    if (usage.cache_fade.length > 0 || usage.cached_prompt_tokens !== null) {
+      return 'cache expired';
+    }
+    return null;
+  });
+
+  const triggerFreePct = $derived(summary?.compaction?.trigger_free_percent ?? (100 - NEAR));
+  const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
+  const compactAtTokens = $derived(size ? Math.round((size * compactPct) / 100) : null);
+  const untilCompactTokens = $derived(tokens !== null && compactAtTokens !== null ? Math.max(0, compactAtTokens - tokens) : null);
+
+  const segments = $derived(tokens !== null && tokens > 0 ? computeSegments(tokens, summary, entries) : []);
+  const activeSeg = $derived(hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null);
+
   const contextLine = $derived(
     !usage
       ? null
@@ -98,7 +179,18 @@
         ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
         : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`,
   );
-  const RING = 2 * Math.PI * 5.2;
+  const RING = 2 * Math.PI * 5;
+
+  const ringArcs = $derived.by(() => {
+    if (tokens === null || !size || size <= 0 || !segments.length) return [];
+    let offset = 0;
+    return segments.map((seg) => {
+      const len = RING * Math.min(1, seg.tokens / size);
+      const arc = { key: seg.key, len, offset, color: warm ? seg.color : 'var(--faint)' };
+      offset += len;
+      return arc;
+    });
+  });
 
   function effortTone(level: string | null): string | null {
     switch (level) {
@@ -154,6 +246,18 @@
   }
 
   $effect(() => {
+    if (!hoveredPill || open) return;
+    tipShift = 0;
+    queueMicrotask(() => {
+      if (!tipEl || !picker) return;
+      const box = (picker.closest('.window') ?? document.documentElement).getBoundingClientRect();
+      const rect = tipEl.getBoundingClientRect();
+      if (rect.right > box.right - 8) tipShift = Math.round(box.right - 8 - rect.right);
+      else if (rect.left < box.left + 8) tipShift = Math.round(box.left + 8 - rect.left);
+    });
+  });
+
+  $effect(() => {
     if (!open) return;
     shift = 0;
     queueMicrotask(() => {
@@ -197,7 +301,19 @@
   }
 </script>
 
-<span class="picker nodrag" bind:this={picker}>
+<span
+  class="picker nodrag"
+  bind:this={picker}
+  role="group"
+  onmouseenter={() => {
+    now = Date.now();
+    hoveredPill = true;
+  }}
+  onmouseleave={() => {
+    hoveredPill = false;
+    hoveredSeg = null;
+  }}
+>
   <button
     type="button"
     class="model-chip"
@@ -209,10 +325,25 @@
     <span class="name">{shownModel ?? 'model'}</span>
     {#if usage}
       <span class="sep" aria-hidden="true">·</span>
-      <span class="ctx" class:near={percent !== null && percent >= NEAR}>
+      <span class="ctx" class:near={percent !== null && percent >= compactPct} class:cold={!warm}>
         <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
-          <circle cx="7" cy="7" r="5.2" class="track" />
-          {#if percent !== null}<circle cx="7" cy="7" r="5.2" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />{/if}
+          <circle cx="7" cy="7" r="5" class="track" />
+          {#if ringArcs.length > 0}
+            {#each ringArcs as arc (arc.key)}
+              <circle
+                cx="7"
+                cy="7"
+                r="5"
+                class="seg-arc"
+                stroke={arc.color}
+                stroke-dasharray="{arc.len} {RING}"
+                stroke-dashoffset={-arc.offset}
+                transform="rotate(-90 7 7)"
+              />
+            {/each}
+          {:else if percent !== null}
+            <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
+          {/if}
         </svg>
         <span class="share">{percent === null ? '—' : `${percent}%`}</span>
       </span>
@@ -226,7 +357,63 @@
     {/if}
   </button>
   {#if !open && contextLine}
-    <span class="tip" class:down role="tooltip">{contextLine}</span>
+    <div
+      class="tip"
+      class:down
+      class:rich={percent !== null && size !== null && segments.length > 0}
+      bind:this={tipEl}
+      style:transform={tipShift ? `translateX(${tipShift}px)` : undefined}
+      role="tooltip"
+    >
+      {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
+        <div class="m2-head">
+          <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
+          {#if ttlBadgeText}
+            <span class="ttl-badge" class:warm>{warm ? '●' : '○'} {ttlBadgeText}</span>
+          {/if}
+        </div>
+        <div class="m2-bar-wrap">
+          <div
+            class="m2-track"
+            class:has-hover={activeSeg !== null}
+            role="presentation"
+            onmouseenter={() => {
+              if (!hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
+            }}
+            onmouseleave={() => (hoveredSeg = null)}
+          >
+            {#each segments as seg (seg.key)}
+              {@const windowSharePct = Math.min(100, (tokens / size) * 100)}
+              {@const widthPct = activeSeg ? seg.perceptualPct : (seg.perceptualPct * windowSharePct) / 100}
+              <div
+                class="seg"
+                class:active={activeSeg?.key === seg.key}
+                style:width="{widthPct}%"
+                style:background={seg.color}
+                role="presentation"
+                onmouseenter={() => (hoveredSeg = seg.key)}
+              ></div>
+            {/each}
+            <div class="compact-zone" style:width="{100 - compactPct}%"></div>
+          </div>
+          <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
+            {#if activeSeg}
+              <span class="swatch" style:background={activeSeg.color}></span>
+              {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
+            {:else if untilCompactTokens !== null}
+              {shortCount(untilCompactTokens)} until compaction
+            {/if}
+          </span>
+          {#if compactAtTokens !== null}
+            <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
+              {shortCount(compactAtTokens)}
+            </span>
+          {/if}
+        </div>
+      {:else}
+        {contextLine}
+      {/if}
+    </div>
   {/if}
   {#if open}
     <div
@@ -254,9 +441,19 @@
 
 <style>
   .picker {
+    --c-sys: oklch(from var(--accent) 0.72 0.11 calc(h - 60));
+    --c-msg: var(--you);
+    --c-tool: var(--accent);
+    --c-img: oklch(from var(--accent) 0.78 0.16 calc(h + 38));
     position: relative;
     display: inline-flex;
     min-width: 0;
+  }
+  :global(:root[data-albedo-theme='light']) .picker {
+    --c-sys: oklch(from var(--accent) 0.48 0.12 calc(h - 60));
+    --c-msg: var(--you);
+    --c-tool: var(--accent);
+    --c-img: oklch(from var(--accent) 0.52 0.18 calc(h + 38));
   }
   .model-chip {
     position: relative;
@@ -303,16 +500,25 @@
     align-items: center;
     gap: 4px;
   }
+  .ctx.cold {
+    color: var(--faint);
+  }
+  .ctx.cold svg {
+    opacity: 0.45;
+  }
   .ctx.near {
     color: var(--danger);
   }
   circle {
     fill: none;
-    stroke-width: 2.1;
+    stroke-width: 2.2;
   }
   .track {
     stroke: currentColor;
-    opacity: 0.22;
+    opacity: 0.2;
+  }
+  .seg-arc {
+    transition: stroke-dasharray 240ms ease, stroke-dashoffset 240ms ease, stroke 200ms ease;
   }
   .fill {
     stroke: currentColor;
@@ -349,7 +555,7 @@
   }
   .tip {
     position: absolute;
-    bottom: calc(100% + 6px);
+    bottom: calc(100% + 5px);
     left: 0;
     z-index: 15;
     padding: 5px 9px;
@@ -357,19 +563,147 @@
     font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    pointer-events: none;
+    pointer-events: auto;
     visibility: hidden;
+    opacity: 0;
     background: var(--surface);
     border-radius: 8px;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.18), inset 0 0 0 1px color-mix(in oklab, var(--text) 9%, transparent);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.26), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    transition: opacity 120ms ease, visibility 120ms ease;
+  }
+  /* Invisible hover bridge so moving the cursor from .model-chip into .tip never drops :hover. */
+  .tip::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 8px;
   }
   .tip.down {
-    top: calc(100% + 6px);
+    top: calc(100% + 5px);
     bottom: auto;
+  }
+  .tip.down::before {
+    top: -8px;
+    bottom: auto;
+  }
+  .tip.rich {
+    width: 280px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .picker:hover .tip,
   .model-chip:focus-visible + .tip {
     visibility: visible;
+    opacity: 1;
+  }
+  .m2-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: calc(11px * var(--ui-scale));
+    min-height: 18px;
+  }
+  .m2-head strong {
+    font-family: var(--mono);
+    font-weight: 650;
+  }
+  .ttl-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1.5px 6px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    font-weight: 600;
+    color: var(--faint);
+    background: var(--well);
+  }
+  .ttl-badge.warm {
+    color: var(--you);
+    background: color-mix(in oklab, var(--you) 15%, var(--well));
+  }
+  .m2-bar-wrap {
+    position: relative;
+    padding-bottom: 16px;
+  }
+  .m2-track {
+    position: relative;
+    height: 26px;
+    background: var(--well);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    gap: 2px;
+    padding: 2.5px;
+    cursor: pointer;
+  }
+  .m2-track > .seg {
+    height: 100%;
+    min-width: 2px;
+    border-radius: 5.5px;
+    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, opacity 120ms ease;
+  }
+  .m2-track.has-hover > .seg {
+    opacity: 0.42;
+  }
+  .m2-track.has-hover > .seg.active {
+    opacity: 1;
+    filter: brightness(1.15);
+  }
+  .compact-zone {
+    position: absolute;
+    top: 2.5px;
+    right: 2.5px;
+    bottom: 2.5px;
+    border-left: 1.5px dashed color-mix(in oklab, var(--danger) 80%, transparent);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--danger) 15%, transparent) 0 3.5px,
+      transparent 3.5px 7px
+    );
+    border-radius: 0 5.5px 5.5px 0;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .m2-track.has-hover .compact-zone {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  .m2-status {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex: none;
+  }
+  .compact-lbl {
+    position: absolute;
+    bottom: 0;
+    transform: translateX(-50%);
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    font-weight: 600;
+    color: var(--danger);
+    transition: opacity 140ms ease;
+  }
+  .compact-lbl.hidden {
+    opacity: 0;
   }
   .pane {
     position: absolute;
@@ -387,8 +721,8 @@
   }
   .problem {
     margin: 0;
-    padding: 6px 12px 10px;
+    padding: 0 12px 10px;
     color: var(--danger);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(11.5px * var(--ui-scale));
   }
 </style>

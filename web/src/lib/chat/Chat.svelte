@@ -2,7 +2,7 @@
   import { onMount, tick, type Snippet } from 'svelte';
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
-  import { copyText, interruptSession, uuidv7, type Session } from '../api';
+  import { copyText, interruptSession, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
@@ -41,7 +41,7 @@
     windowId: string;
     inline?: boolean;
     handle?: Snippet;
-    onusage?: (usage: Usage | null) => void;
+    onusage?: (usage: Usage | null, entries: HistoryEntry[]) => void;
   } = $props();
 
   let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
@@ -71,7 +71,7 @@
     transcript.running = running;
   });
   $effect(() => {
-    onusage?.(transcript.usage);
+    onusage?.(transcript.usage, transcript.entries);
   });
   let copied = $state<string | null>(null);
 
@@ -303,7 +303,7 @@
 <div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
   {#if inline}
     <div class="top-chips" class:hidden={scrolling || selecting}>
-      {#if session}<ModelPicker {session} usage={transcript.usage} down />{:else}<span></span>{/if}
+      {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{:else}<span></span>{/if}
       <span class="top-tools">
         <ArtifactsButton {sessionId} busy={running} onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
         <JobsButton {sessionId} onopen={(job) => (terminal = { job, command: '' })} />

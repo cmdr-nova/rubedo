@@ -1,5 +1,7 @@
 -module(albedo_context_snapshot).
--export([page_count/2, page/3]).
+-export([scalar_count/1, page_count/2, page/3]).
+
+scalar_count(Content) -> scalar_count(Content, 0).
 
 page_count(Content, Size) when Size > 0 ->
     (scalar_count(Content, 0) + Size - 1) div Size.

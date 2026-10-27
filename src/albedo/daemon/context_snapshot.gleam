@@ -18,10 +18,15 @@ const page_characters = 8000
 const preview_characters = 180
 
 type InspectionEntry {
-  UserText(text: String)
-  UserImageText(text: String, images: List(ImageMetadata))
-  AssistantText(text: String)
-  ToolResult(id: String, output: String, images: List(ImageMetadata))
+  UserText(text: String, scalars: Int)
+  UserImageText(text: String, images: List(ImageMetadata), scalars: Int)
+  AssistantText(text: String, scalars: Int)
+  ToolResult(
+    id: String,
+    output: String,
+    images: List(ImageMetadata),
+    scalars: Int,
+  )
   ReplayMarker
 }
 
@@ -44,9 +49,11 @@ pub type Section {
     source: String,
     item_count: Int,
     byte_count: Int,
-    /// Rendered only when an inspector asks. A snapshot is taken for every
-    /// model step and kept by the session, so an eager render would copy the
-    /// whole prepared history into a string that is almost never read.
+    page_count: fn() -> Int,
+    preview_prefix: fn(Int) -> #(String, Bool),
+    /// Rendered only when an inspector asks for a page. A snapshot is taken for
+    /// every model step and kept by the session, so an eager render would copy
+    /// the whole prepared history into a string that is almost never read.
     content: fn() -> String,
     omitted: Option(String),
   )
@@ -129,6 +136,8 @@ fn lazy_section(
     source,
     int.max(0, item_count),
     int.max(0, byte_count),
+    fn() { page_count(content()) },
+    fn(limit) { string_prefix(content(), limit) },
     content,
     omitted,
   )
@@ -309,13 +318,16 @@ fn history_section(
       let byte_count = context_size.inputs_bytes(history)
       let omitted = input_omission(history)
       let entries = list.map(history, inspection_entry)
-      Some(lazy_section(
+      let pages = entries_page_count(entries)
+      Some(Section(
         "history",
         "prepared conversation",
         History,
         history_source(observation),
-        item_count,
-        byte_count,
+        int.max(0, item_count),
+        int.max(0, byte_count),
+        fn() { pages },
+        fn(limit) { entries_prefix(entries, limit) },
         fn() { render_entries(entries) },
         omitted,
       ))
@@ -350,12 +362,21 @@ pub fn retained_tool_calls(snapshot: Snapshot) -> Option(List(String)) {
 
 fn inspection_entry(input: types.Input) -> InspectionEntry {
   case input {
-    types.User(text) -> UserText(text)
-    types.UserImage(text, images) ->
-      UserImageText(text, list.map(images, image_metadata))
-    types.Assistant(text) -> AssistantText(text)
-    types.ToolOutput(id, output, images) ->
-      ToolResult(id, output, list.map(images, image_metadata))
+    types.User(text) -> UserText(text, 7 + scalar_count(text))
+    types.UserImage(text, images) -> {
+      let meta = list.map(images, image_metadata)
+      UserImageText(text, meta, 7 + scalar_count(text) + images_scalars(meta))
+    }
+    types.Assistant(text) -> AssistantText(text, 12 + scalar_count(text))
+    types.ToolOutput(id, output, images) -> {
+      let meta = list.map(images, image_metadata)
+      ToolResult(
+        id,
+        output,
+        meta,
+        16 + scalar_count(id) + scalar_count(output) + images_scalars(meta),
+      )
+    }
     types.Replay(_) -> ReplayMarker
   }
 }
@@ -377,15 +398,15 @@ fn render_entries(entries: List(InspectionEntry)) -> String {
 
 fn render_entry(entry: InspectionEntry) -> String {
   case entry {
-    UserText(text) -> "[user]
+    UserText(text, _) -> "[user]
 " <> text
-    UserImageText(text, images) -> "[user]
+    UserImageText(text, images, _) -> "[user]
 " <> text <> string.concat(
         list.map(images, fn(image) { "\n" <> image_label(image) }),
       )
-    AssistantText(text) -> "[assistant]
+    AssistantText(text, _) -> "[assistant]
 " <> text
-    ToolResult(id, output, images) -> "[tool output · " <> id <> "]
+    ToolResult(id, output, images, _) -> "[tool output · " <> id <> "]
 " <> output <> string.concat(
         list.map(images, fn(image) { "\n" <> image_label(image) }),
       )
@@ -526,8 +547,7 @@ pub fn page(
         list.find(sections, fn(section) { section.id == section_id })
         |> result.replace_error("context section not found"),
       )
-      let content = section.content()
-      let pages = page_count(content)
+      let pages = section.page_count()
       case index >= 0 && index < pages {
         False -> Error("context page not found")
         True ->
@@ -536,7 +556,7 @@ pub fn page(
             section.id,
             index,
             pages,
-            scalar_page(content, index, page_characters),
+            scalar_page(section.content(), index, page_characters),
             section.omitted,
           ))
       }
@@ -545,7 +565,6 @@ pub fn page(
 }
 
 fn section_json(section: Section) -> json.Json {
-  let content = section.content()
   json.object([
     #("id", json.string(section.id)),
     #("label", json.string(section.label)),
@@ -553,8 +572,8 @@ fn section_json(section: Section) -> json.Json {
     #("source", json.string(section.source)),
     #("item_count", json.int(section.item_count)),
     #("byte_count", json.int(section.byte_count)),
-    #("preview", json.string(preview(content))),
-    #("pages", json.int(page_count(content))),
+    #("preview", json.string(section_preview(section))),
+    #("pages", json.int(section.page_count())),
   ])
 }
 
@@ -584,9 +603,12 @@ fn compaction_json(value: Compaction) -> json.Json {
   )
 }
 
-fn preview(content: String) -> String {
+fn section_preview(section: Section) -> String {
+  // Take enough leading text to cover leading whitespace and `preview_characters`
+  // scalars without rendering or copying the rest of the section.
+  let #(head, more) = section.preview_prefix(preview_characters * 2 + 64)
   let clean =
-    content
+    head
     |> string.replace(
       "
 ",
@@ -594,15 +616,86 @@ fn preview(content: String) -> String {
     )
     |> string.trim
   let prefix = scalar_page(clean, 0, preview_characters)
-  case string.byte_size(prefix) < string.byte_size(clean) {
+  case more || string.byte_size(prefix) < string.byte_size(clean) {
     True -> scalar_page(clean, 0, preview_characters - 1) <> "…"
     False -> prefix
+  }
+}
+
+fn string_prefix(content: String, limit: Int) -> #(String, Bool) {
+  let prefix = scalar_page(content, 0, limit)
+  #(prefix, string.byte_size(prefix) < string.byte_size(content))
+}
+
+fn entries_page_count(entries: List(InspectionEntry)) -> Int {
+  let scalars =
+    list.index_fold(entries, 0, fn(total, entry, index) {
+      let sep = case index > 0 {
+        True -> 2
+        False -> 0
+      }
+      total + sep + entry_scalars(entry)
+    })
+  { scalars + page_characters - 1 } / page_characters
+}
+
+fn entry_scalars(entry: InspectionEntry) -> Int {
+  case entry {
+    UserText(_, scalars)
+    | UserImageText(_, _, scalars)
+    | AssistantText(_, scalars)
+    | ToolResult(_, _, _, scalars) -> scalars
+    ReplayMarker -> 57
+  }
+}
+
+fn images_scalars(images: List(ImageMetadata)) -> Int {
+  list.fold(images, 0, fn(total, image) {
+    total + 1 + scalar_count(image_label(image))
+  })
+}
+
+fn entries_prefix(
+  entries: List(InspectionEntry),
+  limit: Int,
+) -> #(String, Bool) {
+  entries_prefix_loop(entries, limit, "", 0)
+}
+
+fn entries_prefix_loop(
+  entries: List(InspectionEntry),
+  limit: Int,
+  acc: String,
+  acc_scalars: Int,
+) -> #(String, Bool) {
+  case entries {
+    [] -> #(acc, False)
+    [entry, ..rest] -> {
+      let piece = case acc {
+        "" -> render_entry(entry)
+        _ -> "
+
+" <> render_entry(entry)
+      }
+      let next = acc <> piece
+      let next_scalars = acc_scalars + scalar_count(piece)
+      case next_scalars >= limit {
+        True -> {
+          let cut = scalar_page(next, 0, limit)
+          #(cut, rest != [] || string.byte_size(cut) < string.byte_size(next))
+        }
+        False -> entries_prefix_loop(rest, limit, next, next_scalars)
+      }
+    }
   }
 }
 
 pub fn page_count(content: String) -> Int {
   scalar_page_count(content, page_characters)
 }
+
+@external(erlang, "albedo_context_snapshot", "scalar_count")
+fn scalar_count(content: String) -> Int
 
 @external(erlang, "albedo_context_snapshot", "page_count")
 fn scalar_page_count(content: String, scalars_per_page: Int) -> Int
