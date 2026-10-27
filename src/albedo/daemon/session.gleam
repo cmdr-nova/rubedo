@@ -27,6 +27,7 @@ import albedo/daemon/session_naming
 import albedo/daemon/session_prompt
 import albedo/daemon/session_provider
 import albedo/daemon/session_run
+import albedo/daemon/session_salvage
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/session_workspace
@@ -281,6 +282,9 @@ pub type Message {
     Subject(Result(#(Int, Option(Int)), String)),
   )
   CommitFits(String, List(transcript.ImageFit), Subject(Result(Nil, String)))
+  /// The worker's stream broke for this reason after it showed output, and
+  /// the turn goes on from that output.
+  Salvage(String, String, Subject(Result(List(types.Input), String)))
   RecordContext(String, context_snapshot.Snapshot, Bool, Subject(Nil))
   RecordUsage(String, usage.Metadata, Subject(Result(Nil, String)))
   ReportPin(String, Option(Int), Subject(Nil))
@@ -923,7 +927,10 @@ fn tool_progress_running(
         )
       let state =
         apply_tool_progress(
-          state,
+          session_state.State(
+            ..state,
+            activity: turn.started(state.activity, run_id, tool_call_id),
+          ),
           progress,
           snapshot,
           invalidates_progress && had_calls,
@@ -1438,10 +1445,7 @@ fn handle(
               interrupt_kernel(state)
               let _ = clock.send_after(state.self, 2500, Abort(run.id))
               answer(
-                session_state.State(
-                  ..state,
-                  activity: turn.cancel(state.activity),
-                )
+                session_state.State(..state, activity: cancel_turn(state))
                   |> session_state.announce,
                 reply,
                 Ok(InterruptRequested),
@@ -1496,7 +1500,7 @@ fn handle(
             True ->
               session_state.State(
                 ..clear_tool_progress(state),
-                activity: turn.cancel(state.activity),
+                activity: cancel_turn(state),
               )
             False -> state
           }
@@ -1885,6 +1889,15 @@ fn handle(
           }
         }
         _ -> answer(state, reply, Error("stale run"))
+      }
+    Salvage(id, reason, reply) ->
+      case turn.owner(state.activity, id) {
+        Some(run) if !run.cancelled -> {
+          let #(state, written) =
+            session_salvage.commit(state, run, session_salvage.CutOff(reason))
+          answer(state, reply, written)
+        }
+        _ -> answer(state, reply, Ok([]))
       }
     CommitFits(id, fits, reply) ->
       case turn.owner(state.activity, id) {
@@ -3406,6 +3419,13 @@ fn finish_turn(
   outcome: Result(Nil, String),
 ) -> actor.Next(State, Message) {
   process.demonitor_process(run.monitor)
+  let state = case run.work, run.cancelled, outcome {
+    turn.Turn(..), True, Error(_) ->
+      salvage(state, run, session_salvage.Stopped)
+    turn.Turn(..), False, Error(error) ->
+      salvage(state, run, session_salvage.Failed(error))
+    _, _, _ -> state
+  }
   let persisted =
     conversation.finish_turn(
       runtime.ledger(state.host),
@@ -3520,6 +3540,22 @@ fn finish_turn(
   report_end(state, run)
   process.send(state.self, Collect)
   actor.continue(start_queued(state))
+}
+
+/// Commits what a stopped or failed turn left unfinished.
+fn salvage(
+  state: State,
+  run: turn.Run,
+  ending: session_salvage.Ending,
+) -> State {
+  case session_salvage.commit(state, run, ending) {
+    #(state, Ok(_)) -> state
+    #(state, Error(error)) ->
+      session_state.emit(
+        state,
+        view.Failure(Some(run.id), "salvage_failed", error),
+      )
+  }
 }
 
 /// An extension's background call starts only while nothing else holds the
@@ -3922,6 +3958,7 @@ fn run_messages() -> session_run.Messages(Message) {
     ToolProgressFinish,
     Commit,
     CommitFits,
+    Salvage,
     RecordContext,
     RecordUsage,
     DrainSteering,
@@ -4284,13 +4321,12 @@ fn interrupt_waiting(
     Some(run), _ -> {
       interrupt_kernel(state)
       let _ = clock.send_after(state.self, 2500, Abort(run.id))
-      let state = clear_tool_progress(state)
       answer(
         session_state.State(
-          ..state,
+          ..clear_tool_progress(state),
           steering: [],
           blocked_until: 0,
-          activity: turn.cancel(state.activity),
+          activity: cancel_turn(state),
         )
           |> session_state.announce,
         reply,
@@ -4298,6 +4334,15 @@ fn interrupt_waiting(
       )
     }
   }
+}
+
+/// The running turn cancelled, keeping the tools of the calls the model was
+/// still writing for the turn's salvage.
+fn cancel_turn(state: State) -> turn.Activity {
+  turn.cancel(
+    state.activity,
+    tool_progress_state.generating(state.tool_progress),
+  )
 }
 
 fn clear_tool_progress(state: State) -> State {

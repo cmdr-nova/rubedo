@@ -297,6 +297,50 @@ fn capture_segments(projection: Projection) -> Result(List(Snapshot), String) {
   })
 }
 
+/// Each segment's kind, whole text, and thinking time, in arrival order,
+/// reading spilled text back from its file.
+pub fn contents(
+  projection: Projection,
+) -> Result(List(#(String, String, Option(Int))), String) {
+  use snapshots <- result.try(capture(projection))
+  list.try_map(snapshots, fn(snapshot) {
+    case snapshot.text, snapshot.content_id {
+      Some(text), _ -> Ok(text)
+      None, Some(content_id) ->
+        read_whole(projection, content_id, 0, snapshot.bytes, string_tree.new())
+      None, None -> Ok("")
+    }
+    |> result.map(fn(text) { #(snapshot.kind, text, snapshot.elapsed_ms) })
+  })
+}
+
+fn read_whole(
+  projection: Projection,
+  content_id: String,
+  offset: Int,
+  cutoff: Int,
+  read_so_far: string_tree.StringTree,
+) -> Result(String, String) {
+  case offset < cutoff {
+    False -> Ok(string_tree.to_string(read_so_far))
+    True -> {
+      use #(text, next, done) <- result.try(read(
+        projection.home,
+        projection.session,
+        content_id,
+        offset,
+        262_144,
+        cutoff,
+      ))
+      let read_so_far = string_tree.append(read_so_far, text)
+      case done || next <= offset {
+        True -> Ok(string_tree.to_string(read_so_far))
+        False -> read_whole(projection, content_id, next, cutoff, read_so_far)
+      }
+    }
+  }
+}
+
 pub fn retire(projection: Projection) -> Projection {
   list.each(projection.segments, fn(segment) {
     case segment.content_id {

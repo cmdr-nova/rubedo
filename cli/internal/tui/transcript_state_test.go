@@ -153,6 +153,23 @@ func TestCommittedIdentityReplacesAllProvisionalChunks(t *testing.T) {
 	}
 }
 
+// A stopped response commits its streamed text and then a note in one commit;
+// the note stays after the text instead of going with the retired live chunk.
+func TestANoteCommittedWithAStoppedResponseFollowsIt(t *testing.T) {
+	model := newTestChatModel(t, &daemon.Session{ID: "s"})
+	model.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventText, Text: "half an ans", MessageID: "live-text"})
+	model.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventMessage, Text: "half an ans", EntryID: "stored-text", Position: 7})
+	model.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventNote, Text: "The user stopped this response here.", EntryID: "stored-note", Position: 8})
+	model.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventCommitted, Seq: 8, ReplacesAllLive: true, ReplacesLiveIDs: []string{"live-text"}})
+	var got []string
+	for _, entry := range model.History.Entries() {
+		got = append(got, entry.ID)
+	}
+	if want := []string{"stored-text", "stored-note"}; !slices.Equal(got, want) {
+		t.Fatalf("entries %v, want %v", got, want)
+	}
+}
+
 // A turn's rate is its latest timed call's: a usage record that arrives again
 // changes nothing, and a call the daemon did not time leaves the rate alone.
 func TestTurnRateIsItsLatestTimedCall(t *testing.T) {

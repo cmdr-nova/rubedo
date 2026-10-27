@@ -92,7 +92,21 @@ pub type Run {
     /// The worker's copy of `cancelled`, raised with it.
     stop: Latch,
     work: Work,
+    /// The call the tool gate last let start.
+    started: Option(String),
+    /// The tools of calls still being written when the run was cancelled.
+    cut_off: List(String),
   )
+}
+
+pub fn new_run(
+  id: String,
+  pid: process.Pid,
+  monitor: process.Monitor,
+  stop: Latch,
+  work: Work,
+) -> Run {
+  Run(id, pid, monitor, False, stop, work, None, [])
 }
 
 /// A flag the session raises once and a worker reads without asking. A call
@@ -266,12 +280,21 @@ pub fn live(activity: Activity, id: String) -> Bool {
 }
 
 /// Also raises the worker's latch, so the two copies cannot disagree.
-pub fn cancel(activity: Activity) -> Activity {
+/// `cut_off` names the tools of calls the model was still writing.
+pub fn cancel(activity: Activity, cut_off: List(String)) -> Activity {
   case running(activity) {
     Some(run) -> {
       raise(run.stop)
-      Running(Run(..run, cancelled: True))
+      Running(Run(..run, cancelled: True, cut_off:))
     }
+    None -> activity
+  }
+}
+
+/// Record that the tool gate let `call_id` start.
+pub fn started(activity: Activity, id: String, call_id: String) -> Activity {
+  case owner(activity, id) {
+    Some(run) -> Running(Run(..run, started: Some(call_id)))
     None -> activity
   }
 }

@@ -113,8 +113,9 @@ settles them. Canonical assistant and thinking publication precedes
 `committed.replaces_live_ids`, which identifies matching provisional chunks.
 Model commits set `replaces_all_live` to retire all provisional output, including
 fragments absent from the bounded projection after a storage failure.
-Retry identities never reuse a failed attempt's content. Cancellation and
-failure retire remaining provisional output without changing durable history.
+Retry identities never reuse a failed attempt's content. What a turn streamed
+but never finished is committed rather than dropped; see [unfinished
+turns](#unfinished-turns).
 
 Issued spill references live for 15 minutes across commit and retry. Existing
 maintenance removes expired and orphaned files; session deletion revokes them.
@@ -245,6 +246,34 @@ steers a turn. Completion follows its final output or failure. The durable input
 read retains membership and terminal outcome across reconnects and restarts.
 Prompt clients follow their input identity instead of inferring completion from
 echo metadata or idle status. Drafts and unresolved input handles survive resets.
+
+## Unfinished turns
+
+A turn that stops before its output commits keeps what happened
+(`session_salvage`). When the user stops it, when it fails, or when a provider
+stream breaks after showing output, the session commits, in order: a result for
+every call of the run that nothing answered, the text and thinking still in the
+active output, and a `<system-note>` user row saying where the response ended.
+The call the tool gate last let start gets "may have had effects; inspect them
+before any retry", because the worker may have been killed mid-call (a cancel
+kills it after 2.5 s); every other open call gets "not run". Calls whose
+arguments were still streaming never ran and are named in the note.
+
+The streamed text and thinking become one chat-shaped assistant item marked
+`albedo_unfinished`, which history shows as thinking and text like any
+response. No provider signed or encrypted it, so the projection never replays
+it natively: every model reads the thinking as a `<system-note>` saying it is
+its reasoning from before the cut, which the user did not see, then the text as
+plain assistant text. Given the thinking as assistant text instead, a model
+took it for an answer it had shown the user.
+
+A user stop always gets the note ("The user stopped this response here."). A
+failure gets one only when something was kept. A retryable provider failure
+after the stream showed output does not resend the same request: the loop asks
+the session to commit the output with a note to continue from it, then starts
+the step again from that history, counting the attempt against the same retry
+budget. A failed attempt that showed nothing, or only partial tool call
+arguments, is retried unchanged.
 
 ## rewind
 

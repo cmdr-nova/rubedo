@@ -1750,6 +1750,29 @@ pub fn tool_result_position(
   })
 }
 
+/// The calls run `run_id` made that none of its rows answers, oldest first.
+/// Results follow their calls, so the run's newest 200 rows hold every call
+/// still open.
+pub fn unanswered_calls(
+  ledger: store.Store,
+  session: String,
+  run_id: String,
+) -> Result(List(types.ToolCall), String) {
+  store.snapshot(ledger, fn(db) {
+    use rows <- result.try(store.rows(
+      db,
+      "SELECT payload FROM transcript WHERE session=? AND turn_id=? ORDER BY seq DESC LIMIT 200",
+      [sqlight.text(session), sqlight.text(run_id)],
+      decode.field(0, decode.bit_array, decode.success),
+    ))
+    rows
+    |> list.filter_map(unpack(_, unread))
+    |> list.reverse
+    |> tool_results.unanswered
+    |> Ok
+  })
+}
+
 pub fn read_input(
   store: store.Store,
   payload: BitArray,

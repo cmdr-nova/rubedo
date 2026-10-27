@@ -8,7 +8,7 @@ import gleeunit/should
 
 fn run(id: String, work: turn.Work) -> turn.Run {
   let pid = process.spawn(fn() { Nil })
-  turn.Run(id, pid, process.monitor(pid), False, turn.latch(), work)
+  turn.new_run(id, pid, process.monitor(pid), turn.latch(), work)
 }
 
 fn running(id: String) -> turn.Activity {
@@ -26,11 +26,11 @@ pub fn late_messages_from_an_old_run_are_not_owned_test() -> Nil {
 // A cancelled run may still save completed tool results but may not publish
 // or take queued input.
 pub fn cancelled_run_still_owns_writes_but_is_not_live_test() -> Nil {
-  let activity = turn.cancel(running("a"))
+  let activity = turn.cancel(running("a"), [])
   turn.live(activity, "a") |> should.be_false
   let assert Some(owned) = turn.owner(activity, "a")
   owned.cancelled |> should.be_true
-  turn.cancel(turn.Resting) |> should.equal(turn.Resting)
+  turn.cancel(turn.Resting, []) |> should.equal(turn.Resting)
 }
 
 // A turn shows compacting while its worker compacts ahead of a request, and

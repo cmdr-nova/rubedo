@@ -1,0 +1,176 @@
+//// What a turn leaves unfinished when it stops or its stream breaks: the
+//// text and thinking it streamed, a result for every call nothing answered,
+//// and a note saying where and why it stopped. All of it is committed, so the
+//// transcript keeps what happened and the model can go on from it.
+
+import albedo/daemon/active_output
+import albedo/daemon/conversation
+import albedo/daemon/projection
+import albedo/daemon/session_history
+import albedo/daemon/session_state
+import albedo/daemon/tool_progress
+import albedo/daemon/turn
+import albedo/harness/runtime
+import albedo/openai_api/types
+import albedo/text_scalars
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+pub type Ending {
+  /// The user stopped the turn.
+  Stopped
+  /// The turn failed with this error.
+  Failed(String)
+  /// The stream broke for this reason; the turn goes on after it.
+  CutOff(String)
+}
+
+/// Commits what `run` left unfinished and answers the inputs written.
+/// Nothing is written when nothing is left, unless the user stopped the turn.
+pub fn commit(
+  state: session_state.State(message),
+  run: turn.Run,
+  ending: Ending,
+) -> #(session_state.State(message), Result(List(types.Input), String)) {
+  let state = session_state.flush_output(state)
+  let ledger = runtime.ledger(state.host)
+  let cut_off =
+    list.append(run.cut_off, tool_progress.generating(state.tool_progress))
+    |> list.unique
+  let unfinished = {
+    use calls <- result.try(conversation.unanswered_calls(
+      ledger,
+      state.info.id,
+      run.id,
+    ))
+    // Spill storage that failed loses the streamed text, not the rest.
+    let segments =
+      active_output.contents(state.active_output) |> result.unwrap([])
+    use partial <- result.try(partial(segments))
+    let kept = list.append(list.map(calls, answer(_, run.started)), partial)
+    let note = note(ending, cut_off, kept != [])
+    Ok(#(list.append(kept, option.values([note])), thought_ms(segments)))
+  }
+  case unfinished {
+    Error(error) -> #(state, Error(error))
+    Ok(#([], _)) -> #(state, Ok([]))
+    Ok(#(inputs, thought_ms)) ->
+      case
+        conversation.commit_response(
+          ledger,
+          state.info.id,
+          inputs,
+          conversation.Model,
+          Some(state.info.provider),
+          thought_ms,
+          run.id,
+        )
+      {
+        Error(error) -> #(state, Error(error))
+        Ok(#(timestamp, _)) -> #(
+          session_history.remember_response(
+            state,
+            inputs,
+            timestamp,
+            thought_ms,
+          ),
+          Ok(inputs),
+        )
+      }
+  }
+}
+
+/// The streamed text and thinking as one unfinished assistant item.
+fn partial(
+  segments: List(#(String, String, Option(Int))),
+) -> Result(List(types.Input), String) {
+  case joined(segments, "text"), joined(segments, "thinking") {
+    "", "" -> Ok([])
+    text, thinking ->
+      projection.unfinished_output(text, thinking)
+      |> result.map(fn(item) { [types.Replay(item)] })
+  }
+}
+
+fn joined(
+  segments: List(#(String, String, Option(Int))),
+  kind: String,
+) -> String {
+  segments
+  |> list.filter_map(fn(segment) {
+    case segment.0 == kind {
+      True -> Ok(segment.1)
+      False -> Error(Nil)
+    }
+  })
+  |> string.concat
+}
+
+/// The longest the model thought in any streamed thinking segment.
+fn thought_ms(segments: List(#(String, String, Option(Int)))) -> Option(Int) {
+  segments
+  |> list.filter_map(fn(segment) { option.to_result(segment.2, Nil) })
+  |> list.max(int.compare)
+  |> option.from_result
+}
+
+/// A result for a call nothing answered: the one the tool gate let start
+/// may have had effects; the others never ran.
+fn answer(call: types.ToolCall, started: Option(String)) -> types.Input {
+  let message = case started == Some(call.id) {
+    True ->
+      "the turn stopped before this call returned. It may have had effects; inspect them before any retry."
+    False -> "not run: the turn stopped before this call started."
+  }
+  types.ToolOutput(
+    call.id,
+    json.to_string(json.object([#("error", json.string(message))])),
+    [],
+  )
+}
+
+/// The note that says where the response stopped and why. Only a stop the
+/// user asked for gets one when nothing was left behind.
+fn note(
+  ending: Ending,
+  cut_off: List(String),
+  kept: Bool,
+) -> Option(types.Input) {
+  let said = case ending, kept {
+    Stopped, _ -> Some("The user stopped this response here.")
+    CutOff(reason), True ->
+      Some(
+        "Your response was cut off here ("
+        <> reason
+        <> "). Continue from where it stopped.",
+      )
+    Failed(error), True ->
+      Some("This response stopped here: " <> bounded(error))
+    Failed(_), False | CutOff(_), False -> None
+  }
+  use said <- option.map(said)
+  types.User("<system-note>" <> said <> unwritten(cut_off) <> "</system-note>")
+}
+
+fn unwritten(tools: List(String)) -> String {
+  case tools {
+    [] -> ""
+    [tool] ->
+      " A call to " <> tool <> " was still being written and did not run."
+    tools ->
+      " Calls to "
+      <> string.join(tools, ", ")
+      <> " were still being written and did not run."
+  }
+}
+
+fn bounded(error: String) -> String {
+  case text_scalars.length(error) > 500 {
+    True -> text_scalars.take(error, 500) <> "…"
+    False -> error
+  }
+}

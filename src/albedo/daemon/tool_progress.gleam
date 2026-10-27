@@ -312,6 +312,17 @@ pub fn snapshots(projection: Projection) -> List(Snapshot) {
   })
 }
 
+/// The tools of the calls whose arguments are still streaming.
+pub fn generating(projection: Projection) -> List(String) {
+  snapshots(projection)
+  |> list.filter_map(fn(snapshot) {
+    case snapshot.phase {
+      "generating" -> Ok(snapshot.name)
+      _ -> Error(Nil)
+    }
+  })
+}
+
 pub fn progress_id(
   generation generation: String,
   run_id run_id: String,

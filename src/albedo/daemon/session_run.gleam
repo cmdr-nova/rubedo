@@ -50,6 +50,8 @@ pub type Messages(message) {
     ) -> message,
     fits: fn(String, List(transcript.ImageFit), Subject(Result(Nil, String))) ->
       message,
+    salvage: fn(String, String, Subject(Result(List(types.Input), String))) ->
+      message,
     context: fn(String, context_snapshot.Snapshot, Bool, Subject(Nil)) ->
       message,
     usage: fn(String, usage.Metadata, Subject(Result(Nil, String))) -> message,
@@ -211,6 +213,21 @@ pub fn commit_fn(
       inputs,
       stage,
       thought_ms,
+      _,
+    ))
+  }
+}
+
+fn salvage_fn(
+  owner: Subject(message),
+  run_id: String,
+  messages: Messages(message),
+  waiting timeout: Int,
+) -> fn(String) -> Result(List(types.Input), String) {
+  fn(reason) {
+    confirm(owner, "salvage", waiting: timeout, sending: messages.salvage(
+      run_id,
+      reason,
       _,
     ))
   }
@@ -396,6 +413,8 @@ pub fn start(
       fn() { report(owner, messages.compacting(run_id, _)) },
       False,
       0,
+      salvage_fn(owner, run_id, messages, waiting: 10_000),
+      0,
     )
   let pid =
     process.spawn_unlinked(fn() {
@@ -421,7 +440,7 @@ pub fn start(
         }),
       )
     })
-  let run = turn.Run(run_id, pid, process.monitor(pid), False, stop, work)
+  let run = turn.new_run(run_id, pid, process.monitor(pid), stop, work)
   // The worker holds the projected history it runs on; the session's copy is
   // released until the next load, since every commit is durable first.
   process.send(owner, messages.collect)
@@ -475,11 +494,10 @@ pub fn start_background(
     })
   session_state.State(
     ..state,
-    activity: turn.Running(turn.Run(
+    activity: turn.Running(turn.new_run(
       run_id,
       pid,
       process.monitor(pid),
-      False,
       stop,
       turn.Background(reply),
     )),

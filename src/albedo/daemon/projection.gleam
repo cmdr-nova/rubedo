@@ -51,11 +51,13 @@ fn project(
       case entry.input {
         types.Replay(item) ->
           case
+            unfinished(item),
             types.replay_protocol(item) == protocol
             && entry.provider == Some(provider)
           {
-            True -> ahead([entry.input])
-            False ->
+            True, _ -> ahead(unfinished_inputs(item))
+            False, True -> ahead([entry.input])
+            False, False ->
               case types.replay_protocol(item), protocol {
                 types.Responses, types.ChatCompletions ->
                   case response_semantics(item) {
@@ -327,6 +329,58 @@ fn response_call(call: types.ToolCall) -> Result(types.ReplayItem, String) {
       #("status", json.string("completed")),
     ]),
   )
+}
+
+/// Marks output a turn streamed but never finished. No provider signed or
+/// encrypted it, so it is never replayed natively.
+const unfinished_field = "albedo_unfinished"
+
+/// The text and thinking a turn streamed before it stopped, as one
+/// assistant item the history shows like any other response.
+pub fn unfinished_output(
+  text: String,
+  thinking: String,
+) -> Result(types.ReplayItem, String) {
+  let fields = [
+    #("role", json.string("assistant")),
+    #("content", json.string(text)),
+    #(unfinished_field, json.bool(True)),
+  ]
+  replay_item(
+    types.ChatCompletions,
+    json.object(case thinking {
+      "" -> fields
+      thinking -> [#("reasoning_content", json.string(thinking)), ..fields]
+    }),
+  )
+}
+
+/// What a model reads of unfinished output: its thinking as a note, so the
+/// model does not take it for an answer the user saw, then its text.
+fn unfinished_inputs(item: types.ReplayItem) -> List(types.Input) {
+  let thinking = case events.thinking_text(item) {
+    "" -> []
+    thinking -> [
+      types.User(
+        "<system-note>Your reasoning before this response was cut off, which the user did not see:\n"
+        <> thinking
+        <> "</system-note>",
+      ),
+    ]
+  }
+  case events.output_text(item) {
+    "" -> thinking
+    text -> list.append(thinking, [types.Assistant(text)])
+  }
+}
+
+fn unfinished(item: types.ReplayItem) -> Bool {
+  types.replay_protocol(item) == types.ChatCompletions
+  && types.inspect_item(
+    item,
+    decode.optional_field(unfinished_field, False, decode.bool, decode.success),
+  )
+  == Ok(True)
 }
 
 fn replay_item(

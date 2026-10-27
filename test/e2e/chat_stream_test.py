@@ -79,9 +79,11 @@ class ChatStreamTest(unittest.TestCase):
                     self.assertIn(
                         "chat choice after finish reason", row["failure"]["detail"]
                     )
-                    self.assertFalse(
-                        any(
-                            entry["kind"] == "assistant"
-                            for entry in app.history(session)["items"]
-                        )
-                    )
+                    # What streamed before the late choice is kept as
+                    # unfinished output; the late choice itself is not.
+                    answers = [
+                        entry["content"]
+                        for entry in app.history(session)["items"]
+                        if entry["kind"] == "assistant"
+                    ]
+                    self.assertEqual(answers, [[{"kind": "text", "text": "answer"}]])

@@ -40,6 +40,7 @@ fn messages() -> session_run.Messages(Owner) {
     tool_progress_finish: fn(_, _, _) { Unused },
     commit: fn(_, _, _, _, reply) { Commit(reply) },
     fits: fn(_, _, _) { Unused },
+    salvage: fn(_, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
     usage: fn(_, _, _) { Unused },
     drain: fn(_, _) { Unused },
@@ -94,15 +95,14 @@ pub fn publish_keeps_streaming_through_a_stalled_owner_test() -> Nil {
 pub fn publish_fails_closed_on_a_stall_once_cancelled_test() -> Nil {
   let pid = process.spawn(fn() { Nil })
   let assert turn.Running(run) =
-    turn.Running(turn.Run(
+    turn.Running(turn.new_run(
       "run",
       pid,
       process.monitor(pid),
-      False,
       turn.latch(),
       turn.Turn(None, False),
     ))
-    |> turn.cancel
+    |> turn.cancel([])
   server(fn(_) { actor.continue(Nil) })
   |> publish_after(run.stop)
   |> should.be_false
@@ -166,14 +166,14 @@ fn cancel(stop: turn.Latch) -> Nil {
   let monitor = process.monitor(pid)
   let _ =
     turn.cancel(
-      turn.Running(turn.Run(
+      turn.Running(turn.new_run(
         "run",
         pid,
         monitor,
-        False,
         stop,
         turn.Turn(None, False),
       )),
+      [],
     )
   process.demonitor_process(monitor)
 }
