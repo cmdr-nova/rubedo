@@ -355,22 +355,13 @@ pub fn unfinished_output(
   )
 }
 
-/// What a model reads of unfinished output: its thinking as a note, so the
-/// model does not take it for an answer the user saw, then its text.
+/// What a model reads of unfinished output: only its text. Its thinking
+/// stays in history: Anthropic blocks every later request that carries
+/// unsigned reasoning back to the model as `reasoning_extraction`.
 fn unfinished_inputs(item: types.ReplayItem) -> List(types.Input) {
-  let thinking = case events.thinking_text(item) {
-    "" -> []
-    thinking -> [
-      types.User(
-        "<system-note>Your reasoning before this response was cut off, which the user did not see:\n"
-        <> thinking
-        <> "</system-note>",
-      ),
-    ]
-  }
   case events.output_text(item) {
-    "" -> thinking
-    text -> list.append(thinking, [types.Assistant(text)])
+    "" -> []
+    text -> [types.Assistant(text)]
   }
 }
 

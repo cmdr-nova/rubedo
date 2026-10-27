@@ -63,13 +63,6 @@ def messages(provider):
     ]
 
 
-def reasoning(text):
-    return (
-        "<system-note>Your reasoning before this response was cut off, "
-        f"which the user did not see:\n{text}</system-note>"
-    )
-
-
 class TurnSalvageTest(unittest.TestCase):
     def test_a_stop_keeps_streamed_thinking_and_text_for_the_next_turn(self):
         release = threading.Event()
@@ -103,15 +96,15 @@ class TurnSalvageTest(unittest.TestCase):
             app.prompt(session, "go on").close()
             app.idle(session)
             sent = messages(provider)
-            thought = sent.index(("user", reasoning("weighing the options")))
-            self.assertEqual(sent[thought + 1], ("assistant", "partial visible answer"))
-            self.assertIn(
+            cut = sent.index(("assistant", "partial visible answer"))
+            self.assertEqual(
+                sent[cut + 1],
                 (
                     "user",
                     "<system-note>The user stopped this response here.</system-note>",
                 ),
-                sent,
             )
+            self.assertNotIn("weighing the options", json.dumps(sent))
 
     def test_a_cell_that_outlives_the_stop_still_gets_a_result(self):
         code = (
@@ -178,9 +171,9 @@ class TurnSalvageTest(unittest.TestCase):
             app.idle(session)
             self.assertEqual(len(provider.requests), 2)
             sent = messages(provider)
-            thought = sent.index(("user", reasoning("first thoughts")))
-            self.assertEqual(sent[thought + 1], ("assistant", "half an ans"))
-            role, note = sent[thought + 2]
+            cut = sent.index(("assistant", "half an ans"))
+            self.assertNotIn("first thoughts", json.dumps(sent))
+            role, note = sent[cut + 1]
             self.assertEqual(role, "user")
             self.assertIn("Continue from where it stopped", note)
             kinds = history(app, session)

@@ -262,10 +262,13 @@ arguments were still streaming never ran and are named in the note.
 The streamed text and thinking become one chat-shaped assistant item marked
 `albedo_unfinished`, which history shows as thinking and text like any
 response. No provider signed or encrypted it, so the projection never replays
-it natively: every model reads the thinking as a `<system-note>` saying it is
-its reasoning from before the cut, which the user did not see, then the text as
-plain assistant text. Given the thinking as assistant text instead, a model
-took it for an answer it had shown the user.
+it natively, and a model reads only its text, as plain assistant text. The
+thinking never goes back to a model: Anthropic's `reasoning_extraction`
+classifier refuses requests that carry unsigned reasoning, with an empty
+response, and keeps refusing every later turn of the session. Measured on
+claude-sonnet-5-5 and claude-opus-5-5, thinking sent as a `<system-note>` was
+refused on 11 of 11 sessions; as `[Reasoning summary]` assistant text on some;
+left out, on none.
 
 A user stop always gets the note ("The user stopped this response here."). A
 failure gets one only when something was kept. A retryable provider failure
