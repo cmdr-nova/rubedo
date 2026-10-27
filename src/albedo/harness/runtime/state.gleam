@@ -153,6 +153,11 @@ pub type ObservationResult {
 }
 
 pub type BootRequest {
+  StopKernel(
+    id: String,
+    generation: Reference,
+    run: fn() -> Result(Nil, String),
+  )
   Observe(id: String, home: String, reply: ObservationReply, retries: Int)
   Compose(id: String, cwd: String, generation: Reference)
   BootKernel(id: String, generation: Reference, cached: Cached)
@@ -182,6 +187,17 @@ pub type BootRequest {
   )
   /// Swap the stale kernel an open found; the opener waits in `booting`.
   SwapStale(id: String, generation: Reference, cached: Cached, session: Session)
+}
+
+pub type StopAction {
+  RetireKernel
+  ResetKernel(Subject(Nil))
+  ForgetKernel(Subject(Nil))
+  DeleteKernel(Subject(Result(Nil, String)))
+}
+
+pub type Stopping {
+  Stopping(generation: Reference, action: StopAction)
 }
 
 pub type Booting {
@@ -222,6 +238,11 @@ pub type State {
     waiting: List(BootRequest),
     /// Observation workers share the same admission budget as preparation.
     observing: Int,
+    /// Reserved until stop confirmation; separate from boot admission.
+    stopping: Dict(String, Stopping),
+    failed_stops: Dict(String, String),
+    shutdown: Option(Subject(Nil)),
+    closing: Bool,
     preparing: Dict(String, Preparation),
     /// Command reads join preparation without asking for a Python kernel.
     commands: Dict(String, List(CommandWaiter)),
@@ -290,6 +311,8 @@ pub type Message {
   Reset(String, Subject(Nil))
   Forget(String, Subject(Nil))
   Delete(String, Subject(Result(Nil, String)))
+  Stopped(String, Reference, Result(Nil, String))
+  ShutdownComplete(Subject(Nil), Result(Nil, String))
   Stop(Subject(Nil))
   Detach(Subject(Nil))
   /// Attach to a session's recorded kernel without booting one.
@@ -335,7 +358,7 @@ pub fn active(state: State) -> Int {
   let queued_preparations =
     list.count(state.waiting, fn(request) {
       case request {
-        Observe(..) -> False
+        Observe(..) | StopKernel(..) -> False
         _ -> True
       }
     })

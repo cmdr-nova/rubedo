@@ -445,6 +445,23 @@ dedupe:
 ## the runtime scheduler
 
 `harness/runtime/boot.gleam` owns every worker the runtime actor starts.
+Kernel stops, detach, and orphan cleanup queue as `StopKernel` requests through
+`boot_next`. They have two separate worker slots, so blocked stops cannot occupy
+boot or observation slots. A monitored worker reports both its result and an
+abnormal exit. The runtime reserves the session in `stopping` until completion;
+opens, resets, forgets, attaches, upgrades and reloads for that session wait there.
+Reset and forget also wait for an existing boot rather than abandoning its
+identity: a replacement cannot restore saved state or attach while the old
+kernel is still stopping. Completion replies follow bookkeeping updates. A failed
+stop retains the held kernel and composition and fences further boots, attaches,
+upgrades, and reloads until an explicit reset, forget, or delete confirms cleanup.
+Delete returns the failure, while reset and forget (whose public replies are
+`Nil`) log it. Shutdown rejects new work while draining.
+
+Shutdown waits for admitted boots, observations, and stops before one monitored
+worker detaches or ends the remaining kernels, closes compositions, and closes
+the ledger. The daemon's shutdown deadline still bounds this drain.
+
 Booting, attaching, swapping a stale kernel at open, an explicit upgrade,
 recomposing for a reload (proposed or desired), and a composition read all
 queue as a `BootRequest` and run through `boot_next`, which admits them into

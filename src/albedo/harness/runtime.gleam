@@ -232,6 +232,10 @@ pub fn start_with_config(
         booting: dict.new(),
         waiting: [],
         observing: 0,
+        stopping: dict.new(),
+        failed_stops: dict.new(),
+        shutdown: None,
+        closing: False,
         preparing: dict.new(),
         commands: dict.new(),
         detaching: False,
@@ -383,8 +387,34 @@ pub fn extension_summaries(
   actor.call(runtime.subject, 10_000, runtime_state.Summaries(id, _))
 }
 
-/// Drop the session's kernel but keep its prepared composition. Catalog reads
-/// and command runs keep working without booting Python again.
+/// Queue a reset before any later open sent by the same session process.
+/// Its reply is consumed off-actor; an expired wait never repeats the reset.
+pub fn reset_session_async(runtime: Runtime, id: String) -> Nil {
+  enqueue_lifecycle(runtime, runtime_state.Reset(id, _))
+}
+
+fn enqueue_lifecycle(
+  runtime: Runtime,
+  message: fn(Subject(Nil)) -> runtime_state.Message,
+) -> Nil {
+  let ready = process.new_subject()
+  let _ =
+    process.spawn_unlinked(fn() {
+      let reply = process.new_subject()
+      process.send(ready, reply)
+      let _ = process.receive(reply, 30_000)
+      Nil
+    })
+  let reply = process.receive_forever(ready)
+  process.send(runtime.subject, message(reply))
+}
+
+/// Queue a forget without waiting for kernel shutdown.
+pub fn forget_session_async(runtime: Runtime, id: String) -> Nil {
+  enqueue_lifecycle(runtime, runtime_state.Forget(id, _))
+}
+
+/// Drop the kernel but keep its prepared composition.
 pub fn reset_session(runtime: Runtime, id: String) -> Nil {
   actor.call(runtime.subject, 10_000, runtime_state.Reset(id, _))
 }
@@ -549,12 +579,120 @@ fn owned_by(runtime: Runtime, session: Session) -> Result(Nil, String) {
   }
 }
 
+fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
+  case state.shutdown {
+    Some(reply) if !state.closing ->
+      case
+        dict.size(state.booting) == 0
+        && dict.size(state.stopping) == 0
+        && state.observing == 0
+      {
+        True -> {
+          boot.shutdown(state, reply)
+          actor.continue(runtime_state.State(..state, closing: True))
+        }
+        False -> actor.continue(state)
+      }
+    _ -> actor.continue(state)
+  }
+}
+
 fn handle(
   state: runtime_state.State,
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
+  let unavailable = case state.shutdown {
+    Some(_) -> Some("runtime is shutting down")
+    None ->
+      case message {
+        runtime_state.Open(id, ..)
+        | runtime_state.Upgrade(id, ..)
+        | runtime_state.Reattach(id, ..)
+        | runtime_state.Reload(id, ..)
+        | runtime_state.ReloadDesired(id, ..) ->
+          dict.get(state.failed_stops, id)
+          |> option.from_result
+          |> option.map(fn(reason) {
+            "previous kernel stop is unconfirmed: " <> reason
+          })
+        _ -> None
+      }
+  }
+  case unavailable {
+    Some(reason) ->
+      case refuse(state, message, reason) {
+        True -> continue(state)
+        False -> dispatch(state, message)
+      }
+    None -> dispatch(state, message)
+  }
+}
+
+fn refuse(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+  reason: String,
+) -> Bool {
+  case message {
+    runtime_state.Open(_, _, answer) -> {
+      answer(Error(python.Unavailable(reason)))
+      True
+    }
+    runtime_state.Upgrade(_, answer) -> {
+      answer(Error(reason))
+      True
+    }
+    runtime_state.Reload(id, _, _, reply)
+    | runtime_state.ReloadDesired(id, _, reply) -> {
+      process.send(
+        reply,
+        runtime_state.ApplyFailed(
+          dict.get(state.sessions, id) |> option.from_result,
+          reason,
+        ),
+      )
+      True
+    }
+    runtime_state.Reattach(_, _, reply)
+    | runtime_state.Reset(_, reply)
+    | runtime_state.Forget(_, reply) -> {
+      process.send(reply, Nil)
+      True
+    }
+    runtime_state.Delete(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.Peek(_, _, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.ObserveComposition(_, _, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.ObserveCatalog(_, _, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.ObserveLoaded(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.Summaries(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    _ -> False
+  }
+}
+
+fn dispatch(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
   case settling(state, message) {
-    Some(id) -> actor.continue(runtime_state.defer(state, id, message))
+    Some(id) -> continue(runtime_state.defer(state, id, message))
     None -> serve(state, message)
   }
 }
@@ -566,8 +704,31 @@ fn settling(
   message: runtime_state.Message,
 ) -> Option(String) {
   case message {
+    runtime_state.Open(id, ..)
+    | runtime_state.Upgrade(id, ..)
+    | runtime_state.Peek(id, ..)
+    | runtime_state.Reattach(id, ..)
+    | runtime_state.Reset(id, ..)
+    | runtime_state.Forget(id, ..)
+    | runtime_state.Delete(id, ..) ->
+      case
+        dict.has_key(state.stopping, id)
+        || dict.has_key(state.deferred, id)
+        || case message {
+          runtime_state.Reset(..) | runtime_state.Forget(..) ->
+            dict.has_key(state.booting, id)
+          _ -> False
+        }
+      {
+        True -> Some(id)
+        False -> None
+      }
     runtime_state.Reload(id, ..) | runtime_state.ReloadDesired(id, ..) ->
-      case dict.has_key(state.booting, id) {
+      case
+        dict.has_key(state.booting, id)
+        || dict.has_key(state.stopping, id)
+        || dict.has_key(state.deferred, id)
+      {
         True -> Some(id)
         False -> None
       }
@@ -590,22 +751,22 @@ fn serve(
                   "session workspace differs; reset explicitly to change it",
                 )),
               )
-              actor.continue(state)
+              continue(state)
             }
             _, False -> {
               answer(Error(python.Lost))
-              actor.continue(state)
+              continue(state)
             }
             True, True ->
               case runtime_state.upgradable(session) {
                 True ->
-                  actor.continue(
+                  continue(
                     upgrade.start_upgrade(state, id, session, answer)
                     |> boot.boot_next,
                   )
                 False -> {
                   answer(Ok(session))
-                  actor.continue(runtime_state.holding(
+                  continue(runtime_state.holding(
                     state,
                     id,
                     runtime_state.handed_out(session),
@@ -615,7 +776,7 @@ fn serve(
           }
         // Already on its way: wait with everyone else.
         Error(_), Ok(runtime_state.Booting(generation, waiters)) ->
-          actor.continue(
+          continue(
             runtime_state.State(
               ..state,
               booting: dict.insert(
@@ -645,23 +806,23 @@ fn serve(
                 runtime_state.CommandsOrOpen,
               )
           }
-          actor.continue(boot.boot_next(state))
+          continue(boot.boot_next(state))
         }
       }
     runtime_state.Composed(id, generation, prepared) ->
-      actor.continue(
+      continue(
         preparation.composed(state, id, generation, prepared) |> boot.boot_next,
       )
     runtime_state.Booted(id, generation, result) ->
-      actor.continue(
+      continue(
         preparation.booted(state, id, generation, result) |> boot.boot_next,
       )
     runtime_state.Upgrade(id, answer) ->
-      actor.continue(
+      continue(
         upgrade.start_kernel_upgrade(state, id, answer) |> boot.boot_next,
       )
     runtime_state.UpgradedKernel(id, generation, previous, outcome, answer) ->
-      actor.continue(
+      continue(
         upgrade.kernel_upgraded(
           state,
           id,
@@ -673,20 +834,18 @@ fn serve(
         |> boot.boot_next,
       )
     runtime_state.Reload(id, cwd, change, reply) ->
-      actor.continue(
-        reload.reload(state, id, cwd, change, reply) |> boot.boot_next,
-      )
+      continue(reload.reload(state, id, cwd, change, reply) |> boot.boot_next)
     runtime_state.ReloadDesired(id, cwd, reply) ->
-      actor.continue(
+      continue(
         reload.start_desired_reload(state, id, cwd, reply) |> boot.boot_next,
       )
     runtime_state.Reloaded(id, generation, previous, outcome, reply) ->
-      actor.continue(
+      continue(
         reload.reloaded(state, id, generation, previous, outcome, reply)
         |> boot.boot_next,
       )
     runtime_state.ObserveComposition(home, id, reply) ->
-      actor.continue(
+      continue(
         runtime_state.State(
           ..state,
           waiting: list.append(state.waiting, [
@@ -701,7 +860,7 @@ fn serve(
         |> boot.boot_next,
       )
     runtime_state.ObserveCatalog(home, id, reply) ->
-      actor.continue(
+      continue(
         runtime_state.State(
           ..state,
           waiting: list.append(state.waiting, [
@@ -746,7 +905,7 @@ fn serve(
       }
       case stale && retries > 0 {
         True ->
-          actor.continue(
+          continue(
             runtime_state.State(
               ..state,
               waiting: list.append(state.waiting, [
@@ -795,7 +954,7 @@ fn serve(
               })
             _, _ -> Nil
           }
-          actor.continue(boot.boot_next(state))
+          continue(boot.boot_next(state))
         }
       }
     }
@@ -845,15 +1004,15 @@ fn serve(
         ))
       }
       process.send(reply, observed)
-      actor.continue(state)
+      continue(state)
     }
     runtime_state.LoadedIDs(reply) -> {
       process.send(reply, dict.keys(state.compositions))
-      actor.continue(state)
+      continue(state)
     }
     runtime_state.HeldKernels(reply) -> {
       process.send(reply, dict.to_list(state.sessions))
-      actor.continue(state)
+      continue(state)
     }
     runtime_state.PeekPrompt(id, reply) -> {
       process.send(
@@ -864,7 +1023,7 @@ fn serve(
           })
           |> result.unwrap(None),
       )
-      actor.continue(state)
+      continue(state)
     }
     runtime_state.Summaries(id, reply) -> {
       let installed = shared.read(state.installed)
@@ -887,85 +1046,55 @@ fn serve(
           composed,
         ),
       )
-      actor.continue(state)
+      continue(state)
     }
     runtime_state.Peek(id, cwd, reply) ->
-      actor.continue(preparation.peek(state, id, cwd, reply) |> boot.boot_next)
-    runtime_state.Reset(id, reply) -> {
-      kernels.drop_kernel_at(state, id, "session reset")
-      process.send(reply, Nil)
-      actor.continue(runtime_state.without_session(
-        preparation.abandon(state, id),
-        id,
-      ))
-    }
-    runtime_state.Forget(id, reply) -> {
-      let state = preparation.abandon(state, id)
-      kernels.release_kernel(state, id, "session forgotten")
-      kernels.close_cached_at(state, id)
-      process.send(reply, Nil)
-      actor.continue(
-        runtime_state.State(
-          ..runtime_state.without_session(state, id),
-          compositions: dict.delete(state.compositions, id),
-          desired: dict.delete(state.desired, id),
-        ),
+      continue(preparation.peek(state, id, cwd, reply) |> boot.boot_next)
+    runtime_state.Reset(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
+        |> boot.boot_next,
       )
-    }
+    runtime_state.Forget(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.ForgetKernel(reply))
+        |> boot.boot_next,
+      )
     runtime_state.Delete(id, reply) -> {
-      let stopped = case dict.has_key(state.booting, id) {
-        True -> Error("runtime preparation is still in progress")
+      case dict.has_key(state.booting, id) {
+        True -> {
+          process.send(reply, Error("runtime preparation is still in progress"))
+          continue(state)
+        }
         False ->
-          case dict.get(state.sessions, id) {
-            Ok(session) ->
-              case python.alive(session.kernel) {
-                True -> python.stop(session.kernel)
-                False -> python.stop_recorded(state.ledger, id)
-              }
-            Error(_) -> python.stop_recorded(state.ledger, id)
-          }
-      }
-      case stopped {
-        Error(reason) -> {
-          process.send(reply, Error(reason))
-          actor.continue(state)
-        }
-        Ok(_) -> {
-          kernels.close_cached_at(state, id)
-          process.send(reply, Ok(Nil))
-          actor.continue(
-            runtime_state.State(
-              ..runtime_state.without_session(state, id),
-              compositions: dict.delete(state.compositions, id),
-              desired: dict.delete(state.desired, id),
-            ),
+          continue(
+            kernels.begin_stop(state, id, runtime_state.DeleteKernel(reply))
+            |> boot.boot_next,
           )
-        }
       }
     }
-    runtime_state.Stop(reply) -> {
-      let state =
-        list.fold(dict.keys(state.booting), state, fn(state, id) {
-          preparation.abandon(state, id)
-        })
-      dict.each(state.sessions, fn(id, _) {
-        kernels.release_kernel(state, id, "runtime stop")
-      })
-      dict.each(state.compositions, fn(_, cached) {
-        composition.close(cached.composition)
-      })
-      store.close(state.ledger)
+    runtime_state.Stopped(id, generation, outcome) ->
+      continue(
+        kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
+      )
+    runtime_state.Stop(reply) ->
+      continue(runtime_state.State(..state, shutdown: Some(reply)))
+    runtime_state.ShutdownComplete(reply, outcome) -> {
+      case outcome {
+        Error(reason) -> io.println_error("runtime stop: " <> reason)
+        Ok(_) -> Nil
+      }
       process.send(reply, Nil)
       actor.stop()
     }
     runtime_state.Detach(reply) -> {
       process.send(reply, Nil)
-      actor.continue(runtime_state.State(..state, detaching: True))
+      continue(runtime_state.State(..state, detaching: True))
     }
     runtime_state.Reattach(id, cwd, reply) ->
-      actor.continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
+      continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
     runtime_state.Reattached(id, generation, cached, result, reply) ->
-      actor.continue(
+      continue(
         boot.reattached(state, id, generation, cached, result, reply)
         |> boot.boot_next,
       )

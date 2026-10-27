@@ -21,11 +21,19 @@ import sqlight
 const slow_ms = 1000
 
 pub opaque type Store {
-  Store(writer: Subject(Message), readers: Option(readers.Pool))
+  Store(
+    writer: Subject(Message),
+    readers: Option(readers.Pool),
+    captures: Option(readers.Pool),
+  )
 }
 
 type FileConnections {
-  FileConnections(readers: readers.Pool, checkpoint: checkpoint.Checkpoint)
+  FileConnections(
+    readers: readers.Pool,
+    captures: readers.Pool,
+    checkpoint: checkpoint.Checkpoint,
+  )
 }
 
 type Message {
@@ -66,6 +74,15 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
           Some(connections) ->
             process.select_specific_monitor(
               selector,
+              process.monitor(readers.owner(connections.captures)),
+              fn(_) { ReaderStopped },
+            )
+        }
+        let selector = case resources {
+          None -> selector
+          Some(connections) ->
+            process.select_specific_monitor(
+              selector,
               process.monitor(checkpoint.owner(connections.checkpoint)),
               fn(_) { CheckpointStopped },
             )
@@ -73,7 +90,11 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
         Ok(
           actor.initialised(#(db, resources))
           |> actor.selecting(selector)
-          |> actor.returning(Store(subject, pool)),
+          |> actor.returning(Store(
+            subject,
+            pool,
+            option.map(resources, fn(connections) { connections.captures }),
+          )),
         )
       }
     }
@@ -92,6 +113,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
       CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
       Close(reply) -> {
         option.map(resources, fn(connections) {
+          readers.close(connections.captures)
           readers.close(connections.readers)
           checkpoint.close(connections.checkpoint)
         })
@@ -129,13 +151,22 @@ fn open_connections(
         "wal" -> {
           use _ <- result.try(exec(db, "PRAGMA wal_autocheckpoint=0"))
           let uri = "file:" <> uri.percent_encode(path)
-          use pool <- result.try(readers.start(uri <> "?mode=ro&cache=private"))
-          case checkpoint.start(uri <> "?mode=rw&cache=private") {
-            Ok(worker) -> Ok(Some(FileConnections(pool, worker)))
+          let path = uri <> "?mode=ro&cache=private"
+          use pool <- result.try(readers.start(path, 4))
+          case readers.start(path, 1) {
             Error(error) -> {
               readers.close(pool)
               Error(error)
             }
+            Ok(captures) ->
+              case checkpoint.start(uri <> "?mode=rw&cache=private") {
+                Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
+                Error(error) -> {
+                  readers.close(captures)
+                  readers.close(pool)
+                  Error(error)
+                }
+              }
           }
         }
         _ -> Error("file-backed storage requires WAL")
@@ -161,13 +192,13 @@ fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
 }
 
 pub fn owner(store: Store) -> process.Pid {
-  let Store(subject, _) = store
+  let Store(subject, _, _) = store
   let assert Ok(pid) = process.subject_owner(subject)
   pid
 }
 
 pub fn close(store: Store) -> Nil {
-  let Store(subject, _) = store
+  let Store(subject, _, _) = store
   actor.call(subject, 5000, Close)
 }
 
@@ -175,7 +206,7 @@ pub fn close(store: Store) -> Nil {
 /// caller stopped waiting, so a deadline would report a failure for work that
 /// still happens: the caller waits as long as the store is alive.
 pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
-  let Store(writer, _) = store
+  let Store(writer, _, _) = store
   call_subject(writer, fn(reply) {
     Run(process.self(), callback_name(run), fn(db) {
       process.send(reply, run(db))
@@ -183,9 +214,28 @@ pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
   })
 }
 
+/// Loans the separate capture lane until its callback returns. No actor may
+/// wait for this lane: the callback can itself wait for a session actor.
+/// Private in-memory stores have no loan; their actor uses the writer instead.
+pub fn capture_snapshot(
+  store: Store,
+  run: fn(Option(sqlight.Connection)) -> a,
+) -> a {
+  case store.captures {
+    None -> run(None)
+    Some(pool) ->
+      readers.run(pool, fn(db) {
+        let assert Ok(_) = exec(db, "BEGIN")
+        let value = run(Some(db))
+        let assert Ok(_) = exec(db, "ROLLBACK")
+        value
+      })
+  }
+}
+
 /// Runs a callback on one independent read connection in one read snapshot.
 pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
-  let Store(writer, pool) = store
+  let Store(writer, pool, _) = store
   case pool {
     None ->
       call_subject(writer, fn(reply) {

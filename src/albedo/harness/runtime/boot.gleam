@@ -2,6 +2,7 @@
 //// upgrades, and observations into a bounded set of workers, and reattaches
 //// recorded kernels after a daemon restart.
 
+import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/protect
@@ -23,16 +24,26 @@ import gleam/result
 pub fn boot_next(state: runtime_state.State) -> runtime_state.State {
   let running = runtime_state.active(state)
   let preparations = running - state.observing
-  let #(skipped, eligible) = case running < runtime_state.boot_slots {
-    True ->
-      list.split_while(state.waiting, fn(request) {
-        case request {
-          runtime_state.Observe(..) ->
-            state.observing >= runtime_state.boot_slots - 1
-          _ -> preparations >= runtime_state.boot_slots - 1
-        }
-      })
-    False -> #([], [])
+  let queued_stops =
+    list.count(state.waiting, fn(request) {
+      case request {
+        runtime_state.StopKernel(..) -> True
+        _ -> False
+      }
+    })
+  let stops = dict.size(state.stopping) - queued_stops
+  let #(skipped, eligible) = {
+    list.split_while(state.waiting, fn(request) {
+      case request {
+        runtime_state.StopKernel(..) -> stops >= 2
+        runtime_state.Observe(..) ->
+          running >= runtime_state.boot_slots
+          || state.observing >= runtime_state.boot_slots - 1
+        _ ->
+          running >= runtime_state.boot_slots
+          || preparations >= runtime_state.boot_slots - 1
+      }
+    })
   }
   case eligible {
     [request, ..rest] -> {
@@ -82,6 +93,8 @@ fn start(
   let owner = state.ledger
   let inventory = observation.composition_inventory(state)
   case request {
+    runtime_state.StopKernel(id, generation, run) ->
+      stop_work(self, run, runtime_state.Stopped(id, generation, _))
     runtime_state.Observe(id, home, reply, retries) -> {
       let retained = observation.bases_for(state, id)
       let cached = dict.get(state.compositions, id) |> option.from_result
@@ -296,16 +309,65 @@ pub fn reattached(
         option.from_result(outcome) |> option.flatten,
         waiters,
       )
-    _ -> {
+    _ ->
       case outcome {
         Ok(Some(session)) ->
-          kernels.drop_kernel("reattach for a forgotten session", session)
-        _ -> Nil
+          kernels.retire(state, id, fn() {
+            kernels.drop_kernel("reattach for a forgotten session", session)
+          })
+        _ -> state
       }
-      state
-    }
   }
   // Answered once the attach is in the state, so a caller's next read sees it.
   process.send(reply, Nil)
   state
+}
+
+/// Monitor the blocking worker so an abnormal exit also releases admission.
+fn stop_work(
+  self: Subject(runtime_state.Message),
+  run: fn() -> Result(Nil, String),
+  deliver: fn(Result(Nil, String)) -> runtime_state.Message,
+) -> Nil {
+  process.spawn_unlinked(fn() {
+    let reply = process.new_subject()
+    let worker =
+      process.spawn_unlinked(fn() { process.send(reply, protect.guarded(run)) })
+    let monitor = process.monitor(worker)
+    let outcome =
+      process.new_selector()
+      |> process.select(reply)
+      |> process.select_specific_monitor(monitor, fn(_) {
+        Error("kernel stop worker exited before confirming completion")
+      })
+      |> process.selector_receive_forever
+    process.demonitor_process(monitor)
+    process.send(self, deliver(outcome))
+  })
+  Nil
+}
+
+/// Drain resources only after all admitted work, including stops, has settled.
+pub fn shutdown(state: runtime_state.State, reply: Subject(Nil)) -> Nil {
+  let sessions = dict.values(state.sessions)
+  let compositions = dict.values(state.compositions)
+  let detach = state.detaching
+  let ledger = state.ledger
+  stop_work(
+    state.self,
+    fn() {
+      list.each(sessions, fn(session) {
+        case detach {
+          True -> python.detach(session.kernel)
+          False -> kernels.drop_kernel("runtime stop", session)
+        }
+      })
+      list.each(compositions, fn(cached) {
+        composition.close(cached.composition)
+      })
+      store.close(ledger)
+      Ok(Nil)
+    },
+    runtime_state.ShutdownComplete(reply, _),
+  )
 }

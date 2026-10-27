@@ -277,9 +277,8 @@ pub fn kernel_upgraded(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
     Error(Nil) -> {
-      discard_upgrade(previous, outcome)
       answer(Error("the session closed during kernel upgrade"))
-      state
+      kernels.retire(state, id, fn() { discard_upgrade(previous, outcome) })
     }
     Ok(waiters) -> {
       let current = case outcome {

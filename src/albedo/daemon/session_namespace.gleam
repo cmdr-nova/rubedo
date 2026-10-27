@@ -73,9 +73,16 @@ pub fn forget(kernel: runtime.Session) -> Nil {
 pub fn announce_kernel(
   state: session_state.State(message),
 ) -> session_state.State(message) {
-  case observe_kernel(state) {
-    Error(_) -> state
-    Ok(observed) -> session_state.announce_kernel(state, kernel_facts(observed))
+  case state.kernel {
+    // Only a held kernel can notify this session. Late notifications after a
+    // release must not query the runtime from inside the actor.
+    None -> state
+    Some(kernel) ->
+      case held_observation(state, kernel) {
+        Error(_) -> state
+        Ok(observed) ->
+          session_state.announce_kernel(state, kernel_facts(observed))
+      }
   }
 }
 

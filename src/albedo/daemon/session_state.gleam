@@ -65,6 +65,10 @@ pub type State(message) {
     /// While the kernel boots: boot attempts so far, and the work waiting for
     /// it, re-sent to the actor once the kernel is ready.
     booting: Option(#(Int, List(message))),
+    /// Work parked until the previous workspace's kernel is confirmed stopped.
+    workspace_reset: Option(List(message)),
+    releasing: Option(List(message)),
+    closing: Bool,
     blocked_until: Int,
     generation: String,
     tool_progress: tool_progress.Projection,
@@ -373,7 +377,11 @@ pub fn current_status(state: State(message)) -> session_activity.Status {
       })
     _, _ -> None
   }
-  session_activity.status(state.activity, state.booting != None, blocking)
+  session_activity.status(
+    state.activity,
+    state.booting != None || state.workspace_reset != None,
+    blocking,
+  )
 }
 
 fn publish(state: State(message), event: view.Event) -> State(message) {

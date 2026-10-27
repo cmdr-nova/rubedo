@@ -185,8 +185,8 @@ class SessionStatusPushTests(unittest.TestCase):
 @exclusive
 class RuntimeStallTests(unittest.TestCase):
     def test_status_reads_wait_out_a_busy_runtime(self):
-        # The runtime stops kernels inline, so on a loaded host it can take
-        # seconds to answer. A session without a kernel asks it what is loaded;
+        # A runtime whose mailbox is stalled can take seconds to answer.
+        # A session without a kernel asks it what is loaded;
         # asking from the session's own actor failed every read of that session
         # ("session capture unavailable") once the runtime took 5 s.
         def prepare(app):

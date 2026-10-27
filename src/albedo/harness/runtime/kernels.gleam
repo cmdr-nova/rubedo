@@ -12,23 +12,13 @@ import albedo/harness/rpc
 import albedo/harness/runtime/state as runtime_state
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/process
+import gleam/erlang/reference.{type Reference}
 import gleam/io
-import gleam/option.{type Option}
+import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-
-/// End the kernel, or let it go when the daemon is shutting down.
-pub fn release_kernel(
-  state: runtime_state.State,
-  id: String,
-  context: String,
-) -> Nil {
-  case state.detaching, dict.get(state.sessions, id) {
-    True, Ok(session) -> python.detach(session.kernel)
-    False, Ok(session) -> drop_kernel(context, session)
-    _, Error(_) -> Nil
-  }
-}
 
 /// End the kernel process only: the prepared composition, and any managed
 /// resources it holds, stay ready for the next open.
@@ -36,17 +26,6 @@ pub fn drop_kernel(context: String, session: runtime_state.Session) -> Nil {
   case python.stop(session.kernel) {
     Ok(_) -> Nil
     Error(report) -> io.println_error(context <> ": " <> report)
-  }
-}
-
-pub fn drop_kernel_at(
-  state: runtime_state.State,
-  id: String,
-  context: String,
-) -> Nil {
-  case dict.get(state.sessions, id) {
-    Ok(session) -> drop_kernel(context, session)
-    Error(_) -> Nil
   }
 }
 
@@ -184,4 +163,144 @@ pub fn resume_kernel(
   |> option.map(fn(kernel) {
     session_over(owner, id, cached, kernel, runtime_state.Resumed)
   })
+}
+
+/// Reserve the session until its stop and resource cleanup have finished.
+pub fn begin_stop(
+  state: runtime_state.State,
+  id: String,
+  action: runtime_state.StopAction,
+) -> runtime_state.State {
+  let generation = reference.new()
+  let current = dict.get(state.sessions, id) |> option.from_result
+  let cached = dict.get(state.compositions, id) |> option.from_result
+  let owner = state.ledger
+  let retry = dict.has_key(state.failed_stops, id)
+  let detach =
+    state.detaching
+    && case action {
+      runtime_state.ForgetKernel(_) -> True
+      _ -> False
+    }
+  let close = case action {
+    runtime_state.ResetKernel(_) | runtime_state.RetireKernel -> False
+    _ -> True
+  }
+  let run = fn() {
+    use _ <- result.try(case current {
+      Some(session) if detach -> {
+        python.detach(session.kernel)
+        Ok(Nil)
+      }
+      Some(session) ->
+        case python.alive(session.kernel) {
+          True -> python.stop(session.kernel)
+          False -> python.stop_recorded(owner, id)
+        }
+      None ->
+        case action {
+          runtime_state.DeleteKernel(_) -> python.stop_recorded(owner, id)
+          _ if retry -> python.stop_recorded(owner, id)
+          _ -> Ok(Nil)
+        }
+    })
+    case cached, close {
+      Some(cached), True -> composition.close(cached.composition)
+      _, _ -> Nil
+    }
+    Ok(Nil)
+  }
+  enqueue_stop(state, id, generation, action, run)
+}
+
+/// Retire an orphaned worker result through the same bounded stop admission.
+pub fn retire(
+  state: runtime_state.State,
+  id: String,
+  cleanup: fn() -> Nil,
+) -> runtime_state.State {
+  enqueue_stop(state, id, reference.new(), runtime_state.RetireKernel, fn() {
+    cleanup()
+    Ok(Nil)
+  })
+}
+
+fn enqueue_stop(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  action: runtime_state.StopAction,
+  run: fn() -> Result(Nil, String),
+) -> runtime_state.State {
+  runtime_state.State(
+    ..state,
+    stopping: dict.insert(
+      state.stopping,
+      id,
+      runtime_state.Stopping(generation, action),
+    ),
+    waiting: list.append(state.waiting, [
+      runtime_state.StopKernel(id, generation, run),
+    ]),
+  )
+}
+
+pub fn stopped(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  outcome: Result(Nil, String),
+) -> runtime_state.State {
+  case dict.get(state.stopping, id) {
+    Ok(runtime_state.Stopping(current, action)) if current == generation -> {
+      let state =
+        runtime_state.State(..state, stopping: dict.delete(state.stopping, id))
+      let state = case outcome {
+        Error(reason) ->
+          runtime_state.State(
+            ..state,
+            failed_stops: dict.insert(state.failed_stops, id, reason),
+          )
+        Ok(_) -> {
+          let state =
+            runtime_state.State(
+              ..state,
+              failed_stops: dict.delete(state.failed_stops, id),
+            )
+          let state = case action {
+            runtime_state.RetireKernel -> state
+            _ -> runtime_state.without_session(state, id)
+          }
+          case action {
+            runtime_state.ResetKernel(_) | runtime_state.RetireKernel -> state
+            _ ->
+              runtime_state.State(
+                ..state,
+                compositions: dict.delete(state.compositions, id),
+                desired: dict.delete(state.desired, id),
+              )
+          }
+        }
+      }
+      case action {
+        runtime_state.RetireKernel ->
+          case outcome {
+            Error(reason) ->
+              io.println_error("kernel cleanup " <> id <> ": " <> reason)
+            Ok(_) -> Nil
+          }
+        runtime_state.DeleteKernel(reply) -> process.send(reply, outcome)
+        runtime_state.ResetKernel(reply) | runtime_state.ForgetKernel(reply) -> {
+          case outcome {
+            Error(reason) ->
+              io.println_error("kernel release " <> id <> ": " <> reason)
+            Ok(_) -> Nil
+          }
+          process.send(reply, Nil)
+        }
+      }
+      runtime_state.replay(state, id)
+    }
+    _ -> state
+  }
 }

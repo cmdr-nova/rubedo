@@ -265,30 +265,31 @@ pub fn reloaded(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
     Error(_) -> {
-      case outcome {
-        Error(_) ->
-          case previous {
-            Some(session) ->
-              kernels.drop_kernel(
-                "failed reload for a forgotten session",
-                session,
-              )
-            None -> Nil
-          }
-        Ok(#(fresh, replacement)) -> {
-          case replacement {
-            Some(session) ->
-              kernels.drop_kernel("reload for a forgotten session", session)
-            None -> Nil
-          }
-          composition.close(fresh.composition)
-        }
-      }
       process.send(
         reply,
         runtime_state.ApplyFailed(None, "the session closed during reload"),
       )
-      state
+      kernels.retire(state, id, fn() {
+        case outcome {
+          Error(_) ->
+            case previous {
+              Some(session) ->
+                kernels.drop_kernel(
+                  "failed reload for a forgotten session",
+                  session,
+                )
+              None -> Nil
+            }
+          Ok(#(fresh, replacement)) -> {
+            case replacement {
+              Some(session) ->
+                kernels.drop_kernel("reload for a forgotten session", session)
+              None -> Nil
+            }
+            composition.close(fresh.composition)
+          }
+        }
+      })
     }
     Ok(waiters) ->
       case outcome {

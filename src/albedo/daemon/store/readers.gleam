@@ -1,14 +1,13 @@
 //// Read admission runs separately from the ordered writer.
 
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
 import sqlight
-
-const connection_count = 4
 
 pub opaque type Pool {
   Pool(Subject(Message))
@@ -38,9 +37,13 @@ type State {
   )
 }
 
-pub fn start(path: String) -> Result(Pool, String) {
+pub fn start(path: String, connection_count: Int) -> Result(Pool, String) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
+    label(
+      "albedo_store_readers",
+      path <> ":" <> int.to_string(connection_count),
+    )
     use readers <- result.try(open(path, connection_count, []))
     let selector =
       list.fold(
@@ -108,7 +111,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 }
 
 fn settle(state: State) -> actor.Next(State, Message) {
-  case state.closing, list.length(state.idle) == connection_count {
+  case state.closing, list.length(state.idle) == list.length(state.readers) {
     Some(reply), True -> {
       close_readers(state.readers)
       process.send(reply, Nil)
@@ -214,6 +217,9 @@ fn close_readers(readers: List(Subject(ReaderMessage))) -> Nil {
     })
   list.each(replies, fn(reply) { process.receive_forever(reply) })
 }
+
+@external(erlang, "albedo_inspect", "label")
+fn label(kind: String, id: String) -> Nil
 
 @external(erlang, "albedo_session", "collect_over")
 fn collect_over(words: Int) -> Nil

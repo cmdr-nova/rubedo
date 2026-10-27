@@ -349,8 +349,9 @@ pub fn booted(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation), result {
     Error(_), Ok(session) -> {
-      kernels.drop_kernel("boot for a forgotten session", session)
-      state
+      kernels.retire(state, id, fn() {
+        kernels.drop_kernel("boot for a forgotten session", session)
+      })
     }
     Error(_), Error(_) -> state
     Ok(waiters), _ -> {
@@ -399,81 +400,5 @@ pub fn settled(
           runtime_state.BootKernel(id, generation, cached),
         ]),
       )
-  }
-}
-
-/// Drop a session's pending boot, telling whoever waited.
-pub fn abandon(state: runtime_state.State, id: String) -> runtime_state.State {
-  let state =
-    finish_commands(
-      state,
-      id,
-      Error("the session closed during composition preparation"),
-    )
-  case dict.get(state.preparing, id) {
-    Ok(preparation) ->
-      preparation_failed(
-        preparation.work,
-        "the session closed during preparation",
-      )
-    Error(_) -> Nil
-  }
-  state.waiting
-  |> list.filter(fn(request) { request.id == id })
-  |> list.each(fn(request) {
-    case request {
-      runtime_state.Observe(_, _, reply, _) ->
-        case reply {
-          runtime_state.CompositionReply(reply) ->
-            process.send(reply, Error("session closed during observation"))
-          runtime_state.CatalogReply(reply) ->
-            process.send(reply, Error("session closed during observation"))
-        }
-      runtime_state.AttachKernel(_, _, _, reply) -> process.send(reply, Nil)
-      runtime_state.UpgradeKernel(_, _, _, _, answer) ->
-        answer(Error("the session closed during kernel upgrade"))
-      runtime_state.RecomposeDesired(reply: reply, ..) ->
-        process.send(
-          reply,
-          runtime_state.ApplyFailed(None, "the session closed during reload"),
-        )
-      // Its opener waits in the generation and is answered with it below.
-      runtime_state.SwapStale(..) -> Nil
-      runtime_state.Compose(..) | runtime_state.BootKernel(..) -> Nil
-    }
-  })
-  dict.get(state.deferred, id)
-  |> result.unwrap([])
-  |> list.each(fn(message) {
-    case message {
-      runtime_state.Reload(_, _, _, reply)
-      | runtime_state.ReloadDesired(_, _, reply) ->
-        process.send(
-          reply,
-          runtime_state.ApplyFailed(None, "the session closed during reload"),
-        )
-      runtime_state.Upgrade(_, answer) ->
-        answer(Error("the session closed during kernel upgrade"))
-      runtime_state.Reattach(_, _, reply) -> process.send(reply, Nil)
-      _ -> Nil
-    }
-  })
-  let state =
-    runtime_state.State(..state, deferred: dict.delete(state.deferred, id))
-  case dict.get(state.booting, id) {
-    Error(_) -> state
-    Ok(runtime_state.Booting(_, waiters)) -> {
-      list.each(waiters, fn(answer) {
-        answer(
-          Error(python.Invalid("the session closed while its kernel booted")),
-        )
-      })
-      runtime_state.State(
-        ..state,
-        booting: dict.delete(state.booting, id),
-        waiting: list.filter(state.waiting, fn(entry) { entry.id != id }),
-        preparing: dict.delete(state.preparing, id),
-      )
-    }
   }
 }
