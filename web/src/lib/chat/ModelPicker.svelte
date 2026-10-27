@@ -204,7 +204,6 @@
     class:has-effort={tier !== null}
     aria-expanded={open}
     aria-label={label}
-    title={label}
     onclick={show}
   >
     <span class="name">{shownModel ?? 'model'}</span>
@@ -226,6 +225,9 @@
       </span>
     {/if}
   </button>
+  {#if !open && contextLine}
+    <span class="tip" class:down role="tooltip">{contextLine}</span>
+  {/if}
   {#if open}
     <div
       class="pane nowheel holds-wheel"
@@ -344,6 +346,30 @@
   }
   .effort-capsules span.lit.xhigh {
     background: var(--danger);
+  }
+  .tip {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 15;
+    padding: 5px 9px;
+    color: var(--text);
+    font-size: calc(11.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    visibility: hidden;
+    background: var(--surface);
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.18), inset 0 0 0 1px color-mix(in oklab, var(--text) 9%, transparent);
+  }
+  .tip.down {
+    top: calc(100% + 6px);
+    bottom: auto;
+  }
+  .picker:hover .tip,
+  .model-chip:focus-visible + .tip {
+    visibility: visible;
   }
   .pane {
     position: absolute;
