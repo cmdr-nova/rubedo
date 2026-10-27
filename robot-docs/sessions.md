@@ -268,7 +268,9 @@ classifier refuses requests that carry unsigned reasoning, with an empty
 response, and keeps refusing every later turn of the session. Measured on
 claude-sonnet-5-5 and claude-opus-5-5, thinking sent as a `<system-note>` was
 refused on 11 of 11 sessions; as `[Reasoning summary]` assistant text on some;
-left out, on none.
+left out, on none. Thinking another provider produced, which reaches a new
+provider as plain assistant text when a session switches, carries no label: a
+`[Reasoning summary]` label only invites the classifier.
 
 A user stop always gets the note ("The user stopped this response here."). A
 failure gets one only when something was kept. A retryable provider failure

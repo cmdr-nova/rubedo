@@ -64,11 +64,7 @@ fn project(
                     Ok(ResponseReasoning(summary)) ->
                       case summary {
                         "" -> carry(pending_chat)
-                        _ ->
-                          carry(add_text(
-                            pending_chat,
-                            reasoning_summary(summary),
-                          ))
+                        _ -> carry(add_text(pending_chat, summary))
                       }
                     Ok(ResponseCall(call)) ->
                       carry(add_call(pending_chat, call))
@@ -105,8 +101,7 @@ fn canonical_response(
   use semantic <- result.try(response_semantics(item))
   case semantic {
     ResponseReasoning("") -> Ok([])
-    ResponseReasoning(summary) ->
-      Ok([types.Assistant(reasoning_summary(summary))])
+    ResponseReasoning(summary) -> Ok([types.Assistant(summary)])
     ResponseText(text) -> Ok([types.Assistant(text)])
     ResponseCall(call) ->
       response_call(call)
@@ -133,10 +128,6 @@ fn response_semantics(
         <> "; its semantics are not portable",
       )
   }
-}
-
-fn reasoning_summary(text: String) -> String {
-  "[Reasoning summary]\n" <> text
 }
 
 fn response_text(item: types.ReplayItem) -> Result(String, String) {
@@ -204,7 +195,7 @@ fn chat_semantics(item: types.ReplayItem) -> Result(ChatSemantic, String) {
       })
     let summary = case events.thinking_text(item) {
       "" -> []
-      text -> [reasoning_summary(text)]
+      text -> [text]
     }
     decode.success(ChatSemantic(list.append(summary, text), calls))
   }

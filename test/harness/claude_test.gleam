@@ -521,7 +521,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
     transcript.Entry(types.Replay(item), None, Some("claude"), None, None)
   let assert Ok([types.Assistant("done"), types.Assistant(summary)]) =
     projection.for_model([entry], "codex", types.Responses)
-  assert summary == "[Reasoning summary]\nweighing options"
+  assert summary == "weighing options"
   let assert Ok(codex_body) =
     request.encode(
       types.Responses,
@@ -547,7 +547,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
     )
   let assert Ok(openai_api.Exchange(body: switched, ..)) =
     wire.encode(no_files_home, subscription, changed)
-  assert string.contains(sent(switched), "[Reasoning summary]")
+  assert string.contains(sent(switched), "weighing options")
   assert !string.contains(sent(switched), "sig_1")
 }
 
@@ -561,7 +561,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
     transcript.Entry(types.Replay(item), None, Some("codex"), None, None)
   let assert Ok([types.Assistant(summary)]) =
     projection.for_model([entry], "other-codex", types.Responses)
-  assert summary == "[Reasoning summary]\nfirst\n\nsecond"
+  assert summary == "first\n\nsecond"
   let assert Ok([types.Replay(projected)]) =
     projection.for_model([entry], "claude", types.ChatCompletions)
   let request =
@@ -576,7 +576,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
   let assert Ok(openai_api.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, request)
   let sent = sent(body)
-  assert string.contains(sent, "[Reasoning summary]")
+  assert !string.contains(sent, "[Reasoning summary]")
   assert string.contains(sent, "first")
   assert string.contains(sent, "second")
   assert !string.contains(sent, "sealed-reasoning")

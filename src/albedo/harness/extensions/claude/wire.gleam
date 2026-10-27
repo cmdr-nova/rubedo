@@ -420,10 +420,7 @@ fn portable_blocks(message: Replay) -> List(Json) {
   let text =
     list.filter_map(
       [
-        case message.thinking {
-          "" -> ""
-          thinking -> "[Reasoning summary]\n" <> thinking
-        },
+        message.thinking,
         message.text,
       ],
       fn(text) {
