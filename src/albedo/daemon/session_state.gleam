@@ -72,6 +72,8 @@ pub type State(message) {
     booting: Option(#(Int, List(message))),
     /// Work parked until the previous workspace's kernel is confirmed stopped.
     workspace_reset: Option(List(message)),
+    /// A remote workspace readiness probe running outside the actor.
+    workspace_probe: Option(String),
     releasing: Option(List(message)),
     closing: Bool,
     blocked_until: Int,

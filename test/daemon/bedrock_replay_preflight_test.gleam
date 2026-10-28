@@ -169,6 +169,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     last_touch: 0,
     booting: None,
     workspace_reset: None,
+    workspace_probe: None,
     releasing: None,
     closing: False,
     blocked_until: 0,

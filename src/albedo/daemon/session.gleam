@@ -357,6 +357,8 @@ pub type Message {
   /// The runtime answered this session's kernel request.
   KernelOpened(Result(runtime.Session, python.Error))
   WorkspaceReset(session_workspace.Pending, Result(Nil, String))
+  /// A workspace probe completed outside the actor; stale generations are ignored.
+  WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
   /// Start a turn for what waits in the queue, now that the kernel is here.
   StartQueued
   AdmitOperation(
@@ -364,6 +366,11 @@ pub type Message {
     Submission,
     Subject(Result(operations.Receipt, String)),
   )
+}
+
+pub type WorkspaceProbe {
+  QueueStart
+  ResumeStart
 }
 
 type State =
@@ -444,6 +451,7 @@ pub fn start(
         last_touch: clock.monotonic_ms(),
         booting: None,
         workspace_reset: None,
+        workspace_probe: None,
         releasing: None,
         closing: False,
         blocked_until: 0,
@@ -1371,19 +1379,7 @@ fn handle(
         Ok(_) -> answer(state, reply, capture_state(state))
       }
     }
-    Resume ->
-      case workspace_ready(state) {
-        Error(err) ->
-          actor.continue(failed_queued(
-            session_state.State(..state, activity: turn.Resting),
-            submission_error(err),
-          ))
-        Ok(Nil) ->
-          case kernel_or_park(state, Resume) {
-            Error(state) -> actor.continue(state)
-            Ok(state) -> actor.continue(resume(state))
-          }
-      }
+    Resume -> actor.continue(begin_workspace_probe(state, ResumeStart))
     Rewarm ->
       case busy(state) || state.steering != [] {
         True -> actor.continue(state)
@@ -1406,6 +1402,8 @@ fn handle(
       }
     }
     KernelOpened(result) -> actor.continue(kernel_opened(state, result))
+    WorkspaceReady(token, purpose, result) ->
+      actor.continue(workspace_ready(state, token, purpose, result))
     StartQueued -> actor.continue(start_queued(state))
     AdmitOperation(operation, submission, reply) ->
       admit_operation(state, operation, submission, reply)
@@ -2611,19 +2609,31 @@ fn directory(path: String) -> Bool
 /// probed after a moment is left to the kernel's boot, which waits for the
 /// probe and reports its failure; one known to need a sign-in or to be out
 /// of reach is refused.
-fn workspace_ready(state: State) -> Result(Nil, SubmissionError) {
-  let cwd = state.info.cwd
+fn check_workspace_ready(state: State) -> Result(Nil, SubmissionError) {
+  check_workspace_ready_values(
+    state.host,
+    state.info.id,
+    state.info.cwd,
+    state.kernel != None,
+  )
+}
+
+fn check_workspace_ready_values(
+  host: runtime.Runtime,
+  session_id: String,
+  cwd: String,
+  kernel_held: Bool,
+) -> Result(Nil, SubmissionError) {
   case location.parse(cwd) {
     // A kernel the session holds (attached, or reattaching through its
     // outbox) needs nothing from here: a dropped connection is its bridge's
     // to recover, and a host only matters again once that gives up.
-    Ok(location.Remote(..)) if state.kernel != None -> Ok(Nil)
+    Ok(location.Remote(..)) if kernel_held -> Ok(Nil)
     Ok(location.Remote(..) as at) ->
       case location.ssh_target(at) {
         Error(Nil) -> Ok(Nil)
         Ok(target) -> {
-          let recorded =
-            python.recorded_for(runtime.ledger(state.host), state.info.id)
+          let recorded = python.recorded_for(runtime.ledger(host), session_id)
           case ssh.ready(target, 3000) {
             Ok(_) | Error(ssh.Warming) -> Ok(Nil)
             // A kernel on record is attached again in the background, and the
@@ -2714,7 +2724,7 @@ fn discard(path: String) -> Nil
 fn prepare_submission(
   state: State,
 ) -> Result(#(State, runtime.Session, extension.Upstream), SubmissionError) {
-  use _ <- result.try(workspace_ready(state))
+  use _ <- result.try(check_workspace_ready(state))
   use state <- result.try(
     session_history.ensure_history(state) |> result.map_error(Rejected),
   )
@@ -3134,7 +3144,7 @@ fn admit_within_limits(
         Ok(True),
       )
     turn.Start ->
-      case workspace_ready(state) {
+      case check_workspace_ready(state) {
         Error(error) -> answer(state, reply, Error(error))
         Ok(Nil) ->
           case session_namespace.ready(state) {
@@ -3912,12 +3922,80 @@ fn start_waiting_in_workspace(state: State) -> State {
   case turn.starts_turn(state.steering) {
     False -> state
     True ->
-      // A missing folder is known now: waiting in the boot queue first only
-      // delays the block and replaces its reason with the boot's failure.
-      case workspace_ready(state) {
-        Error(error) -> failed_queued(state, submission_error(error))
-        Ok(Nil) -> start_in_workspace(state)
+      // Remote readiness can wait for SSH. Probe outside the actor so status,
+      // capture, and summary requests continue to be answered while it waits.
+      begin_workspace_probe(state, QueueStart)
+  }
+}
+
+fn begin_workspace_probe(state: State, purpose: WorkspaceProbe) -> State {
+  case workspace_probe_target(state), state.workspace_probe {
+    None, _ ->
+      finish_workspace_probe(
+        state,
+        purpose,
+        check_workspace_ready(state) |> result.map_error(submission_error),
+      )
+    Some(_), Some(_) -> state
+    Some(_), None -> {
+      let token = new_generation()
+      let self = state.self
+      let host = state.host
+      let session_id = state.info.id
+      let cwd = state.info.cwd
+      let kernel_held = state.kernel != None
+      let _ =
+        process.spawn_unlinked(fn() {
+          let result =
+            check_workspace_ready_values(host, session_id, cwd, kernel_held)
+            |> result.map_error(submission_error)
+          process.send(self, WorkspaceReady(token, purpose, result))
+        })
+      session_state.State(..state, workspace_probe: Some(token))
+    }
+  }
+}
+
+fn workspace_probe_target(state: State) -> Option(String) {
+  case location.parse(state.info.cwd), state.kernel {
+    Ok(location.Remote(..) as at), None ->
+      case location.ssh_target(at) {
+        Ok(target) -> Some(target)
+        Error(_) -> None
       }
+    _, _ -> None
+  }
+}
+
+fn finish_workspace_probe(
+  state: State,
+  purpose: WorkspaceProbe,
+  outcome: Result(Nil, String),
+) -> State {
+  let state = session_state.State(..state, workspace_probe: None)
+  case outcome, purpose {
+    Error(error), QueueStart -> failed_queued(state, error)
+    Ok(Nil), QueueStart -> start_in_workspace(state)
+    Error(error), ResumeStart ->
+      failed_queued(session_state.State(..state, activity: turn.Resting), error)
+    Ok(Nil), ResumeStart ->
+      case kernel_or_park(state, Resume) {
+        Error(state) -> state
+        Ok(state) -> resume(state)
+      }
+  }
+}
+
+fn workspace_ready(
+  state: State,
+  token: String,
+  purpose: WorkspaceProbe,
+  outcome: Result(Nil, String),
+) -> State {
+  case state.workspace_probe, state.closing {
+    Some(current), False if current == token ->
+      finish_workspace_probe(state, purpose, outcome)
+    _, _ -> state
   }
 }
 
@@ -4337,6 +4415,7 @@ fn interrupt_waiting(
           steering: [],
           active_submissions: [],
           blocked_until: 0,
+          workspace_probe: None,
           booting: option.map(state.booting, fn(boot) {
             #(
               boot.0,
