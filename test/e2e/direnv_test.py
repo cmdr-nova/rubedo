@@ -9,6 +9,7 @@ its allow list in the test's own XDG directories.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import unittest
@@ -87,7 +88,11 @@ class DirenvTests(unittest.TestCase):
         # unchanged, the environment stays and direnv has nothing to say
         self.assertEqual(self.job(session, "probe"), "probe:from-envrc")
 
+        # direnv stores watched mtimes at one-second resolution. Ensure this
+        # edit is observable rather than accidentally reusing the prior tick.
+        watched_mtime = envrc.stat().st_mtime
         envrc.write_text(ENVRC + "export SECOND=1\n")
+        os.utime(envrc, (watched_mtime + 2, watched_mtime + 2))
         output = self.job(session, str(probe))
         self.assertIn("is not allowed", output)
         self.assertTrue(output.endswith("probe:unset"), output)

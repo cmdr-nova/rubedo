@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import albedo_trace
@@ -63,17 +64,37 @@ def refresh() -> None:
     except OSError as error:
         print(f"direnv: could not run {_direnv}: {error}")
         return
-    try:
-        change = json.loads(done.stdout) if done.stdout.strip() else {}
-    except json.JSONDecodeError:
-        change = {}
+    stderr = COLOUR.sub("", done.stderr)
+    blocked = any(BLOCKED.fullmatch(line.strip()) for line in stderr.splitlines())
+    if blocked and _loaded:
+        # A changed .envrc is blocked, but direnv's JSON still describes the
+        # old environment. Ask direnv to leave it from a directory with no
+        # .envrc before applying that stale export.
+        try:
+            with tempfile.TemporaryDirectory() as empty:
+                unload = subprocess.run(
+                    [_direnv, "export", "json"],
+                    cwd=empty,
+                    env=dict(os.environ),
+                    capture_output=True,
+                    text=True,
+                    timeout=TIMEOUT,
+                )
+            change = json.loads(unload.stdout) if unload.stdout.strip() else {}
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            change = {}
+    else:
+        try:
+            change = json.loads(done.stdout) if done.stdout.strip() else {}
+        except json.JSONDecodeError:
+            change = {}
     for name, value in change.items() if isinstance(change, dict) else ():
         if value is None:
             os.environ.pop(name, None)
         elif isinstance(value, str):
             os.environ[name] = value
     _loaded = "DIRENV_DIR" in os.environ
-    for line in COLOUR.sub("", done.stderr).splitlines():
+    for line in stderr.splitlines():
         blocked = BLOCKED.fullmatch(line.strip())
         if blocked:
             # the person allows it, not the model

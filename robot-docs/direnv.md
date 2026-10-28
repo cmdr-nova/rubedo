@@ -25,7 +25,12 @@ wherever the kernel does, remote hosts included.
 - what direnv says (`direnv: loading …`, `direnv: export +FOO ~PATH`,
   `direnv: unloading`) prints into the cell, so the model sees why its
   environment changed. direnv's blocked message is reworded so it does not
-  tell the model to run `direnv allow`: allowing is the person's call.
+  tell the model to run `direnv allow`: allowing is the person's call. If a
+  previously loaded file changes and is blocked, the kernel unloads the old
+  environment before starting the job without it; a blocked reload never keeps
+  stale values from the old file. direnv watches file mtimes at one-second
+  resolution, so an `.envrc` rewritten within the same second as its last load
+  is not noticed until it changes again.
 - it never raises: a failure starts the job without the environment.
 
 ## in the tui
