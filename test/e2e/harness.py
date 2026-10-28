@@ -745,25 +745,10 @@ rem = await remote.connect("loopback")
 
 
 def alive(pid):
-    """Return whether a pid is running, not merely a retained zombie."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    if sys.platform.startswith("linux"):
-        try:
-            state = Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0]
-        except (FileNotFoundError, IndexError):
-            return False
-        return state != "Z"
-    if sys.platform == "darwin":
-        result = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.returncode == 0 and not result.stdout.strip().startswith("Z")
     return True
 
 
