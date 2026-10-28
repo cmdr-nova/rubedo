@@ -380,7 +380,12 @@ Path({str(marker)!r}).write_text("ok", encoding="utf-8")
             app.prompt(session, "drive calculator").close()
             app.idle(session)
 
-            self.assertTrue(marker.exists(), app.stream_page(session))
+            if not marker.exists():
+                history = app.history(session)["items"]
+                raise AssertionError(
+                    "CUA cell did not write its completion marker: "
+                    + json.dumps(history[-2:], default=str)
+                )
             sent = json.dumps(provider.requests[-1]["request"])
             encoded = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", sent)
             self.assertEqual(len(encoded), 2)

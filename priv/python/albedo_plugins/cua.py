@@ -979,8 +979,7 @@ class _DriverClient:
                         await asyncio.wait_for(process.wait(), timeout=1.0)
         if stderr_task is not None:
             stderr_task.cancel()
-            with contextlib.suppress(Exception):
-                await stderr_task
+            await asyncio.wait({stderr_task})
 
     async def close(self) -> None:
         async with self._lock:
