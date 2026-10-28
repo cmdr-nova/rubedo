@@ -1,5 +1,5 @@
-// The shared search matcher (`matchFields`) powers session filtering, the
-// model selector, list screens, and the web client (`test/fixtures/search/cases.json`).
+// Shared fixtures catch client ranking/highlight drift that daemon e2e cannot see.
+// Their hit positions are Unicode scalars; the TUI renders UTF-8 byte offsets.
 package tui
 
 import (
@@ -49,14 +49,14 @@ func TestSharedSearchFixtures(t *testing.T) {
 	}
 	var fixture struct {
 		Cases []struct {
-			Name  string `json:"name"`
-			Query string `json:"query"`
-			Items []struct {
+			WantHits map[string][]int `json:"want_hits"`
+			Name     string           `json:"name"`
+			Query    string           `json:"query"`
+			Items    []struct {
 				ID     string   `json:"id"`
 				Fields []string `json:"fields"`
 			} `json:"items"`
-			Want     []string         `json:"want"`
-			WantHits map[string][]int `json:"want_hits"`
+			Want []string `json:"want"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(raw, &fixture); err != nil {
@@ -67,13 +67,14 @@ func TestSharedSearchFixtures(t *testing.T) {
 			words := searchWords(c.Query)
 			type scored struct {
 				id   string
-				rank matchRank
+				text string
 				hits []int
+				rank matchRank
 			}
 			var matched []scored
 			for _, item := range c.Items {
 				if rank, hits, ok := matchFields(words, item.Fields...); ok {
-					matched = append(matched, scored{id: item.ID, rank: rank, hits: hits})
+					matched = append(matched, scored{id: item.ID, text: item.Fields[0], rank: rank, hits: hits})
 				}
 			}
 			slices.SortStableFunc(matched, func(a, b scored) int { return b.rank.compare(a.rank) })
@@ -88,6 +89,14 @@ func TestSharedSearchFixtures(t *testing.T) {
 				idx := slices.IndexFunc(matched, func(m scored) bool { return m.id == id })
 				if idx < 0 {
 					t.Fatalf("expected %q to match %q", id, c.Query)
+				}
+				var offsets []int
+				for at := range matched[idx].text {
+					offsets = append(offsets, at)
+				}
+				wantHits = slices.Clone(wantHits)
+				for i, hit := range wantHits {
+					wantHits[i] = offsets[hit]
 				}
 				if !slices.Equal(matched[idx].hits, wantHits) {
 					t.Fatalf("hits for %q on %q = %v, want %v", id, c.Query, matched[idx].hits, wantHits)

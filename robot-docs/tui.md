@@ -13,6 +13,8 @@ every list screen is built from the same four parts. a new list screen composes 
 | `confirm` | `confirm.go` | the one yes/no question |
 | `matchFields`, `searchWords` | `model_search.go` | the one fuzzy matcher every filter uses |
 
+search keeps exact/prefix matches ahead of identifier initials, substrings, and word-local abbreviations; initials span identifiers or two-word labels, not arbitrary prose. the web matcher in `web/src/lib/format.ts` follows the same rules. tokens include unicode letters, numbers and combining marks, and punctuation explicitly typed in the query stays significant (`c++` is not `c`). matching uses simple lowercase per scalar, without accent stripping or canonical normalization; positions and gap scores count scalars, then highlights map back to the original text (byte offsets here, utf-16 offsets on the web). `test/fixtures/search/cases.json` pins order and highlights in scalar positions for both clients.
+
 `pageStatus` (`page.go`) is the small state every screen embeds beside those: width and height, the load or save in flight, the last error and notice, and the generation that makes a stale reply harmless (`settle`). every command carries the generation it started under.
 
 on the shared look: `/model`, `/sessions`, `/folders`, `/extensions`, `/skills`, `/instructions`, `/mcp`, `/webhooks`, `/discord`, `/config` (`/settings`), `/tree`, `/quota`, `/context`, `/login`, and the daemon-driven pages (`/work`, `/paperclips`, `/schedule`, `/links`, run jobs, web-search order).

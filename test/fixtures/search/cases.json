@@ -329,6 +329,150 @@
           7
         ]
       }
+    },
+    {
+      "name": "unicode: japanese exact, prefix, and later-word matches",
+      "query": "日本語",
+      "items": [
+        {"id": "later", "fields": ["learn 日本語"]},
+        {"id": "prefix", "fields": ["日本語の検索"]},
+        {"id": "other", "fields": ["中国語"]},
+        {"id": "exact", "fields": ["日本語"]}
+      ],
+      "want": ["exact", "prefix", "later"],
+      "want_hits": {"exact": [0, 1, 2], "prefix": [0, 1, 2], "later": [6, 7, 8]}
+    },
+    {
+      "name": "unicode: accented letters case-fold without dropping accents",
+      "query": "café",
+      "items": [
+        {"id": "plain", "fields": ["cafe"]},
+        {"id": "prefix", "fields": ["café notes"]},
+        {"id": "exact", "fields": ["CAFÉ"]}
+      ],
+      "want": ["exact", "prefix"],
+      "want_hits": {"exact": [0, 1, 2, 3], "prefix": [0, 1, 2, 3]}
+    },
+    {
+      "name": "punctuation: c++ stays distinct from c and c#",
+      "query": "c++",
+      "items": [
+        {"id": "c", "fields": ["c compiler"]},
+        {"id": "sharp", "fields": ["c# compiler"]},
+        {"id": "later", "fields": ["compiler c++"]},
+        {"id": "prefix", "fields": ["c++ compiler"]},
+        {"id": "exact", "fields": ["c++"]}
+      ],
+      "want": ["exact", "prefix", "later"],
+      "want_hits": {"exact": [0, 1, 2], "prefix": [0, 1, 2], "later": [9, 10, 11]}
+    },
+    {
+      "name": "unicode: ascii highlights after japanese text",
+      "query": "test",
+      "items": [
+        {"id": "jp", "fields": ["日本語 test"]}
+      ],
+      "want": ["jp"],
+      "want_hits": {"jp": [4, 5, 6, 7]}
+    },
+    {
+      "name": "unicode: ascii highlights after astral text",
+      "query": "test",
+      "items": [
+        {"id": "astral", "fields": ["𐐀 test"]}
+      ],
+      "want": ["astral"],
+      "want_hits": {"astral": [2, 3, 4, 5]}
+    },
+    {
+      "name": "unicode: case mapping cannot shift later highlights",
+      "query": "test",
+      "items": [
+        {"id": "dotted-i", "fields": ["İ TEST"]}
+      ],
+      "want": ["dotted-i"],
+      "want_hits": {"dotted-i": [2, 3, 4, 5]}
+    },
+    {
+      "name": "unicode: sigma folds independently of word context",
+      "query": "ΟΣ",
+      "items": [
+        {"id": "greek", "fields": ["ΟΣ"]}
+      ],
+      "want": ["greek"],
+      "want_hits": {"greek": [0, 1]}
+    },
+    {
+      "name": "unicode: astral letters case-fold and chain across separators",
+      "query": "𐐨m",
+      "items": [
+        {"id": "deseret", "fields": ["𐐀-meow"]}
+      ],
+      "want": ["deseret"],
+      "want_hits": {"deseret": [0, 2]}
+    },
+    {
+      "name": "unicode: combining marks remain significant",
+      "query": "café",
+      "items": [
+        {"id": "plain", "fields": ["cafe"]},
+        {"id": "precomposed", "fields": ["café"]},
+        {"id": "combining", "fields": ["café notes"]}
+      ],
+      "want": ["combining"],
+      "want_hits": {"combining": [0, 1, 2, 3, 4]}
+    },
+    {
+      "name": "unicode: words can match different fields",
+      "query": "日本語 café",
+      "items": [
+        {"id": "wrong-accent", "fields": ["日本語", "cafe"]},
+        {"id": "both", "fields": ["日本語", "café"]}
+      ],
+      "want": ["both"],
+      "want_hits": {"both": [0, 1, 2]}
+    },
+    {
+      "name": "symbols: astral highlights never split a surrogate pair",
+      "query": "🦊",
+      "items": [
+        {"id": "later", "fields": ["hello 🦊"]},
+        {"id": "prefix", "fields": ["🦊 notes"]},
+        {"id": "exact", "fields": ["🦊"]},
+        {"id": "other", "fields": ["fox"]}
+      ],
+      "want": ["exact", "prefix", "later"],
+      "want_hits": {"exact": [0], "prefix": [0], "later": [6]}
+    },
+    {
+      "name": "whitespace: unicode separators fold consistently",
+      "query": "goargon",
+      "items": [
+        {"id": "go", "fields": ["gemini-4-argon", "opencode-go"]}
+      ],
+      "want": ["go"],
+      "want_hits": {"go": [9, 10, 11, 12, 13]}
+    },
+    {
+      "name": "empty: separator-only searches preserve original order",
+      "query": " -_:/ ",
+      "items": [
+        {"id": "b", "fields": ["beta"]},
+        {"id": "a", "fields": ["alpha"]}
+      ],
+      "want": ["b", "a"],
+      "want_hits": {"b": [], "a": []}
+    },
+    {
+      "name": "models: g4a skips an identifier token, not arbitrary letters",
+      "query": "g4a",
+      "items": [
+        {"id": "other", "fields": ["gpt-4-audio"]},
+        {"id": "gemini", "fields": ["gemini-4-argon"]},
+        {"id": "prose", "fields": ["great four agents"]}
+      ],
+      "want": ["other", "gemini"],
+      "want_hits": {"other": [0, 4, 6], "gemini": [0, 7, 9]}
     }
   ]
 }

@@ -2,9 +2,11 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // mergeModels lists seeds first, then the rest of listed, each id once. A
@@ -35,9 +37,14 @@ func mergeModels(seeds []string, listed []daemon.Model) []daemon.Model {
 	return out
 }
 
-var searchNoise = strings.NewReplacer(" ", "", "-", "", "_", "", ".", "", ":", "", "/", "")
-
-func searchKey(s string) string { return searchNoise.Replace(strings.ToLower(s)) }
+func searchKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || strings.ContainsRune("-_.:/", r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
+}
 
 // matchRank orders search matches, compared element by element: an exact id
 // first, then the word-match tier sum, then the positional/compactness score.
@@ -46,31 +53,8 @@ type matchRank [3]int
 func (a matchRank) compare(b matchRank) int { return slices.Compare(a[:], b[:]) }
 
 type searchToken struct {
+	text  []rune
 	start int
-	text  string
-}
-
-func isTokenByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
-}
-
-func tokensOf(fl string) []searchToken {
-	var out []searchToken
-	i := 0
-	for i < len(fl) {
-		for i < len(fl) && !isTokenByte(fl[i]) {
-			i++
-		}
-		if i >= len(fl) {
-			break
-		}
-		start := i
-		for i < len(fl) && isTokenByte(fl[i]) {
-			i++
-		}
-		out = append(out, searchToken{start: start, text: fl[start:i]})
-	}
-	return out
 }
 
 func rangeHits(start, n int) []int {
@@ -82,153 +66,134 @@ func rangeHits(start, n int) []int {
 }
 
 func matchWord(qw, rawField string) (rank matchRank, hits []int, ok bool) {
-	fl := strings.ToLower(rawField)
-	tokens := tokensOf(fl)
+	q := []rune(qw)
+	field := []rune(strings.Map(unicode.ToLower, rawField))
+	var offsets []int
+	for offset := range rawField {
+		offsets = append(offsets, offset)
+	}
+	defer func() {
+		for i, hit := range hits {
+			hits[i] = offsets[hit]
+		}
+	}()
+	var tokens []searchToken
+	var folded []rune
+	var foldedHits []int
+	isToken := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || strings.ContainsRune(qw, r)
+	}
+	for i := 0; i < len(field); {
+		if !isToken(field[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i++; i < len(field) && isToken(field[i]); i++ {
+		}
+		tokens = append(tokens, searchToken{field[start:i], start})
+		folded = append(folded, field[start:i]...)
+		foldedHits = append(foldedHits, rangeHits(start, i-start)...)
+	}
 	if len(tokens) == 0 {
 		return matchRank{}, nil, false
 	}
-	spaceWords := len(strings.Fields(fl))
-	var b strings.Builder
-	var foldedHits []int
-	for _, t := range tokens {
-		b.WriteString(t.text)
-		for i := range len(t.text) {
-			foldedHits = append(foldedHits, t.start+i)
+
+	if slices.Equal(folded[:min(len(folded), len(q))], q) {
+		tier := 4
+		if len(folded) == len(q) {
+			tier = 5
 		}
-	}
-	folded := b.String()
-
-	// Tier 5: Exact match on whole folded field.
-	if folded == qw {
-		return matchRank{5, 2, 100}, foldedHits, true
-	}
-
-	// Tier 4: Prefix of whole folded field, or exact/prefix of a single token.
-	if strings.HasPrefix(folded, qw) {
-		return matchRank{4, 2, 100}, foldedHits[:len(qw)], true
+		return matchRank{tier, 2, 100}, foldedHits[:len(q)], true
 	}
 	for wi, t := range tokens {
-		sub := 1
-		if wi == 0 {
-			sub = 2
-		}
-		if t.text == qw {
-			return matchRank{4, sub, 95 - wi}, rangeHits(t.start, len(qw)), true
-		}
-		if strings.HasPrefix(t.text, qw) {
-			return matchRank{4, sub, 85 - wi}, rangeHits(t.start, len(qw)), true
+		if slices.Equal(t.text[:min(len(t.text), len(q))], q) {
+			sub, score := 1, 85-wi
+			if wi == 0 {
+				sub = 2
+			}
+			if len(t.text) == len(q) {
+				score += 10
+			}
+			return matchRank{4, sub, score}, rangeHits(t.start, len(q)), true
 		}
 	}
 
-	// Tier 3: Contiguous word-prefix chain / initials across tokens of an
-	// identifier/path (spaceWords == 1) or a 2-word label (spaceWords == 2).
-	if spaceWords <= 2 && len(qw) >= 2 && len(tokens) >= 2 {
+	spaceWords := len(strings.Fields(rawField))
+	if spaceWords <= 2 && len(q) >= 2 && len(tokens) >= 2 {
 		maxSkip := 0
 		if spaceWords == 1 && len(tokens) <= 5 {
 			maxSkip = 1
 		}
-		var chain func(startTi, qi, ti, skips int) (int, []int, bool)
-		chain = func(startTi, qi, ti, skips int) (int, []int, bool) {
-			if qi == len(qw) {
-				return 78 - startTi*2 - skips*8, nil, true
+		var chain func(start, qi, ti, skips int) (int, []int, bool)
+		chain = func(start, qi, ti, skips int) (score int, hits []int, ok bool) {
+			if qi == len(q) {
+				return 78 - start*2 - skips*8, nil, true
 			}
 			if ti >= len(tokens) {
 				return 0, nil, false
 			}
 			t := tokens[ti]
-			bestScore := 0
-			var bestHits []int
-			found := false
-			maxL := min(len(t.text), len(qw)-qi)
-			for L := maxL; L >= 1; L-- {
-				if t.text[:L] == qw[qi:qi+L] {
-					if sc, restHits, ok := chain(startTi, qi+L, ti+1, skips); ok {
-						curHits := append(rangeHits(t.start, L), restHits...)
-						bestScore = sc + (L-1)*3
-						bestHits = curHits
-						found = true
+			for n := min(len(t.text), len(q)-qi); n >= 1; n-- {
+				if slices.Equal(t.text[:n], q[qi:qi+n]) {
+					if sc, h, found := chain(start, qi+n, ti+1, skips); found {
+						score, hits, ok = sc+(n-1)*3, append(rangeHits(t.start, n), h...), true
 						break
 					}
 				}
 			}
 			if skips < maxSkip {
-				if sc, skipHits, ok := chain(startTi, qi, ti+1, skips+1); ok && (!found || sc > bestScore) {
-					bestScore = sc
-					bestHits = skipHits
-					found = true
+				if sc, h, found := chain(start, qi, ti+1, skips+1); found && (!ok || sc > score) {
+					score, hits, ok = sc, h, true
 				}
 			}
-			return bestScore, bestHits, found
+			return
 		}
-
-		bestScore := 0
-		var bestHits []int
-		found := false
-		for st := range tokens {
-			if tokens[st].text[0] == qw[0] {
-				if sc, h, ok := chain(st, 0, st, 0); ok && (!found || sc > bestScore) {
-					bestScore = sc
-					bestHits = h
-					found = true
+		for st, t := range tokens {
+			if t.text[0] == q[0] {
+				if sc, h, found := chain(st, 0, st, 0); found && (!ok || sc > rank[2]) {
+					rank, hits, ok = matchRank{3, 0, sc}, h, true
 				}
 			}
 		}
-		if found {
-			sub := 0
-			if bestHits[0] == tokens[0].start {
-				sub = 1
+		if ok {
+			if hits[0] == tokens[0].start {
+				rank[1] = 1
 			}
-			return matchRank{3, sub, bestScore}, bestHits, true
+			return
 		}
 	}
 
-	// Tier 2: Mid-word substring inside a token.
 	for _, t := range tokens {
-		if at := strings.Index(t.text, qw); at >= 0 {
-			return matchRank{2, 0, 65 - min(t.start+at, 40)}, rangeHits(t.start+at, len(qw)), true
+		if before, _, found := strings.Cut(string(t.text), qw); found {
+			start := t.start + utf8.RuneCountInString(before)
+			return matchRank{2, 0, 65 - min(start, 40)}, rangeHits(start, len(q)), true
 		}
 	}
-
-	// Tier 1: Intra-word subsequence / abbreviation inside a single token starting with qw[0].
-	if len(qw) >= 2 {
-		bestScore := 0
-		var bestHits []int
-		found := false
+	if len(q) >= 2 {
 		for wi, t := range tokens {
-			if t.text[0] != qw[0] || len(t.text) < len(qw) {
+			if t.text[0] != q[0] || len(t.text) < len(q) {
 				continue
 			}
-			pos, gaps, prev, match := 0, 0, -1, true
+			pos := 0
 			var h []int
-			for i := range len(qw) {
-				idx := strings.IndexByte(t.text[pos:], qw[i])
-				if idx < 0 {
-					match = false
+			for _, r := range q {
+				at := slices.Index(t.text[pos:], r)
+				if at < 0 {
 					break
 				}
-				idx += pos
-				if prev >= 0 {
-					gaps += idx - prev - 1
-				}
-				prev = idx
-				pos = idx + 1
-				h = append(h, t.start+idx)
+				pos += at + 1
+				h = append(h, t.start+pos-1)
 			}
-			if match {
-				sc := 55 - gaps*3 - wi
-				if !found || sc > bestScore {
-					bestScore = sc
-					bestHits = h
-					found = true
-				}
+			if len(h) != len(q) {
+				continue
 			}
-		}
-		if found {
-			return matchRank{1, 0, bestScore}, bestHits, true
+			if sc := 55 - (pos-len(q))*3 - wi; !ok || sc > rank[2] {
+				rank, hits, ok = matchRank{1, 0, sc}, h, true
+			}
 		}
 	}
-
-	return matchRank{}, nil, false
+	return
 }
 
 // matchModel ranks a model against the search words. Each word must fuzzy
@@ -274,14 +239,12 @@ func matchFields(words []string, fields ...string) (rank matchRank, hits []int, 
 			if !found {
 				continue
 			}
-			adj := matchRank{r[0], r[1], r[2] - i*2}
-			if !matchedAny || adj.compare(best) > 0 {
-				best = adj
-				bestHits = nil
-				if i == 0 {
-					bestHits = h
-				}
-				matchedAny = true
+			r[2] -= i * 2
+			if i != 0 {
+				h = nil
+			}
+			if !matchedAny || r.compare(best) > 0 {
+				best, bestHits, matchedAny = r, h, true
 			}
 		}
 		if !matchedAny {
@@ -289,15 +252,11 @@ func matchFields(words []string, fields ...string) (rank matchRank, hits []int, 
 		}
 		rank[1] += best[0]*4 + best[1]
 		rank[2] += best[2]
-		for _, idx := range bestHits {
-			if !seenHits[idx] {
-				seenHits[idx] = true
-				hits = append(hits, idx)
-			}
+		for _, hit := range bestHits {
+			seenHits[hit] = true
 		}
 	}
-	slices.Sort(hits)
-	return rank, hits, true
+	return rank, slices.Sorted(maps.Keys(seenHits)), true
 }
 
 // refilter rebuilds the rows from the catalogs and the search text. The

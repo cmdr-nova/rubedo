@@ -18,6 +18,9 @@ func init() {
 	registerShots("sessions",
 		shotState{"list", sessionsShot(nil)},
 		shotState{"filtering", sessionsShot(nil, typedKeys("warm")...)},
+		shotState{"unicode-filtering", sessionsShot(func(m *SessionViewer) {
+			m.SetSessions([]daemon.Session{{ID: "unicode", Title: "日本語 café c++", Workspace: "/tmp/𐐀-search"}}, nil)
+		}, typedKeys("café")...)},
 		shotState{"no-match", sessionsShot(nil, typedKeys("zzz")...)},
 		shotState{"action-row", sessionsShot(func(m *SessionViewer) { m.focus("new") })},
 		shotState{"preview-loading", sessionsShot(func(m *SessionViewer) { m.focus("week") })},
