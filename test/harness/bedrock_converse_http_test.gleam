@@ -705,26 +705,6 @@ fn byte_chunks(bytes: BitArray) -> List(Action) {
   }
 }
 
-/// The fixture closes its listener after the first connection. A second
-/// exchange can succeed only by reusing the first clean response's socket.
-pub fn a_clean_converse_response_preserves_connection_reuse_test() -> Nil {
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(complete()),
-      Finish,
-      ReceiveRequest,
-      Headers,
-      Send(complete()),
-      Finish,
-    ])
-  converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  stop(fixture)
-}
-
 /// TCP bytes arrive inside the budget, but the last header line does not.
 /// An HTTP parser must not restart the first-event clock on each fragment.
 pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> Nil {

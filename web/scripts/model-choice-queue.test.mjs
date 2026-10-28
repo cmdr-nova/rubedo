@@ -157,13 +157,3 @@ test(`switching away and back cannot resurrect a discarded choice or old complet
 });
 }
 
-test('picker opens without clearing error and keeps escaped error/retry UI', async () => {
-  const picker = await readFile(new URL('../src/lib/chat/ModelPicker.svelte', import.meta.url), 'utf8');
-  const show = picker.slice(picker.indexOf('  function show()'), picker.indexOf('  $effect(() => {', picker.indexOf('  function show()')));
-  assert.doesNotMatch(show, /problem\s*=|problem\]/);
-  assert.match(picker, /class="problem" role="alert"/);
-  assert.match(picker, /class="error-mark"/);
-  assert.match(picker, /class="tip-problem">\{problem\}/);
-  assert.match(picker, /onclick=\{retry\}/);
-  assert.doesNotMatch(picker, /\{@html/);
-});

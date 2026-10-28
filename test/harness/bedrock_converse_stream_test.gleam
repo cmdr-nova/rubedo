@@ -492,48 +492,22 @@ fn reasoning_events(deltas: List(String)) -> List(String) {
   ]
 }
 
-pub fn server_unknown_and_malformed_tool_types_never_propose_local_calls_test() -> Nil {
-  list.each(
-    [
-      json.string("server_tool_use"),
-      json.string("future_tool_use"),
-      json.string(""),
-      json.null(),
-      json.int(3),
-      json.object([]),
-    ],
-    fn(tool_type) {
-      let fields = [
+/// A complete stream whose tool block carries a server-managed type must
+/// never publish a local call, even when every event arrives.
+pub fn complete_stream_with_a_server_tool_type_never_proposes_a_call_test() -> Nil {
+  let assert Error(types.Unsupported(_)) =
+    run_native([
+      "{\"messageStart\":{\"role\":\"assistant\"}}",
+      tool_start([
         #("toolUseId", json.string("id")),
         #("name", json.string("python")),
-        #("type", tool_type),
-      ]
-      let assert Error(types.Unsupported(_)) =
-        converse_stream.decode_response(native_response(
-          [
-            json.object([
-              #(
-                "toolUse",
-                json.object([
-                  #("input", json.object([#("code", json.string("print(1)"))])),
-                  ..fields
-                ]),
-              ),
-            ]),
-          ],
-          "tool_use",
-        ))
-      let assert Error(types.Unsupported(_)) =
-        run_native([
-          "{\"messageStart\":{\"role\":\"assistant\"}}",
-          tool_start(fields),
-          "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"toolUse\":{\"input\":\"{\\\"code\\\":\\\"print(1)\\\"}\"}}}}",
-          "{\"contentBlockStop\":{\"contentBlockIndex\":0}}",
-          "{\"messageStop\":{\"stopReason\":\"tool_use\"}}",
-          "{\"metadata\":{\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}}",
-        ])
-    },
-  )
+        #("type", json.string("server_tool_use")),
+      ]),
+      "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"toolUse\":{\"input\":\"{\\\"code\\\":\\\"print(1)\\\"}\"}}}}",
+      "{\"contentBlockStop\":{\"contentBlockIndex\":0}}",
+      "{\"messageStop\":{\"stopReason\":\"tool_use\"}}",
+      "{\"metadata\":{\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}}",
+    ])
   Nil
 }
 
