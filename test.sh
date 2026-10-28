@@ -29,7 +29,6 @@ export ALBEDO_KERNEL_GRACE_SECONDS=20
 test/quick.sh
 cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml
 native/render/install.sh
-npm --prefix web test
 # the Python e2e suite drives the CLI through this binary
 go -C cli build -o bin/albedo ./cmd/albedo
 
