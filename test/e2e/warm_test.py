@@ -360,11 +360,14 @@ job.id"""
         # the turn they repeat, and never a transcript row of their own. A
         # ping's row is written after its stream ends, so the provider can see
         # the second ping before the daemon records it.
-        rows = wait_for(
-            lambda: self.rows(parent) if len(self.rows(parent)) == 3 else None
-        )
+        def settled_rows():
+            rows = self.rows(parent)
+            background = [row for row in rows if row["kind"] == "background"]
+            return rows if len(background) == len(pings) else None
+
+        rows = wait_for(settled_rows)
         self.assertEqual(
-            [row["kind"] for row in rows], ["turn", "background", "background"]
+            [row["kind"] for row in rows], ["turn"] + ["background"] * len(pings)
         )
         head = rows[0]
         for row in rows[1:]:

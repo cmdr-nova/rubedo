@@ -97,6 +97,7 @@ class Reply:
     hang: bool = False
     silent: bool = False
     tool_name: str = "python"
+    timeout_ms: int | None = None
     tool_arguments: dict | None = None
     events: Iterable[dict] | None = None
 
@@ -120,9 +121,19 @@ def text(
 
 
 def python(
-    code: str, *, reasoning: str | None = None, tool_name: str = "python"
+    code: str,
+    *,
+    reasoning: str | None = None,
+    tool_name: str = "python",
+    timeout_ms: int | None = None,
 ) -> Reply:
-    return Reply("python", code, reasoning=reasoning, tool_name=tool_name)
+    return Reply(
+        "python",
+        code,
+        reasoning=reasoning,
+        tool_name=tool_name,
+        timeout_ms=timeout_ms,
+    )
 
 
 def error(status: int, body: str = "fixture error") -> Reply:
@@ -249,7 +260,10 @@ class Provider:
                 if reply.tool_arguments is not None
                 else {"pattern": reply.value}
                 if reply.tool_name == "lcm_grep"
-                else {"code": reply.value, "timeout_ms": 60000}
+                else {
+                    "code": reply.value,
+                    "timeout_ms": reply.timeout_ms or 60000,
+                }
             )
             events = (
                 chat_events(reply, arguments, call_id, owner.chunk_size)
@@ -731,10 +745,25 @@ rem = await remote.connect("loopback")
 
 
 def alive(pid):
+    """Return whether a pid is running, not merely a retained zombie."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    if sys.platform.startswith("linux"):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0]
+        except (FileNotFoundError, IndexError):
+            return False
+        return state != "Z"
+    if sys.platform == "darwin":
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.returncode == 0 and not result.stdout.strip().startswith("Z")
     return True
 
 

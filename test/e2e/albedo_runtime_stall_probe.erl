@@ -31,7 +31,7 @@ start(Id, Kind, Path) ->
                     fun(Reply) -> {read_awaited, Reply} end),
                 Observe()
         end,
-        file:write_file(Path, iolist_to_binary(io_lib:format("~tp", [Outcome])))
+        write_marker(Path, iolist_to_binary(io_lib:format("~tp", [Outcome])))
     end),
     <<"started">>.
 
@@ -125,5 +125,12 @@ capture_lock_order(Id, Path) ->
     %% A shared reader pool deadlocks the mutation against the four loans here.
     [receive captured -> ok after 5000 -> exit(Owner, kill), error(capture_reader_lock_inversion) end
         || _ <- lists:seq(1, 4)],
-    ok = file:write_file(Path, <<"captured">>),
+    ok = write_marker(Path, <<"captured">>),
     <<"captured">>.
+
+
+%% Write a probe result privately, then publish it in one filesystem operation.
+write_marker(Path, Contents) ->
+    Temporary = <<Path/binary, ".", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+    ok = file:write_file(Temporary, Contents),
+    file:rename(Temporary, Path).

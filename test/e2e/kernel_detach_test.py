@@ -38,10 +38,11 @@ def bridges(home):
 class KernelDetachTests(unittest.TestCase):
     def setUp(self):
         self.cells = []
+        self.cell_timeout_ms = 60_000
 
         def script(request):
             if request["input"][-1].get("role") == "user" and self.cells:
-                return python(self.cells.pop(0))
+                return python(self.cells.pop(0), timeout_ms=self.cell_timeout_ms)
             return text("ok")
 
         self.provider = Provider(script)
@@ -146,6 +147,9 @@ class KernelDetachTests(unittest.TestCase):
         )
         self.app.restart()
         program = "import time; time.sleep(5.5); print('progress', flush=True); time.sleep(60)"
+        # The three jobs each use a seven-second wall timeout; give the cell
+        # sixty real seconds after its fivefold timer scaling for spawn and drain.
+        self.cell_timeout_ms = 300_000
         result = self.cell(
             "import sys\n"
             f"workers = [run(sys.executable, '-c', {program!r}, timeout=7) for _ in range(3)]\n"

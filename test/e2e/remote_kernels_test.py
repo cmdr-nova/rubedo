@@ -46,6 +46,10 @@ if [ -n "$query" ]; then
   fi
   exit 0
 fi
+if [ "$target" = held ]; then
+  printf held > {probe_started}
+  while [ ! -e {release} ]; do sleep 0.05; done
+fi
 if [ "$target" = fakehost ] && [ -e {down} ]; then
   echo "ssh: connect to host fakehost port 22: Operation timed out" >&2
   exit 255
@@ -53,7 +57,21 @@ fi
 case "$target" in
   gone) echo "ssh: connect to host gone port 22: Connection refused" >&2; exit 255 ;;
   locked) echo "locked: Permission denied (publickey)." >&2; exit 255 ;;
-  slow-*) sleep 3; echo "ssh: connect to host $target port 22: Connection refused" >&2; exit 255 ;;
+  quick-*)
+    if [ ! -e {barrier} ]; then
+      echo "ssh: connect to host $target port 22: Connection refused" >&2
+      exit 255
+    fi
+    printf 'start %s\n' "$target" >> {events}
+    tries=0
+    while [ "$(grep -c '^start quick-' {events})" -lt 2 ] && [ "$tries" -lt 40 ]; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    printf 'end %s\n' "$target" >> {events}
+    echo "ssh: connect to host $target port 22: Connection refused" >&2
+    exit 255
+    ;;
 esac
 case "$*" in
   *.part.*) [ -e {slow} ] && sleep 3 ;;
@@ -103,7 +121,8 @@ def processes(*needles, script=None):
         and (
             script is None
             or (
-                Path(line.split(None, 2)[1]).name.startswith("python")
+                # macOS framework builds run as .../MacOS/Python.
+                Path(line.split(None, 2)[1]).name.lower().startswith("python")
                 and any(
                     Path(arg).name == script
                     for arg in shlex.split(line.split(None, 1)[1])[1:]
@@ -132,6 +151,10 @@ class RemoteKernelTests(unittest.TestCase):
     python_log: Path
     down: Path
     slow_stage: Path
+    linked_events: Path
+    barrier: Path
+    release_probe: Path
+    probe_started: Path
 
     def setUp(self):
         self.cells = []
@@ -148,7 +171,11 @@ class RemoteKernelTests(unittest.TestCase):
             self.ssh_log = root / "ssh.log"
             self.python_log = root / "local-python.log"
             self.down = root / "fakehost-down"
+            self.release_probe = root / "release-probe"
+            self.probe_started = root / "probe-started"
             self.slow_stage = root / "slow-stage"
+            self.linked_events = root / "linked-events.log"
+            self.barrier = root / "linked-barrier"
             self.mux = root / "cm-muxed"
             real = shutil.which("python3") or sys.executable
             local, remote, old = (
@@ -166,7 +193,11 @@ class RemoteKernelTests(unittest.TestCase):
                     old=old,
                     home=self.remote_home,
                     down=self.down,
+                    release=self.release_probe,
+                    probe_started=self.probe_started,
                     slow=self.slow_stage,
+                    events=self.linked_events,
+                    barrier=self.barrier,
                     mux=self.mux,
                     path=shlex.quote(f"{remote}{os.pathsep}{app.daemon.env['PATH']}"),
                 ),
@@ -245,6 +276,23 @@ class RemoteKernelTests(unittest.TestCase):
             if part["kind"] == "json" and part["field"] == "result"
         ]
         return results[-1]
+
+    def test_capture_answers_while_remote_readiness_probe_is_held(self):
+        session = self.create(f"held:{self.project}")["id"]
+        self.app.prompt(session, "run it").close()
+        wait_for(
+            self.probe_started.exists,
+            message="remote readiness probe did not start",
+        )
+        # StartQueued is waiting in the fake SSH probe. Capture must still
+        # answer from the actor rather than waiting behind that probe.
+        started = time.monotonic()
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            self.assertEqual(response.status, 200)
+            response.read()
+        self.assertLess(time.monotonic() - started, 2)
+        self.release_probe.touch()
+        self.app.idle(session, timeout=60)
 
     def test_remote_calls_reach_the_session_hooks(self):
         with self.app.api("/settings?group=extensions") as response:
@@ -661,20 +709,32 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertNotIn(f"{present} (its folder is gone)", instructions)
 
     def test_linked_hosts_are_checked_side_by_side(self):
-        checkout = self.app.root / "slow-checkout"
+        checkout = self.app.root / "quick-checkout"
         checkout.mkdir()
         self.create(str(checkout))
 
-        for host in ("slow-a", "slow-b"):
+        for host in ("quick-a", "quick-b"):
             self.merge(checkout, f"{host}:/srv")
-        # Each host takes 3 s to refuse; one after the other would be 6.
-        began = time.monotonic()
+        # Both probes must start before either one finishes; this proves the
+        # presence checks are concurrent without assuming a process duration.
+        self.linked_events.unlink(missing_ok=True)
+        self.barrier.touch()
+        # Setup probes cache refused hosts for five seconds; let those entries
+        # expire so this measured request starts both fresh barrier probes.
+        time.sleep(5.2)
         rows = [
             item
             for item in self.group(checkout)["presence"]
             if item["workspace"] != str(checkout)
         ]
-        self.assertLess(time.monotonic() - began, 5.5)
+        events = self.linked_events.read_text(encoding="utf-8").splitlines()
+        starts = [
+            index for index, event in enumerate(events) if event.startswith("start ")
+        ]
+        ends = [index for index, event in enumerate(events) if event.startswith("end ")]
+        self.assertEqual(len(starts), 2, events)
+        self.assertEqual(len(ends), 2, events)
+        self.assertLess(max(starts), min(ends), events)
         self.assertEqual([row["host"]["state"] for row in rows], ["unreachable"] * 2)
 
     def test_a_remote_home_is_resolved_and_stored_absolute(self):
