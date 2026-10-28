@@ -1526,6 +1526,36 @@ fn efforts_in(
   |> option.unwrap([])
 }
 
+/// Provider/account-specific fast capability, without preparing a session kernel.
+pub fn fast_mode(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  protocol: types.Protocol,
+  effort: Option(String),
+) -> extension.FastMode {
+  case enabled_for(runtime, session) {
+    Error(error) -> extension.FastUnknown(error)
+    Ok(selected) ->
+      extension.fast_mode(
+        selected,
+        extension.ModelContext(
+          home,
+          session,
+          profile,
+          provider,
+          model,
+          protocol,
+          effort,
+          False,
+        ),
+      )
+  }
+}
+
 pub fn upstream(
   runtime: Runtime,
   session: String,
@@ -1535,6 +1565,7 @@ pub fn upstream(
   model: String,
   protocol: types.Protocol,
   effort: Option(String),
+  fast: Bool,
 ) -> Result(extension.Upstream, String) {
   use edge <- result.try(case profile {
     "" -> Ok(None)
@@ -1543,8 +1574,7 @@ pub fn upstream(
       |> result.map(fn(profile) { profile.image_edge })
   })
   use selected <- result.try(enabled_for(runtime, session))
-  use upstream <- result.map(extension.upstream(
-    selected,
+  let context =
     extension.ModelContext(
       home,
       session,
@@ -1553,8 +1583,20 @@ pub fn upstream(
       model,
       protocol,
       effort,
-    ),
-  ))
+      fast,
+    )
+  use _ <- result.try(case fast {
+    False -> Ok(Nil)
+    True ->
+      case extension.fast_mode(selected, context) {
+        extension.FastAvailable(_, _) -> Ok(Nil)
+        extension.FastUnavailable(reason) ->
+          Error("fast mode unavailable: " <> reason)
+        extension.FastUnknown(reason) ->
+          Error("cannot verify fast mode: " <> reason)
+      }
+  })
+  use upstream <- result.map(extension.upstream(selected, context))
   let upstream = case
     reads_text_only(
       selected,

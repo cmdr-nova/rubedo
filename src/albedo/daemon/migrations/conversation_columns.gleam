@@ -39,6 +39,7 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
       #("family_revision", "INTEGER NOT NULL DEFAULT 0"),
       #("deletion_id", "TEXT"),
       #("context_window", "INTEGER"),
+      #("fast", "INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0,1))"),
       #("role", "TEXT NOT NULL DEFAULT ''"),
       #("started_by", "TEXT"),
       #("peer_closed_at", "INTEGER"),

@@ -4,6 +4,7 @@
 
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire as wire
+import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire as messages
 import albedo/openai_api
@@ -720,4 +721,95 @@ pub fn actual_wire_has_one_of_each_signed_header_and_matches_aws_sdk_test() -> N
       <> hash(body)
     assert canonical == expected_canonical
   })
+}
+
+pub fn fast_converse_signs_the_optimized_body_and_default_stays_unset_test() -> Nil {
+  let base_url = "https://bedrock-runtime.us-east-2.amazonaws.com"
+  let req =
+    types.Request(
+      ..request(),
+      model: "us.anthropic.claude-3-5-haiku-20241022-v1:0",
+    )
+  let auth =
+    messages.SigV4(sigv4.Credentials("fixture-access", "fixture-secret", None))
+  let assert Ok(normal) = wire.encode(auth, base_url, 1_700_000_000, req)
+  let assert Ok(disabled) =
+    wire.encode_for_mode(auth, base_url, 1_700_000_000, req, False)
+  assert normal == disabled
+  let assert Ok(enabled) =
+    wire.encode_for_mode(auth, base_url, 1_700_000_000, req, True)
+  let encoded = string_tree.to_string(enabled.body)
+  let assert Ok(value) = json.parse(encoded, decode.dynamic)
+  assert at(value, ["performanceConfig", "latency"], decode.string)
+    == "optimized"
+  assert !string.contains(
+    string_tree.to_string(normal.body),
+    "performanceConfig",
+  )
+  assert !string.contains(encoded, "serviceTier")
+  assert !string.contains(encoded, "service_tier")
+  // The payload must be changed before SigV4 signs it, not afterwards.
+  let digest =
+    encoded
+    |> bit_array.from_string
+    |> crypto.hash(crypto.Sha256, _)
+    |> bit_array.base16_encode
+    |> string.lowercase
+  assert list.contains(enabled.headers, #("x-amz-content-sha256", digest))
+  assert enabled.headers != normal.headers
+  Nil
+}
+
+pub fn fast_converse_requires_the_documented_profile_region_and_endpoint_test() -> Nil {
+  let supported = "https://bedrock-runtime.us-east-2.amazonaws.com"
+  let model = "us.anthropic.claude-3-5-haiku-20241022-v1:0"
+  let req = types.Request(..request(), model: model)
+  let auth = messages.Bearer("fixture")
+  let assert Ok(_) = wire.encode_for_mode(auth, supported, 0, req, True)
+  let assert Error(_) = wire.encode_for_mode(auth, endpoint, 0, req, True)
+  let assert Error(_) =
+    wire.encode_for_mode(
+      auth,
+      supported,
+      0,
+      types.Request(..req, model: "us.anthropic.claude-haiku-4-5-20251001-v1:0"),
+      True,
+    )
+  let assert Error(_) =
+    wire.encode_for_mode(
+      auth,
+      supported,
+      0,
+      types.Request(..req, model: "anthropic.claude-3-5-haiku-20241022-v1:0"),
+      True,
+    )
+  let assert Error(_) =
+    wire.encode_for_mode(
+      auth,
+      "https://bedrock-mantle.us-east-2.api.aws",
+      0,
+      req,
+      True,
+    )
+  let assert Error(_) =
+    wire.encode_for_mode(
+      auth,
+      supported,
+      0,
+      types.Request(
+        ..req,
+        model: "arn:aws:bedrock:us-east-2:123456789012:application-inference-profile/"
+          <> model,
+      ),
+      True,
+    )
+  let limited =
+    types.Request(
+      ..req,
+      model: "us.meta.llama3-1-405b-instruct-v1:0",
+      max_output_tokens: Some(11_001),
+    )
+  assert fast.validate(supported, limited, True) != Ok(Nil)
+  assert fast.validate(supported, limited, False) == Ok(Nil)
+  Nil
 }

@@ -59,8 +59,11 @@ export function parse(commands: Command[], line: string): { command: Command; re
   const order: Command['delivery'][] = rest ? ['mutation', 'input', 'read'] : ['read', 'input', 'mutation'];
   for (const delivery of order) {
     const command = candidates.find((candidate) => candidate.delivery === delivery);
-    // A change that takes no arguments is chosen by any word after its name.
-    if (command) return { command, rest: command.arguments.length ? rest : '' };
+    // Trailing prose is not an invocation of a command that takes no arguments.
+    if (command) {
+      if (rest && command.arguments.length === 0) continue;
+      return { command, rest };
+    }
   }
   return null;
 }

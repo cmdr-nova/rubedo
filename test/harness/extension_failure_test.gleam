@@ -51,6 +51,7 @@ fn host(
         conversation.Idle,
         None,
         None,
+        False,
       ),
     )
   let assert Ok(session) =

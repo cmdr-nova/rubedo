@@ -582,6 +582,7 @@ fn daemon(
         model,
         provider.protocol,
         None,
+        False,
       )
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
@@ -615,6 +616,10 @@ fn daemon_route(
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
+    Get, ["sessions", id, "fast-mode"] ->
+      http_sessions.fast_mode(registry, id, req)
+    Patch, ["sessions", id, "fast-mode"] ->
+      http_sessions.fast_mode(registry, id, req)
     Get, ["sessions", id] -> http_sessions.read(config, registry, id, req, live)
     Patch, ["sessions", id] -> http_sessions.patch(config, registry, id, req)
     Delete, ["sessions", id] -> http_sessions.delete(config, registry, id, req)

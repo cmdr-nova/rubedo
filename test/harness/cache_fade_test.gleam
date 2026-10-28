@@ -148,6 +148,7 @@ fn info(id: String) -> conversation.Info {
     conversation.Idle,
     None,
     None,
+    False,
   )
 }
 

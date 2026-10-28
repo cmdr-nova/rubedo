@@ -35,7 +35,11 @@ pub fn extension() -> extension.Extension {
     "ChatGPT Plus/Pro OAuth for Codex models with selectable, session-sticky multi-account selection that skips accounts past their usage limit",
     ["openai"],
     [
-      extension.ModelProviderPlugin(extension.ModelProvider("codex", resolve)),
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        "codex",
+        resolve,
+        Some(fast_mode),
+      )),
       extension.LoginPlugin(login()),
       extension.ModelsPlugin(extension.ModelCatalog(
         lookup,
@@ -145,6 +149,22 @@ fn login() -> oauth.Login {
   )
 }
 
+fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
+  case account(context.home, context.session, context.profile) {
+    Ok(access) ->
+      catalog.fast_mode(
+        context.home,
+        access.token,
+        access.account_id,
+        context.model,
+      )
+    Error(reason) ->
+      extension.FastUnknown(
+        "could not select a ChatGPT account to verify fast mode: " <> reason,
+      )
+  }
+}
+
 fn resolve(
   context: extension.ModelContext,
 ) -> Option(Result(extension.Upstream, String)) {
@@ -158,10 +178,11 @@ fn resolve(
   // pool: a pool reconnect is not a reason to reach the network again.
   catalog.refresh_later(context.home, access.token, access.account_id)
   rotation.client_upstream(
-    profile_pool(
+    profile_pool_with_fast(
       context.home,
       context.session,
       context.profile,
+      context.fast,
       openai_api.stream,
     ),
     client_for(access, context.session),
@@ -206,10 +227,11 @@ fn account(
 pub fn pool(
   home: String,
   session: String,
+  fast: Bool,
   stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(types.Client) {
-  profile_pool(home, session, "", stream)
+  profile_pool_with_fast(home, session, "", fast, stream)
 }
 
 /// The profile's pinned account, explicit rotation, or single plain account.
@@ -220,13 +242,27 @@ pub fn profile_pool(
   stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(types.Client) {
+  profile_pool_with_fast(home, session, profile, False, stream)
+}
+
+fn profile_pool_with_fast(
+  home: String,
+  session: String,
+  profile: String,
+  fast: Bool,
+  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+    Result(types.Turn, types.Error),
+) -> rotation.Pool(types.Client) {
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
     mark: fn(client, body) {
       limited(home, profile, client, body) |> rotation.mark_limit
     },
     same: rotation.same_client,
-    stream: stream,
+    stream: fn(client, request, on_event) {
+      request_for_mode(home, client, request, fast)
+      |> result.try(fn(request) { stream(client, request, on_event) })
+    },
     reject: fn(client) {
       case native_explicit_accounts(home, profile) {
         True -> {
@@ -237,6 +273,41 @@ pub fn profile_pool(
       }
     },
   )
+}
+
+fn request_for_mode(
+  home: String,
+  client: types.Client,
+  request: types.Request,
+  fast: Bool,
+) -> Result(types.Request, types.Error) {
+  case fast, client.policy {
+    True, types.Codex(account_id, _) ->
+      case catalog.fast_mode(home, client.api_key, account_id, request.model) {
+        extension.FastAvailable(mode, _) ->
+          Ok(
+            types.Request(
+              ..request,
+              options: types.Options(
+                ..request.options,
+                service_tier: Some(mode),
+              ),
+            ),
+          )
+        extension.FastUnavailable(reason) | extension.FastUnknown(reason) ->
+          Error(types.InvalidRequest(
+            "cannot use fast mode with selected ChatGPT account: " <> reason,
+          ))
+      }
+    True, _ -> Error(types.InvalidRequest("fast mode requires a Codex account"))
+    False, _ ->
+      Ok(
+        types.Request(
+          ..request,
+          options: types.Options(..request.options, service_tier: None),
+        ),
+      )
+  }
 }
 
 /// Records the limit a 429 reports against this client's account.

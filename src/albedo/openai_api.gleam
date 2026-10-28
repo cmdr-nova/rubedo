@@ -31,7 +31,7 @@ import albedo/openai_api/types.{
   type Request, type Turn, ChatCompletions, Responses,
 }
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
@@ -162,7 +162,7 @@ pub fn stream_with(
   exchange(
     Exchange(
       string.remove_suffix(client.base_url, "/") <> path,
-      headers(client, request.model),
+      request_headers(client, request),
       body,
       client.timeout_ms,
       None,
@@ -184,6 +184,25 @@ pub fn stream_with(
 
 /// The headers a streaming request for `model` carries through `client`.
 pub fn headers(client: Client, model: String) -> List(#(String, String)) {
+  headers_for(client, model, None)
+}
+
+pub fn request_headers(
+  client: Client,
+  request: Request,
+) -> List(#(String, String)) {
+  headers_for(client, request.model, request.options.service_tier)
+}
+
+fn headers_for(
+  client: Client,
+  model: String,
+  service_tier: Option(String),
+) -> List(#(String, String)) {
+  let routing_hint = case service_tier {
+    Some(tier) -> "model=" <> model <> ";tier=" <> tier
+    None -> "model=" <> model
+  }
   let headers = [
     #("content-type", "application/json"),
     #("accept", "text/event-stream"),
@@ -217,7 +236,7 @@ pub fn headers(client: Client, model: String) -> List(#(String, String)) {
       #("originator", "albedo"),
       #("user-agent", "albedo"),
       #("openai-beta", "responses=experimental"),
-      #("x-codex-routing-hint", "model=" <> model),
+      #("x-codex-routing-hint", routing_hint),
       #("session_id", session_id),
       #("x-client-request-id", session_id),
       ..headers

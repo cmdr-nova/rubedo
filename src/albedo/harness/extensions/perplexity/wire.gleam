@@ -9,6 +9,7 @@
 //// `extension.output_cap` fills that family's cap in when the session set none,
 //// so this module only encodes what it is given.
 
+import albedo/harness/extensions/perplexity/fast
 import albedo/openai_api
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{
@@ -31,7 +32,18 @@ pub fn stream(
   request: Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  use exchange <- result.try(encode(client, request))
+  stream_for_mode(client, request, False, on_event)
+}
+
+/// Streams a request with an explicit Fast-mode choice, validating eligibility
+/// before sending any request to the Agent API.
+pub fn stream_for_mode(
+  client: Client,
+  request: Request,
+  fast_enabled: Bool,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  use exchange <- result.try(encode_for_mode(client, request, fast_enabled))
   openai_api.exchange(exchange, reducer.reducer(Responses), on_event)
 }
 
@@ -41,7 +53,16 @@ pub fn encode(
   client: Client,
   request: Request,
 ) -> Result(openai_api.Exchange, types.Error) {
-  use body <- result.try(body(request))
+  encode_for_mode(client, request, False)
+}
+
+/// Explicit mode-aware Agent API exchange; normal `encode` remains unchanged.
+pub fn encode_for_mode(
+  client: Client,
+  request: Request,
+  fast_enabled: Bool,
+) -> Result(openai_api.Exchange, types.Error) {
+  use body <- result.try(body(request, fast_enabled))
   Ok(openai_api.Exchange(
     string.remove_suffix(client.base_url, "/") <> "/agent",
     openai_api.headers(client, request.model),
@@ -53,7 +74,17 @@ pub fn encode(
   ))
 }
 
-fn body(request: Request) -> Result(StringTree, types.Error) {
+fn body(
+  request: Request,
+  fast_enabled: Bool,
+) -> Result(StringTree, types.Error) {
+  use _ <- result.try(case fast_enabled && !fast.supports(request.model) {
+    True ->
+      Error(InvalidRequest(
+        "Perplexity priority tier is not documented for this Agent API model",
+      ))
+    False -> Ok(Nil)
+  })
   use _ <- result.try(validate(request))
   use input <- result.try(encode_inputs(request.input, []))
   let fields = [
@@ -62,6 +93,10 @@ fn body(request: Request) -> Result(StringTree, types.Error) {
     #("store", json.bool(False)),
     #("input", json.preprocessed_array(input)),
   ]
+  let fields = case fast_enabled {
+    True -> [#("service_tier", json.string(fast.mode)), ..fields]
+    False -> fields
+  }
   let fields =
     optional(fields, "instructions", request.instructions, json.string)
   let fields =

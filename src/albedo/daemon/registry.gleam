@@ -205,6 +205,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             conversation.Idle,
             None,
             effort,
+            False,
           )
         case
           string.trim(info.model) != ""
@@ -915,6 +916,7 @@ fn create_peer(
           provider.name,
           selected_model,
         )),
+        fast: False,
       )
     use _ <- result.try(conversation.create(db, info))
     use _ <- result.try(
@@ -999,6 +1001,7 @@ fn create_child(
         model: selected_model,
         protocol: provider.protocol,
         effort: extension.default_effort(efforts),
+        fast: False,
       )
     conversation.create_child(db, info, parent, name)
   }
@@ -1294,6 +1297,7 @@ fn create_identified(
             conversation.Idle,
             None,
             effort,
+            False,
           ))
         }
         session_creation.ForkSession(source, _, _name) -> {
@@ -1338,6 +1342,7 @@ fn create_identified(
               stage: conversation.Idle,
               last_assistant_at: None,
               effort: effort,
+              fast: False,
             ),
           )
         }

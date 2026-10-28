@@ -821,6 +821,8 @@ pub fn failure(code: String) -> Failure {
         "selected extensions have incompatible capabilities or unmet dependencies",
       )
     "unsupported reasoning effort" -> Failure(400, "effort_invalid", code)
+    "fast mode unavailable: " <> _ -> Failure(400, "fast_unsupported", code)
+    "cannot verify fast mode: " <> _ -> Failure(400, "fast_unknown", code)
     "no compaction strategy is enabled"
     | "no conversation history to compact" ->
       Failure(409, "compaction_unavailable", code)

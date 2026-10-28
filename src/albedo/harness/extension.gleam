@@ -245,6 +245,8 @@ pub type ModelContext {
     model: String,
     protocol: types.Protocol,
     effort: Option(String),
+    /// Whether this session explicitly requested provider fast mode.
+    fast: Bool,
   )
 }
 
@@ -269,10 +271,18 @@ pub type Upstream {
   )
 }
 
+pub type FastMode {
+  FastAvailable(mode: String, source: String)
+  FastUnavailable(reason: String)
+  FastUnknown(reason: String)
+}
+
 pub type ModelProvider {
   ModelProvider(
     catalog_provider: String,
     resolve: fn(ModelContext) -> Option(Result(Upstream, String)),
+    /// None when this adapter does not implement fast mode.
+    fast_mode: Option(fn(ModelContext) -> FastMode),
   )
 }
 
@@ -1034,6 +1044,36 @@ pub fn resolve_login(
     resolve(home, provider) |> option.to_result(Nil)
   })
   |> option.from_result
+}
+
+pub fn fast_mode(
+  installed: List(Extension),
+  context: ModelContext,
+) -> FastMode {
+  installed
+  |> list.find_map(fn(extension) {
+    case extension.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        extension.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            ModelProviderPlugin(provider) ->
+              Ok(case provider.fast_mode {
+                Some(check) -> check(context)
+                None ->
+                  FastUnavailable(
+                    "provider extension does not implement fast mode",
+                  )
+              })
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(FastUnknown(
+    "no enabled model provider extension handles this profile",
+  ))
 }
 
 pub fn upstream(

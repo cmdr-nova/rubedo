@@ -4,6 +4,7 @@
 import albedo/daemon/configuration
 import albedo/harness/extension
 import albedo/harness/extensions/claude/catalog
+import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/stream
 import albedo/harness/extensions/claude/wire
@@ -44,6 +45,7 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         "anthropic",
         resolve,
+        Some(fast.check),
       )),
       extension.SearchPlugin(web_search.Provider("claude", "Claude", search)),
       extension.SettingsPlugin(settings.declaration(search_settings())),
@@ -101,6 +103,24 @@ fn resolve(
     fn(request, on_event) {
       let request = with_output_limit(request)
       let send = fn(auth) {
+        use _ <- result.try(case context.fast {
+          False -> Ok(Nil)
+          True ->
+            case fast.for_model(request.model) {
+              Some(_) ->
+                case is_api_key(auth) {
+                  True -> Ok(Nil)
+                  False ->
+                    Error(types.InvalidRequest(
+                      "Claude Fast mode is available only for Console API key profiles; Claude Code OAuth support is not documented",
+                    ))
+                }
+              None ->
+                Error(types.InvalidRequest(
+                  "Claude Fast mode is not documented for this exact model id",
+                ))
+            }
+        })
         ensure_files(
           context.home,
           wire.auth_header(auth),
@@ -108,7 +128,13 @@ fn resolve(
           endpoint,
           request,
         )
-        use exchange <- result.try(wire.encode(context.home, auth, request))
+        use exchange <- result.try(wire.encode_for_mode(
+          context.home,
+          auth,
+          request,
+          [],
+          context.fast,
+        ))
         let outcome =
           openai_api.exchange(
             exchange,
@@ -175,6 +201,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       "",
       types.ChatCompletions,
       None,
+      False,
     )),
   )
   use model <- result.try(case web_search.configured_model(search_settings()) {
@@ -189,6 +216,13 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 
 /// A profile's `apiKey` bills the Anthropic Console; without one, the signed-in
 /// Claude subscription serves the session.
+fn is_api_key(auth: wire.Auth) -> Bool {
+  case auth {
+    wire.ApiKey(_) -> True
+    wire.Subscription(..) -> False
+  }
+}
+
 fn authenticate(context: extension.ModelContext) -> Result(wire.Auth, String) {
   let api_key =
     decode.optional_field("apiKey", "", decode.string, decode.success)

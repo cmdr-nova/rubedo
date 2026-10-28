@@ -247,6 +247,9 @@ pub type Message {
     Subject(Result(ModelSelection, String)),
   )
   ReadEffort(Subject(Result(json.Json, String)))
+  ReadFast(
+    Subject(Result(#(json.Json, session_configuration.Configuration), String)),
+  )
   ChangeEffort(String, Subject(Result(json.Json, String)))
   ReadCompactAt(Subject(Result(json.Json, String)))
   ChangeCompactAt(Option(Int), Subject(Result(json.Json, String)))
@@ -588,6 +591,20 @@ pub fn commands(
   session: Session,
 ) -> Result(#(List(command.Command), command.Context), String) {
   actor.call(session, 15_000, ReadCommands)
+}
+
+/// Current fast preference and provider/account/model support.
+pub fn read_fast(session: Session) -> Result(json.Json, String) {
+  read_fast_resource(session) |> result.map(fn(value) { value.0 })
+}
+
+/// The fast-mode body and validator captured together inside the session owner.
+pub fn read_fast_resource(
+  session: Session,
+) -> Result(#(json.Json, session_configuration.Configuration), String) {
+  actor_call.try_call(session, 30_000, ReadFast)
+  |> result.replace_error("fast mode status unavailable")
+  |> result.flatten
 }
 
 /// The window this session compacts against and where it comes from.
@@ -1661,6 +1678,19 @@ fn handle(
 
     UpgradeKernel(reply) -> begin_upgrade(state, reply)
     UpgradeCompletion(outcome, reply) -> upgraded_kernel(state, outcome, reply)
+    ReadFast(reply) -> {
+      let value = {
+        use body <- result.try(session_provider.read_fast(state))
+        use configuration <- result.map(
+          store.snapshot(
+            runtime.ledger(state.host),
+            session_configuration.read_in(_, state.info.id),
+          ),
+        )
+        #(body, configuration)
+      }
+      answer(state, reply, value)
+    }
     ReadEffort(reply) ->
       answer(state, reply, session_provider.read_effort(state))
     ChangeEffort(level, reply) -> {
@@ -4664,6 +4694,7 @@ fn read_only(message: Message) -> Bool {
     | ReadCommands(_)
     | ReadSelection(_)
     | ReadEffort(_)
+    | ReadFast(_)
     | ReadCompactAt(_)
     | ReadName(_)
     | Read(_, _)

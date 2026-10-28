@@ -7,6 +7,7 @@ import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree
@@ -14,6 +15,83 @@ import gleam/string_tree
 fn body(protocol: types.Protocol, request: types.Request) -> String {
   let assert Ok(body) = request.encode(protocol, request)
   string_tree.to_string(body)
+}
+
+pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() -> Nil {
+  let ordinary = openai.request("model", [])
+  let assert Ok(Nil) =
+    json.parse(body(types.Responses, ordinary), {
+      use _ <- decode.field("model", decode.string)
+      decode.success(Nil)
+    })
+  let fast =
+    types.Request(
+      ..ordinary,
+      options: types.Options(..types.defaults, service_tier: Some("priority")),
+    )
+  let assert Ok("priority") =
+    json.parse(body(types.Responses, fast), {
+      use tier <- decode.field("service_tier", decode.string)
+      decode.success(tier)
+    })
+  let codex_client =
+    openai.codex_client(
+      "https://chatgpt.com/backend-api",
+      "token",
+      "account",
+      "session",
+    )
+  let assert True =
+    list.contains(openai.request_headers(codex_client, fast), #(
+      "x-codex-routing-hint",
+      "model=model;tier=priority",
+    ))
+  let assert True =
+    list.contains(openai.request_headers(codex_client, ordinary), #(
+      "x-codex-routing-hint",
+      "model=model",
+    ))
+  let assert Ok("priority") =
+    json.parse(
+      string_tree.to_string(result.unwrap(
+        request.encode_with_policy(
+          types.Responses,
+          types.Codex("account", "session"),
+          fast,
+        ),
+        string_tree.from_string(""),
+      )),
+      {
+        use tier <- decode.field("service_tier", decode.string)
+        decode.success(tier)
+      },
+    )
+  list.each(
+    [
+      types.OpenCodeGo("session", "org"),
+      types.Mistral("session"),
+    ],
+    fn(policy) {
+      let assert Ok(None) =
+        json.parse(
+          string_tree.to_string(result.unwrap(
+            request.encode_with_policy(types.ChatCompletions, policy, fast),
+            string_tree.from_string(""),
+          )),
+          {
+            use _ <- decode.field("model", decode.string)
+            use service_tier <- decode.optional_field(
+              "service_tier",
+              None,
+              decode.optional(decode.string),
+            )
+            decode.success(service_tier)
+          },
+        )
+      Nil
+    },
+  )
+  Nil
 }
 
 pub fn replay_preserves_unknown_fields_and_refuses_other_protocol_test() -> Result(

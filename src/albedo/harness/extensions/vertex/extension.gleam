@@ -7,6 +7,7 @@
 import albedo/daemon/configuration
 import albedo/harness/extension
 import albedo/harness/extensions/vertex/auth
+import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/stream
 import albedo/harness/extensions/vertex/wire
 import albedo/openai_api
@@ -30,6 +31,7 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         "google-vertex",
         resolve,
+        Some(fast_mode),
       )),
     ],
     extension.no_initialise,
@@ -51,6 +53,12 @@ fn resolve(
       wire.endpoint(location),
       types.ChatCompletions,
       fn(request, on_event) {
+        use <- bool.guard(
+          context.fast && !fast.supports(request.model, location),
+          Error(types.InvalidRequest(
+            "Google Vertex Priority PayGo is not documented for this model and endpoint",
+          )),
+        )
         use creds <- result.try(
           auth.load(credentials_path())
           |> result.map_error(types.InvalidRequest),
@@ -58,11 +66,12 @@ fn resolve(
         use token <- result.try(
           auth.access_token(creds) |> result.map_error(types.InvalidRequest),
         )
-        use exchange <- result.try(wire.encode(
+        use exchange <- result.try(wire.encode_for_mode(
           token,
           project,
           location,
           request,
+          context.fast,
         ))
         openai_api.exchange(exchange, stream.reducer(), on_event)
       },
@@ -72,6 +81,17 @@ fn resolve(
       types.any_images,
     ))
   })
+}
+
+fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
+  case configuration.settings(context.home, context.profile, config_decoder()) {
+    Ok(config) ->
+      case location_config(config) {
+        Ok(#(_, location)) -> fast.fast_mode(context.model, location)
+        Error(reason) -> extension.FastUnknown(reason)
+      }
+    Error(reason) -> extension.FastUnknown(reason)
+  }
 }
 
 fn explain(error: types.Error) -> Option(String) {

@@ -37,6 +37,7 @@ fn host() -> #(runtime.Runtime, runtime.Session) {
         conversation.Idle,
         None,
         None,
+        False,
       ),
     )
   let assert Ok(session) = runtime.open_session(host, "tool-error-test", "/tmp")

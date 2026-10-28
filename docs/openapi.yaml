@@ -609,6 +609,76 @@ paths:
           default: activity
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Next'
+  /sessions/{session_id}/fast-mode:
+    parameters:
+    - name: session_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ID'
+    get:
+      operationId: getFastMode
+      summary: Read fast-mode state and provider capability
+      tags: [sessions]
+      responses:
+        '200':
+          description: Current setting and capability observation.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FastMode'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+    patch:
+      operationId: patchFastMode
+      summary: Change session fast mode
+      tags: [sessions]
+      description: |
+        Conditional, user-facing configuration change. Requires the session
+        configuration ETag. Enabling is rejected unless the provider reports
+        fast mode supported; unknown capability is not inferred. Disabling is
+        always allowed. `toggle` inverts the state protected by If-Match; replaying
+        a successful toggle with the old ETag is refused rather than toggling twice.
+        This setting can affect provider billing.
+      parameters:
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state:
+                  type: string
+                  enum: [on, off, toggle]
+      responses:
+        '200':
+          description: Fast-mode state and current provider capability.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FastMode'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
   /sessions/{session_id}:
     get:
       operationId: getSession
@@ -7198,6 +7268,8 @@ components:
           - type: string
             maxLength: 100
           - type: 'null'
+        fast:
+          type: boolean
         status:
           $ref: '#/components/schemas/SessionStatus'
         preview:
@@ -7217,7 +7289,7 @@ components:
           - type: 'null'
       description: Live fields and cursor are captured together. Extra response fields may be ignored.
       required: [id, name, automatic_name, workspace, location, parent_id, root_id, address, depth, closed, created_at,
-        activity_at, role, started_by, provider_profile, model, effort, status, preview, preferences, current_progress,
+        activity_at, role, started_by, provider_profile, model, effort, fast, status, preview, preferences, current_progress,
         activity, cursor]
     SessionPage:
       type: object
@@ -7384,6 +7456,29 @@ components:
           additionalProperties: false
       required: [overrides, effective]
       additionalProperties: false
+    FastMode:
+      type: object
+      properties:
+        fast:
+          type: boolean
+        support:
+          type: object
+          properties:
+            status:
+              type: string
+              enum: [supported, unsupported, unknown]
+            mode:
+              type: [string, 'null']
+            source:
+              type: [string, 'null']
+            detail:
+              type: [string, 'null']
+          required: [status]
+          additionalProperties: false
+        message:
+          type: string
+      required: [fast, support, message]
+      additionalProperties: false
     SessionConfiguration:
       type: object
       properties:
@@ -7410,6 +7505,9 @@ components:
           - type: string
             maxLength: 100
           - type: 'null'
+        fast:
+          type: boolean
+          description: Provider fast-mode setting; defaults off and may affect billing.
         context_window:
           description: Tokens this session compacts against instead of the model's catalogued window. Null uses
             the model's window.
@@ -7435,7 +7533,7 @@ components:
           $ref: '#/components/schemas/SelectionOverrides'
         revision:
           $ref: '#/components/schemas/ID'
-      required: [id, name, workspace, provider_profile, model, effort, preferences, selection, revision]
+      required: [id, name, workspace, provider_profile, model, effort, fast, preferences, selection, revision]
       additionalProperties: false
       examples:
       - id: 01a0fcea-2b00-7000-8000-000000000001
@@ -7444,6 +7542,7 @@ components:
         provider_profile: personal
         model: example-model
         effort: null
+        fast: false
         preferences:
           pinned: false
           pin_order: null
@@ -7482,6 +7581,9 @@ components:
           - type: string
             maxLength: 100
           - type: 'null'
+        fast:
+          type: boolean
+          description: Enable provider fast mode; enabling requires a supported capability and may affect billing.
         context_window:
           description: Tokens this session compacts against instead of the model's catalogued window. Null uses
             the model's window.

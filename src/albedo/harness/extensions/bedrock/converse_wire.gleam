@@ -2,6 +2,7 @@
 //// precedence over the portable chat projection, so signatures and opaque
 //// reasoning survive tool steps and process restarts.
 
+import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
@@ -40,8 +41,31 @@ pub fn encode_for_operation(
   request: types.Request,
   streaming: Bool,
 ) -> Result(openai_api.Exchange, types.Error) {
+  encode_exchange(auth, base_url, now, request, streaming, False)
+}
+
+/// The session opt-in is explicit and validated before authentication/signing.
+pub fn encode_for_mode(
+  auth: wire.Auth,
+  base_url: String,
+  now: Int,
+  request: types.Request,
+  fast_mode: Bool,
+) -> Result(openai_api.Exchange, types.Error) {
+  encode_exchange(auth, base_url, now, request, True, fast_mode)
+}
+
+fn encode_exchange(
+  auth: wire.Auth,
+  base_url: String,
+  now: Int,
+  request: types.Request,
+  streaming: Bool,
+  fast_mode: Bool,
+) -> Result(openai_api.Exchange, types.Error) {
   use #(host, region, service) <- result.try(target(base_url))
-  use body_tree <- result.try(encode_body(request))
+  use _ <- result.try(fast.validate(base_url, request, fast_mode))
+  use body_tree <- result.try(encode_body_for_mode(request, fast_mode))
   let path = operation_path(request.model, streaming)
   let body = string_tree.to_string(body_tree)
   use auth_headers <- result.try(case auth {
@@ -147,6 +171,13 @@ pub fn validate_replay(
 }
 
 pub fn encode_body(request: types.Request) -> Result(StringTree, types.Error) {
+  encode_body_for_mode(request, False)
+}
+
+fn encode_body_for_mode(
+  request: types.Request,
+  fast_mode: Bool,
+) -> Result(StringTree, types.Error) {
   use <- bool.guard(
     !valid_model_id(request.model)
       || option.unwrap(request.max_output_tokens, 8192) <= 0,
@@ -224,6 +255,16 @@ pub fn encode_body(request: types.Request) -> Result(StringTree, types.Error) {
   let fields = case reasoning_fields {
     Some(value) -> [#("additionalModelRequestFields", value), ..fields]
     None -> fields
+  }
+  let fields = case fast_mode {
+    True -> [
+      #(
+        "performanceConfig",
+        json.object([#("latency", json.string("optimized"))]),
+      ),
+      ..fields
+    ]
+    False -> fields
   }
   Ok(json.to_string_tree(json.object(fields)))
 }

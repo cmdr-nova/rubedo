@@ -2,6 +2,7 @@
 
 import albedo/daemon/configuration
 import albedo/harness/extension
+import albedo/harness/extensions/openai/fast
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/openai_api
@@ -27,7 +28,11 @@ pub fn extension() -> extension.Extension {
         list_models,
         None,
       )),
-      extension.ModelProviderPlugin(extension.ModelProvider("openai", resolve)),
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        "openai",
+        resolve,
+        Some(fast_mode),
+      )),
     ],
     extension.no_initialise,
   )
@@ -60,7 +65,13 @@ fn resolve(
       Error("imageEdge in config.json must be a positive number of pixels"),
     )
     let pool =
-      pool(context.home, context.profile, context.session, context.protocol)
+      pool_mode(
+        context.home,
+        context.profile,
+        context.session,
+        context.protocol,
+        context.fast,
+      )
     use client <- result.map(pool.current())
     let upstream =
       rotation.client_upstream(
@@ -86,12 +97,48 @@ fn resolve(
   })
 }
 
+fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
+  let pool =
+    pool_mode(
+      context.home,
+      context.profile,
+      context.session,
+      context.protocol,
+      context.fast,
+    )
+  case pool.current() {
+    Error(reason) ->
+      extension.FastUnknown(
+        "could not select an OpenAI API key account to check its endpoint: "
+        <> reason,
+      )
+    Ok(client) ->
+      case fast.supports(context.model, client.base_url) {
+        True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
+        False ->
+          extension.FastUnavailable(
+            "OpenAI Fast mode is documented only for listed models on https://api.openai.com/v1",
+          )
+      }
+  }
+}
+
 /// The profile's chosen keys; a plain profile never includes sibling accounts.
 pub fn pool(
   home: String,
   profile: String,
   session: String,
   protocol: types.Protocol,
+) -> rotation.Pool(types.Client) {
+  pool_mode(home, profile, session, protocol, False)
+}
+
+fn pool_mode(
+  home: String,
+  profile: String,
+  session: String,
+  protocol: types.Protocol,
+  fast_enabled: Bool,
 ) -> rotation.Pool(types.Client) {
   rotation.Pool(
     current: fn() {
@@ -109,7 +156,14 @@ pub fn pool(
       |> rotation.mark_limit
     },
     same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
-    stream: openai_api.stream,
+    stream: fn(client, request, on_event) {
+      use request <- result.try(fast.request_for_mode(
+        client.base_url,
+        request,
+        fast_enabled,
+      ))
+      openai_api.stream(client, request, on_event)
+    },
     reject: fn(_) { Nil },
   )
 }

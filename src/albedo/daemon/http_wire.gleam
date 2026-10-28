@@ -106,6 +106,7 @@ pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
       model -> json.string(model)
     }),
     #("effort", json.nullable(capture.info.effort, json.string)),
+    #("fast", json.bool(capture.info.fast)),
     #("status", status(capture.status)),
     #("current_progress", json.array(capture.current_progress, progress)),
     #("activity", activity(capture.activity)),
@@ -211,6 +212,7 @@ pub fn summary(
       model -> json.string(model)
     }),
     #("effort", json.nullable(info.effort, json.string)),
+    #("fast", json.bool(info.fast)),
     #("preview", session_preview(durable.preview)),
     #("status", status(status_value)),
     #("activity", activity(activity_value)),

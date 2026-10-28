@@ -50,6 +50,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
             conversation.Idle,
             None,
             None,
+            False,
           ),
         )
     })

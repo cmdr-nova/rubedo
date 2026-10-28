@@ -106,6 +106,22 @@ pub fn commands() -> List(client.Command) {
         #("/effort", client.Form("/effort")),
       ],
     ),
+    client.Command(
+      "/fast",
+      client.Mutation,
+      [],
+      client.Operation(
+        "patchFastMode",
+        Patch,
+        "/sessions/{session_id}/fast-mode",
+        [#("session_id", client.Session("/id"))],
+        [],
+        [#("If-Match", client.Session("/configuration_resource/etag"))],
+        [#("/state", client.Literal(json.string("toggle")))],
+        object_schema(["fast", "support", "message"]),
+        Some(200),
+      ),
+    ),
     configuration_read("/effort"),
     configuration_edit(
       "/effort",

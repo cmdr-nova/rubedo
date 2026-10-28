@@ -29,13 +29,14 @@ pub type Model {
     max_context: Option(Int),
     input: List(String),
     efforts: List(String),
+    service_tiers: Option(List(#(String, String))),
     visible: Bool,
     priority: Int,
   )
 }
 
 type Cache {
-  Cache(client_version: String, accounts: List(List(Model)))
+  Cache(client_version: String, accounts: dict.Dict(String, List(Model)))
 }
 
 pub type Response {
@@ -117,6 +118,7 @@ pub fn lookup(
   use cached <- option.then(cache(home) |> option.from_result)
   use found <- option.then(
     cached.accounts
+    |> dict.values
     |> list.flatten
     |> list.find(fn(item) { item.slug == model })
     |> option.from_result,
@@ -142,12 +144,94 @@ pub fn lookup(
   )
 }
 
+/// Checks only one account's freshly refreshed backend model metadata. This is
+/// intentionally independent of the merged picker list, which spans accounts.
+pub fn fast_mode(
+  home: String,
+  access: String,
+  account: String,
+  model: String,
+) -> extension.FastMode {
+  case refresh(home, access, account) {
+    Error(reason) ->
+      extension.FastUnknown(
+        "could not verify fast mode for this ChatGPT account: " <> reason,
+      )
+    Ok(Nil) -> account_fast_mode(home, account, model)
+  }
+}
+
+fn account_fast_mode(
+  home: String,
+  account: String,
+  model: String,
+) -> extension.FastMode {
+  case cache(home) {
+    Error(_) -> extension.FastUnknown("Codex model metadata is unavailable")
+    Ok(Cache(_, accounts)) ->
+      case dict.get(accounts, account) {
+        Error(_) ->
+          extension.FastUnknown(
+            "this ChatGPT account has no verified model metadata",
+          )
+        Ok(models) ->
+          case list.find(models, fn(candidate) { candidate.slug == model }) {
+            Error(_) ->
+              extension.FastUnknown(
+                "model is not listed in this ChatGPT account's current catalog",
+              )
+            Ok(model) ->
+              case model.service_tiers {
+                None ->
+                  extension.FastUnknown(
+                    "this ChatGPT account's model catalog predates service-tier metadata",
+                  )
+                Some(tiers) ->
+                  case
+                    list.find(tiers, fn(tier) {
+                      string.lowercase(tier.1) == "fast"
+                    })
+                  {
+                    Ok(tier) ->
+                      case safe_tier_id(tier.0) {
+                        True ->
+                          extension.FastAvailable(
+                            mode: tier.0,
+                            source: "fresh Codex model catalog for selected ChatGPT account",
+                          )
+                        False ->
+                          extension.FastUnknown(
+                            "the ChatGPT catalog returned an unsafe service-tier identifier",
+                          )
+                      }
+                    Error(_) ->
+                      extension.FastUnavailable(
+                        "this model's current ChatGPT account catalog does not advertise a fast service tier",
+                      )
+                  }
+              }
+          }
+      }
+  }
+}
+
 /// Every account's models, the first account's first, each slug once.
 fn models(home: String) -> List(Model) {
   case cache(home) {
-    Ok(Cache(_, accounts)) -> unique_models(accounts)
+    Ok(Cache(_, accounts)) -> unique_models(dict.values(accounts))
     Error(_) -> []
   }
+}
+
+fn safe_tier_id(id: String) -> Bool {
+  id != ""
+  && string.to_graphemes(id)
+  |> list.all(fn(character) {
+    string.contains(
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-",
+      character,
+    )
+  })
 }
 
 fn unique_models(accounts: List(List(Model))) -> List(Model) {
@@ -169,7 +253,7 @@ fn cache_decoder() -> decode.Decoder(Cache) {
   use version <- decode.optional_field("clientVersion", "", decode.string)
   use accounts <- decode.optional_field(
     "accounts",
-    [],
+    dict.new(),
     decode.dict(decode.string, {
       use models <- decode.optional_field(
         "models",
@@ -177,10 +261,15 @@ fn cache_decoder() -> decode.Decoder(Cache) {
         decode.list(model_decoder()),
       )
       decode.success(models)
-    })
-      |> decode.map(dict.values),
+    }),
   )
   decode.success(Cache(version, accounts))
+}
+
+fn service_tier_decoder() -> decode.Decoder(#(String, String)) {
+  use id <- decode.field("id", decode.string)
+  use name <- decode.optional_field("name", id, decode.string)
+  decode.success(#(id, name))
 }
 
 fn model_decoder() -> decode.Decoder(Model) {
@@ -202,6 +291,13 @@ fn model_decoder() -> decode.Decoder(Model) {
     [],
     decode.list(decode.string),
   )
+  use service_tiers <- decode.optional_field(
+    "service_tiers",
+    None,
+    decode.one_of(decode.optional(decode.list(service_tier_decoder())), or: [
+      decode.success(None),
+    ]),
+  )
   use visible <- decode.optional_field("visible", True, decode.bool)
   use priority <- decode.optional_field("priority", 1_000_000, decode.int)
   decode.success(Model(
@@ -211,6 +307,7 @@ fn model_decoder() -> decode.Decoder(Model) {
     max_context,
     input,
     usable_efforts(efforts),
+    service_tiers,
     visible,
     priority,
   ))
@@ -470,6 +567,12 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
               decode.success(effort)
             })
           })
+        let service_tiers = case dict.get(fields, "service_tiers") {
+          Error(_) -> None
+          Ok(raw_tiers) ->
+            decode.run(raw_tiers, decode.list(service_tier_decoder()))
+            |> option.from_result
+        }
         Ok(Model(
           slug,
           case name {
@@ -480,6 +583,7 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
           positive(value(fields, "max_context_window", decode.int, 0)),
           input,
           usable_efforts(efforts),
+          service_tiers,
           case dict.get(fields, "visibility") {
             Error(_) -> True
             Ok(raw) -> decode.run(raw, decode.string) == Ok("list")
@@ -499,7 +603,7 @@ fn positive(value: Int) -> Option(Int) {
 }
 
 fn encode_model(model: Model) -> json.Json {
-  json.object([
+  let fields = [
     #("slug", json.string(model.slug)),
     #("name", json.string(model.name)),
     #("context", json.nullable(model.context, json.int)),
@@ -508,7 +612,23 @@ fn encode_model(model: Model) -> json.Json {
     #("efforts", json.array(model.efforts, json.string)),
     #("visible", json.bool(model.visible)),
     #("priority", json.int(model.priority)),
-  ])
+  ]
+  let fields = case model.service_tiers {
+    None -> fields
+    Some(tiers) -> [
+      #(
+        "service_tiers",
+        json.array(tiers, fn(tier) {
+          json.object([
+            #("id", json.string(tier.0)),
+            #("name", json.string(tier.1)),
+          ])
+        }),
+      ),
+      ..fields
+    ]
+  }
+  json.object(fields)
 }
 
 fn validate_metadata(

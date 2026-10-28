@@ -106,8 +106,9 @@ fn fake_provider() -> extension.Extension {
     "credential-free fixture",
     [],
     [
-      extension.ModelProviderPlugin(
-        extension.ModelProvider("bedrock", fn(context) {
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        "bedrock",
+        fn(context) {
           Some(
             Ok(extension.Upstream(
               endpoint: "fixture",
@@ -121,8 +122,9 @@ fn fake_provider() -> extension.Extension {
               images: types.any_images,
             )),
           )
-        }),
-      ),
+        },
+        None,
+      )),
     ],
     extension.no_initialise,
   )
@@ -140,6 +142,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
       conversation.Idle,
       None,
       None,
+      False,
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.create(ledger, info)

@@ -42,6 +42,7 @@ pub type Info {
     stage: Stage,
     last_assistant_at: Option(Int),
     effort: Option(String),
+    fast: Bool,
   )
 }
 
@@ -426,7 +427,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
       store.transaction(db, fn() {
         use _ <- result.try(store.exec(
           db,
-          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq);"
+          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,fast INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0,1)),activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq);"
             <> images.schema
             <> requests.schema
             <> operations.schema
@@ -1018,7 +1019,7 @@ pub fn assign_session_provider(
 /// What `info_decoder` reads. A name someone gave the session outranks the
 /// title its latest message suggests.
 pub const info_columns =
-  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort"
+  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast"
 
 /// Decodes `info_columns`.
 pub fn info_decoder() -> decode.Decoder(Info) {
@@ -1031,6 +1032,7 @@ pub fn info_decoder() -> decode.Decoder(Info) {
   use stage <- decode.field(6, decode.string)
   use last_assistant_at <- decode.field(7, decode.optional(decode.int))
   use effort <- decode.field(8, decode.optional(decode.string))
+  use fast <- decode.field(9, sqlight.decode_bool())
   decode.success(Info(
     id,
     title,
@@ -1044,6 +1046,7 @@ pub fn info_decoder() -> decode.Decoder(Info) {
     parse_stage(stage),
     last_assistant_at,
     effort,
+    fast,
   ))
 }
 
@@ -1219,7 +1222,7 @@ pub fn create(store: store.Store, info: Info) -> Result(Nil, String) {
 fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
   store.run(
     db,
-    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,activity_seq,last_assistant_at,effort,created_at,activity_at) SELECT ?,?,?,?,?,?,COALESCE(MAX(activity_seq),0)+1,?,?,?,? FROM sessions",
+    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,fast,activity_seq,last_assistant_at,effort,created_at,activity_at) SELECT ?,?,?,?,?,?,?,COALESCE(MAX(activity_seq),0)+1,?,?,?,? FROM sessions",
     [
       sqlight.text(info.id),
       sqlight.text(info.title),
@@ -1227,6 +1230,10 @@ fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
       sqlight.text(info.provider),
       sqlight.text(info.model),
       sqlight.text(protocol(info.protocol)),
+      sqlight.int(case info.fast {
+        True -> 1
+        False -> 0
+      }),
       sqlight.nullable(sqlight.int, info.last_assistant_at),
       sqlight.nullable(sqlight.text, info.effort),
       sqlight.int(usage.now()),

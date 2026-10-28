@@ -60,6 +60,18 @@ pub fn change(
       patch.selection.extensions,
       runtime.installed(state.host),
     ))
+    // A new model/profile must not inherit a previous billable opt-in.
+    let candidate = case
+      patch.fast == None
+      && {
+        candidate.provider_profile != current.provider_profile
+        || candidate.model != current.model
+      }
+    {
+      True -> config.Configuration(..candidate, fast: False)
+      False -> candidate
+    }
+    let fast_changed = candidate.fast != current.fast
     let model_changed =
       candidate.provider_profile != current.provider_profile
       || candidate.model != current.model
@@ -68,7 +80,10 @@ pub fn change(
     let selection_changed = candidate.selection != current.selection
     use _ <- result.try(
       case
-        { selection_changed || { model_changed && !is_switch(request) } }
+        {
+          selection_changed
+          || { { model_changed || fast_changed } && !is_switch(request) }
+        }
         && { turn.running(state.activity) != None || state.booting != None }
       {
         True -> Error("session_busy")
@@ -86,6 +101,38 @@ pub fn change(
         validate_model(state, candidate, patch.effort == None, request)
         |> result.map(fn(value) { #(value.0, Some(value.1), value.2) })
     })
+    use observed_provider <- result.try(
+      case
+        candidate.fast
+        && { fast_changed || model_changed || patch.fast == Some(True) }
+      {
+        False -> Ok(observed_provider)
+        True -> {
+          use provider <- result.try(configuration.named(
+            state.home,
+            candidate.provider_profile,
+          ))
+          use _ <- result.try(
+            case
+              session_provider.fast_mode(
+                state,
+                candidate.provider_profile,
+                candidate.model,
+                provider.protocol,
+                candidate.effort,
+              )
+            {
+              extension.FastAvailable(_, _) -> Ok(Nil)
+              extension.FastUnavailable(reason) ->
+                Error("fast mode unavailable: " <> reason)
+              extension.FastUnknown(reason) ->
+                Error("cannot verify fast mode: " <> reason)
+            },
+          )
+          Ok(Some(provider))
+        }
+      },
+    )
     let protocol = case observed_provider {
       Some(provider) -> provider.protocol
       None -> state.info.protocol
@@ -149,11 +196,18 @@ pub fn change(
         fn() { Error("settings_unavailable") },
       ),
     )
-    Ok(#(state, protocol, saved, renumbered, model_changed, window_changed))
+    Ok(#(
+      state,
+      protocol,
+      saved,
+      renumbered,
+      model_changed,
+      window_changed || fast_changed,
+    ))
   }
   case prepared {
     Error(error) -> #(state, Error(error))
-    Ok(#(state, protocol, saved, renumbered, model_changed, window_changed)) -> {
+    Ok(#(state, protocol, saved, renumbered, model_changed, context_changed)) -> {
       let history = case model_changed {
         True ->
           option.map(state.history, session_history.tag_unknown_provider(
@@ -172,9 +226,10 @@ pub fn change(
             model: saved.model,
             protocol: protocol,
             effort: saved.effort,
+            fast: saved.fast,
           ),
           history: history,
-          context: case model_changed || window_changed {
+          context: case model_changed || context_changed {
             True -> session_state.unprepared()
             False -> state.context
           },
@@ -190,7 +245,7 @@ pub fn change(
         False,
       )
       let state = state |> session_state.invalidate("session", base)
-      let state = case model_changed || window_changed {
+      let state = case model_changed || context_changed {
         True -> state |> session_state.invalidate("context", base <> "/context")
         False -> state
       }
@@ -237,6 +292,7 @@ fn request_patch(
       provider_profile: None,
       model: None,
       effort: None,
+      fast: None,
       context_window: None,
       pinned: None,
       archived: None,

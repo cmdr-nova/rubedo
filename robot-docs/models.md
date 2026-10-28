@@ -25,6 +25,67 @@ A lookup takes the session's model id and its configured provider base url. The 
 
 An answer carries the context window, the maximum output, the input modalities, the provider id, its documented API endpoint, and its expected environment variable names. Everything is reported with its source: the cached file and how the model was matched.
 
+## fast mode
+
+`/fast` is a user-only, no-argument, per-session, default-off billing-sensitive
+toggle. The UI indicator shows the saved setting; the command opens no picker or
+status page and has no model binding. The provider extension owns capability
+discovery and wire encoding; Albedo does not infer support from model names or
+reasoning-effort metadata. The HTTP read reports support as supported,
+unsupported, or unknown. Enabling is allowed only when the active provider
+explicitly reports support; disabling is
+always allowed. Switching model/provider clears it, subagents start off, and
+human-created forks preserve it. Supported modes and their sources vary by
+provider; `mode` names the provider's own advertised option, not a universal
+OpenAI service tier. Adapters without a fast-mode implementation report
+unsupported; an implemented capability check that cannot verify account/model
+support reports unknown.
+
+### Provider mappings
+
+The additional native mappings below were checked against official documentation
+on 2026-10-30 and tested offline, **not against live provider accounts**. Their
+`supported` result means documented request/model compatibility, not proof of
+account entitlement, preview enrollment, available capacity, or the actual tier
+served. These providers offer no documented equivalent of Codex's account-specific
+Fast tier advertisement. No paid inference is used as a capability probe. The
+provider validates access on the real request; its refusal is surfaced, not
+retried by Albedo as an ordinary-speed request. Some providers can themselves
+serve standard processing at quota/capacity limits, so the indicator remains
+saved intent, not a speed or billing guarantee.
+
+| Adapter | Native fast control and safety boundary | Official source |
+| --- | --- | --- |
+| Codex | Exact advertised Fast tier ID in `service_tier`, checked for the selected account and every rotated account; unchanged by the static mappings below. | [Codex models](#codex-models) |
+| OpenAI | `service_tier: "fast"`, on Responses and Chat Completions, only at `https://api.openai.com/v1` (one trailing slash allowed) and exact published Fast model IDs. Generic compatible endpoints, including Alibaba, do not inherit it. | [Fast mode](https://developers.openai.com/api/docs/guides/fast-mode), [Fast models/pricing](https://developers.openai.com/api/docs/pricing?latest-pricing=fast) |
+| Claude | Messages `speed: "fast"`, **Console API-key profiles only**. Opus 5.5 is GA for eligible Console tiers; Opus 5 and Opus 4.8 require preview access and `fast-mode-2026-02-01`. Opus 4.6 is deliberately excluded because it can accept Fast but serve standard speed. Claude Code OAuth eligibility is unverified and not enabled. | [Fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode) |
+| Perplexity | Agent API `service_tier: "priority"`, only its own explicitly listed priority models; not inferred passthrough from an upstream trainer. Unsupported models can silently ignore this field upstream, so the adapter rejects them locally. | [Agent models and service tiers](https://docs.perplexity.ai/docs/agent-api/models) |
+| Vertex | Priority PayGo headers `X-Vertex-AI-LLM-Shared-Request-Type: priority` **and** `X-Vertex-AI-LLM-Request-Type: shared`; exact documented model/location pairs only. This chooses Priority-only shared capacity, not purchased Provisioned Throughput. Ordinary regional locations are not implicitly eligible. | [Priority PayGo](https://cloud.google.com/vertex-ai/generative-ai/docs/priority-paygo) |
+| Bedrock | Converse preview `performanceConfig.latency: "optimized"`, for the US system cross-region profiles and source regions below. Not Anthropic `speed`, not a generic Priority service tier, and not Messages/Mantle. | [Latency-optimized inference](https://docs.aws.amazon.com/bedrock/latest/userguide/latency-optimized-inference.html) |
+
+Bedrock's exact implemented profile/region pairs are:
+
+- `us.anthropic.claude-3-5-haiku-20241022-v1:0`: `us-east-2`, `us-west-2`.
+- `us.meta.llama3-1-70b-instruct-v1:0`: `us-east-2`, `us-west-2`.
+- `us.meta.llama3-1-405b-instruct-v1:0`: `us-east-2`. AWS documents an 11K
+  total input/output-token ceiling; Albedo refuses an output cap already above
+  that, while AWS determines the combined total and may serve standard latency.
+- `us.amazon.nova-pro-v1:0`: `us-east-1`, `us-east-2`. The AWS page's prose and
+  table disagree about Oregon; this mapping uses the conservative table.
+
+Opaque/application-profile ARNs and unlisted IDs fail closed. Bedrock's general
+[Priority tier](https://docs.aws.amazon.com/bedrock/latest/userguide/service-tiers-inference.html)
+is a different product: the reviewed Claude model cards explicitly mark it
+unsupported, despite their shared introductory description of Priority.
+
+Exact provider allowlists live in each adapter's `fast.gleam`; they must be
+updated from those sources, not extended by model-name prefixes. Stream attempts
+recheck their actual model, endpoint/location, and credential kind before adding
+the control. Ordinary requests omit the new fields/headers, and background/search
+callers keep their existing fast-off defaults. No fast mapping was established
+in the reviewed official docs for Antigravity, OpenCode Go/Zen, or Alibaba; those
+adapters/endpoints remain unavailable rather than guessing passthrough.
+
 ## used by
 
 `rolling` compaction asks for the context window when `contextWindowTokens` is not configured, so compaction works without hand-configuring each model. An explicit setting still wins. `/context` shows the window and names where it came from; an unlisted model stays explicitly unknown.
@@ -108,7 +169,7 @@ Antigravity is not on models.dev, and its model ids and required `model_enum` la
 
 `extension.ModelsPlugin(ModelCatalog(lookup, list))` is the catalog contract. `lookup(model, endpoint)` returns facts for one model; `list(provider, endpoint)` returns ids owned by one catalog provider. The first enabled catalog with an answer wins, so a private or offline catalog can be installed ahead of models.dev.
 
-A model transport contributes `ModelProviderPlugin(ModelProvider(catalog_provider, resolve))`. `catalog_provider` is the models.dev namespace used by `/login` and `/model`; `resolve` returns the profile's `extension.Upstream`: its endpoint, the replay protocol it produces, a `stream` function over albedo's request types, `explain`, which turns a provider failure into an actionable message, and `images`, the largest image edge every request it sends accepts (`extension.any_images`, albedo's own 16384px bound, when the provider states none). `openai` builds upstreams from the shared `openai_api` client and uses `harness/rotation` over explicit key lists; a provider with another wire format supplies its own `stream`. Its extension should require the catalog or transport extension whose metadata and wire behavior it reuses. For example, `openai` declares the `openai` namespace, while `codex` also declares `openai` and inherits the shared transport through its dependency. New provider extensions get catalog-backed discovery by declaring their namespace. A provider whose backend reports its own models, as Codex does, can also answer from a `ModelsPlugin` of its own.
+A model transport contributes `ModelProviderPlugin(ModelProvider(catalog_provider, resolve, fast_mode))`. `fast_mode` is `Option(fn(ModelContext) -> FastMode)`: use `None` when the adapter does not implement fast mode, or `Some(check)` to report verified support, unsupported, or unknown for that profile/account/model. `None` reports unsupported by this adapter, not a claim about the upstream service; a failed or inconclusive implemented check stays unknown. `resolve` receives the session's `ModelContext.fast` preference and owns its protocol-specific translation; fast mode does not change reasoning effort. `catalog_provider` is the models.dev namespace used by `/login` and `/model`; `resolve` returns the profile's `extension.Upstream`: its endpoint, the replay protocol it produces, a `stream` function over albedo's request types, `explain`, which turns a provider failure into an actionable message, and `images`, the largest image edge every request it sends accepts (`extension.any_images`, albedo's own 16384px bound, when the provider states none). `openai` builds upstreams from the shared `openai_api` client and uses `harness/rotation` over explicit key lists; a provider with another wire format supplies its own `stream`. Its extension should require the catalog or transport extension whose metadata and wire behavior it reuses. For example, `openai` declares the `openai` namespace, while `codex` also declares `openai` and inherits the shared transport through its dependency. New provider extensions get catalog-backed discovery by declaring their namespace. A provider whose backend reports its own models, as Codex does, can also answer from a `ModelsPlugin` of its own.
 
 An `openai` profile declares albedo's own bound unless its `config.json` entry sets `"imageEdge"` (pixels), for an endpoint that takes smaller images; a login saves its profile through the daemon, which merges it into the stored one, so a hand-set value survives. `claude` declares 2000px, and so do `bedrock` and `antigravity`'s Claude models (`types.anthropic_images`; its Gemini models declare albedo's bound), since the rule is Anthropic's, not the route's. Anthropic takes an 8000px image on its own, but once a request carries more than 20 images every image in it, earlier turns and tool results included, must fit in 2000px, and a working session passes 20 quickly. A tool image over the limit never reaches the model: each cell carries the edge to the kernel, so `show_image` raises `ValueError: 2304x1212 image is over this model's 2000px edge limit` at the call and the model can show a smaller one (the daemon checks again and names any it still refuses under `image_errors`), and a submitted image over it is refused before the transcript keeps it.
 

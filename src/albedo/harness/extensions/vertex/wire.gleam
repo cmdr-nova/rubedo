@@ -4,6 +4,7 @@
 //// keeps text and tool calls only, each marked with Google's placeholder
 //// signature for a call this encoder cannot prove it produced.
 
+import albedo/harness/extensions/vertex/fast as vertex_fast
 import albedo/openai_api
 import albedo/openai_api/replay
 import albedo/openai_api/types.{
@@ -39,10 +40,27 @@ pub fn encode(
   location: String,
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
+  encode_for_mode(token, project, location, request, False)
+}
+
+/// Priority-only mode bypasses provisioned throughput, as Google documents.
+pub fn encode_for_mode(
+  token: String,
+  project: String,
+  location: String,
+  request: Request,
+  fast: Bool,
+) -> Result(openai_api.Exchange, Error) {
   use <- bool.guard(
     !string.contains(string.lowercase(request.model), "gemini"),
     Error(InvalidRequest(
       "this Vertex profile serves Gemini models; configure a gemini* model id",
+    )),
+  )
+  use <- bool.guard(
+    fast && !vertex_fast.supports(request.model, location),
+    Error(InvalidRequest(
+      "Google Vertex Priority PayGo is not documented for this model and endpoint",
     )),
   )
   use body <- result.try(encode_body(request))
@@ -60,6 +78,13 @@ pub fn encode(
       #("authorization", "Bearer " <> token),
       #("content-type", "application/json"),
       #("accept", "text/event-stream"),
+      ..case fast {
+        True -> [
+          #("X-Vertex-AI-LLM-Shared-Request-Type", "priority"),
+          #("X-Vertex-AI-LLM-Request-Type", "shared"),
+        ]
+        False -> []
+      }
     ],
     body,
     120_000,
@@ -129,10 +154,12 @@ pub fn encode_body(request: Request) -> Result(StringTree, Error) {
   Ok(json.to_string_tree(json.object(fields)))
 }
 
-/// The global Vertex endpoint is not a region-prefixed hostname.
+/// Global and US/EU multi-region endpoints are not region-prefixed hosts.
 pub fn endpoint(location: String) -> String {
   case location {
     "global" -> "https://aiplatform.googleapis.com"
+    "us" -> "https://aiplatform.us.rep.googleapis.com"
+    "eu" -> "https://aiplatform.eu.rep.googleapis.com"
     _ -> "https://" <> location <> "-aiplatform.googleapis.com"
   }
 }

@@ -1,10 +1,12 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
+import albedo/clock
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/erlang/process
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -111,7 +113,7 @@ fn rotate(
   pause: fn(Int) -> Nil,
 ) -> Result(types.Turn, types.Error) {
   rotation.stream(
-    codex.pool(home, session, stream),
+    codex.pool(home, session, False, stream),
     first,
     request,
     fn(_) { types.Continue },
@@ -125,6 +127,110 @@ fn drain(tried: process.Subject(String), found: List(String)) -> List(String) {
     Ok(token) -> drain(tried, [token, ..found])
     Error(_) -> list.reverse(found)
   }
+}
+
+pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", credentials)
+  let session = "fast-rotation-session"
+  let #(first_account, first) = codex_client(home, session)
+  let second_account = case first_account {
+    "account-1" -> "account-2"
+    _ -> "account-1"
+  }
+  let now = clock.os_system_ms()
+  let _ =
+    write(
+      home,
+      "codex-models.json",
+      json.to_string(
+        json.object([
+          #("clientVersion", json.string("1.2.3")),
+          #("versionCheckedAt", json.int(now)),
+          #(
+            "accounts",
+            json.object([
+              #("account-1", cached_fast_model(now, "priority")),
+              #("account-2", cached_fast_model(now, "fast")),
+            ]),
+          ),
+        ]),
+      ),
+    )
+  let tried = process.new_subject()
+  let usage_limit =
+    "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
+  let request = openai_api.request("gpt-5.5", [types.User("hi")])
+  rotation.stream(
+    codex.pool(home, session, True, fn(client, request, _) {
+      let assert types.Codex(account, _) = client.policy
+      let tier = case request.options.service_tier {
+        Some(tier) -> tier
+        None -> "missing"
+      }
+      process.send(tried, account <> ":" <> tier)
+      case account == first_account {
+        True -> Error(types.HttpError(429, usage_limit))
+        False -> Error(types.HttpError(500, "second account answered"))
+      }
+    }),
+    first,
+    request,
+    fn(_) { types.Continue },
+    rotation.Budget(8, 0, fn(_) { Nil }, False),
+    fn(_) { Nil },
+  )
+  |> should.equal(Error(types.HttpError(500, "second account answered")))
+  let assert [first_tier, second_tier] = drain(tried, [])
+  first_tier
+  |> should.equal(
+    first_account
+    <> ":"
+    <> case first_account {
+      "account-1" -> "priority"
+      _ -> "fast"
+    },
+  )
+  second_tier
+  |> should.equal(
+    second_account
+    <> ":"
+    <> case second_account {
+      "account-1" -> "priority"
+      _ -> "fast"
+    },
+  )
+  cleanup(root)
+}
+
+fn cached_fast_model(now: Int, tier_id: String) -> json.Json {
+  json.object([
+    #("fetchedAt", json.int(now)),
+    #("clientVersion", json.string("1.2.3")),
+    #(
+      "models",
+      json.array(
+        [
+          json.object([
+            #("slug", json.string("gpt-5.5")),
+            #(
+              "service_tiers",
+              json.array(
+                [
+                  json.object([
+                    #("id", json.string(tier_id)),
+                    #("name", json.string("fast")),
+                  ]),
+                ],
+                fn(value) { value },
+              ),
+            ),
+          ]),
+        ],
+        fn(value) { value },
+      ),
+    ),
+  ])
 }
 
 pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {

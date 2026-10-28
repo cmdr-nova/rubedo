@@ -65,6 +65,7 @@ fn session() -> conversation.Info {
     conversation.Idle,
     None,
     None,
+    False,
   )
 }
 

@@ -30,6 +30,7 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         provider_name,
         resolve,
+        None,
       )),
     ],
     extension.no_initialise,

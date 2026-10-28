@@ -91,6 +91,7 @@ fn apply(
       pending.model,
       provider.protocol,
       candidate.effort,
+      False,
     ))
     use inputs <- result.try(session_history.projected_for(
       loaded.history,

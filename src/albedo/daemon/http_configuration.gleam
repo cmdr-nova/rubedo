@@ -56,6 +56,7 @@ pub fn change(
       "provider_profile",
       "model",
       "effort",
+      "fast",
       "context_window",
       "preferences",
       "selection",
@@ -87,6 +88,7 @@ pub fn change(
           "provider_profile",
           "model",
           "effort",
+          "fast",
           "context_window",
           "preferences",
           "selection",
@@ -109,6 +111,7 @@ pub fn change(
             "effort",
             decode.optional(http_api.bounded_string(100, False)),
           ))
+          use fast <- decode.then(optional_edit("fast", decode.bool))
           use context_window <- decode.then(optional_edit(
             "context_window",
             decode.optional(http_api.context_window()),
@@ -141,6 +144,7 @@ pub fn change(
               provider,
               model,
               effort,
+              fast,
               context_window,
               preferences.0,
               preferences.1,
@@ -187,6 +191,7 @@ pub fn encode(value: session_configuration.Configuration) -> json.Json {
       model -> json.string(model)
     }),
     #("effort", json.nullable(value.effort, json.string)),
+    #("fast", json.bool(value.fast)),
     #("context_window", json.nullable(value.context_window, json.int)),
     #("preferences", preferences(value.preferences, False)),
     #("selection", selection(value.selection)),

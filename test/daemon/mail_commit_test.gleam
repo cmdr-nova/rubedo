@@ -34,6 +34,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
       conversation.Idle,
       None,
       None,
+      False,
     )
   let assert Ok(_) = conversation.create(ledger, parent)
   let assert Ok(_) =

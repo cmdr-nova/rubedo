@@ -1043,6 +1043,18 @@ type FailureEvent struct {
 	Type string     `json:"type"`
 }
 
+// FastMode defines model for FastMode.
+type FastMode struct {
+	Fast    bool   `json:"fast"`
+	Message string `json:"message"`
+	Support struct {
+		Detail *string `json:"detail,omitempty" nullable:"true"`
+		Mode   *string `json:"mode,omitempty" nullable:"true"`
+		Source *string `json:"source,omitempty" nullable:"true"`
+		Status string  `json:"status"`
+	} `json:"support"`
+}
+
 // FileDiff defines model for FileDiff.
 type FileDiff struct {
 	Added   Counter `json:"added"`
@@ -2669,6 +2681,7 @@ type Session struct {
 
 	// FamilyRevision Opaque identity. Never infer a resource type or route from its contents.
 	FamilyRevision ID       `json:"family_revision"`
+	Fast           bool     `json:"fast"`
 	Glances        []Glance `json:"glances"`
 
 	// History Examples: {"high_water":0,"items":[],"newer":null,"older":null}
@@ -2747,11 +2760,14 @@ type SessionCompactedEvent struct {
 	Type     string                `json:"type"`
 }
 
-// SessionConfiguration Examples: {"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
+// SessionConfiguration Examples: {"effort":null,"fast":false,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
 type SessionConfiguration struct {
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
 	ContextWindow *int64  `json:"context_window,omitempty" nullable:"true"`
 	Effort        *string `json:"effort" nullable:"true"`
+
+	// Fast Provider fast-mode setting; defaults off and may affect billing.
+	Fast bool `json:"fast"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID    ID  `json:"id"`
@@ -2782,7 +2798,7 @@ type SessionConfigurationResource struct {
 	// URL Daemon-relative URL, including any representation query. No foreign origin or fragment.
 	URL ResourceURL `json:"url"`
 
-	// Value Examples: {"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
+	// Value Examples: {"effort":null,"fast":false,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
 	Value SessionConfiguration `json:"value"`
 }
 
@@ -2924,6 +2940,9 @@ type SessionPatch struct {
 	ContextWindow *int64  `json:"context_window,omitempty" nullable:"true"`
 	Effort        *string `json:"effort,omitempty" nullable:"true"`
 
+	// Fast Enable provider fast mode; enabling requires a supported capability and may affect billing.
+	Fast *bool `json:"fast,omitempty"`
+
 	// Model Opaque identity. Never infer a resource type or route from its contents.
 	Model       *ID              `json:"model,omitempty"`
 	Name        *string          `json:"name,omitempty" nullable:"true"`
@@ -3027,6 +3046,7 @@ type SessionSummary struct {
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
 	Depth           int64          `json:"depth"`
 	Effort          *string        `json:"effort" nullable:"true"`
+	Fast            bool           `json:"fast"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID ID `json:"id"`
@@ -4058,6 +4078,17 @@ type GetContextParams struct {
 	Next    *Next    `form:"next,omitempty" json:"next,omitempty"`
 }
 
+// PatchFastModeApplicationMergePatchPlusJSONBody defines parameters for PatchFastMode.
+type PatchFastModeApplicationMergePatchPlusJSONBody struct {
+	State string `json:"state"`
+}
+
+// PatchFastModeParams defines parameters for PatchFastMode.
+type PatchFastModeParams struct {
+	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
 // GetSessionFileParams defines parameters for GetSessionFile.
 type GetSessionFileParams struct {
 	// Path Absolute on the workspace's machine, relative to the workspace, `~/...` in a local workspace, or the host-prefixed spelling `path` answers with.
@@ -4220,6 +4251,9 @@ type CreateSessionJSONRequestBody = SessionCreationRequest
 
 // CompactSessionJSONRequestBody defines body for CompactSession for application/json ContentType.
 type CompactSessionJSONRequestBody = CompactionRequest
+
+// PatchFastModeApplicationMergePatchPlusJSONRequestBody defines body for PatchFastMode for application/merge-patch+json ContentType.
+type PatchFastModeApplicationMergePatchPlusJSONRequestBody PatchFastModeApplicationMergePatchPlusJSONBody
 
 // PutInputJSONRequestBody defines body for PutInput for application/json ContentType.
 type PutInputJSONRequestBody = InputRequest
@@ -5181,6 +5215,39 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /sessions/{session_id}/context-window (the `GetContextWindow` operationId).
 	GetContextWindow(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetFastMode Read fast-mode state and provider capability
+	//
+	// Corresponds with GET /sessions/{session_id}/fast-mode (the `GetFastMode` operationId).
+	GetFastMode(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchFastModeWithBody Change session fast mode
+	//
+	// Conditional, user-facing configuration change. Requires the session
+	// configuration ETag. Enabling is rejected unless the provider reports
+	// fast mode supported; unknown capability is not inferred. Disabling is
+	// always allowed. `toggle` inverts the state protected by If-Match; replaying
+	// a successful toggle with the old ETag is refused rather than toggling twice.
+	// This setting can affect provider billing.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /sessions/{session_id}/fast-mode (the `PatchFastMode` operationId).
+	PatchFastModeWithBody(ctx context.Context, sessionID ID, params *PatchFastModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchFastModeWithApplicationMergePatchPlusJSONBody Change session fast mode
+	//
+	// Conditional, user-facing configuration change. Requires the session
+	// configuration ETag. Enabling is rejected unless the provider reports
+	// fast mode supported; unknown capability is not inferred. Disabling is
+	// always allowed. `toggle` inverts the state protected by If-Match; replaying
+	// a successful toggle with the old ETag is refused rather than toggling twice.
+	// This setting can affect provider billing.
+	//
+	// Takes a body of the `application/merge-patch+json` content type.
+	//
+	// Corresponds with PATCH /sessions/{session_id}/fast-mode (the `PatchFastMode` operationId).
+	PatchFastModeWithApplicationMergePatchPlusJSONBody(ctx context.Context, sessionID ID, params *PatchFastModeParams, body PatchFastModeApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSessionFile Read a text file in the session's workspace
 	//
@@ -7351,6 +7418,69 @@ func (c *Client) GetContext(ctx context.Context, sessionID ID, params *GetContex
 // Corresponds with GET /sessions/{session_id}/context-window (the `GetContextWindow` operationId).
 func (c *Client) GetContextWindow(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetContextWindowRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetFastMode Read fast-mode state and provider capability
+//
+// Corresponds with GET /sessions/{session_id}/fast-mode (the `GetFastMode` operationId).
+func (c *Client) GetFastMode(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetFastModeRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchFastModeWithBody Change session fast mode
+//
+// Conditional, user-facing configuration change. Requires the session
+// configuration ETag. Enabling is rejected unless the provider reports
+// fast mode supported; unknown capability is not inferred. Disabling is
+// always allowed. `toggle` inverts the state protected by If-Match; replaying
+// a successful toggle with the old ETag is refused rather than toggling twice.
+// This setting can affect provider billing.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /sessions/{session_id}/fast-mode (the `PatchFastMode` operationId).
+func (c *Client) PatchFastModeWithBody(ctx context.Context, sessionID ID, params *PatchFastModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchFastModeRequestWithBody(c.Server, sessionID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchFastModeWithApplicationMergePatchPlusJSONBody Change session fast mode
+//
+// Conditional, user-facing configuration change. Requires the session
+// configuration ETag. Enabling is rejected unless the provider reports
+// fast mode supported; unknown capability is not inferred. Disabling is
+// always allowed. `toggle` inverts the state protected by If-Match; replaying
+// a successful toggle with the old ETag is refused rather than toggling twice.
+// This setting can affect provider billing.
+//
+// Takes a body of the `application/merge-patch+json` content type.
+//
+// Corresponds with PATCH /sessions/{session_id}/fast-mode (the `PatchFastMode` operationId).
+func (c *Client) PatchFastModeWithApplicationMergePatchPlusJSONBody(ctx context.Context, sessionID ID, params *PatchFastModeParams, body PatchFastModeApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchFastModeRequestWithApplicationMergePatchPlusJSONBody(c.Server, sessionID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12524,6 +12654,100 @@ func NewGetContextWindowRequest(server string, sessionID ID) (*http.Request, err
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetFastModeRequest constructs an http.Request for the GetFastMode method
+func NewGetFastModeRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/fast-mode", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPatchFastModeRequestWithApplicationMergePatchPlusJSONBody calls the generic PatchFastMode builder with application/merge-patch+json body
+func NewPatchFastModeRequestWithApplicationMergePatchPlusJSONBody(server string, sessionID ID, params *PatchFastModeParams, body PatchFastModeApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchFastModeRequestWithBody(server, sessionID, params, "application/merge-patch+json", bodyReader)
+}
+
+// NewPatchFastModeRequestWithBody constructs an http.Request for the PatchFastMode method, with any body, and a specified content type
+func NewPatchFastModeRequestWithBody(server string, sessionID ID, params *PatchFastModeParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/fast-mode", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
 	}
 
 	return req, nil

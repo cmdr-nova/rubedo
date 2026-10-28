@@ -37,6 +37,7 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         "antigravity",
         resolve,
+        None,
       )),
       extension.SearchPlugin(web_search.Provider(
         "antigravity",

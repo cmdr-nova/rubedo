@@ -179,6 +179,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
       "anthropic.claude-opus-4-6-v1",
       types.ChatCompletions,
       None,
+      False,
     ))
   upstream
 }

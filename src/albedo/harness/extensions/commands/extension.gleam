@@ -34,6 +34,7 @@ pub fn extension() -> extension.Extension {
         compact_at(),
         raise_cap(),
         effort(),
+        fast(),
         rename(),
         accounts(),
       ]),
@@ -115,6 +116,14 @@ fn effort() -> Command {
       })
       Ok(Data(value))
     },
+  )
+}
+
+fn fast() -> Command {
+  command.resource(
+    "/fast",
+    "Toggle fast mode for this session (user only; may affect provider billing).",
+    [],
   )
 }
 

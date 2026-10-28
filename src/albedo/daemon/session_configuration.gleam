@@ -39,6 +39,7 @@ pub type Configuration {
     provider_profile: String,
     model: String,
     effort: Option(String),
+    fast: Bool,
     /// The window compaction measures against, instead of the model's.
     context_window: Option(Int),
     revision: Int,
@@ -67,6 +68,7 @@ pub type Patch {
     provider_profile: Option(String),
     model: Option(String),
     effort: Option(Option(String)),
+    fast: Option(Bool),
     context_window: Option(Option(Int)),
     pinned: Option(Bool),
     archived: Option(Bool),
@@ -146,6 +148,7 @@ pub fn apply(current: Configuration, patch: Patch) -> Configuration {
     ),
     model: option.unwrap(patch.model, current.model),
     effort: option.unwrap(patch.effort, current.effort),
+    fast: option.unwrap(patch.fast, current.fast),
     context_window: option.unwrap(patch.context_window, current.context_window),
     preferences: preferences,
     selection: Selection(
@@ -240,13 +243,17 @@ pub fn commit_in(
         use _ <- result.try(
           store.run(
             db,
-            "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1 WHERE id=?",
+            "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,fast=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1 WHERE id=?",
             [
               nullable_text(candidate.name),
               sqlight.text(candidate.provider_profile),
               sqlight.text(candidate.model),
               sqlight.text(types.protocol_name(edit.protocol)),
               nullable_text(candidate.effort),
+              sqlight.int(case candidate.fast {
+                True -> 1
+                False -> 0
+              }),
               sqlight.nullable(sqlight.int, candidate.context_window),
               sqlight.int(case pinned {
                 True -> 1
@@ -507,7 +514,7 @@ pub fn read_in(
   use selection <- result.try(selection_in(db, id))
   store.one(
     db,
-    "SELECT name,title,COALESCE(desired_workspace,cwd),COALESCE(provider,''),model,effort,config_revision,pinned,pin_order,archived,opens,context_window FROM sessions WHERE id=?",
+    "SELECT name,title,COALESCE(desired_workspace,cwd),COALESCE(provider,''),model,effort,config_revision,pinned,pin_order,archived,opens,context_window,fast FROM sessions WHERE id=?",
     [sqlight.text(id)],
     {
       use name <- decode.field(0, decode.optional(decode.string))
@@ -522,6 +529,7 @@ pub fn read_in(
       use archived <- decode.field(9, sqlight.decode_bool())
       use opens <- decode.field(10, decode.int)
       use context_window <- decode.field(11, decode.optional(decode.int))
+      use fast <- decode.field(12, sqlight.decode_bool())
       decode.success(Configuration(
         id,
         option.then(name, clean_name),
@@ -530,6 +538,7 @@ pub fn read_in(
         provider,
         model,
         effort,
+        fast,
         context_window,
         revision,
         family,

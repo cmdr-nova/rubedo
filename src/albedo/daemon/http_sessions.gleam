@@ -30,8 +30,10 @@ import albedo/harness/command
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
+import gleam/http.{Get, Patch}
 import gleam/http/request
 import gleam/http/response
 import gleam/int
@@ -1237,6 +1239,108 @@ pub fn patch(
         http_configuration.etag(changed.0.configuration),
       ),
     )
+  }
+  http_api.answer(outcome)
+}
+
+pub fn fast_mode(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use worker <- result.try(
+      registry.lookup(registry, id) |> result.map_error(http_api.failure),
+    )
+    case req.method {
+      Get -> {
+        use _ <- result.try(case bit_array.byte_size(req.body) {
+          0 -> Ok(Nil)
+          _ -> Error(http_api.invalid("GET fast-mode does not accept a body"))
+        })
+        use #(body, configuration) <- result.try(
+          session.read_fast_resource(worker)
+          |> result.map_error(http_api.failure),
+        )
+        Ok(
+          http_api.reply(200, body)
+          |> response.set_header("etag", http_configuration.etag(configuration)),
+        )
+      }
+      Patch -> {
+        use state <- result.try(
+          http_api.body(req, ["state"], {
+            use state <- decode.field("state", decode.string)
+            decode.success(state)
+          })
+          |> result.map_error(fn(_) {
+            http_api.invalid("state must be on, off, or toggle")
+          }),
+        )
+        use _ <- result.try(case state {
+          "on" | "off" | "toggle" -> Ok(Nil)
+          _ -> Error(http_api.invalid("state must be on, off, or toggle"))
+        })
+        use host <- result.try(
+          registry.host(registry) |> result.map_error(http_api.failure),
+        )
+        use observed <- result.try(
+          conversation.capture(runtime.ledger(host), id)
+          |> result.map_error(http_api.failure),
+        )
+        use _ <- result.try(http_api.require_match(
+          req,
+          http_configuration.etag(observed.configuration),
+        ))
+        // Invert the configuration protected by If-Match, not a client-side
+        // snapshot. The session owner checks this version again before saving.
+        let enabled = case state {
+          "on" -> True
+          "off" -> False
+          _ -> !observed.configuration.fast
+        }
+        let version =
+          session_configuration.Version(
+            observed.configuration.revision,
+            observed.family.revision,
+          )
+        use _ <- result.try(
+          session.change_configuration(
+            worker,
+            version,
+            session_configuration.Patch(
+              name: None,
+              provider_profile: None,
+              model: None,
+              effort: None,
+              fast: Some(enabled),
+              context_window: None,
+              pinned: None,
+              archived: None,
+              pin_before: None,
+              selection: session_configuration.SelectionPatch(
+                None,
+                None,
+                None,
+                None,
+              ),
+              catalog_revision: None,
+            ),
+          )
+          |> result.map_error(http_api.failure),
+        )
+        use #(body, configuration) <- result.try(
+          session.read_fast_resource(worker)
+          |> result.map_error(http_api.failure),
+        )
+        Ok(
+          http_api.reply(200, body)
+          |> response.set_header("etag", http_configuration.etag(configuration)),
+        )
+      }
+      _ -> Error(http_api.invalid("fast-mode supports GET and PATCH"))
+    }
   }
   http_api.answer(outcome)
 }

@@ -14,6 +14,45 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
+// The command catalog may add session resources, but that must not let an
+// extension page edit another session or broaden access to platform settings.
+func TestDeclaredFastModeMutationStaysInsideCapturedSession(t *testing.T) {
+	var delivered atomic.Int32
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		delivered.Add(1)
+		if r.Method != http.MethodPatch || r.URL.Path != "/sessions/owner/fast-mode" {
+			t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"message":"fast mode disabled"}`)
+	})
+	owner := &Session{ID: "owner"}
+	for _, scenario := range []struct {
+		name, method, route string
+		session             *Session
+		allowed             bool
+	}{
+		{"own fast mode", http.MethodPatch, "/sessions/owner/fast-mode", owner, true},
+		{"other session", http.MethodPatch, "/sessions/other/fast-mode", owner, false},
+		{"no captured session", http.MethodPatch, "/sessions/owner/fast-mode", nil, false},
+		{"wrong method", http.MethodPost, "/sessions/owner/fast-mode", owner, false},
+		{"other session field", http.MethodPatch, "/sessions/owner", owner, false},
+		{"platform settings", http.MethodPatch, "/settings", owner, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			before := delivered.Load()
+			action := PageAction{Operation: protocol.ActionOperation{Method: scenario.method, PathTemplate: scenario.route, ResultSchema: json.RawMessage(`{}`)}}
+			_, err := ExecutePageAction(t.Context(), conn, PageActionRequest{Action: action, Session: scenario.session})
+			if scenario.allowed {
+				if err != nil || delivered.Load() != before+1 {
+					t.Fatalf("own edit rejected: %v", err)
+				}
+			} else if err == nil || delivered.Load() != before {
+				t.Fatalf("out-of-scope mutation reached the daemon: %v", err)
+			}
+		})
+	}
+}
+
 func TestDeclaredActionRejectsOverlappingBodyBindingsBeforeDelivery(t *testing.T) {
 	var delivered atomic.Int32
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {

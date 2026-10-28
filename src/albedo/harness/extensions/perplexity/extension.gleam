@@ -8,6 +8,7 @@
 
 import albedo/harness/extension
 import albedo/harness/extensions/models/extension as models
+import albedo/harness/extensions/perplexity/fast
 import albedo/harness/extensions/perplexity/search
 import albedo/harness/extensions/perplexity/wire
 import albedo/harness/rotation
@@ -38,6 +39,7 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         provider_name,
         resolve,
+        Some(fast_mode),
       )),
       extension.SearchPlugin(web_search.Provider(
         provider_name,
@@ -59,7 +61,8 @@ fn resolve(
     "Perplexity",
     types.Responses,
     fn() {
-      let pool = pool(context.home, context.profile, context.session)
+      let pool =
+        pool_mode(context.home, context.profile, context.session, context.fast)
       use client <- result.try(pool.current())
       Ok(
         rotation.client_upstream(
@@ -93,11 +96,38 @@ fn output_cap(request: types.Request) -> types.Request {
   }
 }
 
+fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
+  let pool = pool(context.home, context.profile, context.session)
+  case pool.current() {
+    Error(reason) ->
+      extension.FastUnknown(
+        "could not select a Perplexity API key account: " <> reason,
+      )
+    Ok(_) ->
+      case fast.supports(context.model) {
+        True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
+        False ->
+          extension.FastUnavailable(
+            "Perplexity priority tier is documented only for listed Agent API models",
+          )
+      }
+  }
+}
+
 /// The profile's pinned account, explicit rotation, or single plain key.
 pub fn pool(
   home: String,
   profile: String,
   session: String,
+) -> rotation.Pool(types.Client) {
+  pool_mode(home, profile, session, False)
+}
+
+fn pool_mode(
+  home: String,
+  profile: String,
+  session: String,
+  fast_enabled: Bool,
 ) -> rotation.Pool(types.Client) {
   rotation.Pool(
     current: fn() {
@@ -115,7 +145,7 @@ pub fn pool(
     },
     same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
     stream: fn(client, request, on_event) {
-      wire.stream(client, output_cap(request), on_event)
+      wire.stream_for_mode(client, output_cap(request), fast_enabled, on_event)
     },
     reject: fn(_) { Nil },
   )

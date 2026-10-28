@@ -28,6 +28,7 @@ pub fn create(host: runtime.Runtime, id: String, workspace: String) -> Nil {
         conversation.Idle,
         None,
         None,
+        False,
       ),
     )
   Nil

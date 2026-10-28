@@ -15,6 +15,7 @@ import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire
+import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/claude/stream as claude_stream
@@ -39,10 +40,27 @@ pub fn extension() -> extension.Extension {
       extension.ModelProviderPlugin(extension.ModelProvider(
         "amazon-bedrock",
         resolve,
+        Some(fast_mode),
       )),
     ],
     extension.no_initialise,
   )
+}
+
+fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
+  case configuration.settings(context.home, context.profile, config_decoder()) {
+    Error(reason) -> extension.FastUnknown(reason)
+    Ok(config) if config.api != "converse" ->
+      extension.FastUnavailable(
+        "Bedrock fast mode is implemented only for Converse latency-optimized inference",
+      )
+    Ok(config) -> {
+      case effective_base_url(config.base_url, aws_profile.region()) {
+        Ok(base_url) -> fast.capability(base_url, context.model)
+        Error(reason) -> extension.FastUnknown(reason)
+      }
+    }
+  }
 }
 
 fn resolve(
@@ -81,15 +99,17 @@ fn resolve(
             // Reject unsupported controls and invalid bodies before invoking
             // any credential process. The signed encoder repeats this local
             // encoding; no provider or credential probe is a preflight.
+            use _ <- result.try(fast.validate(base_url, request, context.fast))
             use _ <- result.try(converse_wire.encode_body(request))
             use auth <- result.try(
               authenticate(config) |> result.map_error(types.InvalidRequest),
             )
-            use exchange <- result.try(converse_wire.encode(
+            use exchange <- result.try(converse_wire.encode_for_mode(
               auth,
               base_url,
               clock.system_seconds(),
               request,
+              context.fast,
             ))
             converse_http.exchange(
               exchange,
@@ -98,6 +118,12 @@ fn resolve(
             )
           }
           _ -> {
+            use <- bool.guard(
+              context.fast,
+              Error(types.InvalidRequest(
+                "fast mode is not implemented for Bedrock Messages",
+              )),
+            )
             use auth <- result.try(
               authenticate(config) |> result.map_error(types.InvalidRequest),
             )

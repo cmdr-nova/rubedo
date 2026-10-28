@@ -174,6 +174,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/fast-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** Read fast-mode state and provider capability */
+        get: operations["getFastMode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change session fast mode
+         * @description Conditional, user-facing configuration change. Requires the session
+         *     configuration ETag. Enabling is rejected unless the provider reports
+         *     fast mode supported; unknown capability is not inferred. Disabling is
+         *     always allowed. `toggle` inverts the state protected by If-Match; replaying
+         *     a successful toggle with the old ETag is refused rather than toggling twice.
+         *     This setting can affect provider billing.
+         */
+        patch: operations["patchFastMode"];
+        trace?: never;
+    };
     "/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -2245,6 +2273,7 @@ export interface components {
             provider_profile: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
             effort: string | null;
+            fast: boolean;
             status: components["schemas"]["SessionStatus"];
             preview: components["schemas"]["Preview"];
             preferences: components["schemas"]["SessionPreferences"];
@@ -2366,6 +2395,17 @@ export interface components {
                 };
             };
         };
+        FastMode: {
+            fast: boolean;
+            support: {
+                /** @enum {string} */
+                status: "supported" | "unsupported" | "unknown";
+                mode?: string | null;
+                source?: string | null;
+                detail?: string | null;
+            };
+            message: string;
+        };
         /**
          * @example {
          *       "id": "01a0fcea-2b00-7000-8000-000000000001",
@@ -2374,6 +2414,7 @@ export interface components {
          *       "provider_profile": "personal",
          *       "model": "example-model",
          *       "effort": null,
+         *       "fast": false,
          *       "preferences": {
          *         "pinned": false,
          *         "pin_order": null,
@@ -2396,6 +2437,8 @@ export interface components {
             provider_profile: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
             effort: string | null;
+            /** @description Provider fast-mode setting; defaults off and may affect billing. */
+            fast: boolean;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
             preferences: {
@@ -2430,6 +2473,8 @@ export interface components {
             provider_profile?: components["schemas"]["ID"];
             model?: components["schemas"]["ID"];
             effort?: string | null;
+            /** @description Enable provider fast mode; enabling requires a supported capability and may affect billing. */
+            fast?: boolean;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
             preferences?: components["schemas"]["PreferencePatch"];
@@ -5541,6 +5586,69 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
+        };
+    };
+    getFastMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current setting and capability observation. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FastMode"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+        };
+    };
+    patchFastMode: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": {
+                    /** @enum {string} */
+                    state: "on" | "off" | "toggle";
+                };
+            };
+        };
+        responses: {
+            /** @description Fast-mode state and current provider capability. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FastMode"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
+            428: components["responses"]["Problem428"];
         };
     };
     getSession: {

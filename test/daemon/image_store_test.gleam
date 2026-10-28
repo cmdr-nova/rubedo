@@ -53,6 +53,7 @@ fn session(id: String) -> conversation.Info {
     conversation.Idle,
     None,
     None,
+    False,
   )
 }
 

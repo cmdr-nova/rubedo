@@ -160,6 +160,12 @@ pub fn encode_with_policy(
       }
     }
   }
+  let fields = case policy {
+    OpenAI | Codex(_, _) ->
+      optional(fields, "service_tier", options.service_tier, json.string)
+    types.OpenCodeGo(_, _) | types.OpenCodeZen(_, _, _) | types.Mistral(_) ->
+      fields
+  }
   Ok(json.to_string_tree(json.object(fields)))
 }
 

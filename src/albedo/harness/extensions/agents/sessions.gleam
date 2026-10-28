@@ -89,7 +89,7 @@ fn listed(
     [sqlight.text(cwd), sqlight.text(cwd)],
     {
       use info <- decode.then(conversation.info_decoder())
-      use name <- decode.field(9, decode.string)
+      use name <- decode.field(10, decode.string)
       decode.success(#(info, name))
     },
   )

@@ -87,6 +87,7 @@ settle() {
 suite "gleam test" gleam test
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
+suite "web command parsing" node --test web/scripts/commands.test.mjs
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$ALBEDO_TEST_GO_JOBS"

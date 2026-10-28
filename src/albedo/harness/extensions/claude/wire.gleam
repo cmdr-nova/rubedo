@@ -1,6 +1,7 @@
 //// Albedo chat history into Anthropic Messages. Replay preserves Claude's
 //// signed thinking blocks; foreign-model turns replay as text and tool calls.
 
+import albedo/harness/extensions/claude/fast as fast_mode
 import albedo/harness/extensions/claude/schema
 import albedo/harness/rotation
 import albedo/openai_api
@@ -76,12 +77,30 @@ pub fn encode_with(
   request: types.Request,
   hosted: List(Json),
 ) -> Result(openai_api.Exchange, types.Error) {
+  encode_for_mode(home, auth, request, hosted, False)
+}
+
+/// Explicitly request documented Anthropic Fast mode; ordinary encoders retain
+/// their prior request bytes and headers by delegating with `fast = False`.
+pub fn encode_for_mode(
+  home: String,
+  auth: Auth,
+  request: types.Request,
+  hosted: List(Json),
+  fast: Bool,
+) -> Result(openai_api.Exchange, types.Error) {
   let #(_, secret) = auth_header(auth)
   use <- bool.guard(
     secret == ""
       || string.contains(secret, "\r")
       || string.contains(secret, "\n"),
     Error(types.InvalidRequest("invalid Claude credential")),
+  )
+  use <- bool.guard(
+    fast && { !is_api_key(auth) || fast_mode.for_model(request.model) == None },
+    Error(types.InvalidRequest(
+      "Claude Fast mode requires a documented exact model id and Console API key",
+    )),
   )
   let files = Files(home, owner(auth))
   use history <- result.try(
@@ -147,6 +166,10 @@ pub fn encode_with(
     ])
   let fields =
     list.flatten([
+      case fast {
+        True -> [#("speed", json.string("fast"))]
+        False -> []
+      },
       [
         #("model", json.string(request.model)),
         #("messages", json.preprocessed_array(messages)),
@@ -268,6 +291,10 @@ pub fn encode_with(
         Some(_) -> ["effort-2025-11-24"]
         None -> []
       },
+      case fast && request.model != "claude-opus-5-5" {
+        True -> ["fast-mode-2026-02-01"]
+        False -> []
+      },
       ["extended-cache-ttl-2025-04-11"],
     ])
   use <- bool.guard(
@@ -291,6 +318,13 @@ pub fn encode_with(
     8 * 1024 * 1024,
     True,
   ))
+}
+
+fn is_api_key(auth: Auth) -> Bool {
+  case auth {
+    ApiKey(_) -> True
+    Subscription(..) -> False
+  }
 }
 
 fn add(

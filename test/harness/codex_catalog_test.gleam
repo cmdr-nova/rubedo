@@ -1,6 +1,8 @@
 //// Authenticated fixed endpoints cannot use the E2E loopback provider. Scripted
 //// HTTP responses and real files catch refresh ordering, retention, and failures.
 
+import albedo/clock
+import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -63,6 +65,140 @@ pub fn upstream_rows_keep_valid_duplicates_and_independent_facts_test() -> Bool 
   let assert None = duplicate.max_context
   let assert [] = duplicate.input
   let assert False = duplicate.visible
+}
+
+pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
+  let home = temporary_home()
+  let now = clock.os_system_ms()
+  seed(
+    home,
+    json.to_string(
+      json.object([
+        #("clientVersion", json.string("1.2.3")),
+        #("versionCheckedAt", json.int(now)),
+        #(
+          "accounts",
+          json.object([
+            #(
+              "fast-account",
+              json.object([
+                #("fetchedAt", json.int(now)),
+                #("clientVersion", json.string("1.2.3")),
+                #(
+                  "models",
+                  json.array(
+                    [
+                      json.object([
+                        #("slug", json.string("reasoner")),
+                        #(
+                          "service_tiers",
+                          json.array(
+                            [
+                              json.object([
+                                #("id", json.string("priority")),
+                                #("name", json.string("Fast")),
+                              ]),
+                            ],
+                            fn(value) { value },
+                          ),
+                        ),
+                      ]),
+                    ],
+                    fn(value) { value },
+                  ),
+                ),
+              ]),
+            ),
+            #(
+              "standard-account",
+              json.object([
+                #("fetchedAt", json.int(now)),
+                #("clientVersion", json.string("1.2.3")),
+                #(
+                  "models",
+                  json.array(
+                    [
+                      json.object([
+                        #("slug", json.string("reasoner")),
+                        #("service_tiers", json.array([], fn(value) { value })),
+                      ]),
+                    ],
+                    fn(value) { value },
+                  ),
+                ),
+              ]),
+            ),
+            #(
+              "legacy-account",
+              json.object([
+                #("fetchedAt", json.int(now)),
+                #("clientVersion", json.string("1.2.3")),
+                #(
+                  "models",
+                  json.array(
+                    [
+                      json.object([#("slug", json.string("reasoner"))]),
+                    ],
+                    fn(value) { value },
+                  ),
+                ),
+              ]),
+            ),
+            #(
+              "malformed-account",
+              json.object([
+                #("fetchedAt", json.int(now)),
+                #("clientVersion", json.string("1.2.3")),
+                #(
+                  "models",
+                  json.array(
+                    [
+                      json.object([
+                        #("slug", json.string("reasoner")),
+                        #(
+                          "service_tiers",
+                          json.array(
+                            [json.object([#("name", json.string("Fast"))])],
+                            fn(value) { value },
+                          ),
+                        ),
+                      ]),
+                    ],
+                    fn(value) { value },
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ]),
+    ),
+  )
+  script([])
+  let assert extension.FastAvailable(
+    mode: "priority",
+    source: "fresh Codex model catalog for selected ChatGPT account",
+  ) = catalog.fast_mode(home, "access", "fast-account", "reasoner")
+  let assert extension.FastUnavailable(_) =
+    catalog.fast_mode(home, "access", "standard-account", "reasoner")
+  let assert extension.FastUnknown(_) =
+    catalog.fast_mode(home, "access", "legacy-account", "reasoner")
+  let assert extension.FastUnknown(_) =
+    catalog.fast_mode(home, "access", "malformed-account", "reasoner")
+  let assert extension.FastUnknown(_) =
+    catalog.fast_mode(home, "access", "fast-account", "not-listed")
+  let assert Ok(malformed_rows) =
+    json.parse(
+      "{\"models\":[{\"slug\":\"reasoner\",\"service_tiers\":[{\"name\":\"Fast\"}]}]}",
+      {
+        use rows <- decode.field("models", decode.list(decode.dynamic))
+        decode.success(rows)
+      },
+    )
+  let assert [malformed] = catalog.normalize(malformed_rows)
+  let assert None = malformed.service_tiers
+  let assert [] = calls()
+  cleanup(home)
 }
 
 pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {

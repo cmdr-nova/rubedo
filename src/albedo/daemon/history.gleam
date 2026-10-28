@@ -139,6 +139,7 @@ fn fork_in(
     conversation.Idle,
     None,
     source.effort,
+    source.fast,
   ))
 }
 
@@ -376,7 +377,7 @@ fn insert_session(
 ) -> Result(Nil, String) {
   store.run(
     db,
-    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,effort,stage,activity_seq,last_assistant_at,created_at,activity_at) SELECT ?,?,?,?,?,?,?,'idle',COALESCE(MAX(activity_seq),0)+1,NULL,?,? FROM sessions",
+    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,effort,fast,stage,activity_seq,last_assistant_at,created_at,activity_at) SELECT ?,?,?,?,?,?,?,?,'idle',COALESCE(MAX(activity_seq),0)+1,NULL,?,? FROM sessions",
     [
       sqlight.text(id),
       sqlight.text(title),
@@ -385,6 +386,10 @@ fn insert_session(
       sqlight.text(source.model),
       sqlight.text(conversation.protocol(source.protocol)),
       sqlight.nullable(sqlight.text, source.effort),
+      sqlight.int(case source.fast {
+        True -> 1
+        False -> 0
+      }),
       sqlight.int(usage.now()),
       sqlight.int(usage.now()),
     ],

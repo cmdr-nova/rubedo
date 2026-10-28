@@ -143,7 +143,9 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 		return nil, errors.New("unresolved action path")
 	}
 	method := declared.Method
-	if !strings.HasPrefix(route, "/extensions/") && method != http.MethodGet {
+	// Native fast-mode edits are scoped to the captured session, not arbitrary platform writes.
+	fastEdit := session != nil && session.ID != "" && method == http.MethodPatch && route == "/sessions/"+url.PathEscape(session.ID)+"/fast-mode"
+	if !strings.HasPrefix(route, "/extensions/") && method != http.MethodGet && !fastEdit {
 		return nil, errors.New("a page cannot edit platform credentials, defaults, or daemon lifecycle")
 	}
 	if method != http.MethodGet && method != http.MethodPut && method != http.MethodPost && method != http.MethodPatch && method != http.MethodDelete {

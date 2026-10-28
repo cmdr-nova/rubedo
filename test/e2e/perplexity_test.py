@@ -16,6 +16,7 @@ import json
 import threading
 import unittest
 import urllib.parse
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness import Albedo, Provider, error, exclusive, operation_id, python, text
@@ -225,6 +226,69 @@ class PerplexityTests(unittest.TestCase):
             if part["kind"] == "json" and part["field"] == "result"
         ]
         return results[-1]["output"]
+
+    def test_priority_toggle_changes_real_agent_requests_without_changing_model(self):
+        app, provider = self.start(
+            [text("standard"), text("priority"), text("standard again")]
+        )
+        session = app.session()
+        route = f"/sessions/{session}/fast-mode"
+        for wanted in (False, True, False):
+            with app.api(route) as response:
+                resource = json.load(response)
+                revision = response.headers["ETag"]
+            self.assertEqual(resource["support"]["status"], "supported")
+            self.assertEqual(resource["support"]["mode"], "priority")
+            if resource["fast"] != wanted:
+                with app.api(
+                    route,
+                    {"state": "toggle"},
+                    method="PATCH",
+                    headers={"If-Match": revision},
+                ) as response:
+                    self.assertEqual(json.load(response)["fast"], wanted)
+            app.prompt(session, f"priority requested: {wanted}").close()
+            app.idle(session)
+            sent = provider.requests[-1]
+            self.assertTrue(sent["path"].endswith("/agent"))
+            self.assertEqual(sent["request"]["model"], MODEL)
+            if wanted:
+                self.assertEqual(sent["request"]["service_tier"], "priority")
+            else:
+                self.assertNotIn("service_tier", sent["request"])
+        self.assertEqual(len(provider.requests), 3)
+
+    def test_unsupported_priority_model_is_rejected_before_an_agent_request(self):
+        app, provider = self.start([])
+        settings = "/settings?group=providers"
+        with app.api(settings) as response:
+            revision = response.headers["ETag"]
+        with app.api(
+            settings,
+            {"profiles": {app.profile: {"model": "perplexity/kimi-k3"}}},
+            method="PATCH",
+            headers={
+                "If-Match": revision,
+                "Content-Type": "application/merge-patch+json",
+            },
+        ) as response:
+            json.load(response)
+        session = app.session()
+        route = f"/sessions/{session}/fast-mode"
+        with app.api(route) as response:
+            initial = json.load(response)
+            revision = response.headers["ETag"]
+        self.assertEqual(initial["support"]["status"], "unsupported")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            app.api(
+                route, {"state": "on"}, method="PATCH", headers={"If-Match": revision}
+            )
+        self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(json.load(caught.exception)["code"], "fast_unsupported")
+        with app.api(route) as response:
+            self.assertFalse(json.load(response)["fast"])
+            self.assertEqual(response.headers["ETag"], revision)
+        self.assertEqual(provider.requests, [])
 
     def test_the_agent_api_gets_perplexitys_own_responses_body(self):
         app, provider = self.start([text("an answer")])
