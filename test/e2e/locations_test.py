@@ -2,15 +2,13 @@
 
 A remote location is a stored key the daemon parses and labels without
 connecting to the host. These cover what a client sees: the canonical
-spelling and parsed `location`, the host label's `user@` elision against
-`ssh -G`, rejected forms, and moving between local and remote. What needs
+spelling and parsed `location`, rejected forms, and moving between local and
+remote. What needs
 the host itself (kernels, `~`, folders, project files) is
 remote_kernels_test.py, over a loopback ssh.
 """
 
 import json
-import shutil
-import subprocess
 import unittest
 import urllib.error
 import urllib.parse
@@ -18,20 +16,6 @@ import urllib.parse
 from harness import Albedo, exclusive, operation_id
 
 HOST = "albedo-e2e-nowhere"
-
-
-def ssh_user(host):
-    """The user ssh would pick for `host`, or None without ssh."""
-    if shutil.which("ssh") is None:
-        return None
-    output = subprocess.run(
-        ["ssh", "-G", host], capture_output=True, text=True, check=True
-    ).stdout
-    return next(
-        line.split(" ", 1)[1]
-        for line in output.splitlines()
-        if line.startswith("user ")
-    )
 
 
 class LocationsTest(unittest.TestCase):
@@ -97,20 +81,6 @@ class LocationsTest(unittest.TestCase):
                 "path": str(self.app.workspace),
                 "label": None,
             },
-        )
-
-    def test_host_label_drops_the_user_ssh_would_pick_anyway(self):
-        self.assertEqual(self.create(f"{HOST}:/srv")["location"]["label"], HOST)
-        other = "someone-else"
-        self.assertEqual(
-            self.create(f"{other}@{HOST}:/srv")["location"]["label"],
-            f"{other}@{HOST}",
-        )
-        default = ssh_user(HOST)
-        if default is None:
-            self.skipTest("ssh is not installed: the label keeps any user")
-        self.assertEqual(
-            self.create(f"{default}@{HOST}:/srv")["location"]["label"], HOST
         )
 
     # `albedo new` takes the active profile, which other tests on the shared

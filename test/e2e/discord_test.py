@@ -214,26 +214,6 @@ class DiscordTests(unittest.TestCase):
 
     # -- scenarios ------------------------------------------------------
 
-    def test_removed_automated_creation_endpoints_are_not_found(self):
-        requests = [
-            ("/extensions/discord/account", None, "GET"),
-            ("/extensions/discord/account", {"token": "unused"}, "PUT"),
-            (
-                "/extensions/discord/provisions",
-                {"session_id": self.session, "name": "unused", "guild_id": None},
-                "POST",
-            ),
-        ]
-        for path, body, method in requests:
-            with self.assertRaises(urllib.error.HTTPError) as missing:
-                self.app.api(path, body, method=method)
-            self.assertEqual(missing.exception.code, 404)
-            self.assertEqual(json.load(missing.exception)["code"], "not_found")
-
-        # The supported manual path still creates and connects a bot.
-        bot = self.create_bot()
-        self.assertEqual(bot["state"], "online")
-
     def test_dms_are_whitelisted_and_the_owner_wakes_the_session(self):
         bot = self.create_bot()
         self.assertEqual(

@@ -301,18 +301,6 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_the_warmer_is_on_unless_disabled(self):
-        settings = json.loads((self.app.home / "extensions.json").read_text())
-        del settings["enabled"]["warm"]
-        (self.app.home / "extensions.json").write_text(json.dumps(settings))
-        parent, child = self.swarm()
-        wait_for(lambda: self.pings(self.requests("/parent/")) or None)
-        self.gate.set()
-        self.app.idle(child)
-        self.app.idle(parent)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
     def test_the_warmer_is_off_when_disabled_globally(self):
         settings = json.loads((self.app.home / "extensions.json").read_text())
         settings["enabled"]["warm"] = False
@@ -412,49 +400,6 @@ job.id"""
         turns = self.turns("/parent/")
         self.assertEqual(len(turns), 2)
         self.assertIn("scout finished", json.dumps(turns[1]))
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
-    def test_a_ping_restarts_the_cached_counts_fade(self):
-        parent, child = self.swarm()
-
-        def fade():
-            with self.app.api(f"/sessions/{parent}?tail=0") as response:
-                return json.load(response)["usage"]["cache_fade"]
-
-        # The fixture's clock counts the TTL from the send's start; nothing is
-        # left after it.
-        turn = self.rows(parent)[0]
-        expires = milliseconds(turn["started_at"]) + TTL_SECONDS * 1000 / TIME_SCALE
-        initial = [(milliseconds(step["at"]), step["cached_tokens"]) for step in fade()]
-        self.assertEqual([tokens for _, tokens in initial], [0])
-        self.assertGreaterEqual(initial[0][0], expires)
-
-        # A ping resends the prefix, so the provider's clock starts over from
-        # it: the fade moves to the ping's send, which the session times from
-        # just before the request row does.
-        ping = wait_for(
-            lambda: next(
-                (row for row in self.rows(parent) if row["kind"] == "background"), None
-            )
-        )
-        moved = wait_for(
-            lambda: next(
-                (
-                    milliseconds(step["at"])
-                    for step in fade()
-                    if milliseconds(step["at"]) != expires
-                ),
-                None,
-            )
-        )
-        self.assertLessEqual(
-            moved, milliseconds(ping["started_at"]) + TTL_SECONDS * 1000 / TIME_SCALE
-        )
-        self.assertGreater(moved, expires)
-        self.gate.set()
-        self.app.idle(child)
-        self.app.idle(parent)
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive

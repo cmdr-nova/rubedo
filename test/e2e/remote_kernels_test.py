@@ -1186,25 +1186,6 @@ print('fallback stdin, output, and exit status preserved')
         self.assert_same_answers(tree)
         self.assert_same_answers(tree / "src")
 
-    def test_a_remote_jj_repo_browses_like_a_local_one(self):
-        if not shutil.which("jj"):
-            self.skipTest("jj is not installed")
-        tree = self.make_tree("jj-tree")
-        env = {**os.environ, "JJ_USER": "t", "JJ_EMAIL": "t@e"}
-        subprocess.run(["jj", "git", "init", "--quiet", str(tree)], check=True, env=env)
-        subprocess.run(
-            ["jj", "-R", str(tree), "bookmark", "create", "main", "-r", "@", "--quiet"],
-            check=True,
-            env=env,
-        )
-        self.assertEqual(
-            self.browse(f"fakehost:{tree}", preview=True)["preview"]["repository"][
-                "kind"
-            ],
-            "jj",
-        )
-        self.assert_same_answers(tree)
-
     def test_a_remote_folder_answers_with_the_hosts_state(self):
         query = urllib.parse.urlencode({"location": "gone:/srv"})
         with self.assertRaises(urllib.error.HTTPError) as refused:

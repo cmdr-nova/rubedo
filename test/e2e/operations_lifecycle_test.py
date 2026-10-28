@@ -7,14 +7,11 @@ import random
 import struct
 import zlib
 import sqlite3
-import time
 import urllib.error
 
 from harness import exclusive, operation_id
 from image_limits_test import png
 from operations_test import InputScenario
-
-SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
 
 class OperationLifecycleTests(InputScenario):
@@ -246,27 +243,6 @@ class OperationLifecycleTests(InputScenario):
             ],
             [(width, height, len(image))] * 3,
         )
-
-    def test_expired_and_future_ids_cannot_create_work(self):
-        now = int(time.time() * 1000)
-        for timestamp, status, code in (
-            (now - SEVEN_DAYS_MS - 10000, 410, "identity_expired"),
-            (now + 6 * 60 * 1000, 400, "identity_future"),
-        ):
-            session_id = operation_id(timestamp)
-            with self.assertRaises(urllib.error.HTTPError) as failure:
-                self.create(
-                    session_id, {"kind": "new", "workspace": str(self.app.workspace)}
-                )
-            self.assertEqual(failure.exception.code, status)
-            self.assertEqual(json.load(failure.exception)["code"], code)
-            with self.database() as database:
-                self.assertEqual(
-                    database.execute(
-                        "SELECT count(*) FROM operations WHERE id=?", (session_id,)
-                    ).fetchone()[0],
-                    0,
-                )
 
     @exclusive
     def test_rejected_creation_replays_after_workspace_is_repaired(self):

@@ -93,13 +93,22 @@ class StreamPressureTest(unittest.TestCase):
             self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
         )
 
-    def test_idle_agents_disconnect_removes_subscription_without_publication(self):
+    def test_idle_disconnects_remove_subscriptions_and_watchers_without_publication(
+        self,
+    ):
         connection = unread_stream(self.app, "/sessions?scope=all")
         self.assertEqual(self.probe.call("subscriptions_json")["subscribers"], 1)
         connection.close()
         self.assertEqual(
             self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
         )
+        session = self.app.session()
+        connection = unread_stream(self.app, f"/sessions/{session}")
+        connection.close()
+        measured = self.probe.call(
+            "session_removed_json", f"[<<{json.dumps(session)}>>]"
+        )
+        self.assertEqual(measured["watchers"], 0, measured)
 
     def test_agent_count_byte_and_oversize_limits_emit_only_overflow_then_close(self):
         session = self.app.session()
@@ -180,12 +189,3 @@ class StreamPressureTest(unittest.TestCase):
             ],
         )
         self.assertLessEqual(len(json.dumps(recovered).encode()), 1048576)
-
-    def test_idle_session_disconnect_removes_watcher_without_publication(self):
-        session = self.app.session()
-        connection = unread_stream(self.app, f"/sessions/{session}")
-        connection.close()
-        measured = self.probe.call(
-            "session_removed_json", f"[<<{json.dumps(session)}>>]"
-        )
-        self.assertEqual(measured["watchers"], 0, measured)

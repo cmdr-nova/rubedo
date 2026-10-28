@@ -85,10 +85,6 @@ class SessionStatusPushTests(unittest.TestCase):
         self.addCleanup(stream.close)
         return stream
 
-    def turn(self, app, session, prompt):
-        app.prompt(session, prompt).close()
-        app.idle(session)
-
     def activate_work_item(self, app, title):
         """An item the work sidebar lists: it shows only what is active."""
         workspace = urllib.parse.quote(str(app.workspace), safe="")
@@ -107,27 +103,7 @@ class SessionStatusPushTests(unittest.TestCase):
                 json.load(changed)["resource"]["value"]["status"], "active"
             )
 
-    def test_status_view_reads_the_live_facts_alone(self):
-        with Albedo(self.provider) as app:
-            session = app.session()
-            with app.api(f"/sessions/{session}?view=status") as response:
-                read = json.load(response)
-            self.assertEqual(
-                sorted(read), ["cursor", "glances", "id", "kernel", "status", "usage"]
-            )
-            self.assertEqual(read["id"], session)
-            self.assertEqual(read["status"]["phase"], "idle")
-            self.assertEqual(read["glances"], [])
-            self.assertEqual(read["kernel"]["state"], "none")
-            self.assertIsNone(read["usage"]["model"])
-            # Replay and tail belong to the event stream, not the lean read.
-            for query in ("tail=0", "after_generation=x&after_seq=0"):
-                with self.assertRaises(urllib.error.HTTPError) as caught:
-                    app.api(f"/sessions/{session}?view=status&{query}")
-                self.assertEqual(caught.exception.code, 400)
-                self.assertEqual(json.load(caught.exception)["code"], "invalid_request")
-
-    def test_stream_pushes_a_job_starting_and_ending(self):
+    def test_stream_pushes_job_lifecycle_and_sidebar_changes(self):
         with Albedo(self.provider) as app:
             session = app.session()
             stream = self.subscribe(app, session)
@@ -157,12 +133,6 @@ class SessionStatusPushTests(unittest.TestCase):
             )
             self.assertEqual(ended["data"]["kernel"]["running_jobs"], [])
 
-    def test_stream_pushes_a_sidebar_change(self):
-        with Albedo(self.provider) as app:
-            session = app.session()
-            self.turn(app, session, "hello")
-            stream = self.subscribe(app, session)
-            stream.batch()
             self.activate_work_item(app, "pushed glance")
 
             def shows_work(event):

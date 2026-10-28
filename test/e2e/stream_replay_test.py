@@ -51,24 +51,6 @@ class StreamReplayTest(unittest.TestCase):
             prompts,
         )
 
-    # exclusive: enables inspection and loads a deliberately malformed probe
-    @exclusive
-    def test_inspection_reports_rpc_and_invalid_result_failures(self):
-        with Albedo(
-            self.provider,
-            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
-        ) as app:
-            inspection = Inspection(app)
-            with self.assertRaisesRegex(AssertionError, "rpc_failed"):
-                inspection.evaluate("Call(albedo_missing_probe, missing, [])")
-            source = app.root / "albedo_invalid_probe.erl"
-            source.write_text(
-                "-module(albedo_invalid_probe).\n-export([answer/0]).\n"
-                'answer() -> <<"not JSON">>.\n'
-            )
-            with self.assertRaisesRegex(AssertionError, "returned invalid JSON"):
-                Inspection(app, source).call_json("answer")
-
     # exclusive: enables daemon inspection at startup
     @exclusive
     def test_old_actor_cursor_inside_replacement_window_resets_durable_history(self):

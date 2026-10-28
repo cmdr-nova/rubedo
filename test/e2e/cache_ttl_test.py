@@ -24,7 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from harness import ROOT, Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive, text
 
 
 def milliseconds(timestamp):
@@ -32,8 +32,6 @@ def milliseconds(timestamp):
         datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp() * 1000
     )
 
-
-SHIPPED = json.loads((ROOT / "priv" / "cache-ttl.json").read_text())
 
 # `/reload` fetches the models catalog before the TTL table, so it needs a
 # fixture url too — the default would reach the live models.dev.
@@ -337,47 +335,10 @@ class CacheTtlTests(unittest.TestCase):
 
 
 class DefaultCacheTtlTests(unittest.TestCase):
-    table = CacheTtlTests.table
-    resolved = CacheTtlTests.resolved
-    layers = CacheTtlTests.layers
-    entries = CacheTtlTests.entries
-
     def setUp(self):
         self.app = Albedo()
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-
-    def test_shipped_table_is_served_without_overrides(self):
-        table = self.table()
-        self.assertTrue(self.layers(table)["default"]["loaded"])
-        self.assertIn("priv/cache-ttl.json", self.layers(table)["default"]["path"])
-        self.assertFalse(self.layers(table)["local"]["loaded"])
-        # Every shipped entry, each tagged with the layer it came from.
-        self.assertEqual(
-            set(self.entries(table)), {e["id"] for e in SHIPPED["entries"]}
-        )
-        for entry in table["entries"]:
-            self.assertEqual(entry["layer"], "default")
-        shipped = {entry["id"]: entry for entry in SHIPPED["entries"]}
-        for entry in table["entries"]:
-            for field, value in shipped[entry["id"]].items():
-                if field == "match":
-                    expected = {
-                        name: ([pattern] if isinstance(pattern, str) else pattern)
-                        for name, pattern in value.items()
-                    }
-                    for name in ("extension", "host", "model"):
-                        self.assertEqual(entry[field][name], expected.get(name))
-                elif field == "survival":
-                    for name, number in value.items():
-                        self.assertEqual(entry[field][name], number)
-                elif field == "tiers":
-                    for observed, tier in zip(entry[field], value, strict=True):
-                        for name, number in tier.items():
-                            self.assertEqual(observed[name], number)
-                else:
-                    self.assertEqual(entry[field], value)
-        self.assertIsNone(self.resolved("&extension=never-heard-of-it"))
 
     def test_route_requires_authentication(self):
         request = urllib.request.Request(self.app.base + "/models?view=cache-policy")

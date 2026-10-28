@@ -85,7 +85,25 @@ class SessionDeleteTests(unittest.TestCase):
 
     def assert_delete_clears(self, strategy, table, then=None):
         session = self.compacted_session(strategy)
+        with self.app.api(
+            "/extensions/schedule/jobs",
+            {
+                "session_id": session,
+                "kind": "once",
+                "delay_seconds": 3600,
+                "prompt": "build",
+            },
+        ) as response:
+            response.read()
+        with self.app.api(
+            "/extensions/work/items?"
+            + urllib.parse.urlencode({"workspace": str(self.app.workspace)}),
+            {"title": "assigned", "session_id": session},
+        ) as response:
+            response.read()
         with self.database() as db:
+            for owned_table in ("work", "schedules"):
+                self.assertGreater(self.rows(db, owned_table, session), 0, owned_table)
             self.assertGreater(self.rows(db, table, session), 0, table)
             self.assertIn(table, self.keyed_tables(db))
         if then:
@@ -104,6 +122,8 @@ class SessionDeleteTests(unittest.TestCase):
                 "(SELECT id FROM lcm_compaction_node)"
             ).fetchone()[0]
             self.assertEqual(orphans, 0)
+            for owned_table in ("work", "schedules"):
+                self.assertEqual(self.rows(db, owned_table, session), 0, owned_table)
 
     def test_leaf_deletion_refuses_busy_and_stale_observations(self):
         entered, release = threading.Event(), threading.Event()
@@ -161,44 +181,15 @@ class SessionDeleteTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 410)
         self.assertEqual(json.load(caught.exception)["code"], "session_deleted")
 
-    def test_rolling_and_notes_rows_go_with_the_session(self):
-        self.assert_delete_clears("rolling", "compaction_notes")
-
-    def test_lcm_rows_go_with_the_session(self):
-        self.assert_delete_clears("lcm", "lcm_compaction_node")
-
-    def test_rows_of_a_strategy_switched_off_go_too(self):
-        # Switching to rolling disables lcm; its graph still belongs to the session.
-        self.assert_delete_clears("lcm", "lcm_compaction_node", then="rolling")
-
-    def test_work_and_schedule_rows_go_with_the_session(self):
-        session = self.app.session()
-        with self.app.api(
-            "/extensions/schedule/jobs",
-            {
-                "session_id": session,
-                "kind": "once",
-                "delay_seconds": 3600,
-                "prompt": "build",
-            },
-        ) as response:
-            response.read()
-        with self.app.api(
-            "/extensions/work/items?"
-            + urllib.parse.urlencode({"workspace": str(self.app.workspace)}),
-            {"title": "assigned", "session_id": session},
-        ) as response:
-            response.read()
-        with self.database() as db:
-            for table in ("work", "schedules"):
-                self.assertGreater(self.rows(db, table, session), 0, table)
-        self.delete_session(session)
-        with self.database() as db:
-            for table in ("work", "schedules"):
-                self.assertEqual(self.rows(db, table, session), 0, table)
-
-    def test_snapcompact_archive_goes_with_the_session(self):
-        self.assert_delete_clears("snapcompact", "snapcompact_archive")
+    def test_deletion_clears_compaction_work_and_schedule_rows(self):
+        for strategy, table, then in (
+            ("rolling", "compaction_notes", None),
+            ("lcm", "lcm_compaction_node", None),
+            ("lcm", "lcm_compaction_node", "rolling"),
+            ("snapcompact", "snapcompact_archive", None),
+        ):
+            with self.subTest(strategy=strategy, then=then):
+                self.assert_delete_clears(strategy, table, then=then)
 
     @exclusive
     def test_snapcompact_selection_keeps_archive_across_switch_and_restart(self):

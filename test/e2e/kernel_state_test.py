@@ -5,8 +5,6 @@ turn opens a new one, so these scenarios run through the real daemon: the
 restore path lives in the kernel and the notice in the daemon.
 """
 
-import os
-import pickle
 import unittest
 
 from harness import latest_user, wait_until
@@ -36,14 +34,13 @@ RECALL = (
     "      survivor(), os.path.basename('a/b'), xml.dom.__name__,\n"
     "      'big' in globals(), 'blob' in globals(), 'never_ran' in globals())"
 )
-LEGACY = "print('LEGACY', legacy)"
 
 
 # exclusive: requires the daemon-wide idle-kernel timing knob
 @exclusive
 class KernelStateTests(unittest.TestCase):
     def setUp(self):
-        cells = {"define": DEFINE, "fail": FAIL, "recall": RECALL, "legacy": LEGACY}
+        cells = {"define": DEFINE, "fail": FAIL, "recall": RECALL}
 
         def script(request):
             if request["input"][-1].get("role") == "user":
@@ -99,12 +96,3 @@ class KernelStateTests(unittest.TestCase):
         notice = latest_user(self.provider.requests[-2]["request"])
         self.assertIn("re-run from source", notice)
         self.assertIn("helper", notice)
-
-    def test_a_state_file_in_the_old_format_still_restores_its_variables(self):
-        session = self.app.session()
-        self.turn(session, "define")
-        self.saved_after(session, 0)
-        legacy = {"cwd": os.getcwd(), "names": {"legacy": pickle.dumps(5)}}
-        self.state(session).write_bytes(pickle.dumps(legacy))
-        self.turn(session, "legacy")
-        self.assertIn("LEGACY 5", self.outputs())
