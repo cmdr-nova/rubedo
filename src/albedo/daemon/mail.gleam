@@ -102,16 +102,18 @@ CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
   store.query(db, fn(connection) {
-    use _ <- result.try(store.exec(connection, schema))
-    use _ <- result.try(
-      store.add_columns(connection, "mail", [
-        #(
-          "delivery_owner",
-          "TEXT NOT NULL DEFAULT 'mail' CHECK(delivery_owner IN ('mail','input'))",
-        ),
-      ]),
-    )
-    mail_kinds.apply(connection, schema)
+    store.transaction(connection, fn() {
+      use _ <- result.try(store.exec(connection, schema))
+      use _ <- result.try(
+        store.add_columns(connection, "mail", [
+          #(
+            "delivery_owner",
+            "TEXT NOT NULL DEFAULT 'mail' CHECK(delivery_owner IN ('mail','input'))",
+          ),
+        ]),
+      )
+      mail_kinds.apply(connection, schema)
+    })
   })
 }
 

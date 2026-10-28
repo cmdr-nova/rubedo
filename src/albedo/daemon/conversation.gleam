@@ -422,58 +422,60 @@ pub fn resumable(stage: Stage) -> Bool {
 pub fn initialise(store: store.Store) -> Result(Nil, String) {
   use _ <- result.try(
     store.query(store, fn(db) {
-      use _ <- result.try(store.exec(
-        db,
-        "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq);"
-          <> images.schema
-          <> requests.schema
-          <> operations.schema
-          <> "CREATE TABLE IF NOT EXISTS transcript_calls(session TEXT NOT NULL REFERENCES sessions(id),call_id TEXT NOT NULL,seq INTEGER NOT NULL REFERENCES transcript(seq),name TEXT NOT NULL,call_index INTEGER NOT NULL,arguments_bytes INTEGER NOT NULL,PRIMARY KEY(session,call_id,seq)); CREATE INDEX IF NOT EXISTS transcript_calls_position ON transcript_calls(session,seq);"
-          <> "CREATE TABLE IF NOT EXISTS transcript_traces(session TEXT NOT NULL REFERENCES sessions(id),cell_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,cell_id));"
-          <> "CREATE TABLE IF NOT EXISTS transcript_quarantine(seq INTEGER PRIMARY KEY,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,healed_at INTEGER NOT NULL);"
-          <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
-          <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
-          <> creation_schema,
-      ))
-      use _ <- result.try(conversation_columns.apply(db))
-      use _ <- result.try(session_configuration.initialise_in(db))
-      use _ <- result.try(session_workspace.initialise_in(db))
-      use _ <- result.try(
-        store.add_columns(db, "sessions", [
-          #("preview_text", "TEXT NOT NULL DEFAULT ''"),
-          #("preview_truncated", "INTEGER NOT NULL DEFAULT 0"),
-          #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
-          #("transcript_count", "INTEGER"),
-          #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
-        ]),
-      )
-      use _ <- result.try(
-        store.add_columns(db, "transcript", [
-          #("summary_indexed", "INTEGER NOT NULL DEFAULT 0"),
-        ]),
-      )
-      use _ <- result.try(store.exec(
-        db,
-        "UPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE transcript_count IS NULL; CREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END",
-      ))
-      use _ <- result.try(store.exec(
-        db,
-        "DROP INDEX IF EXISTS transcript_calls_pending; DROP INDEX IF EXISTS transcript_summary_pending; CREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0",
-      ))
-      use _ <- result.try(operations.initialise(db))
-      use _ <- result.try(operations.abandon_unfinished(db))
-      use _ <- result.try(
-        store.run(
+      store.transaction(db, fn() {
+        use _ <- result.try(store.exec(
           db,
-          "UPDATE sessions SET deletion_id=NULL WHERE deletion_id IS NOT NULL",
-          [],
-        ),
-      )
-      use _ <- result.try(recover_sessions(db))
-      store.exec(
-        db,
-        "CREATE INDEX IF NOT EXISTS sessions_activity ON sessions(activity_seq DESC)",
-      )
+          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq);"
+            <> images.schema
+            <> requests.schema
+            <> operations.schema
+            <> "CREATE TABLE IF NOT EXISTS transcript_calls(session TEXT NOT NULL REFERENCES sessions(id),call_id TEXT NOT NULL,seq INTEGER NOT NULL REFERENCES transcript(seq),name TEXT NOT NULL,call_index INTEGER NOT NULL,arguments_bytes INTEGER NOT NULL,PRIMARY KEY(session,call_id,seq)); CREATE INDEX IF NOT EXISTS transcript_calls_position ON transcript_calls(session,seq);"
+            <> "CREATE TABLE IF NOT EXISTS transcript_traces(session TEXT NOT NULL REFERENCES sessions(id),cell_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,cell_id));"
+            <> "CREATE TABLE IF NOT EXISTS transcript_quarantine(seq INTEGER PRIMARY KEY,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,healed_at INTEGER NOT NULL);"
+            <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
+            <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
+            <> creation_schema,
+        ))
+        use _ <- result.try(conversation_columns.apply(db))
+        use _ <- result.try(session_configuration.initialise_in(db))
+        use _ <- result.try(session_workspace.initialise_in(db))
+        use _ <- result.try(
+          store.add_columns(db, "sessions", [
+            #("preview_text", "TEXT NOT NULL DEFAULT ''"),
+            #("preview_truncated", "INTEGER NOT NULL DEFAULT 0"),
+            #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
+            #("transcript_count", "INTEGER"),
+            #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
+          ]),
+        )
+        use _ <- result.try(
+          store.add_columns(db, "transcript", [
+            #("summary_indexed", "INTEGER NOT NULL DEFAULT 0"),
+          ]),
+        )
+        use _ <- result.try(store.exec(
+          db,
+          "UPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE transcript_count IS NULL; CREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END",
+        ))
+        use _ <- result.try(store.exec(
+          db,
+          "DROP INDEX IF EXISTS transcript_calls_pending; DROP INDEX IF EXISTS transcript_summary_pending; CREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0",
+        ))
+        use _ <- result.try(operations.initialise(db))
+        use _ <- result.try(operations.abandon_unfinished(db))
+        use _ <- result.try(
+          store.run(
+            db,
+            "UPDATE sessions SET deletion_id=NULL WHERE deletion_id IS NOT NULL",
+            [],
+          ),
+        )
+        use _ <- result.try(recover_sessions(db))
+        store.exec(
+          db,
+          "CREATE INDEX IF NOT EXISTS sessions_activity ON sessions(activity_seq DESC)",
+        )
+      })
     }),
   )
   index_saved_entries(store)

@@ -189,10 +189,12 @@ CREATE INDEX IF NOT EXISTS session_family_parent ON session_family(parent);
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
   store.query(db, fn(connection) {
-    use _ <- result.try(store.exec(connection, schema))
-    store.add_columns(connection, "session_family", [
-      #("verifier", "TEXT NOT NULL DEFAULT ''"),
-    ])
+    store.transaction(connection, fn() {
+      use _ <- result.try(store.exec(connection, schema))
+      store.add_columns(connection, "session_family", [
+        #("verifier", "TEXT NOT NULL DEFAULT ''"),
+      ])
+    })
   })
 }
 
