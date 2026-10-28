@@ -18,4 +18,4 @@ func ownsHome(string, int) bool { return true }
 func tryLauncherLock(*os.File) (bool, error) {
 	return false, errors.New("local daemon launch requires a platform with advisory file locks")
 }
-func endpointRefused(error) bool { return false }
+func endpointGone(error) bool { return false }

@@ -60,4 +60,7 @@ func tryLauncherLock(file *os.File) (bool, error) {
 	return err == nil, err
 }
 
-func endpointRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
+func endpointGone(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF)
+}

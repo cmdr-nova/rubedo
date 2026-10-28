@@ -23,6 +23,25 @@ import (
 	"time"
 )
 
+func TestEndpointGoneClassifiesClosedProbe(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		gone bool
+	}{
+		{name: "refused", err: syscall.ECONNREFUSED, gone: true},
+		{name: "reset", err: syscall.ECONNRESET, gone: true},
+		{name: "eof", err: io.EOF, gone: true},
+		{name: "other", err: errors.New("connection timed out"), gone: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := endpointGone(test.err); got != test.gone {
+				t.Fatalf("endpointGone(%v) = %v, want %v", test.err, got, test.gone)
+			}
+		})
+	}
+}
+
 func TestHomeLockHelperProcess(t *testing.T) {
 	home := os.Getenv("ALBEDO_HOME_LOCK_HELPER")
 	if home == "" {

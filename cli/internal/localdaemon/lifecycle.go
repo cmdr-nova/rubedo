@@ -109,7 +109,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		if ctx.Err() != nil {
 			return Discovery{}, ctx.Err()
 		}
-		if endpointRefused(err) && !ownsHome(homeDir, snapshot.Pid) {
+		if endpointGone(err) && !ownsHome(homeDir, snapshot.Pid) {
 			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
 		}
 		if api, ok := errors.AsType[*daemon.APIError](err); ok {
