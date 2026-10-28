@@ -275,8 +275,31 @@
   // message; reads and changes answer here, above the composer, until dismissed.
   let commands = $state<Command[]>([]);
   let answer = $state<{ name: string; text: string; failed: boolean } | null>(null);
+  let refreshCommands = $state<() => void>(() => {});
   $effect(() => {
-    catalogue(sessionId).then((found) => (commands = found));
+    const id = sessionId;
+    const controller = new AbortController();
+    let pending = false;
+    commands = [];
+    // Refresh on opening autocomplete, not on every keystroke or a polling timer.
+    // A slow initial fetch and the first slash share one request.
+    const refresh = () => {
+      if (pending || controller.signal.aborted) return;
+      pending = true;
+      catalogue(id, controller.signal)
+        .then((found) => {
+          if (controller.signal.aborted) return;
+          commands = found;
+          if (answer?.name === 'commands') answer = null;
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) answer = { name: 'commands', text: String((error as Error).message ?? error), failed: true };
+        })
+        .finally(() => (pending = false));
+    };
+    refreshCommands = refresh;
+    refresh();
+    return () => controller.abort();
   });
 
   async function command(chosen: Command, rest: string) {
@@ -457,7 +480,7 @@
         </section>
       {/if}
     {/if}
-    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 

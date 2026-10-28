@@ -19,17 +19,28 @@ export interface Outcome {
   result: unknown;
 }
 
-/** The commands a person may run in a session; empty until its runtime has loaded once. */
-export async function catalogue(sessionId: string): Promise<Command[]> {
+/** Human commands from the loaded composition, or native declarations before its first load. */
+export async function catalogue(sessionId: string, signal?: AbortSignal): Promise<Command[]> {
   const commands: Command[] = [];
   let query = 'kind=commands&limit=200';
+  let revision: string | null | undefined;
   for (;;) {
-    const response = await fetch(`/api/sessions/${sessionId}/catalog?${query}`, { headers: { accept: 'application/json' } });
-    if (!response.ok) break;
+    const response = await fetch(`/api/sessions/${sessionId}/catalog?${query}`, { signal, headers: { accept: 'application/json' } });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const problem = body?.error ?? body ?? {};
+      throw new ApiError(response.status, problem.code ?? 'http_error', problem.detail ?? problem.title ?? response.statusText);
+    }
     const page: components['schemas']['Catalog'] = await response.json();
     const loaded = page.loaded;
-    commands.push(...(loaded?.commands ?? []));
-    if (!loaded?.next) break;
+    if (revision === undefined) {
+      revision = loaded.revision;
+      if (revision === null) commands.push(...(page.native_commands ?? []));
+    } else if (loaded.revision !== revision) {
+      throw new ApiError(409, 'catalog_changed', 'the command catalogue changed; try again');
+    }
+    commands.push(...loaded.commands);
+    if (!loaded.next) break;
     query = `kind=commands&limit=200&next=${encodeURIComponent(loaded.next)}`;
   }
   return commands.filter((command) => command.caller_permissions.includes('human'));

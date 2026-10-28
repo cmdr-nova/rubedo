@@ -17,6 +17,7 @@
     compact = false,
     commands = [],
     oncommand,
+    oncommands,
     placeholder = 'message albedo…',
     attached = 0,
   }: {
@@ -31,6 +32,8 @@
     /** The session's slash commands; a line starting with one runs it instead of sending. */
     commands?: Command[];
     oncommand?: (command: Command, rest: string) => void;
+    /** Refresh when autocomplete opens or a slash draft regains focus. */
+    oncommands?: () => void;
     placeholder?: string;
     /** How many notes go with the next message besides the draft; with any, an empty draft can be sent. */
     attached?: number;
@@ -64,7 +67,11 @@
 
   const marked = $derived(referenced(text, images));
   // While the name is being typed, the commands it could be.
-  const menu = $derived(oncommand && /^\/\S*$/.test(text) ? suggest(commands, text).slice(0, 8) : []);
+  const completing = $derived(!!oncommand && /^\/\S*$/.test(text));
+  const menu = $derived(completing ? suggest(commands, text).slice(0, 8) : []);
+  $effect(() => {
+    if (completing) oncommands?.();
+  });
   let highlighted = $state(0);
   $effect(() => {
     menu;
@@ -420,6 +427,7 @@
     spellcheck="true"
     tabindex="0"
     oninput={onInput}
+    onfocus={() => completing && oncommands?.()}
     onkeydown={keydown}
     onpaste={paste}
   ></div>
