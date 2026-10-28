@@ -22,20 +22,16 @@
 //// verified TLS for https, and kept alive between requests to the same host.
 //// Requests stay as iodata.
 
-import albedo/clock
-
 import albedo/openai_api/request
 import albedo/openai_api/sse
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/transport
+import albedo/openai_api/stream_http
 import albedo/openai_api/types.{
   type Client, type Control, type Error, type Event, type Input, type Protocol,
-  type Request, type Turn, ChatCompletions, Continue, Responses, Stop,
+  type Request, type Turn, ChatCompletions, Responses,
 }
-import gleam/bit_array
-import gleam/int
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
@@ -224,83 +220,6 @@ pub type Exchange {
   )
 }
 
-/// The budgets one exchange waits under; `first_event` is the deadline its
-/// headers and first event must meet, and the budget that deadline came from.
-type Wait {
-  Wait(idle_ms: Int, first_event: Option(#(Int, Int)))
-}
-
-pub fn exchange(
-  exchange: Exchange,
-  reducer: reducer.Reducer,
-  on_event: fn(Event) -> Control,
-) -> Result(Turn, Error) {
-  let exchange = capped(exchange, transport.budget_cap())
-  let sent = clock.monotonic_ms()
-  let wait =
-    Wait(
-      exchange.timeout_ms,
-      option.map(exchange.first_event_timeout_ms, fn(budget) {
-        #(sent + budget, budget)
-      }),
-    )
-  use connection <- result.try(
-    transport.open(
-      exchange.url,
-      exchange.headers,
-      exchange.body,
-      exchange.timeout_ms,
-    )
-    |> result.map_error(transport_error(
-      _,
-      types.Connecting,
-      exchange.timeout_ms,
-    )),
-  )
-  use <- transport.with_connection(connection)
-  use first <- result.try(receive(connection, wait, types.AwaitingHeaders))
-  case first {
-    transport.Headers(status, headers, final) -> {
-      use _ <- result.try(notify([types.Responded(status)], on_event))
-      case status >= 200 && status < 300 {
-        False -> http_error(connection, wait, status, final, [], 0)
-        True ->
-          case event_stream(headers) || !exchange.require_event_stream, final {
-            False, _ -> http_error(connection, wait, status, final, [], 0)
-            True, True -> Error(types.UnexpectedEnd)
-            True, False ->
-              pump(
-                connection,
-                wait,
-                types.AwaitingFirstEvent,
-                sse.new(exchange.max_event_bytes),
-                reducer,
-                Thinking(0, sent, None),
-                on_event,
-              )
-          }
-      }
-    }
-    _ -> Error(types.InvalidEvent("HTTP data arrived before headers"))
-  }
-}
-
-/// `exchange` with every budget held to `cap` ms, when `cap` is positive.
-fn capped(exchange: Exchange, cap: Int) -> Exchange {
-  case cap > 0 {
-    False -> exchange
-    True ->
-      Exchange(
-        ..exchange,
-        timeout_ms: int.min(exchange.timeout_ms, cap),
-        first_event_timeout_ms: option.map(
-          exchange.first_event_timeout_ms,
-          int.min(_, cap),
-        ),
-      )
-  }
-}
-
 fn validate_client(client: Client) -> Result(Nil, Error) {
   case
     client.timeout_ms <= 0 || client.max_event_bytes <= 0,
@@ -361,6 +280,48 @@ fn unsafe_header(value: String) -> Bool {
   string.contains(value, "\r") || string.contains(value, "\n")
 }
 
+/// Stream one turn, settling it only once the response is complete.
+pub fn exchange(
+  exchange: Exchange,
+  reducer: reducer.Reducer,
+  on_event: fn(Event) -> Control,
+) -> Result(Turn, Error) {
+  stream_http.exchange(to_pump(exchange), wire(exchange), reducer, on_event)
+}
+
+/// The pump's view of `exchange`: where the request goes and its budgets.
+pub fn to_pump(exchange: Exchange) -> stream_http.Exchange {
+  stream_http.Exchange(
+    exchange.url,
+    exchange.headers,
+    exchange.body,
+    exchange.timeout_ms,
+    exchange.first_event_timeout_ms,
+    exchange.max_event_bytes,
+  )
+}
+
+/// SSE framing: the body carries `data` payloads, and a response without the
+/// event-stream content type is only an error body when nothing requires one.
+fn wire(exchange: Exchange) -> stream_http.Wire(sse.Parser, sse.Event) {
+  stream_http.Wire(
+    start: sse.new,
+    feed: fn(parser, chunk) {
+      sse.feed(parser, chunk) |> result.map_error(sse_error)
+    },
+    finish: fn(parser) { sse.finish(parser) |> result.map_error(sse_error) },
+    payload: fn(event: sse.Event) { Ok(event.data) },
+    body: fn(headers) {
+      case event_stream(headers) || !exchange.require_event_stream {
+        True -> stream_http.Pump
+        False -> stream_http.HttpError
+      }
+    },
+    settle: stream_http.BeforeEnd,
+    discard_on_error: False,
+  )
+}
+
 fn event_stream(headers: List(#(String, String))) -> Bool {
   list.any(headers, fn(header) {
     let #(name, value) = header
@@ -377,217 +338,10 @@ fn event_stream(headers: List(#(String, String))) -> Bool {
   })
 }
 
-fn pump(
-  connection: transport.Connection,
-  wait: Wait,
-  phase: types.TimeoutPhase,
-  parser: sse.Parser,
-  state: reducer.Reducer,
-  thinking: Thinking,
-  on_event: fn(Event) -> Control,
-) -> Result(Turn, Error) {
-  use message <- result.try(receive(connection, wait, phase))
-  case message {
-    transport.Data(bytes, final) -> {
-      let now = clock.monotonic_ms()
-      use #(parser, events) <- result.try(
-        sse.feed(parser, bytes) |> result.map_error(sse_error),
-      )
-      let phase = case events {
-        [] -> phase
-        _ -> types.Streaming
-      }
-      use #(state, thinking, turn) <- result.try(deliver(
-        state,
-        thinking,
-        now,
-        events,
-        on_event,
-      ))
-      case turn, final {
-        Some(turn), _ -> Ok(timed(turn, thinking, now))
-        None, True -> {
-          use events <- result.try(
-            sse.finish(parser) |> result.map_error(sse_error),
-          )
-          use #(state, thinking, turn) <- result.try(deliver(
-            state,
-            thinking,
-            now,
-            events,
-            on_event,
-          ))
-          case turn {
-            Some(turn) -> Ok(turn)
-            None -> state.finish()
-          }
-          |> result.map(timed(_, thinking, now))
-        }
-        None, False ->
-          pump(connection, wait, phase, parser, state, thinking, on_event)
-      }
-    }
-    _ -> Error(types.InvalidEvent("unexpected HTTP headers inside stream"))
-  }
-}
-
-fn deliver(
-  state: reducer.Reducer,
-  thinking: Thinking,
-  now: Int,
-  events: List(sse.Event),
-  on_event: fn(Event) -> Control,
-) -> Result(#(reducer.Reducer, Thinking, Option(Turn)), Error) {
-  case events {
-    [] -> Ok(#(state, thinking, None))
-    [event, ..rest] -> {
-      use #(state, updates, turn) <- result.try(state.feed(event.data))
-      use _ <- result.try(notify(updates, on_event))
-      let thinking = list.fold(updates, thinking, fn(t, e) { think(t, e, now) })
-      case turn {
-        Some(_) -> Ok(#(state, thinking, turn))
-        None -> deliver(state, thinking, now, rest, on_event)
-      }
-    }
-  }
-}
-
-fn notify(
-  events: List(Event),
-  on_event: fn(Event) -> Control,
-) -> Result(Nil, Error) {
-  list.try_each(events, fn(event) {
-    case on_event(event) {
-      Continue -> Ok(Nil)
-      Stop -> Error(types.Cancelled)
-    }
-  })
-}
-
-/// Time spent thinking so far, when the last other event came (the request
-/// itself, at first), and when the spell under way began.
-type Thinking {
-  Thinking(total: Int, last: Int, since: Option(Int))
-}
-
-/// A spell runs from the event before its first thinking delta to the next
-/// other event: summarized thinking streams only once it is written, so the
-/// thought began before its first delta did.
-fn think(thinking: Thinking, event: Event, now: Int) -> Thinking {
-  case event, thinking.since {
-    types.ThinkingDelta(_), None ->
-      Thinking(..thinking, since: Some(thinking.last))
-    types.ThinkingDelta(_), Some(_) -> thinking
-    _, Some(_) -> Thinking(elapsed(thinking, now), now, None)
-    _, None -> Thinking(..thinking, last: now)
-  }
-}
-
-/// A turn that ends while it is still thinking thought until its end.
-fn timed(turn: Turn, thinking: Thinking, now: Int) -> Turn {
-  case elapsed(thinking, now) {
-    0 -> turn
-    total -> types.Turn(..turn, thought_ms: Some(total))
-  }
-}
-
-/// Thinking time so far, closing the spell under way if there is one.
-fn elapsed(thinking: Thinking, now: Int) -> Int {
-  case thinking.since {
-    Some(since) -> thinking.total + now - since
-    None -> thinking.total
-  }
-}
-
-/// The next message, within what is left of the first-event deadline while
-/// one runs, else within the idle budget until the first event. Once events
-/// flow, a body chunk waits while the connection is alive.
-fn receive(
-  connection: transport.Connection,
-  wait: Wait,
-  phase: types.TimeoutPhase,
-) -> Result(transport.Message, Error) {
-  case wait.first_event, phase {
-    Some(#(deadline, total)), types.AwaitingHeaders
-    | Some(#(deadline, total)), types.AwaitingFirstEvent
-    ->
-      transport.receive_within(
-        connection,
-        int.max(1, deadline - clock.monotonic_ms()),
-      )
-      |> result.map_error(transport_error(_, phase, total))
-    _, types.Streaming ->
-      transport.receive(connection)
-      |> result.map_error(transport_error(_, phase, wait.idle_ms))
-    _, _ ->
-      transport.receive_within(connection, wait.idle_ms)
-      |> result.map_error(transport_error(_, phase, wait.idle_ms))
-  }
-}
-
-fn transport_error(
-  error: transport.Error,
-  phase: types.TimeoutPhase,
-  waited_ms: Int,
-) -> Error {
-  case error {
-    transport.InvalidUrl -> types.InvalidRequest("invalid HTTP endpoint")
-    transport.RequestRefused(message) -> types.InvalidRequest(message)
-    transport.TransportError(message) -> types.ConnectionError(message)
-    transport.TimedOut -> types.Timeout(phase, waited_ms)
-  }
-}
-
 fn sse_error(error: sse.Error) -> Error {
   case error {
     sse.EventTooLarge -> types.EventTooLarge
     sse.InvalidUtf8 -> types.InvalidEvent("invalid UTF-8 in event stream")
     sse.Malformed(message) -> types.InvalidEvent(message)
-  }
-}
-
-fn http_error(
-  connection: transport.Connection,
-  wait: Wait,
-  status: Int,
-  final: Bool,
-  chunks: List(BitArray),
-  size: Int,
-) -> Result(a, Error) {
-  case final || size >= 65_536 {
-    True -> {
-      let body =
-        chunks
-        |> list.reverse
-        |> bit_array.concat
-        |> bit_array.to_string
-        |> result.unwrap("<non-UTF-8 response body>")
-      Error(types.HttpError(status, body))
-    }
-    False -> {
-      use message <- result.try(receive(
-        connection,
-        wait,
-        types.AwaitingFirstEvent,
-      ))
-      case message {
-        transport.Data(bytes, final) -> {
-          let remaining = 65_536 - size
-          let bytes = case bit_array.byte_size(bytes) > remaining {
-            True -> bit_array.slice(bytes, 0, remaining) |> result.unwrap(<<>>)
-            False -> bytes
-          }
-          http_error(
-            connection,
-            wait,
-            status,
-            final,
-            [bytes, ..chunks],
-            size + bit_array.byte_size(bytes),
-          )
-        }
-        _ -> Error(types.HttpError(status, "unexpected response framing"))
-      }
-    }
   }
 }

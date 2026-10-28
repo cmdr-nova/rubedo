@@ -1,97 +1,61 @@
-//// Bedrock ConverseStream over the shared owned HTTP connection. Unlike SSE,
-//// AWS binary framing and the reducer must both finish at HTTP EOF before a
-//// completed turn (and its tool proposals) can leave this module.
+//// Bedrock Converse over the shared streaming pump. Unlike SSE, AWS binary
+//// framing and the reducer must both finish at HTTP EOF before a completed
+//// turn (and its tool proposals) can leave this module.
 
-import albedo/clock
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/eventstream
 import albedo/openai_api
 import albedo/openai_api/stream
-import albedo/openai_api/transport
+import albedo/openai_api/stream_http
 import albedo/openai_api/types
-import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
 const max_frame_bytes = 8_388_608
 
-const max_error_bytes = 65_536
-
-type Wait {
-  Wait(idle_ms: Int, first_event: Option(#(Int, Int)))
-}
-
-/// This binary pump always requires application/vnd.amazon.eventstream on a
-/// successful response. Exchange.require_event_stream is an SSE-only option.
 pub fn exchange(
   exchange: openai_api.Exchange,
   reducer: stream.Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
-  let exchange = capped(exchange, transport.budget_cap())
-  let sent = clock.monotonic_ms()
-  let wait =
-    Wait(
-      exchange.timeout_ms,
-      option.map(exchange.first_event_timeout_ms, fn(budget) {
-        #(sent + budget, budget)
-      }),
-    )
-  use connection <- result.try(
-    transport.open(
-      exchange.url,
-      exchange.headers,
-      exchange.body,
-      exchange.timeout_ms,
-    )
-    |> result.map_error(transport_error(
-      _,
-      types.Connecting,
-      exchange.timeout_ms,
-    )),
-  )
-  use <- transport.with_connection_discard_errors(connection)
-  use first <- result.try(receive(connection, wait, types.AwaitingHeaders))
-  case first {
-    transport.Headers(status, headers, final) -> {
-      use _ <- result.try(notify([types.Responded(status)], on_event))
-      case status >= 200 && status < 300 {
-        False -> http_error(connection, wait, status, final, [], 0)
-        True -> {
-          use _ <- result.try(case binary_stream(headers) {
-            True -> Ok(Nil)
-            False ->
-              Error(types.InvalidEvent(
-                "expected application/vnd.amazon.eventstream response",
-              ))
-          })
-          case final {
-            True -> Error(types.UnexpectedEnd)
-            False ->
-              pump(
-                connection,
-                wait,
-                types.AwaitingFirstEvent,
-                eventstream.new_with_limit(int.min(
-                  exchange.max_event_bytes,
-                  max_frame_bytes,
-                )),
-                reducer,
-                Thinking(0, sent, None),
-                on_event,
-              )
-          }
-        }
+  stream_http.exchange(openai_api.to_pump(exchange), wire(), reducer, on_event)
+}
+
+fn wire() -> stream_http.Wire(eventstream.Decoder, eventstream.Message) {
+  stream_http.Wire(
+    start: fn(max_bytes) {
+      eventstream.new_with_limit(int.min(max_bytes, max_frame_bytes))
+    },
+    feed: fn(decoder, bytes) {
+      eventstream.feed(decoder, bytes) |> result.map_error(frame_error)
+    },
+    finish: fn(decoder) {
+      eventstream.finish(decoder)
+      |> result.map_error(frame_error)
+      |> result.map(fn(_) { [] })
+    },
+    payload: event_payload,
+    body: fn(headers) {
+      case binary_stream(headers) {
+        True -> stream_http.Pump
+        False ->
+          stream_http.Refuse(
+            "expected application/vnd.amazon.eventstream response",
+          )
       }
-    }
-    _ -> Error(types.InvalidEvent("HTTP data arrived before headers"))
-  }
+    },
+    // Converse defers tool validation and publication to finish, so a reducer
+    // that completed early would pool a response with unread metadata, errors,
+    // or broken frames.
+    settle: stream_http.OnlyAtEnd("Converse reducer completed before HTTP EOF"),
+    discard_on_error: True,
+  )
 }
 
 fn validate(exchange: openai_api.Exchange) -> Result(Nil, types.Error) {
@@ -104,21 +68,6 @@ fn validate(exchange: openai_api.Exchange) -> Result(Nil, types.Error) {
           Error(types.InvalidRequest("first event timeout must be positive"))
         _ -> Ok(Nil)
       }
-  }
-}
-
-fn capped(exchange: openai_api.Exchange, cap: Int) -> openai_api.Exchange {
-  case cap > 0 {
-    False -> exchange
-    True ->
-      openai_api.Exchange(
-        ..exchange,
-        timeout_ms: int.min(exchange.timeout_ms, cap),
-        first_event_timeout_ms: option.map(
-          exchange.first_event_timeout_ms,
-          int.min(_, cap),
-        ),
-      )
   }
 }
 
@@ -137,79 +86,41 @@ fn binary_stream(headers: List(#(String, String))) -> Bool {
   })
 }
 
-fn pump(
-  connection: transport.Connection,
-  wait: Wait,
-  phase: types.TimeoutPhase,
-  decoder: eventstream.Decoder,
-  reducer: stream.Reducer,
-  thinking: Thinking,
+/// One nonstreaming Converse POST. Production model loops use exchange; this
+/// helper shares the request/turn wire contract without event framing.
+pub fn exchange_sync(
+  exchange: openai_api.Exchange,
+  model: String,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  use message <- result.try(receive(connection, wait, phase))
-  case message {
-    transport.Data(bytes, final) -> {
-      let now = clock.monotonic_ms()
-      use #(decoder, messages) <- result.try(
-        eventstream.feed(decoder, bytes) |> result.map_error(frame_error),
-      )
-      use #(reducer, thinking) <- result.try(deliver(
-        reducer,
-        thinking,
-        now,
-        messages,
-        on_event,
+  use _ <- result.try(validate(exchange))
+  stream_http.with_body(
+    openai_api.to_pump(exchange),
+    int.min(exchange.max_event_bytes, max_frame_bytes),
+    True,
+    on_event,
+    fn(body) {
+      use turn <- result.try(converse_stream.decode_response_for_model(
+        model,
+        body,
       ))
-      case final {
-        True -> {
-          use _ <- result.try(
-            eventstream.finish(decoder) |> result.map_error(frame_error),
-          )
-          reducer.finish() |> result.map(timed(_, thinking, now))
-        }
-        False ->
-          pump(
-            connection,
-            wait,
-            case messages {
-              [] -> phase
-              _ -> types.Streaming
-            },
-            decoder,
-            reducer,
-            thinking,
-            on_event,
-          )
-      }
-    }
-    _ -> Error(types.InvalidEvent("unexpected HTTP headers inside stream"))
-  }
+      use _ <- result.try(meter(turn, on_event))
+      Ok(turn)
+    },
+  )
 }
 
-fn deliver(
-  reducer: stream.Reducer,
-  thinking: Thinking,
-  now: Int,
-  messages: List(eventstream.Message),
+fn meter(
+  turn: types.Turn,
   on_event: fn(types.Event) -> types.Control,
-) -> Result(#(stream.Reducer, Thinking), types.Error) {
-  case messages {
-    [] -> Ok(#(reducer, thinking))
-    [message, ..rest] -> {
-      use payload <- result.try(event_payload(message))
-      use #(reducer, updates, turn) <- result.try(reducer.feed(payload))
-      // Converse's reducer has to defer tool validation and publication to
-      // finish. Reject an accidentally terminal reducer rather than pooling
-      // a response that still has unread metadata, errors, or broken frames.
-      use _ <- result.try(case turn {
-        None -> Ok(Nil)
-        Some(_) ->
-          Error(types.InvalidEvent("Converse reducer completed before HTTP EOF"))
-      })
-      use _ <- result.try(notify(updates, on_event))
-      let thinking = list.fold(updates, thinking, fn(t, e) { think(t, e, now) })
-      deliver(reducer, thinking, now, rest, on_event)
-    }
+) -> Result(Nil, types.Error) {
+  case turn.usage {
+    Some(usage) ->
+      stream_http.notify(
+        [types.Metered(usage, Some(usage.input_tokens + usage.output_tokens))],
+        on_event,
+      )
+    None -> Ok(Nil)
   }
 }
 
@@ -301,243 +212,5 @@ fn frame_error(message: String) -> types.Error {
   {
     True -> types.EventTooLarge
     False -> types.InvalidEvent(message)
-  }
-}
-
-fn notify(
-  events: List(types.Event),
-  on_event: fn(types.Event) -> types.Control,
-) -> Result(Nil, types.Error) {
-  list.try_each(events, fn(event) {
-    case on_event(event) {
-      types.Continue -> Ok(Nil)
-      types.Stop -> Error(types.Cancelled)
-    }
-  })
-}
-
-type Thinking {
-  Thinking(total: Int, last: Int, since: Option(Int))
-}
-
-fn think(thinking: Thinking, event: types.Event, now: Int) -> Thinking {
-  case event, thinking.since {
-    types.ThinkingDelta(_), None ->
-      Thinking(..thinking, since: Some(thinking.last))
-    types.ThinkingDelta(_), Some(_) -> thinking
-    _, Some(_) -> Thinking(elapsed(thinking, now), now, None)
-    _, None -> Thinking(..thinking, last: now)
-  }
-}
-
-fn timed(turn: types.Turn, thinking: Thinking, now: Int) -> types.Turn {
-  case elapsed(thinking, now) {
-    0 -> turn
-    total -> types.Turn(..turn, thought_ms: Some(total))
-  }
-}
-
-fn elapsed(thinking: Thinking, now: Int) -> Int {
-  case thinking.since {
-    Some(since) -> thinking.total + now - since
-    None -> thinking.total
-  }
-}
-
-fn receive(
-  connection: transport.Connection,
-  wait: Wait,
-  phase: types.TimeoutPhase,
-) -> Result(transport.Message, types.Error) {
-  case wait.first_event, phase {
-    Some(#(deadline, total)), types.AwaitingHeaders
-    | Some(#(deadline, total)), types.AwaitingFirstEvent
-    ->
-      transport.receive_until(connection, deadline)
-      |> result.map_error(transport_error(_, phase, total))
-    _, types.Streaming ->
-      transport.receive(connection)
-      |> result.map_error(transport_error(_, phase, wait.idle_ms))
-    _, _ ->
-      transport.receive_within(connection, wait.idle_ms)
-      |> result.map_error(transport_error(_, phase, wait.idle_ms))
-  }
-}
-
-fn transport_error(
-  error: transport.Error,
-  phase: types.TimeoutPhase,
-  waited_ms: Int,
-) -> types.Error {
-  case error {
-    transport.InvalidUrl -> types.InvalidRequest("invalid HTTP endpoint")
-    transport.RequestRefused(message) -> types.InvalidRequest(message)
-    transport.TransportError(message) -> types.ConnectionError(message)
-    transport.TimedOut -> types.Timeout(phase, waited_ms)
-  }
-}
-
-fn http_error(
-  connection: transport.Connection,
-  wait: Wait,
-  status: Int,
-  final: Bool,
-  chunks: List(BitArray),
-  size: Int,
-) -> Result(a, types.Error) {
-  case final || size >= max_error_bytes {
-    True -> {
-      let body =
-        chunks
-        |> list.reverse
-        |> bit_array.concat
-        |> bit_array.to_string
-        |> result.unwrap("<non-UTF-8 response body>")
-      Error(types.HttpError(status, body))
-    }
-    False -> {
-      use message <- result.try(receive(
-        connection,
-        wait,
-        types.AwaitingFirstEvent,
-      ))
-      case message {
-        transport.Data(bytes, final) -> {
-          let remaining = max_error_bytes - size
-          let bytes = case bit_array.byte_size(bytes) > remaining {
-            True -> bit_array.slice(bytes, 0, remaining) |> result.unwrap(<<>>)
-            False -> bytes
-          }
-          http_error(
-            connection,
-            wait,
-            status,
-            final,
-            [bytes, ..chunks],
-            size + bit_array.byte_size(bytes),
-          )
-        }
-        _ -> Error(types.HttpError(status, "unexpected response framing"))
-      }
-    }
-  }
-}
-
-/// One nonstreaming Converse POST. Production model loops use exchange;
-/// this helper shares the request/turn wire contract without SSE framing.
-pub fn exchange_sync(
-  exchange: openai_api.Exchange,
-  model: String,
-  on_event: fn(types.Event) -> types.Control,
-) -> Result(types.Turn, types.Error) {
-  use _ <- result.try(validate(exchange))
-  let exchange = capped(exchange, transport.budget_cap())
-  let sent = clock.monotonic_ms()
-  let wait =
-    Wait(
-      exchange.timeout_ms,
-      option.map(exchange.first_event_timeout_ms, fn(budget) {
-        #(sent + budget, budget)
-      }),
-    )
-  use connection <- result.try(
-    transport.open(
-      exchange.url,
-      exchange.headers,
-      exchange.body,
-      exchange.timeout_ms,
-    )
-    |> result.map_error(transport_error(
-      _,
-      types.Connecting,
-      exchange.timeout_ms,
-    )),
-  )
-  use <- transport.with_connection_discard_errors(connection)
-  use message <- result.try(receive(connection, wait, types.AwaitingHeaders))
-  case message {
-    transport.Headers(status, _, final) -> {
-      use _ <- result.try(notify([types.Responded(status)], on_event))
-      case status >= 200 && status < 300 {
-        False -> http_error(connection, wait, status, final, [], 0)
-        True -> {
-          use bytes <- result.try(collect_json(
-            connection,
-            wait,
-            types.AwaitingFirstEvent,
-            final,
-            [],
-            0,
-            int.min(exchange.max_event_bytes, max_frame_bytes),
-          ))
-          use body <- result.try(
-            bit_array.to_string(bytes)
-            |> result.replace_error(types.InvalidEvent(
-              "Converse response is not UTF-8",
-            )),
-          )
-          use turn <- result.try(converse_stream.decode_response_for_model(
-            model,
-            body,
-          ))
-          use _ <- result.try(notify(
-            case turn.usage {
-              Some(usage) -> [
-                types.Metered(
-                  usage,
-                  Some(usage.input_tokens + usage.output_tokens),
-                ),
-              ]
-              None -> []
-            },
-            on_event,
-          ))
-          Ok(turn)
-        }
-      }
-    }
-    _ -> Error(types.InvalidEvent("HTTP data arrived before headers"))
-  }
-}
-
-fn collect_json(
-  connection: transport.Connection,
-  wait: Wait,
-  phase: types.TimeoutPhase,
-  final: Bool,
-  chunks: List(BitArray),
-  size: Int,
-  limit: Int,
-) -> Result(BitArray, types.Error) {
-  case final {
-    True -> Ok(chunks |> list.reverse |> bit_array.concat)
-    False -> {
-      use message <- result.try(receive(connection, wait, phase))
-      case message {
-        transport.Data(bytes, final) -> {
-          let size = size + bit_array.byte_size(bytes)
-          case size > limit {
-            True -> Error(types.EventTooLarge)
-            False ->
-              collect_json(
-                connection,
-                wait,
-                case bytes {
-                  <<>> -> phase
-                  _ -> types.Streaming
-                },
-                final,
-                [bytes, ..chunks],
-                size,
-                limit,
-              )
-          }
-        }
-        _ ->
-          Error(types.InvalidEvent(
-            "unexpected HTTP headers inside Converse response",
-          ))
-      }
-    }
   }
 }
