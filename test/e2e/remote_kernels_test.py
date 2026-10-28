@@ -279,7 +279,9 @@ class RemoteKernelTests(unittest.TestCase):
 
     def test_capture_answers_while_remote_readiness_probe_is_held(self):
         session = self.create(f"held:{self.project}")["id"]
+        submitted = time.monotonic()
         self.app.prompt(session, "run it").close()
+        self.assertLess(time.monotonic() - submitted, 2)
         wait_for(
             self.probe_started.exists,
             message="remote readiness probe did not start",

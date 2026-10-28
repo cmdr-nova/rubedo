@@ -2724,7 +2724,6 @@ fn discard(path: String) -> Nil
 fn prepare_submission(
   state: State,
 ) -> Result(#(State, runtime.Session, extension.Upstream), SubmissionError) {
-  use _ <- result.try(check_workspace_ready(state))
   use state <- result.try(
     session_history.ensure_history(state) |> result.map_error(Rejected),
   )
@@ -3121,6 +3120,40 @@ fn refused_image(
   }
 }
 
+fn park_submission(
+  state: State,
+  submission: Submission,
+  reply: Subject(Result(Bool, SubmissionError)),
+) -> actor.Next(State, Message) {
+  answer(
+    park(
+      session_state.State(
+        ..state,
+        steering: list.append(state.steering, [submission]),
+      ),
+      StartQueued,
+    ),
+    reply,
+    Ok(False),
+  )
+}
+
+fn cached_workspace_error(state: State) -> Option(SubmissionError) {
+  case location.parse(state.info.cwd) {
+    Ok(location.Remote(..) as at) ->
+      case location.ssh_target(at) {
+        Ok(target) ->
+          case ssh.known(target) {
+            Error(ssh.Warming) -> None
+            Error(failure) -> Some(Rejected(ssh.describe(target, failure)))
+            Ok(_) -> None
+          }
+        Error(_) -> None
+      }
+    _ -> None
+  }
+}
+
 fn admit_within_limits(
   state: State,
   submission: Submission,
@@ -3144,26 +3177,23 @@ fn admit_within_limits(
         Ok(True),
       )
     turn.Start ->
-      case check_workspace_ready(state) {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(Nil) ->
-          case session_namespace.ready(state) {
-            // It starts once the kernel boots, not behind another turn, so to
-            // the caller it is not queued; the actor keeps answering meanwhile.
-            #(state, None) ->
-              answer(
-                park(
-                  session_state.State(
-                    ..state,
-                    steering: list.append(state.steering, [submission]),
-                  ),
-                  StartQueued,
-                ),
-                reply,
-                Ok(False),
-              )
-            #(state, Some(_)) -> start_now(state, submission, reply)
+      case session_namespace.ready(state) {
+        // It starts once the kernel boots, not behind another turn, so to
+        // the caller it is not queued; the actor keeps answering meanwhile.
+        #(state, None) ->
+          case workspace_probe_target(state) {
+            Some(_) ->
+              case cached_workspace_error(state) {
+                Some(error) -> answer(state, reply, Error(error))
+                None -> park_submission(state, submission, reply)
+              }
+            None ->
+              case check_workspace_ready(state) {
+                Error(error) -> answer(state, reply, Error(error))
+                Ok(Nil) -> park_submission(state, submission, reply)
+              }
           }
+        #(state, Some(_)) -> start_now(state, submission, reply)
       }
   }
 }
