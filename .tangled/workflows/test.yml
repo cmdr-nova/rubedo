@@ -10,6 +10,10 @@ image: nixos-large
 
 environment:
   NIX_CONFIG: "experimental-features = nix-command flakes"
+  # Test daemons sync SQLite on every commit; on the VM's virtual disk a busy
+  # host turns those syncs into multi-second stalls. Their scratch lives in RAM.
+  TMPDIR: "/dev/shm"
+  ALBEDO_TEST_TMP: "/dev/shm/albedo-tests"
 
 steps:
   - name: complete test gate
