@@ -453,7 +453,7 @@
     {#if answer}
       <section class="answer" class:failed={answer.failed} aria-live="polite">
         <header><span>{answer.name}</span><button aria-label="dismiss" onclick={() => (answer = null)}>×</button></header>
-        <pre>{answer.text}</pre>
+        <pre class="nowheel holds-wheel">{answer.text}</pre>
       </section>
     {/if}
     {#if inline}
@@ -931,6 +931,7 @@
     max-height: 220px;
     margin: 6px 0 0;
     overflow: auto;
+    overscroll-behavior: contain;
     font-family: var(--mono);
     font-size: calc(12px * var(--canvas-scale));
     white-space: pre-wrap;
