@@ -10,5 +10,6 @@
 "src/albedo/daemon/albedo_terminals.erl" = ["terminals_test.py"]
 "src/albedo/daemon/mail.gleam" = ["agents_test.py"]
 "src/albedo/daemon/**" = ["daemon_test.py", "integration_test.py", "lifecycle_test.py"]
+"src/albedo/harness/extensions/perplexity/**" = ["perplexity_test.py", "web_search_test.py"]
 "src/albedo/harness/**" = ["integration_test.py", "context_test.py"]
 "test/e2e/*.py" = []

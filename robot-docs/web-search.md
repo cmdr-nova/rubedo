@@ -12,10 +12,13 @@ a provider is a `SearchPlugin(web_search.Provider(name, label, search))` on the 
 | `claude` | `claude` | Messages with the server tool `web_search_20250305` (`max_uses` 5) appended through `wire.encode_with`; sources are `citations_delta`s, then `web_search_tool_result` pages. |
 | `antigravity` | `antigravity` | Cloud Code `streamGenerateContent` with `googleSearch` grounding through `wire.encode_with`, at the model's lowest effort. its own inline `[label](http…)` links are cut to their labels (`search.unlink`; code like `f[T any](v T)` is left alone), since some point at pages it never grounded on; grounding chunks are Google redirect urls; `albedo_http:locations` resolves each with one HEAD, all at once, 5s, keeping the redirect when it fails. |
 | `exa` | `exa` | Exa's `/search` with highlights as snippets. no prose. |
+| `perplexity` | `perplexity` | Perplexity's `/search`: ranked pages, each with the text it held for the query, cut to `max_tokens_per_page`. a page with no extracted text stays a source, with an empty snippet, since its url still answers the question. no prose. |
 
 the subscription providers refuse an answer that never searched (no search call, no grounding): it would be the model's memory passed off as a search result. each one checks its sign-in before resolving a model, so a signed-out provider fails at once without reaching the network. `searchModel` in that extension's section of `extensions.json` picks the model; otherwise codex uses the account's first listed model, claude the newest listed model, and antigravity the first listed Gemini.
 
 exa reads its key from `creds.json` as `{"exa": {"apiKey": "..."}}`; `{"exa": {"endpoint": "..."}}` in `extensions.json` points it at another host (the e2e suite points it at a fake).
+
+perplexity searches with the same key its Agent API profile uses, so a key saved once (`/login`, `PUT /auth/keys`, or `PERPLEXITY_API_KEY`) serves both: the active profile's own `apiKey` first, then another profile's, then a saved key account, then the environment. Search belongs to no profile, so nothing else selects among them, and a key saved through `/login` (an account) is what a profile without an inline key spends. `{"perplexity": {"searchEndpoint": "..."}}` in `extensions.json` points it at another host (the e2e suite points it at a fake).
 
 ## transcript
 
@@ -30,7 +33,7 @@ The order is a preference within that eligible set. The top provider searches al
 the order is global, in `extensions.json`:
 
 ```json
-{ "web-search": { "order": ["claude", "codex", "antigravity", "exa"], "off": ["exa"] } }
+{ "web-search": { "order": ["claude", "codex", "antigravity", "perplexity", "exa"], "off": ["exa"] } }
 ```
 
 names `order` leaves out follow it in registry order; names in `off` are never tried. `/web-search` is the page for it: `u` and `d` move the selected provider, `t` turns it on or off, and each change writes both lists under one settings lock. Providers hidden by extension selection keep their saved positions and exclusions. the service is `GET /extensions/web-search/providers` and `POST /extensions/web-search/providers/{name}` with `{"change": "up" | "down" | "toggle"}`; a move past either end changes nothing. see [OpenAPI](../docs/openapi.yaml).

@@ -572,7 +572,7 @@ rename_account(Home, Logins, Id, Label) ->
 
 put_key(Home, Provider, Id, Endpoint, Key, Label0) ->
     try locked(Home, fun() ->
-        ensure(lists:member(Provider, [<<"openai">>, <<"opencode-go">>]), 400, <<"provider_unknown">>, <<"Key accounts require a key provider.">>),
+        ensure(lists:member(Provider, albedo_key_accounts:providers()), 400, <<"provider_unknown">>, <<"Key accounts require a key provider.">>),
         ensure(re:run(Id, <<"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$">>, [{capture, none}]) =:= match,
             400, <<"identity_invalid">>, <<"Account identity must be a UUIDv7.">>),
         ensure(byte_size(Key) > 0 andalso byte_size(Key) =< 16384, 400, <<"invalid_request">>, <<"api_key is required.">>),
@@ -656,13 +656,13 @@ account_projection(Home, Logins) ->
             #{<<"_albedo_account_id">> := Id, <<"_albedo_account_meta">> := Meta} <- [Credential]]
     end, lists:sort(maps:keys(Updated))),
     Keys = lists:flatmap(fun(Store) -> key_projection(Store, Updated, Profiles) end,
-        [<<"openai">>, <<"opencode-go">>]),
+        albedo_key_accounts:providers()),
     OAuth ++ Keys ++ env_key_projection(Home, Profiles).
 
 env_key_projection(Home, Profiles) ->
     Endpoints = lists:usort([{maps:get(<<"extension">>, Profile, <<"openai">>),
         maps:get(<<"baseUrl">>, Profile, <<>>)} || {_Name, Profile} <- maps:to_list(Profiles),
-        lists:member(maps:get(<<"extension">>, Profile, <<"openai">>), [<<"openai">>, <<"opencode-go">>])]),
+        lists:member(maps:get(<<"extension">>, Profile, <<"openai">>), albedo_key_accounts:providers())]),
     lists:usort(lists:flatmap(fun({Provider, Endpoint}) ->
         [key_descriptor(Provider, Credential, Profiles) || Credential <- albedo_key_accounts:env(Home, Provider, Endpoint)]
     end, Endpoints)).

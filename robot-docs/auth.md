@@ -4,13 +4,13 @@ model authentication is supplied by model-provider extensions rather than the da
 
 ## credentials
 
-Every secret albedo keeps lives in `$ALBEDO_HOME/creds.json`, mode `0600`, and only the daemon reads or writes it. `accounts` holds OAuth and key accounts by store key, as one object or an array. Key accounts contain `type: "key"`, `apiKey`, `endpoint`, `label`, and `_albedo_account_id`; generic compatible keys use `accounts.openai`, and OpenCode Go uses `accounts.opencode-go`. `providers` holds legacy profile keys for other extensions; `mcp` holds each MCP server's `bearerToken`, `headers` and `env`. All credential and settings mutations share one per-home daemon lock. OAuth refreshes re-read under that lock and preserve unrelated sections. A hand-written config `apiKey` wins at runtime until startup migrates it.
+Every secret albedo keeps lives in `$ALBEDO_HOME/creds.json`, mode `0600`, and only the daemon reads or writes it. `accounts` holds OAuth and key accounts by store key, as one object or an array. Key accounts contain `type: "key"`, `apiKey`, `endpoint`, `label`, and `_albedo_account_id`; generic compatible keys use `accounts.openai`, OpenCode Go uses `accounts.opencode-go`, and Perplexity uses `accounts.perplexity`. `providers` holds legacy profile keys for other extensions; `mcp` holds each MCP server's `bearerToken`, `headers` and `env`. All credential and settings mutations share one per-home daemon lock. OAuth refreshes re-read under that lock and preserve unrelated sections. A hand-written config `apiKey` wins at runtime: the next start moves it into a key account and pins the profile for `openai` and `opencode-go`, and leaves it in the profile for a provider that reads its own (`bedrock`, `vertex`, `perplexity`).
 
 Account limit marks under `accounts` are recorded per model-family meter for Google Antigravity (`limitedMeters: {"claude": <epoch ms>, ...}` with meter keys `gemini`, `claude`, `gpt-oss`, falling back conservatively to legacy `limitedUntil` when `limitedMeters` is absent). Codex and saved API keys use account-wide `limitedUntil`. Environment keys keep transient marks for the daemon's lifetime.
 
-At start the daemon moves secrets still kept elsewhere into `creds.json`: `auth.json`'s accounts, `mcp-credentials.json`'s servers, and each `config.json` profile's `apiKey`. It writes `creds.json` first, then moves the old files into `backups/` as `<name>-before-creds-<ms>` with every mode bit cleared, so an interrupted start loses nothing and the next one finishes. Not even their owner can read the backups without `chmod 600` first, so tools and agents running as the user never read them by accident; `rm -f` deletes them.
+At start the daemon moves secrets still kept elsewhere into `creds.json`: `auth.json`'s accounts, `mcp-credentials.json`'s servers, and the `apiKey` of a `config.json` profile whose provider keeps its keys as accounts (`openai`, Alibaba profiles included as they convert to it, and `opencode-go`). A provider that reads its own profile key (`bedrock`, `vertex`, `perplexity`) keeps it there, so a `config.json` may still hold one after a start. It writes `creds.json` first, then moves the old files into `backups/` as `<name>-before-creds-<ms>` with every mode bit cleared, so an interrupted start loses nothing and the next one finishes. Not even their owner can read the backups without `chmod 600` first, so tools and agents running as the user never read them by accident; `rm -f` deletes them.
 
-Clients save provider profiles and MCP configuration through the [settings API](settings.md). Reads disclose credential presence, never secret values. `PUT /auth/keys/<id>` saves key accounts; profile patches select them through `account_id` or `account_ids`. The write-only profile `api_key` remains a compatibility path: for `openai` and `opencode-go`, it saves or reuses a key account and pins the profile. MCP secrets belong to `PATCH /settings?group=mcp`. Public and private settings changes share one journalled commit.
+Clients save provider profiles and MCP configuration through the [settings API](settings.md). Reads disclose credential presence, never secret values. `PUT /auth/keys/<id>` saves key accounts; profile patches select them through `account_id` or `account_ids`. The write-only profile `api_key` remains a compatibility path: for a provider whose keys are accounts (`openai`, `opencode-go`, `perplexity`), it saves or reuses a key account and pins the profile. MCP secrets belong to `PATCH /settings?group=mcp`. Public and private settings changes share one journalled commit.
 
 `GET /server` includes credential migration notices for files moved during this daemon's start. Reading a notice does not consume it. Clients dismiss notices through `ui.dismissed_notices`. Original files remain sealed in `backups/`.
 
@@ -249,6 +249,50 @@ A request wears the free lane when its model is one the lane serves — an id en
 Zen answers a `-free` model only for a request shaped like the one OpenCode's own client sends, and refuses anything else with `403 FreeTierError`. Three things are checked, all live-probed against the gateway: the client's identity headers (`user-agent: opencode/<channel>/<version>/<artifact>`, `x-opencode-client: cli`, `x-opencode-session`/`x-opencode-session-id`/`x-session-affinity`/`x-session-id` carrying the same id, `x-opencode-project`), a session id in the shape OpenCode mints (`ses_`, twelve lowercase hex, fourteen base62, its hex an inverted millisecond clock whose low twelve bits are a per-millisecond counter the gateway reads back and refuses past sixty-four, so every albedo session id ends in `ffe`), and one of two body shapes. An agent request — any system prompt but OpenCode's own utility prompt — must carry a tool named `bash`, `glob`, `grep`, or `read` in its list; albedo's tools are named differently, so `shape_for_free_lane` appends the reserved quartet, described as never to be called, and the model's own tools sit in front of them untouched. A request whose system prompt is OpenCode's own utility prompt needs no tools at all, and the two shapes are exclusive, so the quartet is what albedo sends. `Authorization` is the literal `public`, which is the whole credential the free tier takes.
 
 A paid model wears the same identity — it is harmless and the gateway likes it — but keeps the profile's key and albedo's shape, tools included. The Responses route reads a tool marked strict by strict's own rules, where every property is required, which an optional parameter is not, so that route marks tools not strict before sending; Chat Completions reads the flag and leaves the schema alone.
+
+## perplexity
+
+The enabled-by-default `perplexity` extension serves Perplexity's Agent API as a
+model provider and Perplexity's Search API as a web search backend, on one API
+key. `/login` offers **add or update a Perplexity provider**: the base url
+defaults to `https://api.perplexity.ai/v1`, and the API key is saved as a key
+account, so it can be pinned, rotated through an explicit list, or shared by
+several profiles. `PERPLEXITY_API_KEY` serves a profile that saves no key, and
+`PERPLEXITY_BASE_URL` stands in for a profile that names no base url. Profiles
+use `extension: "perplexity"` and `protocol: "responses"`.
+
+The Agent API speaks the OpenAI Responses schema as Perplexity documents it, so
+requests go to the canonical `{baseUrl}/agent` and arrive as the same SSE events
+the OpenAI transport reduces — text deltas, `function_call` items, usage — while
+the body is Perplexity's documented subset: every input item carries its `type`
+(`message`, `function_call_output`, or a replayed output item verbatim), and a
+request carries none of `include`, `parallel_tool_calls`, `prompt_cache_key`, or
+`text`. A session's `max_output_tokens` is sent when it has one; Perplexity
+answers `400` to an `anthropic/*` request that names none, so that family gets
+the model's own published maximum from the catalog instead of a made-up budget.
+A JSON-schema output format travels as `response_format`, which is the only shape
+Perplexity takes; a bare JSON-object format is refused locally instead of
+silently dropped. Images go as `input_image` parts with data urls. A replayed
+output item goes back as it came when it is one of the API's input item types — a
+message, a `function_call`, its result, an MCP call or approval — while its
+output-only items (`search_results` and the other built-in tools' results, which
+nothing albedo asks for produces) are left out rather than sent as input the API
+does not accept.
+
+The picker lists what `{baseUrl}/models` reports, remembered for five minutes per
+endpoint and key so listing every profile does not ask once per row; a changed
+key is asked at once. Model ids are Perplexity's own `vendor/model` slugs
+(`openai/gpt-5.6-sol`, `anthropic/claude-sonnet-5`, `perplexity/kimi-k3`), and
+models.dev still answers what it knows about each id, matched by its trailing
+segment. Perplexity publishes its catalog server-side, so a model it adds reaches
+the picker without an albedo release, and the extension hardcodes none.
+
+Authentication tries the profile's own key account, its pin or explicit rotation;
+a plain profile with no key reads `PERPLEXITY_API_KEY`, and a hand-written profile
+`apiKey` is used as it stands, never moved into an account. A rejected credential
+answers `run /login and save a Perplexity API key`, a `429` records a limit
+against that key, and an unknown model id names `/model` rather than passing on
+the provider's `400`.
 
 ## Account ordering
 

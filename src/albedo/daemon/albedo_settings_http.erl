@@ -296,7 +296,7 @@ end.
 
 profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
     Extension = maps:get(<<"extension">>, Profile, <<"openai">>),
-    case {lists:member(Extension, [<<"openai">>, <<"opencode-go">>]), maps:find(<<"api_key">>, Change)} of
+    case {lists:member(Extension, albedo_key_accounts:providers()), maps:find(<<"api_key">>, Change)} of
         {_, error} -> {Profile, Keys, Accounts};
         {true, {ok, null}} ->
             Id = maps:get(<<"accountId">>, Profile, null),
@@ -336,12 +336,12 @@ validate_provider_accounts(Home, Docs, Providers, Logins) ->
         {ok, Normalized} = 'albedo@daemon@configuration':normalize_profile(Name, Profile),
         Extension = maps:get(<<"extension">>, Normalized),
         ensure(lists:member(Extension, Providers), 400, <<"provider_unknown">>, <<"Provider extension is not installed">>),
+        KeyProvider = lists:member(Extension, albedo_key_accounts:providers()),
         Stores = lists:usort([element(6, Login) || Login <- Logins, element(2, Login) =:= Extension] ++
-            case Extension of <<"openai">> -> [Extension]; <<"opencode-go">> -> [Extension]; _ -> [] end),
-        Env = case Extension of
-            <<"openai">> -> albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Normalized));
-            <<"opencode-go">> -> albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Normalized));
-            _ -> []
+            case KeyProvider of true -> [Extension]; false -> [] end),
+        Env = case KeyProvider of
+            true -> albedo_key_accounts:env(Home, Extension, maps:get(<<"baseUrl">>, Normalized));
+            false -> []
         end,
         Values = lists:flatmap(fun(Store) -> albedo_credentials:values(Accounts, Store) end, Stores) ++ Env,
         Known = fun(Id) -> lists:any(fun(Credential) -> maps:get(<<"_albedo_account_id">>, Credential, null) =:= Id end, Values) end,

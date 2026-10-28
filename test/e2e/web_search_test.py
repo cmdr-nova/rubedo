@@ -224,8 +224,10 @@ class WebSearchTests(unittest.TestCase):
         app = self.start([FAILING])
         listed, page = self.providers(app)
         names = [entry["name"] for entry in listed]
-        self.assertEqual(sorted(names), ["antigravity", "claude", "codex", "exa"])
-        self.assertEqual([entry["position"] for entry in listed], [1, 2, 3, 4])
+        self.assertEqual(
+            sorted(names), ["antigravity", "claude", "codex", "exa", "perplexity"]
+        )
+        self.assertEqual([entry["position"] for entry in listed], [1, 2, 3, 4, 5])
         self.assertTrue(all(entry["enabled"] for entry in listed))
         self.assertEqual(
             [row["id"] for row in page["rows"]], names, "the page lists the same order"

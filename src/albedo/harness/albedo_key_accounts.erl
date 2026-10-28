@@ -1,6 +1,14 @@
 -module(albedo_key_accounts).
 %% Key credentials shared by compatible providers. Environment values are never persisted.
--export([env/3, label/1, resolve/3, limited/5, identity/1]).
+-export([env/3, label/1, resolve/3, limited/5, identity/1, providers/0]).
+
+%% The extensions whose API keys are stored as accounts, so one key can be
+%% pinned, rotated, or shared by several profiles. The client keeps its own
+%% copy (cli/internal/tui/login_profile.go `keyAccountExtensions`); a provider
+%% added here must be added there too, or /login writes its key into the
+%% profile instead.
+providers() ->
+    [<<"openai">>, <<"opencode-go">>, <<"perplexity">>].
 
 label(Key) -> 'albedo@harness@rotation':key_label(Key).
 
