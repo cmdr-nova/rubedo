@@ -1,0 +1,38 @@
+%% Exercise fresh-spare adoption through the real kernel/link stack.
+-module(albedo_kernel_spare_probe).
+-export([run_json/2]).
+
+run_json(Id, Cwd) ->
+    [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
+    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    Ledger = 'albedo@harness@runtime':ledger(Runtime),
+    Owner = 'albedo@daemon@store':owner(Ledger),
+    Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
+    {ok, Spare} = albedo_python:start_spare(Owner),
+    true = albedo_python:spare_current(Spare),
+    Start = erlang:monotonic_time(microsecond),
+    {ok, {Kernel, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
+        Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}),
+    AdoptUs = erlang:monotonic_time(microsecond) - Start,
+    false = albedo_python:spare_current(Spare),
+    {ok, nil} = albedo_python:stop_spare(Spare),
+    try
+        Defined = execute(Kernel, <<"define">>, <<"import fractions\nanswer=7\nrows=[1,2,3]\ndef helper(x):\n    return fractions.Fraction(x,answer)\nprint('defined')">>),
+        Path = <<Cwd/binary, "/namespace.state">>,
+        {ok, _} = 'albedo@harness@extensions@python@kernel':snapshot(Kernel, Path, 5000),
+        {ok, nil} = albedo_python:stop(Kernel),
+        {ok, Spare2} = albedo_python:start_spare(Owner),
+        {ok, {Restored, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
+            Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}),
+        try
+            {ok, _} = 'albedo@harness@extensions@python@kernel':restore(Restored, Path, 5000),
+            Recalled = execute(Restored, <<"recall">>, <<"assert helper(21)==3 and rows==[1,2,3]\nprint('SPARE_OK')">>),
+            {ok, Idle} = albedo_python:live_work(Restored),
+            json:encode(#{defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs})
+        after albedo_python:stop(Restored) end
+    after albedo_python:stop(Kernel) end.
+
+execute(Kernel, Id, Code) ->
+    Data = iolist_to_binary(json:encode(#{type => <<"execute">>, id => Id, code => Code})),
+    {ok, Reply} = albedo_python:execute(Kernel, Id, Data, 5000),
+    json:decode(Reply).

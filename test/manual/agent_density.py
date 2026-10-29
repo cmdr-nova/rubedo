@@ -56,13 +56,18 @@ def processes(app):
     result = [{"pid": app.connection["pid"], "kind": "daemon"}]
     for line in listing.splitlines():
         pid, command = line.strip().split(None, 1)
-        if str(app.home) + "/run/" in command and any(
-            name in command for name in ("albedo_kernel.py", "albedo_bridge.py")
+        if str(app.home) in command and any(
+            name in command
+            for name in ("albedo_kernel.py", "albedo_bridge.py", "albedo_spare.py")
         ):
             result.append(
                 {
                     "pid": int(pid),
-                    "kind": "kernel" if "albedo_kernel.py" in command else "bridge",
+                    "kind": "spare"
+                    if "albedo_spare.py" in command
+                    else "kernel"
+                    if "albedo_kernel.py" in command
+                    else "bridge",
                 }
             )
     return result

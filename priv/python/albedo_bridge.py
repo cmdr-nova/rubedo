@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import os
 import socket
 import subprocess
@@ -141,7 +142,56 @@ def framed() -> list[str]:
     return [sys.argv[0], *argv]
 
 
+def spare() -> None:
+    """Keep a detached fresh interpreter until one adoption or owner EOF."""
+    script = os.path.join(os.path.dirname(KERNEL), "albedo_spare.py")
+    child = subprocess.Popen(
+        [sys.executable, "-u", script, os.environ.get("ALBEDO_HOME", "")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=sys.stderr,
+        start_new_session=True,
+        close_fds=True,
+    )
+    adopted = False
+    try:
+        assert child.stdout is not None and child.stdin is not None
+        ready = child.stdout.readline(65536)
+        if not ready or not isinstance(json.loads(ready).get("ready"), str):
+            raise RuntimeError("spare exited before imports completed")
+        sys.stdout.buffer.write(ready)
+        sys.stdout.buffer.flush()
+        line = sys.stdin.buffer.readline(1024 * 1024 + 1)
+        if not line:
+            return
+        spec = json.loads(line)
+        os.makedirs(spec["run_dir"], mode=0o700, exist_ok=True)
+        spec["environment"] = dict(os.environ)
+        child.stdin.write((json.dumps(spec) + "\n").encode())
+        child.stdin.close()
+        deadline = time.monotonic() + START_TIMEOUT
+        while time.monotonic() < deadline:
+            connection = connect(spec["run_dir"])
+            if connection is not None:
+                connection.close()
+                adopted = True
+                print(json.dumps({"adopted": True}), flush=True)
+                return
+            if child.poll() is not None:
+                raise RuntimeError("spare exited during adoption")
+            time.sleep(0.001)
+        raise RuntimeError("spare adoption timed out")
+    finally:
+        if not adopted:
+            with contextlib.suppress(ProcessLookupError):
+                child.kill()
+            child.wait()
+
+
 def main(argv: list[str]) -> None:
+    if argv[1:2] == ["spare"]:
+        spare()
+        return
     if argv[1:] == ["--frame"]:
         argv = framed()
     mode, run_dir = argv[1], argv[2]

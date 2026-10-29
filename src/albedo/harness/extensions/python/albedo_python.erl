@@ -23,11 +23,8 @@
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
 -export([loop/1, relay_loop/3]). %% hibernate continuations
--export([start_spare/1, stop_spare/1, spare_current/1]).
+-export([start_spare/1, stop_spare/1, spare_current/1, live_work/1]).
 
-start_spare(_) -> {error, {unavailable, <<"fresh spare startup is not installed">>}}.
-stop_spare(_) -> {ok, nil}.
-spare_current(_) -> false.
 
 
 -define(PROTOCOL, 1).
@@ -56,8 +53,115 @@ spare_current(_) -> false.
 -define(REMOTE_REATTACH_MAX_MS, 30000).
 -define(GRACE_MARGIN_S, 60).     %% past a remote kernel's grace before it is given up
 
+%% A custodian owns the launcher until a detached spare is adopted or stopped.
+start_spare(Owner) ->
+    Parent = self(), Ref = make_ref(),
+    {Pid, Mon} = spawn_monitor(fun() -> spare_start(Owner, Parent, Ref) end),
+    receive
+        {Ref, Result} -> demonitor(Mon, [flush]), Result;
+        {'DOWN', Mon, process, Pid, Reason} -> {error, {unavailable, detail(Reason)}}
+    after ?STARTUP_TIMEOUT ->
+        Pid ! stop,
+        demonitor(Mon, [flush]),
+        {error, {unavailable, <<"spare startup timed out">>}}
+    end.
+
+spare_current({spare, Pid}) -> is_process_alive(Pid).
+
+stop_spare({spare, Pid}) ->
+    case spare_request(Pid, stop) of
+        {error, lost} -> {ok, nil};
+        Result -> Result
+    end.
+
+spare_request(Pid, Request) ->
+    Alias = alias(), Mon = monitor(process, Pid),
+    Pid ! {spare_call, Alias, Mon, Request},
+    Result = receive
+        {Mon, Reply} -> Reply;
+        {'DOWN', Mon, process, Pid, _} -> {error, lost}
+    after ?STARTUP_TIMEOUT + ?HELPER_WAIT -> {error, <<"spare did not answer">>}
+    end,
+    unalias(Alias), demonitor(Mon, [flush]), Result.
+
+spare_start(Owner, Parent, Ref) ->
+    process_flag(trap_exit, true),
+    Watch = monitor(process, Owner),
+    case paths() of
+        {error, Reason} -> Parent ! {Ref, {error, Reason}};
+        {ok, {Python, Bridge}} ->
+            Port = open_port({spawn_executable, binary_to_list(Python)},
+                [binary, {line, 1048576}, use_stdio, exit_status, hide,
+                 {args, ["-u", binary_to_list(Bridge), "spare", os:getenv("ALBEDO_HOME", "")]}, {env, clean_environment()}]),
+            receive
+                {Port, {data, {eol, Data}}} ->
+                    Ready = try json:decode(Data) catch _:_ -> #{} end,
+                    case Ready of
+                        #{<<"ready">> := Bundle, <<"pid">> := Pid} when is_binary(Bundle), is_integer(Pid), Pid > 1 ->
+                            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
+                            Parent ! {Ref, {ok, {spare, self()}}},
+                            spare_wait(Port, Watch, target_of(Ready));
+                        _ -> port_close(Port), Parent ! {Ref, {error, {unavailable, <<"invalid spare readiness">>}}}
+                    end;
+                {Port, {exit_status, Status}} -> Parent ! {Ref, {error, {unavailable, detail(Status)}}};
+                {'DOWN', Watch, process, Owner, _} -> port_close(Port)
+            after ?STARTUP_TIMEOUT ->
+                port_close(Port), Parent ! {Ref, {error, {unavailable, <<"spare imports timed out">>}}}
+            end
+    end.
+
+spare_wait(Port, Watch, Target) ->
+    receive
+        {spare_call, From, Ref, stop} ->
+            case spare_cleanup(Port, Target) of
+                {ok, nil} -> From ! {Ref, {ok, nil}};
+                Error -> From ! {Ref, Error}, spare_wait(Port, Watch, Target)
+            end;
+        {spare_call, From, Ref, {adopt, Spec}} ->
+            port_command(Port, [json:encode(Spec), $\n]),
+            spare_adopting(Port, Watch, Target, From, Ref, false);
+        stop -> spare_cleanup(Port, Target);
+        {'DOWN', Watch, process, _, _} -> spare_cleanup(Port, Target);
+        {Port, {exit_status, _}} -> spare_cleanup(Port, Target);
+        {'EXIT', Port, _} -> spare_cleanup(Port, Target)
+    end.
+
+spare_adopting(Port, Watch, Target, From, Ref, Adopted) ->
+    receive
+        {Port, {data, {eol, Data}}} ->
+            Confirmed = try json:decode(Data) =:= #{<<"adopted">> => true} catch _:_ -> false end,
+            spare_adopting(Port, Watch, Target, From, Ref, Confirmed);
+        {Port, {exit_status, 0}} when Adopted -> From ! {Ref, {ok, nil}};
+        {Port, {exit_status, _}} ->
+            case spare_cleanup(Port, Target) of
+                {ok, nil} -> From ! {Ref, {error, lost}};
+                Error -> From ! {Ref, Error}
+            end;
+        {'DOWN', Watch, process, _, _} ->
+            spare_cleanup(Port, Target), From ! {Ref, {error, <<"spare owner stopped">>}}
+    after ?STARTUP_TIMEOUT ->
+        spare_cleanup(Port, Target), From ! {Ref, {error, <<"spare adoption timed out">>}}
+    end.
+
+spare_cleanup(Port, Target) ->
+    catch port_close(Port),
+    verdict(supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)).
+
+warm_launch(S, Launch) ->
+    case maps:get(spare, S, none) of
+        none -> launch(Launch);
+        {some, {spare, Pid}} ->
+            Spec = #{cwd => maps:get(cwd, S), run_dir => maps:get(run_dir, S),
+                     modules => maps:get(modules, S), token => maps:get(token, S)},
+            case spare_request(Pid, {adopt, Spec}) of
+                {ok, nil} -> 0;
+                {error, lost} -> launch(Launch);
+                {error, _} -> ?GONE
+            end
+    end.
+
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
-start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote}) ->
+start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote, Spare}) ->
     Parent = self(), Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
         albedo_inspect:label(<<"albedo_kernel">>, Kernel),
@@ -70,7 +174,7 @@ start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, To
         put(albedo_kernel_observation_table, ObservationTable),
         S = #{port => none, host => Host, link => Link, owner => Owner, active => none, events => [],
               groups => Groups, external => 0, awaited_external => 0, external_jobs => [], cells => 0, target => Target,
-              python => Python, bridge => Bridge, cwd => Cwd, remote => Remote,
+              python => Python, bridge => Bridge, cwd => Cwd, remote => Remote, spare => Spare,
               modules => Modules, run_dir => RunDir, kernel => Kernel, token => Token,
               observation_table => ObservationTable,
               grace => Grace, in => 0, acked => 0, kack => 0, out => OutSeq,
@@ -133,9 +237,10 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
     end,
     Socket = <<RunDir/binary, "/", ?SOCKET>>,
     Kernel = maps:get(kernel, S),
+    Warm = maps:with([spare, cwd, run_dir, modules, token], S),
     Relay = spawn(fun() ->
         albedo_inspect:label(<<"albedo_relay">>, Kernel),
-        relay(Owner, Launch, Socket)
+        relay(Owner, Launch, Socket, Warm)
     end),
     {ok, handshake(S#{bundle => bundle_digest(filename:dirname(Bridge))}, Relay, [])}.
 
@@ -149,9 +254,9 @@ handshake(S, Port, First) ->
 %% {self(), {data, Frame}} and {self(), {exit_status, Status}} go out,
 %% {Owner, {command, Frame}} and {Owner, close} come in. Starting a kernel
 %% runs the bridge script's launch mode first, which exits once it listens.
-relay(Owner, Launch, Socket) ->
+relay(Owner, Launch, Socket, Warm) ->
     Watch = monitor(process, Owner),
-    Status = case Launch of none -> 0; _ -> launch(Launch) end,
+    Status = case Launch of none -> 0; _ -> warm_launch(Warm, Launch) end,
     Connected = Status =:= 0 andalso
         gen_tcp:connect({local, Socket}, 0, [local, binary, {packet, 4}, {active, true}]),
     case Connected of
@@ -329,6 +434,9 @@ execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 %% Background jobs whose groups are still owned: local job groups plus the
 %% remote jobs the remote plugin reported through "jobs" frames, plus running
 %% cells. A released kernel would end them, so the idle sweep keeps it alive.
+live_work(Pid) ->
+    cached_call(Pid, job_count, fun() -> {error, nil} end).
+
 job_count(Pid) ->
     case cached_call(Pid, job_count, fun() -> call(Pid, job_count) end) of
         {ok, Count} when is_integer(Count), Count >= 0 -> Count;

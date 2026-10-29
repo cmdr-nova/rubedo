@@ -23,6 +23,10 @@ pub type Kernel
 
 pub type Spare
 
+/// Last published live cells and jobs; unknown never means idle.
+@external(erlang, "albedo_python", "live_work")
+pub fn live_work(kernel: Kernel) -> Result(Int, Nil)
+
 @external(erlang, "albedo_python", "start_spare")
 pub fn start_spare(owner: process.Pid) -> Result(Spare, Error)
 
@@ -124,6 +128,7 @@ type Boot {
     owned: String,
     fresh: Bool,
     remote: Option(Remote),
+    spare: Option(Spare),
   )
 }
 
@@ -524,15 +529,15 @@ pub fn open_with_spare(
   modules: List(String),
   spare: Option(Spare),
 ) -> Result(#(Kernel, Opened), Error) {
-  let opened = open_inner(store, session, cwd, host, modules)
-  case spare {
-    Some(spare) -> {
-      let _ = stop_spare(spare)
-      Nil
-    }
-    None -> Nil
+  let opened = open_inner(store, session, cwd, host, modules, spare)
+  let cleanup = case spare {
+    Some(spare) -> stop_spare(spare)
+    None -> Ok(Nil)
   }
-  opened
+  case cleanup {
+    Ok(_) -> opened
+    Error(reason) -> Error(Unavailable("spare cleanup failed: " <> reason))
+  }
 }
 
 fn open_inner(
@@ -541,11 +546,18 @@ fn open_inner(
   cwd: String,
   host: fn(String, Dynamic) -> String,
   modules: List(String),
+  spare: Option(Spare),
 ) -> Result(#(Kernel, Opened), Error) {
   use _ <- result.try(
     reconcile_stages(store, session) |> result.map_error(Unavailable),
   )
-  use #(modules, runs, boot) <- result.try(booter(store, cwd, host, modules))
+  use #(modules, runs, boot) <- result.try(booter_with_spare(
+    store,
+    cwd,
+    host,
+    modules,
+    spare,
+  ))
   case reattach(store, session, cwd, modules, boot) {
     Ok(kernel) -> Ok(#(kernel, Attached))
     Error(Nil) -> {
@@ -661,6 +673,23 @@ fn booter(
   ),
   Error,
 ) {
+  booter_with_spare(store, cwd, host, modules, None)
+}
+
+fn booter_with_spare(
+  store: store.Store,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+  spare: Option(Spare),
+) -> Result(
+  #(
+    String,
+    Result(String, Error),
+    fn(link.Record, Bool) -> Result(Kernel, Error),
+  ),
+  Error,
+) {
   use #(python, bridge) <- result.try(paths())
   use #(path, runs, reach) <- result.try(place(cwd))
   let modules = json.to_string(json.array(modules, json.string))
@@ -683,6 +712,7 @@ fn booter(
         owned: record.owned,
         fresh: fresh,
         remote: remote,
+        spare: spare,
       ))
     }),
   )

@@ -382,6 +382,25 @@ a kernel run with plain `albedo_kernel.py <modules>` (no `--run`) keeps the
 old raw stdio protocol and dies with its pipe: the remote plugin's targets use
 that.
 
+## fresh spares
+
+`albedo_spare.py` imports the kernel and packaged default plugins without calling
+plugin setup or starting kernel threads. A monitored bridge keeps its detached
+process waiting on one private stdin adoption frame. Adoption installs the
+session's cwd, sanitized launcher environment, module list, run directory, and
+token, then starts the ordinary kernel. A spare is consumed once; it never sees
+a second agent. Namespace restore still uses the existing state file.
+
+The native custodian monitors the runtime owner. Stopping an unused spare checks
+its process group is gone; an adopted kernel becomes the ordinary link's owned
+process and survives daemon detachment as before. A source-bundle change rejects
+adoption, cleans the spare, and falls back to a cold launch. `spare_current` only
+checks custodian liveness; the adoption checks the source digest again.
+
+`python.live_work` reads only the last published count of cells and local/remote
+jobs, without messaging a blocked owner. Unknown is an error, not zero. A session
+with a live job or cell must retain its kernel.
+
 ## handshake
 
 the daemon writes `{"attach": {"kernel", "token", "ack", "grace"}}` first. the
