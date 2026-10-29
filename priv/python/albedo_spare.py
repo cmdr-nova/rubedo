@@ -19,6 +19,9 @@ PREIMPORT = (
 
 
 def main() -> None:
+    # The daemon starts this directly; a kernel never shares its session.
+    if os.getpgrp() != os.getpid():
+        os.setsid()
     for name in PREIMPORT:
         importlib.import_module("albedo_plugins." + name)
     bundle = albedo_bundle.digest()
@@ -49,6 +52,7 @@ def main() -> None:
         for key, value in environment.items()
     ):
         raise ValueError("invalid spare adoption environment")
+    os.makedirs(spec["run_dir"], mode=0o700, exist_ok=True)
     os.chdir(spec["cwd"])
     os.environ.clear()
     os.environ.update(environment)

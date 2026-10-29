@@ -3,7 +3,6 @@
 import ast
 import os
 from pathlib import Path
-import subprocess
 import socket
 import time
 import unittest
@@ -79,23 +78,13 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.inspection = Inspection(self.app)
 
     def spare_pids(self):
-        """Pids of ready spares: children of a waiting `albedo_bridge.py spare`.
-
-        An adopted kernel keeps the spare script's name but no helper parent."""
-        rows = [
-            line.split(None, 2)
-            for line in subprocess.check_output(
-                ["ps", "-axo", "pid=,ppid=,command="], text=True
-            ).splitlines()
-        ]
-        script = str(self.bundle / "albedo_spare.py")
-        helper = str(self.bundle / "albedo_bridge.py") + " spare"
-        helpers = {int(pid) for pid, _, command in rows if helper in command}
-        return {
-            int(pid)
-            for pid, ppid, command in rows
-            if script in command and int(ppid) in helpers
-        }
+        """Pids of ready spares: the runtime's live spare custodians label
+        themselves with their process. An adopted kernel's custodian is gone."""
+        listed = self.inspection.evaluate(
+            "io:write([Call(erlang, binary_to_integer, [Id]) || P <- Call(erlang, processes, []), "
+            "{albedo_spare, Id} <- [Call(proc_lib, get_label, [P])]])"
+        )
+        return {int(pid) for pid in ast.literal_eval(listed or "[]") if alive(int(pid))}
 
     def ready(self, *, excluding=()):
         found = set()

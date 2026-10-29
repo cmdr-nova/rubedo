@@ -359,7 +359,7 @@ completion. A read racing with the completion journal also retires the wake.
   (`{packet, 4}`) and passes frames to the port owner as a bridge port would,
   so no python process stays beside a local kernel. a fresh boot starts
   `albedo_kernel.py --run <run_dir> <modules-json>` itself (token as its one
-  stdin line; no bridge interpreter, which cost ~45 ms CPU per boot on macOS).
+  stdin line; no bridge interpreter, which cost 36 ms CPU per boot on macOS).
   the kernel leaves the daemon's session, sends early stderr to `kernel.log`,
   and closes its stdout once its socket listens, which the relay waits for. the relay
   announces nothing, so the port owner hashes the bundle itself, the same way
@@ -387,10 +387,12 @@ that.
 ## fresh spares
 
 `albedo_spare.py` imports the kernel and packaged default plugins without calling
-plugin setup or starting kernel threads. A monitored bridge keeps its detached
-process waiting on one private stdin adoption frame. Adoption installs the
-session's cwd, sanitized launcher environment, module list, run directory, and
-token, then starts the ordinary kernel. A spare is consumed once; it never sees
+plugin setup or starting kernel threads. The custodian's erlang port starts it
+directly (no helper interpreter); it leaves the daemon's session and waits on one
+private stdin adoption frame. Adoption installs the session's cwd, sanitized
+launcher environment (sent by the custodian), module list, run directory, and
+token, then starts the ordinary kernel. The kernel closes its stdout once its
+socket listens; the custodian confirms that socket before reporting adoption. A spare is consumed once; it never sees
 a second agent. Namespace restore still uses the existing state file.
 
 The native custodian monitors the runtime owner. Stopping an unused spare checks

@@ -90,9 +90,11 @@ spare_start(Owner, Parent, Ref) ->
     case paths() of
         {error, Reason} -> Parent ! {Ref, {error, Reason}};
         {ok, {Python, Bridge}} ->
+            %% No exit_status: with it, erts holds the eof until the process exits.
+            Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
             Port = open_port({spawn_executable, binary_to_list(Python)},
-                [binary, {line, 1048576}, use_stdio, exit_status, hide,
-                 {args, ["-u", binary_to_list(Bridge), "spare", os:getenv("ALBEDO_HOME", "")]}, {env, clean_environment()}]),
+                [binary, {line, 1048576}, use_stdio, eof, hide,
+                 {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]}, {env, clean_environment()}]),
             receive
                 {Port, {data, {eol, Data}}} ->
                     Ready = try json:decode(Data) catch _:_ -> #{} end,
@@ -103,7 +105,7 @@ spare_start(Owner, Parent, Ref) ->
                             spare_wait(Port, Watch, target_of(Ready));
                         _ -> port_close(Port), Parent ! {Ref, {error, {unavailable, <<"invalid spare readiness">>}}}
                     end;
-                {Port, {exit_status, Status}} -> Parent ! {Ref, {error, {unavailable, detail(Status)}}};
+                {Port, eof} -> port_close(Port), Parent ! {Ref, {error, {unavailable, <<"spare exited before imports completed">>}}};
                 {'DOWN', Watch, process, Owner, _} -> port_close(Port)
             after ?STARTUP_TIMEOUT ->
                 port_close(Port), Parent ! {Ref, {error, {unavailable, <<"spare imports timed out">>}}}
@@ -118,24 +120,31 @@ spare_wait(Port, Watch, Target) ->
                 Error -> From ! {Ref, Error}, spare_wait(Port, Watch, Target)
             end;
         {spare_call, From, Ref, {adopt, Spec}} ->
-            port_command(Port, [json:encode(Spec), $\n]),
-            spare_adopting(Port, Watch, Target, From, Ref, false);
+            Environment = maps:from_list([{list_to_binary(Name), list_to_binary(Value)}
+                || {Name, Value} <- spare_environment()]),
+            port_command(Port, [json:encode(Spec#{environment => Environment}), $\n]),
+            spare_adopting(Port, Watch, Target, From, Ref, maps:get(run_dir, Spec));
         stop -> spare_cleanup(Port, Target);
         {'DOWN', Watch, process, _, _} -> spare_cleanup(Port, Target);
-        {Port, {exit_status, _}} -> spare_cleanup(Port, Target);
+        {Port, eof} -> spare_cleanup(Port, Target);
         {'EXIT', Port, _} -> spare_cleanup(Port, Target)
     end.
 
-spare_adopting(Port, Watch, Target, From, Ref, Adopted) ->
+%% The adopted kernel closes its stdout once its socket listens; a spare that
+%% died closes it too, so the socket decides.
+spare_adopting(Port, Watch, Target, From, Ref, RunDir) ->
     receive
-        {Port, {data, {eol, Data}}} ->
-            Confirmed = try json:decode(Data) =:= #{<<"adopted">> => true} catch _:_ -> false end,
-            spare_adopting(Port, Watch, Target, From, Ref, Confirmed);
-        {Port, {exit_status, 0}} when Adopted -> From ! {Ref, {ok, nil}};
-        {Port, {exit_status, _}} ->
-            case spare_cleanup(Port, Target) of
-                {ok, nil} -> From ! {Ref, {error, lost}};
-                Error -> From ! {Ref, Error}
+        {Port, {data, _}} -> spare_adopting(Port, Watch, Target, From, Ref, RunDir);
+        {Port, eof} ->
+            Socket = <<RunDir/binary, "/", ?SOCKET>>,
+            case gen_tcp:connect({local, Socket}, 0, [local], 1000) of
+                {ok, Connection} ->
+                    gen_tcp:close(Connection), catch port_close(Port), From ! {Ref, {ok, nil}};
+                {error, _} ->
+                    case spare_cleanup(Port, Target) of
+                        {ok, nil} -> From ! {Ref, {error, lost}};
+                        Error -> From ! {Ref, Error}
+                    end
             end;
         {'DOWN', Watch, process, _, _} ->
             spare_cleanup(Port, Target), From ! {Ref, {error, <<"spare owner stopped">>}}
@@ -149,6 +158,12 @@ spare_cleanup(Port, Target) ->
         ok -> {ok, nil};
         Error -> Error
     end.
+
+%% What a spare adopts: the daemon's environment without its secrets.
+spare_environment() ->
+    Blocked = [Name || {Name, false} <- clean_environment()],
+    [{Name, Value} || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
+                      not lists:member(Name, Blocked)].
 
 warm_launch(S, Launch) ->
     case maps:get(spare, S, none) of
