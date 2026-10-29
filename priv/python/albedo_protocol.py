@@ -407,6 +407,8 @@ def parse_remote(value: object) -> RemoteMessage:
         _field(message, "ok", bool, kind)
         _field(message, "code", str, kind, optional=True)
         _field(message, "error", str, kind, optional=True)
-    elif kind not in {"job_start", "job", "trace", "done"}:
+    # A remote kernel publishes its cell count and quiescence for a local
+    # owner; over a remote connection nothing reads them.
+    elif kind not in {"job_start", "job", "trace", "done", "cells"}:
         raise ValueError(f"{kind}.type: unknown message type")
     return cast(RemoteMessage, message)
