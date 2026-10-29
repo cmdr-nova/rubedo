@@ -206,6 +206,12 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ["local-a", "local-b"],
         )
 
+        gateway.catalog = {"data": [{"id": "uncached-change"}]}
+        self.assertEqual(
+            [item["id"] for item in self.listed("openai", gateway.url)],
+            ["local-a", "local-b"],
+        )
+
     def test_claude_picker_offers_the_api_list_with_its_facts(self):
         self.reload("models")
         newest, small = self.listed("claude")

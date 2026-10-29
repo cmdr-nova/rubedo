@@ -23,14 +23,17 @@ models(Home0, Endpoint0) ->
 
 %% A changed key (a new login) is a different entry, so it is asked at once.
 remembered(Endpoint, Key) ->
-    Entry = {?MODULE, models, Endpoint, erlang:phash2(Key)},
+    Entry = {Endpoint, erlang:phash2(Key)},
     Now = erlang:monotonic_time(millisecond),
-    case persistent_term:get(Entry, none) of
-        {Until, Result} when Until > Now -> Result;
+    case albedo_registry:lookup(albedo_openai_models, Entry) of
+        {ok, {Until, Result}} when Until > Now -> Result;
         _ ->
             Result = fetch(Endpoint, Key),
             Ttl = case Result of {ok, _} -> ?LISTED_TTL_MS; _ -> ?FAILED_TTL_MS end,
-            persistent_term:put(Entry, {erlang:monotonic_time(millisecond) + Ttl, Result}),
+            Fetched = erlang:monotonic_time(millisecond),
+            albedo_registry:register(albedo_openai_models, Entry, {Fetched + Ttl, Result}),
+            ets:select_delete(albedo_openai_models,
+                [{{'_', {'$1', '_'}}, [{'=<', '$1', Fetched}], [true]}]),
             Result
     end.
 

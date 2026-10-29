@@ -45,6 +45,17 @@ holds the bound intake port (`publish` at boot, `clear` when the intake stops,
 `port` for readers). An integer copies nothing, and the one erase happens only
 when the intake gives up.
 
+## mutable provider caches
+
+`albedo_accounts` keeps transient account limits in `albedo_account_limits` ETS,
+keyed by scope and account ID. `albedo_openai` keeps endpoint model-list results
+in `albedo_openai_models`, keyed by endpoint and key hash. Both use the lazy
+`albedo_registry` table owner, so a request exiting does not discard the cache.
+Readers access ETS directly; independent account marks do not replace a shared
+map. Writes remove expired entries. These changing values must not be published
+through `persistent_term`: replacing a compound term schedules work across all
+processes, including unrelated parked agents.
+
 ## listeners
 
 `albedo/daemon/listener.keep` runs a listener under a keeper and reports its

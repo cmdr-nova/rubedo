@@ -106,11 +106,15 @@ update_mark(V, Until, Meter, Now) when is_binary(Meter) ->
 %% outlives any limit short enough to wait on.
 note(Scope, Id, Until) ->
     Now = erlang:system_time(millisecond),
-    Live = maps:filter(fun(_, U) -> U > Now end, persistent_term:get({?MODULE, Scope}, #{})),
-    persistent_term:put({?MODULE, Scope}, Live#{Id => Until}),
+    albedo_registry:register(albedo_account_limits, {Scope, Id}, Until),
+    ets:select_delete(albedo_account_limits, [{{'_', '$1'}, [{'=<', '$1', Now}], [true]}]),
     ok.
 
-noted(Scope, Id) -> maps:get(Id, persistent_term:get({?MODULE, Scope}, #{}), 0).
+noted(Scope, Id) ->
+    case albedo_registry:lookup(albedo_account_limits, {Scope, Id}) of
+        {ok, Until} -> Until;
+        undefined -> 0
+    end.
 
 %% The account a rotating request last sent to, so the failure it ends with is
 %% explained against that account rather than the one it started on.
