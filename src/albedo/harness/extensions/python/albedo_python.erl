@@ -22,6 +22,7 @@
 -export([stale/1, mark_stale/2]).
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
+-export([loop/1]). %% hibernate continuation
 
 -define(PROTOCOL, 1).
 %% Bridge, kernel and plugins, end to end. A kernel that exits fails at once
@@ -618,6 +619,9 @@ loop(S = #{port := Port, active := Active}) ->
                     end
             end;
         _ -> loop(S)
+    after albedo_clock:delay(100) ->
+        %% Drop frame decoding and host-call garbage after a quiet burst.
+        erlang:hibernate(?MODULE, loop, [S])
     end.
 
 %% The bridge went away. Status 3 says the kernel is gone too; anything else

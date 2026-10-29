@@ -163,6 +163,10 @@ changed nothing wakes nobody. The session then re-observes and publishes a
 `kernel` stream event only when the facts differ
 ([sessions](sessions.md#live-status-without-a-poll)). A dropped kernel handle
 is forgotten with `albedo_python:unwatch/1`.
+The port owner hibernates after 100 ms without a message, compacting its live
+state and dropping garbage from frame decoding and host calls. The next message
+wakes it immediately; cells, jobs, deadlines, and reattach timers stay live.
+
 The Erlang port owner truncates commands through `text_scalars.take`, which
 scans only the retained prefix and copies it. Do not convert the entire command
 to a codepoint list to take a bounded preview; see [runtime](runtime.md#unicode-scalar-limits).
