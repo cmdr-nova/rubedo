@@ -148,6 +148,7 @@ def save_state(
                         "names": payload,
                         "definitions": saved_definitions,
                         "kernel": kernel,
+                        "skipped": skipped,
                     },
                     file,
                 )
@@ -254,6 +255,8 @@ def load_state(
         "restored": sorted(set(restored)),
         "defs": defs,
         "failed": failed,
+        # What the save could not keep is as lost as what fails to load.
+        "skipped": saved.get("skipped", []),
         "engine": kind,
     }
     if output_lost is not None:

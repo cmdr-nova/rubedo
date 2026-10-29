@@ -924,7 +924,8 @@ pub fn upgrade(
         |> result.map(fn(restored) {
           Saved(
             ..restored,
-            missed: list.append(snapshot.missed, restored.missed),
+            // The restore reports the save's skips again.
+            missed: list.unique(list.append(snapshot.missed, restored.missed)),
             largest: snapshot.largest,
           )
         })

@@ -174,6 +174,35 @@ class KernelLazyTests(unittest.TestCase):
         ]
         self.assertEqual(notices, [], after)
 
+    def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self):
+        app = self.start()
+        existing = set(kernels(app.home))
+        session = app.session()
+
+        def released_then(prompt, code):
+            self.assertTrue(
+                wait_until(lambda: not set(kernels(app.home)) - existing),
+                "idle kernel outlived its limit",
+            )
+            self.cells[prompt] = code
+            self.turn(app, session, prompt)
+            return [
+                str(item.get("content"))
+                for item in inputs(self.provider.requests[-1])
+                if is_note(item)
+            ]
+
+        self.cells["print only"] = "print('nothing to keep')"
+        self.turn(app, session, "print only")
+        # Saved with no variables and nothing missed: a lossless restore.
+        self.assertEqual(released_then("again", "print('again')"), [])
+        # Saved with no variables but one it could not keep: still a loss.
+        self.cells["unpicklable"] = "import threading\nlock = threading.Lock()"
+        self.turn(app, session, "unpicklable")
+        notes = released_then("after the lock", "print('after')")
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("lock", notes[0])
+
     def test_interrupt_while_the_kernel_starts_runs_no_cell(self):
         slow = Path("/tmp") / f"albedo-slow-{time.monotonic_ns()}"
         self.addCleanup(lambda: slow.unlink(missing_ok=True))
