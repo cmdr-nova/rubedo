@@ -2,7 +2,7 @@
 # never does: it runs from the checkout, not the packaged daemon and CLI.
 when:
   - event: ["push", "pull_request"]
-    branch: ["main"]
+    branch: ["main", "density"]
   - event: ["manual"]
 
 engine: microvm
