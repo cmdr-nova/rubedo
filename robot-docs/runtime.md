@@ -160,6 +160,16 @@ Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O schedu
 
 Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
 
+## stall monitor
+
+`daemon/albedo_stalls.erl` holds the VM's one `erlang:system_monitor`. It logs
+`long_gc` and `long_schedule` over 250 ms, a heap past 4 Mwords (32 MiB), and a
+busy port, each naming the process by its `proc_lib` label (else registered name
+or initial call). At most ten lines go out per ten-second window, followed by
+how many were left out, and a burst past a hundred queued events is counted and
+dropped, so a storm cannot grow its mailbox. Nothing else may call
+`system_monitor`: a second caller silently replaces this one.
+
 ## quiet session actors
 
 Each session coalesces activity into one 100 ms timer. The first quiet tick
