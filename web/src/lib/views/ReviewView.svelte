@@ -26,7 +26,7 @@
     workspace,
     jump,
     keyOf,
-    scroll = (target) => target.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    scroll = (target) => target.scrollIntoView({ block: 'start' }),
     oncomment,
     count = () => 0,
     onfiles,

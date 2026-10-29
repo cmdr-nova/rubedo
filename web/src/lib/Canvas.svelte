@@ -153,7 +153,7 @@
 
   $effect(() => {
     if (!element) return;
-    let gesture: 'scroller' | 'canvas' | null = null;
+    let gesture: 'scroller' | 'stuck' | 'canvas' | null = null;
     let lastWheel = 0;
     const wheel = (event: WheelEvent) => {
       const rect = element!.getBoundingClientRect();
@@ -184,17 +184,31 @@
       if (!vertical && gesture !== 'canvas' && scrollsSideways(event, under)) return;
       const scroller = gesture === 'canvas' ? null : scrollerAt(under, event.deltaY);
       // A two-finger scroll over a window often starts with a 1-2 px sideways wobble as
-      // both fingers land, so a small sideways delta still scrolls the window.
-      if (scroller && (gesture === 'scroller' || vertical || Math.abs(event.deltaX) <= 6)) {
-        if (Math.abs(event.deltaY) > 0) gesture = 'scroller';
-        // Scrolled here, never left to the browser: its scroll latching can stay on the
-        // canvas after a pinch over it or a pan under a still pointer, and the window
-        // then never moves. Divided by the window's scale so the text follows the fingers.
-        event.preventDefault();
+      // both fingers land; calling preventDefault on that first event cancels native
+      // scrolling of the window for the whole gesture.
+      if (scroller && (gesture === 'scroller' || gesture === 'stuck' || vertical || Math.abs(event.deltaX) <= 6)) {
         const scale = scroller.clientHeight ? scroller.getBoundingClientRect().height / scroller.clientHeight : 1;
         const by = pixels(event, event.deltaY) / scale;
-        if (Math.abs(by) >= 50) scroller.scrollBy({ top: by, behavior: 'smooth' });
-        else scroller.scrollTop += by;
+        if (gesture === 'stuck') {
+          event.preventDefault();
+          scroller.scrollTop += by;
+          return;
+        }
+        if (Math.abs(event.deltaY) > 0) gesture = 'scroller';
+        // The browser scrolls the window. After a pinch over empty canvas, or a pan under
+        // a still pointer, its scroll can stay latched on the canvas and the window never
+        // moves; when a frame passes with room to scroll and no movement, the rest of that
+        // gesture is moved here, by the fingers' own deltas.
+        const from = scroller.scrollTop;
+        const room = by < 0 ? from > 0 : from + scroller.clientHeight < scroller.scrollHeight - 1;
+        if (room && by)
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (gesture !== 'scroller' || scroller.scrollTop !== from) return;
+              gesture = 'stuck';
+              scroller.scrollTop += by;
+            }),
+          );
         return;
       }
       gesture = 'canvas';

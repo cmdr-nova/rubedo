@@ -45,7 +45,7 @@
     const scale = body.clientHeight ? body.getBoundingClientRect().height / body.clientHeight : viewport.current.zoom || 1;
     const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale - 8;
     pinned = body.scrollHeight - top - body.clientHeight < 40;
-    body.scrollTo({ top, behavior: 'smooth' });
+    body.scrollTop = top;
   }
 
   function scrolled() {

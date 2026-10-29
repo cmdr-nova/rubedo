@@ -221,35 +221,9 @@
     };
   });
 
-  // Back to the end in a quarter second however far it is (the browser's own
-  // smooth scroll crawls over a long chat); a wheel or touch takes over.
-  const LATEST_MS = 250;
+  /** Back to the end at once. */
   function latest() {
-    const element = scroller;
-    if (!element) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      element.scrollTop = element.scrollHeight;
-      return;
-    }
-    const from = element.scrollTop;
-    const start = performance.now();
-    let frame = 0;
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      element.removeEventListener('wheel', stop);
-      element.removeEventListener('touchstart', stop);
-    };
-    element.addEventListener('wheel', stop, { passive: true });
-    element.addEventListener('touchstart', stop, { passive: true });
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / LATEST_MS);
-      // Measured each frame: the end can grow while it travels.
-      const to = element.scrollHeight - element.clientHeight;
-      element.scrollTop = from + (to - from) * (1 - (1 - t) ** 3);
-      if (t < 1) frame = requestAnimationFrame(step);
-      else stop();
-    };
-    frame = requestAnimationFrame(step);
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
   // Notes tied to this chat or any window of its session go with the next
