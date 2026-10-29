@@ -23,6 +23,12 @@
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
 -export([loop/1, relay_loop/3]). %% hibernate continuations
+-export([start_spare/1, stop_spare/1, spare_current/1]).
+
+start_spare(_) -> {error, {unavailable, <<"fresh spare startup is not installed">>}}.
+stop_spare(_) -> {ok, nil}.
+spare_current(_) -> false.
+
 
 -define(PROTOCOL, 1).
 %% Bridge, kernel and plugins, end to end. A kernel that exits fails at once

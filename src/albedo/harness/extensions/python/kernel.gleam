@@ -21,6 +21,17 @@ import gleam/string
 
 pub type Kernel
 
+pub type Spare
+
+@external(erlang, "albedo_python", "start_spare")
+pub fn start_spare(owner: process.Pid) -> Result(Spare, Error)
+
+@external(erlang, "albedo_python", "stop_spare")
+pub fn stop_spare(spare: Spare) -> Result(Nil, String)
+
+@external(erlang, "albedo_python", "spare_current")
+pub fn spare_current(spare: Spare) -> Bool
+
 pub type Observation {
   Observation(
     instance_id: String,
@@ -495,6 +506,36 @@ pub type Opened {
 /// The session's kernel: the one it recorded, attached again, when that one
 /// is still alive, otherwise a fresh one.
 pub fn open(
+  store: store.Store,
+  session: String,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+) -> Result(#(Kernel, Opened), Error) {
+  open_with_spare(store, session, cwd, host, modules, None)
+}
+
+/// Open the session's kernel, consuming the supplied spare on every outcome.
+pub fn open_with_spare(
+  store: store.Store,
+  session: String,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+  spare: Option(Spare),
+) -> Result(#(Kernel, Opened), Error) {
+  let opened = open_inner(store, session, cwd, host, modules)
+  case spare {
+    Some(spare) -> {
+      let _ = stop_spare(spare)
+      Nil
+    }
+    None -> Nil
+  }
+  opened
+}
+
+fn open_inner(
   store: store.Store,
   session: String,
   cwd: String,
