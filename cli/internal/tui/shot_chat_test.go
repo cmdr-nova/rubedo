@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"testing"
 
 	"albedo/cli/internal/daemon"
@@ -58,6 +59,14 @@ func init() {
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
 	)
+	for index, animation := range fastAnimations {
+		for tick := range animation {
+			shotScreens["chat"] = append(shotScreens["chat"], shotState{
+				name: fmt.Sprintf("fast-faces-%d-frame-%d", index, tick),
+				view: func(w, h int) string { return renderFastFaceShot(index, tick, w, h) },
+			})
+		}
+	}
 }
 
 func renderLiveChatShot(progress *daemon.ToolProgress, width, height int) string {
@@ -88,6 +97,20 @@ func renderSettledChatShot(title, code string, width, height int) string {
 	})
 	m.SetSize(width, height)
 	m.refreshViewportContent()
+	return m.View()
+}
+
+func renderFastFaceShot(index, tick, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/work", Model: "claude-opus-5-5", Fast: true}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.Status.Running = true
+	phase := daemon.PhasePreparing
+	m.Status.Phase = &phase
+	m.SetSize(width, height)
+	m.ProgressFrame = tick
+	for m.moodSeed = 0; m.phaseMood().pick(m.moodSeed, len(fastAnimations)) != index; m.moodSeed++ {
+	}
 	return m.View()
 }
 

@@ -153,6 +153,8 @@ python cells show their title (supplied by the daemon on history entries and pro
 
 background work is not a wait. an idle session whose `run()` jobs are still going keeps the status line's static marker (`N background jobs running · <command>`) and the sidebar's job glance, both kept current by the pushed facts, and draws no face: an hour-long job costs the client nothing per second. the face only moves for what the person is waiting on, which is also why an idle session with a job shows the composer's hint — it is a session you can type into.
 
+Fast-mode sessions use a second, shared four-frame running-face pool for preparing, thinking, responding and working. Speed trails grow into reserved prefix cells while the runner stays put; the 500ms cadence and seeded per-mood stretch selection are unchanged. Connecting, compacting and stopping, plus every finished face, remain unchanged.
+
 a terminal that reports focus (`ReportFocus`, bubbletea's `FocusMsg`/`BlurMsg`) also says when nobody is looking: losing focus ends the face animation, and focus coming back reads status at once and starts the face again. a terminal that never reports focus never blurs, and behaves as it always did.
 
 ## tests

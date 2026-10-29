@@ -26,8 +26,8 @@ const (
 	moodStopped mood = "stopped"
 )
 
-// Faces avoid combining marks and right-to-left letters, which terminals
-// disagree on.
+// Faces avoid right-to-left letters. The fast pool includes combining accents;
+// layout measures terminal cells rather than rune counts.
 //
 // A phase owns a pool of animations and each turn plays one of them. A face
 // keeps its parentheses in place across frames: only eyes, mouth, and what
@@ -71,6 +71,17 @@ var faces = map[mood][]string{
 	moodStopped: {"(・_・;)", "(°ロ°)", "(￣□￣;)", "(ಠ_ಠ)", "(°Д°)"},
 }
 
+// Trails grow into a reserved prefix, keeping the runner in the same place.
+var fastAnimations = [][]string{
+	{"    ᕕ( ᐛ )ᕗ", "   εᕕ( ᐛ )ᕗ", "  ε=ᕕ( ᐛ )ᕗ", "ε=ε=ᕕ( ᐛ )ᕗ"},
+	{"    ┌( •_•)┘", "   ε┌( •_•)┘", "  ε=┌( •_•)┘", "ε=ε=┌( •_•)┘"},
+	{"   ┏( ^o^)┛", "  ≡┏( ^o^)┛", " =≡┏( ^o^)┛", "─=≡┏( ^o^)┛"},
+	{"    ﾍ( ´∀`)ﾉ", "   εﾍ( ´∀`)ﾉ", "  ε≡ﾍ( ´∀`)ﾉ", "ε≡ε≡ﾍ( ´∀`)ﾉ"},
+	{"      ( つ•̀ω•́)つ", "     ≡( つ•̀ω•́)つ", "   ─=≡( つ•̀ω•́)つ", "─=≡Σ((( つ•̀ω•́)つ"},
+	{"    (ง •̀_•́)ง", "   ε(ง •̀_•́)ง", "  ε=(ง •̀_•́)ง", "ε=ε=(ง •̀_•́)ง"},
+	{"    ┏( >_<)┛", "   ε┏( >_<)┛", "  ε=┏( >_<)┛", "ε=ε=┏( >_<)┛"},
+}
+
 // pick chooses from n by seed, salted by the mood so one turn's picks for
 // different moods do not move in step.
 func (m mood) pick(seed int64, n int) int {
@@ -87,8 +98,11 @@ func (m mood) face(seed int64) string {
 const faceInterval = 500 * time.Millisecond
 
 // frame is the turn's animation at tick, one frame per faceInterval.
-func (m mood) frame(seed int64, tick int) string {
+func (m mood) frame(seed int64, tick int, fast bool) string {
 	pool := animations[m]
+	if fast && (m == moodPreparing || m == moodThinking || m == moodResponding || m == moodWorking) {
+		pool = fastAnimations
+	}
 	set := pool[m.pick(seed, len(pool))]
 	return set[tick%len(set)]
 }
@@ -106,7 +120,7 @@ func reachingText(label, step string) string {
 // connectingFace is the animation for reaching a host, by its label, at
 // tick: the same one for a host wherever it shows.
 func connectingFace(host string, tick int) string {
-	return moodConnecting.frame(int64(fnv1a(fnvOffset64, host)), tick)
+	return moodConnecting.frame(int64(fnv1a(fnvOffset64, host)), tick, false)
 }
 
 // outcome classes a finished turn by how it ended and how long it took.

@@ -47,6 +47,17 @@ const animations: Partial<Record<Mood, string[][]>> = {
   ],
 };
 
+// Trails grow into a reserved prefix, keeping the runner in the same place.
+const fastAnimations: string[][] = [
+  ['    ᕕ( ᐛ )ᕗ', '   εᕕ( ᐛ )ᕗ', '  ε=ᕕ( ᐛ )ᕗ', 'ε=ε=ᕕ( ᐛ )ᕗ'],
+  ['    ┌( •_•)┘', '   ε┌( •_•)┘', '  ε=┌( •_•)┘', 'ε=ε=┌( •_•)┘'],
+  ['   ┏( ^o^)┛', '  ≡┏( ^o^)┛', ' =≡┏( ^o^)┛', '─=≡┏( ^o^)┛'],
+  ['    ﾍ( ´∀`)ﾉ', '   εﾍ( ´∀`)ﾉ', '  ε≡ﾍ( ´∀`)ﾉ', 'ε≡ε≡ﾍ( ´∀`)ﾉ'],
+  ['      ( つ•̀ω•́)つ', '     ≡( つ•̀ω•́)つ', '   ─=≡( つ•̀ω•́)つ', '─=≡Σ((( つ•̀ω•́)つ'],
+  ['    (ง •̀_•́)ง', '   ε(ง •̀_•́)ง', '  ε=(ง •̀_•́)ง', 'ε=ε=(ง •̀_•́)ง'],
+  ['    ┏( >_<)┛', '   ε┏( >_<)┛', '  ε=┏( >_<)┛', 'ε=ε=┏( >_<)┛'],
+];
+
 // An outcome owns a pool of faces and each turn shows one of them.
 const faces: Partial<Record<Mood, string[]>> = {
   done: ['(˶ᵔ ᵕ ᵔ˶)', '(๑˃ᴗ˂)', 'ヽ(・∀・)ﾉ', '(ᵔᴥᵔ)', '(っ˘ω˘ς)', '(◕‿◕)', '(✿◠‿◠)', '(o´ω｀o)', '☻_☻', 'ᶘ ᵒᴥᵒᶅ'],
@@ -80,9 +91,15 @@ export function face(mood: Mood, seed: number): string {
   return set[pick(mood, seed, set.length)];
 }
 
+/** Only active model/tool work gets the running-face pool. */
+export function hasFastAnimation(mood: Mood): boolean {
+  return mood === 'preparing' || mood === 'thinking' || mood === 'responding' || mood === 'working';
+}
+
 /** The frames of the animation a turn plays for a mood. */
-export function frames(mood: Mood, seed: number): string[] {
-  const pool = animations[mood] ?? animations.working!;
+export function frames(mood: Mood, seed: number, fast = false): string[] {
+  const speedy = fast && hasFastAnimation(mood);
+  const pool = speedy ? fastAnimations : animations[mood] ?? animations.working!;
   return pool[pick(mood, seed, pool.length)];
 }
 

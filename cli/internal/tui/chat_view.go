@@ -333,7 +333,7 @@ func (m *ChatModel) View() string {
 	status := oneLine(m.statusLine())
 	// the face trails the text, so its frames never move anything
 	if m.animating() && !m.TurnFailed && !m.Notices.HasError() {
-		face := m.phaseMood().frame(m.moodSeed, m.ProgressFrame)
+		face := m.phaseMood().frame(m.moodSeed, m.ProgressFrame, m.Fast)
 		if host := m.reaching(); host != "" {
 			face = connectingFace(host, m.ProgressFrame) // the picker's face for this host
 		}
