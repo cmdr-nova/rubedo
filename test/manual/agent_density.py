@@ -103,7 +103,52 @@ def processes(app):
     return result
 
 
-def measure(app, label, count, baseline):
+_TIMEBASE = None
+
+
+def process_cpu(pid):
+    """User plus system CPU seconds a live process has used, or None if gone."""
+    global _TIMEBASE
+    if sys.platform == "darwin":
+        buffer = ctypes.create_string_buffer(96)
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if libproc.proc_pid_rusage(pid, 0, buffer) != 0:
+            return None
+        user, system = struct.unpack_from("=QQ", buffer.raw, 16)
+        if _TIMEBASE is None:
+            # rusage times are mach absolute ticks, not nanoseconds on arm64.
+            info = (ctypes.c_uint32 * 2)()
+            ctypes.CDLL("/usr/lib/libSystem.dylib").mach_timebase_info(info)
+            _TIMEBASE = info[0] / info[1]
+        return (user + system) * _TIMEBASE / 1e9
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return None
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def cpu_snapshot(app):
+    """CPU seconds of the daemon and its Python processes, by pid and kind."""
+    snapshot = {}
+    for item in processes(app):
+        seconds = process_cpu(item["pid"])
+        if seconds is not None:
+            snapshot[item["pid"]] = (item["kind"], seconds)
+    return snapshot
+
+
+def cpu_spent(before, after):
+    """CPU used between two snapshots, by kind; a process that started in
+    between counts from zero, one that ended in between is lost."""
+    spent = {}
+    for pid, (kind, seconds) in after.items():
+        start = before[pid][1] if pid in before else 0.0
+        spent[kind] = spent.get(kind, 0.0) + max(0.0, seconds - start)
+    return spent
+
+
+def measure(app, label, count, baseline, window=0.0):
     items = processes(app)
     for item in items:
         item["bytes"] = process_bytes(item["pid"])
@@ -120,12 +165,28 @@ def measure(app, label, count, baseline):
         "processes": items,
         "beam": json.loads(memory),
     }
+    if window > 0:
+        before = cpu_snapshot(app)
+        time.sleep(window)
+        spent = cpu_spent(before, cpu_snapshot(app))
+        total = sum(spent.values())
+        result["idle_cpu"] = {
+            "window_s": window,
+            "cpu_s": total,
+            "by_kind": spent,
+            "per_agent_ms_per_s": total / count / window * 1000,
+        }
     print(
         json.dumps(
             {
                 key: value
                 for key, value in result.items()
-                if key not in ("processes", "beam")
+                if key not in ("processes", "beam", "idle_cpu")
+            }
+            | {
+                "idle_cpu_ms_per_agent_s": result.get("idle_cpu", {}).get(
+                    "per_agent_ms_per_s"
+                )
             }
         ),
         flush=True,
@@ -140,6 +201,12 @@ def main():
     parser.add_argument("--idle-seconds", type=int, default=3600)
     parser.add_argument("--settle", type=float, default=0.2)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--idle-window",
+        type=float,
+        default=0.0,
+        help="seconds of CPU sampling after each idle state's memory reading",
+    )
     parser.add_argument(
         "--burst",
         type=int,
@@ -239,8 +306,19 @@ def main():
             app.idle(recipient)
             baseline = sum(process_bytes(item["pid"]) for item in processes(app))
             result["empty_daemon_bytes"] = baseline
+            if args.idle_window > 0:
+                before = cpu_snapshot(app)
+                time.sleep(args.idle_window)
+                spent = cpu_spent(before, cpu_snapshot(app))
+                result["empty_idle_cpu"] = {
+                    "window_s": args.idle_window,
+                    "cpu_s": sum(spent.values()),
+                    "by_kind": spent,
+                }
             sessions = [app.session() for _ in range(args.agents)]
-            result["states"].append(measure(app, "created", args.agents, baseline))
+            result["states"].append(
+                measure(app, "created", args.agents, baseline, args.idle_window)
+            )
 
             def turn(pair):
                 session, prompt = pair
@@ -259,9 +337,27 @@ def main():
                         )
                     )
 
+            phase_cpu = result["phase_cpu"] = {}
+
+            def charge(name, operations, before):
+                spent = cpu_spent(before, cpu_snapshot(app))
+                total = sum(spent.values())
+                phase_cpu[name] = {
+                    "operations": operations,
+                    "cpu_s": total,
+                    "by_kind": spent,
+                    "per_operation_ms": total / operations * 1000,
+                }
+
+            before = cpu_snapshot(app)
             turns("define")
             time.sleep(args.settle)
-            result["states"].append(measure(app, "resting", args.agents, baseline))
+            # A cell in a new session, then whatever release the settle allows.
+            charge("first_turn_and_release", args.agents, before)
+            result["states"].append(
+                measure(app, "resting", args.agents, baseline, args.idle_window)
+            )
+            before = cpu_snapshot(app)
             latencies = []
             for index in range(args.samples):
                 prompt = f"recall:{index}"
@@ -273,6 +369,9 @@ def main():
                     latencies.append((finished[prompt] - started) * 1000)
                 app.idle(sessions[index % len(sessions)])
                 time.sleep(args.settle)
+            # Each sample restores a namespace if it was released, runs a cell,
+            # and settles, which may release it again.
+            charge("recall_turn", args.samples, before)
             ordered = sorted(latencies)
             result["first_cell_ms"] = {
                 "samples": latencies,
@@ -280,6 +379,7 @@ def main():
                 "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
             }
             if args.burst:
+                before = cpu_snapshot(app)
                 prompts = [f"recall:burst{i}" for i in range(args.burst)]
                 started = time.perf_counter()
                 submitted = {}
@@ -305,10 +405,13 @@ def main():
                 }
                 for index in range(args.burst):
                     app.idle(sessions[index % len(sessions)], timeout=180)
+                charge("burst", args.burst, before)
                 print(json.dumps(result["burst_ms"]), flush=True)
             turns("mail")
             time.sleep(args.settle)
-            result["states"].append(measure(app, "waiting_mail", args.agents, baseline))
+            result["states"].append(
+                measure(app, "waiting_mail", args.agents, baseline, args.idle_window)
+            )
             for index, session in enumerate(sessions):
                 app.prompt(session, f"model:{index}").close()
             with condition:
@@ -318,7 +421,7 @@ def main():
                     raise AssertionError(f"only {len(held)} model waits admitted")
             time.sleep(args.settle)
             result["states"].append(
-                measure(app, "waiting_model", args.agents, baseline)
+                measure(app, "waiting_model", args.agents, baseline, args.idle_window)
             )
             release_model.set()
             for session in sessions:
