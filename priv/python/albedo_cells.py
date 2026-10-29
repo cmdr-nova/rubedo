@@ -1505,10 +1505,23 @@ def link_resources() -> tuple[set[threading.Thread], set[int]]:
     return set(), set()
 
 
+RECHECK: asyncio.TimerHandle | None = None
+
+
+def recheck_work() -> None:
+    global RECHECK
+    RECHECK = None
+    publish_work()
+
+
 def publish_work() -> None:
-    global LAST_WORK
+    global LAST_WORK, RECHECK
     quiet = QUIESCENCE is not None and QUIESCENCE.ready()
     observation = (len(CELL_TASKS), quiet)
+    if not quiet and not CELL_TASKS and RECHECK is None:
+        # A finishing cell's own task and timer thread are still unwinding;
+        # sample again soon instead of waiting for the periodic refresh.
+        RECHECK = LOOP.call_later(0.05, recheck_work)
     if observation != LAST_WORK:
         LAST_WORK = observation
         send({"type": "cells", "live": observation[0], "quiescent": quiet})

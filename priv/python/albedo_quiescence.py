@@ -50,7 +50,7 @@ class Quiescence:
         self.loop = loop
         self.owns = owns
         self.internal = internal
-        self.monitor = monitor
+        self.monitor = monitor  # the periodic sampler's own callback
         self.environment = environment_hash()
         self.threads = set(threading.enumerate())
         initial = descriptors()
@@ -76,7 +76,8 @@ class Quiescence:
             if timers is None or any(
                 timer not in self.timers
                 and not timer.cancelled()
-                and getattr(timer, "_callback", None) != self.monitor
+                and getattr(getattr(timer, "_callback", None), "__name__", "")
+                not in ("refresh_work", "recheck_work")
                 for timer in timers
             ):
                 return False
