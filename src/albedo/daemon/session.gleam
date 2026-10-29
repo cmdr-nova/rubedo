@@ -360,6 +360,10 @@ pub type Message {
   KernelOpened(Result(runtime.Session, python.Error))
   /// The runtime answered this session's request for a kernel-free composition.
   PreparedOpened(Result(runtime.Prepared, python.Error))
+  /// The model wait a rest timer measured has passed; see `arm_rest`.
+  RestKernel(String, Int)
+  /// The spare pool can refill what a rest release takes.
+  RestHealthy(String, Int)
   /// A run's worker asks for the kernel its next tool call runs in.
   AcquireKernel(
     String,
@@ -440,6 +444,7 @@ pub fn start(
         kernel: None,
         released: None,
         prepared: None,
+        rest_token: 0,
         home: home,
         self: self,
         history: None,
@@ -1383,7 +1388,7 @@ fn handle(
         False -> answer(state, reply, Error("stale run"))
         True -> {
           let #(state, selection) = session_switch.apply_pending(state)
-          answer(state, reply, Ok(selection))
+          answer(arm_rest(state, id), reply, Ok(selection))
         }
       }
     }
@@ -1423,6 +1428,32 @@ fn handle(
     KernelOpened(result) -> actor.continue(kernel_opened(state, result))
     PreparedOpened(result) -> actor.continue(prepared_opened(state, result))
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
+    RestKernel(id, token) -> {
+      let self = state.self
+      case token == state.rest_token && turn.live(state.activity, id) {
+        // A tool call or the next request armed a newer timer.
+        False -> Nil
+        True ->
+          case restable(state, id, token) {
+            True ->
+              runtime.when_pool_healthy(state.host, fn(available) {
+                case available {
+                  True -> process.send(self, RestHealthy(id, token))
+                  False -> rest_later(self, id, token)
+                }
+              })
+            // Work still running, a watcher, or a transition: look again.
+            False -> rest_later(self, id, token)
+          }
+      }
+      actor.continue(state)
+    }
+    RestHealthy(id, token) ->
+      case restable(state, id, token), state.kernel {
+        True, Some(kernel) ->
+          actor.continue(release_kernel(state, kernel, None))
+        _, _ -> actor.continue(state)
+      }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
     StartQueued -> actor.continue(start_queued(state))
@@ -2844,6 +2875,7 @@ fn acquire_kernel(
   id: String,
   reply: Subject(Result(#(runtime.Session, Option(String)), String)),
 ) -> actor.Next(State, Message) {
+  let state = session_state.State(..state, rest_token: state.rest_token + 1)
   case turn.live(state.activity, id) && !state.closing {
     False -> answer(state, reply, Error(acquire_refused))
     True ->
@@ -2889,6 +2921,46 @@ fn hand_kernel(
 }
 
 const acquire_refused = "the turn ended before its python kernel was ready"
+
+/// ALBEDO_KERNEL_REST_MS, else 3 s: how long a turn waits on its model before
+/// its idle kernel is released.
+fn rest_ms() -> Int {
+  case int.parse(env("ALBEDO_KERNEL_REST_MS")) {
+    Ok(ms) if ms >= 0 -> ms
+    _ -> 3000
+  }
+}
+
+/// A turn about to wait on its model releases its kernel if the wait outlasts
+/// `rest_ms`; its next tool call reacquires one. A tool call or the next
+/// request makes the timer stale.
+fn arm_rest(state: State, id: String) -> State {
+  case lazy_kernel() && runtime.release_with_spare(), state.kernel {
+    True, Some(_) -> {
+      let token = state.rest_token + 1
+      let _ = clock.send_after(state.self, rest_ms(), RestKernel(id, token))
+      session_state.State(..state, rest_token: token)
+    }
+    _, _ -> state
+  }
+}
+
+/// Checks a turn's kernel again while its model wait lasts.
+fn rest_later(self: Subject(Message), id: String, token: Int) -> Nil {
+  let _ = clock.send_after(self, 1000, RestKernel(id, token))
+  Nil
+}
+
+/// The resting release's guards, for a kernel under a live turn waiting on
+/// its model since the timer `token` was armed.
+fn restable(state: State, id: String, token: Int) -> Bool {
+  token == state.rest_token
+  && turn.live(state.activity, id)
+  && !uses_kernel_transition(state)
+  && state.booting == None
+  && state.watchers == []
+  && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
+}
 
 /// Refuses the kernel requests a cancelled run left parked, so its worker
 /// stops now instead of when the kernel arrives.
@@ -4751,23 +4823,32 @@ fn begin_release(
     || state.booting != None
     || option.map(state.kernel, runtime.live_work) != Some(Ok(0))
   {
-    Some(kernel), None, False -> {
-      let #(home, id, self) = #(state.home, state.info.id, state.self)
-      let _ =
-        process.spawn_unlinked(fn() {
-          process.send(
-            self,
-            Released(
-              kernel,
-              protect.guarded(fn() {
-                session_namespace.save_state(home, id, kernel)
-              }),
-              reply,
-            ),
-          )
-        })
-      actor.continue(session_state.State(..state, releasing: Some([])))
-    }
+    Some(kernel), None, False ->
+      actor.continue(release_kernel(state, kernel, reply))
     _, _, _ -> release_answer(state, reply, False)
   }
+}
+
+/// Saves the namespace outside the actor and answers `Released`; work that
+/// needs the kernel meanwhile parks behind `releasing`.
+fn release_kernel(
+  state: State,
+  kernel: runtime.Session,
+  reply: Option(Subject(Bool)),
+) -> State {
+  let #(home, id, self) = #(state.home, state.info.id, state.self)
+  let _ =
+    process.spawn_unlinked(fn() {
+      process.send(
+        self,
+        Released(
+          kernel,
+          protect.guarded(fn() {
+            session_namespace.save_state(home, id, kernel)
+          }),
+          reply,
+        ),
+      )
+    })
+  session_state.State(..state, releasing: Some([]))
 }

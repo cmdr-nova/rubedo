@@ -52,6 +52,9 @@ pub type State(message) {
     /// The composition the runtime prepared without a kernel, for a turn
     /// that starts while the session holds none.
     prepared: Option(runtime.Prepared),
+    /// Bumped at each model request and tool call; a rest timer armed under
+    /// an older value is stale.
+    rest_token: Int,
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),

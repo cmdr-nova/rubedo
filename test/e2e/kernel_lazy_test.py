@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text
+from harness import Albedo, Provider, exclusive, python, text
 from kernel_support import editable_daemon
 
 IDLE_SECONDS = 2
@@ -38,6 +38,22 @@ def inputs(record):
     return record["request"]["input"]
 
 
+def is_note(item):
+    return item.get("role") == "user" and str(item.get("content", "")).startswith(
+        "<system-note>"
+    )
+
+
+def prompt_of(request):
+    """The latest user prompt, not a system note that follows a tool result."""
+    users = [
+        item
+        for item in request["input"]
+        if item.get("role") == "user" and not is_note(item)
+    ]
+    return str(users[-1].get("content", "")).split("<system-note>")[0] if users else ""
+
+
 # exclusive: lazy kernels and the idle timeout are daemon-wide, and the tests
 # count every kernel the daemon runs
 @exclusive
@@ -46,27 +62,44 @@ class KernelLazyTests(unittest.TestCase):
         self.model_gate = threading.Event()
         self.model_waiting = threading.Event()
         self.cells = {}
+        self.follow = {}
 
         def script(request):
-            if request["input"][-1].get("role") == "user":
-                prompt = latest_user(request).split("<system-note>")[0]
+            last = request["input"][-1]
+            prompt = prompt_of(request)
+            if last.get("role") == "user" and not is_note(last):
                 if prompt in self.cells:
                     return python(self.cells[prompt])
                 if prompt.startswith("wait for the model"):
                     self.model_waiting.set()
                     self.model_gate.wait(60)
                     return text("waited")
+            outputs = [
+                item
+                for item in request["input"]
+                if item.get("type") == "function_call_output"
+            ]
+            follow = self.follow.get(prompt, [])
+            if prompt in self.cells and len(outputs) <= len(follow):
+                # Each follow-up cell waits on the model first when asked to.
+                wait, code = follow[len(outputs) - 1] if outputs else (False, None)
+                if code is not None:
+                    if wait:
+                        self.model_waiting.set()
+                        self.model_gate.wait(60)
+                    return python(code)
             return text("ok")
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def start(self, slow_marker=None):
+    def start(self, slow_marker=None, **env):
         def prepare(app):
             app.env.update(
                 ALBEDO_KERNEL_LAZY="1",
                 ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
+                **env,
             )
             if slow_marker is not None:
                 launcher, bundle = editable_daemon(app.root)
@@ -97,6 +130,11 @@ class KernelLazyTests(unittest.TestCase):
         self.cells["remember"] = "answer = 7\nrows = [1, 2, 3]"
         self.turn(app, session, "remember")
         self.assertEqual(len(set(kernels(app.home)) - existing), 1)
+        # Nothing ran before, so the first kernel has no namespace to call lost.
+        self.assertFalse(
+            any(is_note(item) for item in inputs(self.provider.requests[-1])),
+            inputs(self.provider.requests[-1]),
+        )
         self.assertTrue(
             wait_until(lambda: not set(kernels(app.home)) - existing),
             "idle kernel outlived its limit",
@@ -173,6 +211,48 @@ class KernelLazyTests(unittest.TestCase):
                 for item in inputs(self.provider.requests[-1])
             )
         )
+
+    def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self):
+        app = self.start(
+            ALBEDO_KERNEL_SPARES="1",
+            ALBEDO_KERNEL_RELEASE_WITH_SPARE="1",
+            ALBEDO_KERNEL_REST_MS="50",
+        )
+        session = app.session()
+        place = app.workspace / "place"
+        place.mkdir()
+        self.cells["work"] = f"import os\nanswer = 7\nos.chdir({str(place)!r})"
+        self.follow["work"] = [
+            (True, "import os\nprint('kept', answer, os.getcwd())"),
+            (False, "print('again', answer)"),
+        ]
+
+        def kernel_state():
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                return json.load(response)["kernel"]["state"]
+
+        app.prompt(session, "work").close()
+        self.assertTrue(self.model_waiting.wait(30))
+        self.assertTrue(
+            wait_until(lambda: kernel_state() == "none"),
+            "a turn waiting on its model past the rest time kept its kernel",
+        )
+        self.model_gate.set()
+        app.idle(session)
+        outputs = [
+            item.get("output", "")
+            for item in inputs(self.provider.requests[-1])
+            if item.get("type") == "function_call_output"
+        ]
+        self.assertTrue(any("kept 7" in output for output in outputs), outputs)
+        self.assertTrue(
+            any(
+                f"{place.resolve()}" in output or str(place) in output
+                for output in outputs
+            ),
+            outputs,
+        )
+        self.assertTrue(any("again 7" in output for output in outputs), outputs)
 
 
 if __name__ == "__main__":
