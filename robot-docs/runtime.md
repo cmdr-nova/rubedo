@@ -162,6 +162,12 @@ Reader connections use private SQLite caches with a 128 KiB suggested page-cache
 
 ## finite actor calls
 
+`actor_call.try_call` uses a monitored process alias for its reply subject.
+The native `albedo_actor_call.with_reply` bracket retires the alias and drains
+already-delivered replies when the call returns or raises. A late reply is
+then dropped before entering the caller's mailbox. The request itself is not
+cancelled; domain operations must still handle an unconfirmed result.
+
 `albedo/actor_call.gleam` owns monitored calls that return `TimedOut` or
 `CalleeDown` and remove their monitor on every outcome. Reuse `try_call` for
 finite waits instead of copying subject lookup, reply selection, and monitor

@@ -95,6 +95,8 @@ Track work identity and completion explicitly. Include a run or request ID, and 
 
 Separate three errors: domain rejection, dependency failure, and process/transport failure. A reply type such as `Result(Value, DomainError)` does not make `process.call` return a timeout as `Error`: the inspected API returns the reply directly and can panic on transport failure. Check the installed version before selecting a wrapper. [S12]
 
+Use a reply alias for finite calls when the caller survives a timeout. Gleam Erlang 1.3.0's `process.call` uses an ordinary subject, so removing its monitor does not reject late replies. Albedo's 1,000-timeout probe retained 1,000 mailbox entries and 62.5 MiB of reply binaries before alias retirement, and none afterwards. Retire the alias in a native `after` bracket and flush replies already delivered before retirement; test reply/death ordering too.
+
 A timeout means the caller stopped waiting, not necessarily that the operation stopped. Cancellation also needs a real protocol. Where duplicate external effects matter, use operation IDs and an idempotency or reconciliation strategy at the authority. Do not retry a write merely because decoding its result failed: Pog explicitly performs the query before decoding returned rows. [S19]
 
 Give every queue a policy: bounded admission, rejection, batching, coalescing, pull-based demand, or a justified upper bound. Checking `Busy` only after processing a message does not bound the mailbox of already queued requests. Track active workers, queue growth, work age, and rejected/coalesced work as appropriate. No blanket queue-size threshold is supplied here.
