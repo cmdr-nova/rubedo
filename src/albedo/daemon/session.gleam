@@ -1346,7 +1346,10 @@ fn handle(
     CaptureIn(db, reply) -> answer(state, reply, capture_in(state, db))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
     ReadStatus(reply) -> answer(state, reply, status_state(state))
-    KernelJobs -> actor.continue(session_namespace.announce_kernel(state))
+    KernelJobs -> {
+      request_resting_release(state)
+      actor.continue(session_namespace.announce_kernel(state))
+    }
     WorkspaceReset(pending, outcome) ->
       actor.continue(workspace_reset(state, pending, outcome))
     GlancesDue -> actor.continue(glances_due(state))
@@ -3625,11 +3628,22 @@ fn finish_turn(
   report_end(state, run)
   process.send(state.self, Collect)
   let state = start_queued(state)
+  request_resting_release(state)
+  actor.continue(state)
+}
+
+/// Asks the runtime whether the pool allows releasing this resting session's
+/// kernel, and sends `ReleaseResting` when it does. Runs when a turn ends and
+/// when the kernel reports changed facts (a thread that was still unwinding at
+/// turn end has stopped), so release never waits for the maintenance sweep.
+/// `begin_release` rechecks every condition.
+fn request_resting_release(state: State) -> Nil {
   case
     state.kernel,
     turn.running(state.activity),
     runtime.release_with_spare()
     && state.watchers == []
+    && state.releasing == None
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
     Some(_), None, True -> {
@@ -3643,7 +3657,6 @@ fn finish_turn(
     }
     _, _, _ -> Nil
   }
-  actor.continue(state)
 }
 
 /// Commits what a stopped or failed turn left unfinished.
