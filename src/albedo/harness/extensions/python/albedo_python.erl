@@ -120,7 +120,7 @@ spare_wait(Port, Watch, Target) ->
                 Error -> From ! {Ref, Error}, spare_wait(Port, Watch, Target)
             end;
         {spare_call, From, Ref, {adopt, Spec}} ->
-            Environment = maps:from_list([{list_to_binary(Name), list_to_binary(Value)}
+            Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
                 || {Name, Value} <- spare_environment()]),
             port_command(Port, [json:encode(Spec#{environment => Environment}), $\n]),
             spare_adopting(Port, Watch, Target, From, Ref, maps:get(run_dir, Spec));
