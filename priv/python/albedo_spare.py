@@ -46,6 +46,8 @@ def main(bundle: str | None = None) -> None:
         flush=True,
     )
     line = sys.stdin.buffer.readline(1024 * 1024 + 1)
+    if not line:
+        return
     if len(line) > 1024 * 1024 or not line.endswith(b"\n"):
         raise ValueError("invalid spare adoption frame")
     spec = json.loads(line)
@@ -68,6 +70,8 @@ def main(bundle: str | None = None) -> None:
     # The ordinary detached handshake still reads the secret from stdin.
     sys.stdin = io.TextIOWrapper(io.BytesIO((spec["token"] + "\n").encode()))
     sys.argv = [sys.argv[0], "--run", spec["run_dir"], spec["modules"]]
+    # Match cold kernels for imports of __main__ and pickled cell definitions.
+    sys.modules["__main__"] = albedo_cells
     albedo_cells.main()
 
 

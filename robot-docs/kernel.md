@@ -393,6 +393,9 @@ private stdin adoption frame. Adoption installs the session's cwd, sanitized
 launcher environment (sent by the custodian), module list, run directory, and
 token, then starts the ordinary kernel. The kernel closes its stdout once its
 socket listens; the custodian confirms that socket before reporting adoption.
+Adoption exposes `albedo_cells` as `__main__`, as a cold launch does. Closing
+the adoption channel before sending any bytes retires an unused spare cleanly;
+a partial or malformed adoption frame remains an error.
 
 On Linux (or anywhere with `ALBEDO_KERNEL_ZYGOTE=1`; `0` turns it off) spares
 are forked rather than started. `albedo_zygote.py` imports what a spare imports,

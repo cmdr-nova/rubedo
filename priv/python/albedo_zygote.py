@@ -81,8 +81,8 @@ def main(path: str) -> None:
                 child(connection, bundle)
             except BaseException:
                 traceback.print_exc()
-            finally:
                 os._exit(1)
+            os._exit(0)
         connection.close()
 
 
