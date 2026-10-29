@@ -2880,9 +2880,10 @@ fn acquire_kernel(
     False -> answer(state, reply, Error(acquire_refused))
     True ->
       case state.kernel {
-        // A stale bundle is swapped between turns, not under one.
+        // A stale bundle is swapped between turns, not under one; a kernel
+        // being released or reset is waited out.
         Some(kernel) ->
-          case runtime.alive(kernel) {
+          case runtime.alive(kernel) && !uses_kernel_transition(state) {
             True -> hand_kernel(state, kernel, reply)
             False -> acquire_parked(state, id, reply)
           }

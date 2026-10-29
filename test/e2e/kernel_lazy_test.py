@@ -93,7 +93,7 @@ class KernelLazyTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def start(self, slow_marker=None, **env):
+    def start(self, slow_marker=None, crash_marker=None, **env):
         def prepare(app):
             app.env.update(
                 ALBEDO_KERNEL_LAZY="1",
@@ -101,14 +101,15 @@ class KernelLazyTests(unittest.TestCase):
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 **env,
             )
-            if slow_marker is not None:
+            if slow_marker is not None or crash_marker is not None:
                 launcher, bundle = editable_daemon(app.root)
                 kernel = bundle / "albedo_kernel.py"
-                kernel.write_text(
-                    "import os as _os, time as _time\n"
-                    f"if _os.path.exists({str(slow_marker)!r}):\n"
-                    "    _time.sleep(3)\n" + kernel.read_text()
-                )
+                prelude = "import os as _os, sys as _sys, time as _time\n"
+                if slow_marker is not None:
+                    prelude += f"if _os.path.exists({str(slow_marker)!r}):\n    _time.sleep(3)\n"
+                if crash_marker is not None:
+                    prelude += f"if _os.path.exists({str(crash_marker)!r}):\n    _sys.exit(3)\n"
+                kernel.write_text(prelude + kernel.read_text())
                 app.env.update(ALBEDO_DAEMON=str(launcher))
 
         app = Albedo(self.provider, protocol="responses", prepare=prepare)
@@ -253,6 +254,32 @@ class KernelLazyTests(unittest.TestCase):
             outputs,
         )
         self.assertTrue(any("again 7" in output for output in outputs), outputs)
+
+    def test_a_kernel_that_dies_while_starting_fails_only_its_call(self):
+        crash = Path("/tmp") / f"albedo-crash-{time.monotonic_ns()}"
+        self.addCleanup(lambda: crash.unlink(missing_ok=True))
+        app = self.start(crash_marker=crash)
+        session = app.session()
+        self.cells["boom"] = "print('ran', 6 * 7)"
+        crash.touch()
+        self.turn(app, session, "boom")
+        outputs = [
+            item.get("output", "")
+            for item in inputs(self.provider.requests[-1])
+            if item.get("type") == "function_call_output"
+        ]
+        self.assertEqual(len(outputs), 1, outputs)
+        self.assertIn("could not start the session python kernel", outputs[0])
+        self.assertNotIn("ran 42", outputs[0])
+        crash.unlink()
+        self.cells["again"] = "print('ran', 6 * 7)"
+        self.turn(app, session, "again")
+        self.assertTrue(
+            any(
+                "ran 42" in item.get("output", "")
+                for item in inputs(self.provider.requests[-1])
+            )
+        )
 
 
 if __name__ == "__main__":
