@@ -217,23 +217,26 @@ fn converse(
     prepared.observation,
     prepared.compacted,
   )
+  // The stream callbacks run in the stream's own process and are copied there
+  // with everything they capture: they take these fields, not the loop state.
+  let #(run_id, publish, progress_delta) = #(
+    state.run_id,
+    state.publish,
+    state.progress_delta,
+  )
   let answer = fn(request: types.Request, original: List(types.Input)) {
     call(
       call_context(state),
       requests.Turn,
       request,
       request_prefix(request, original, prepared.observation),
-      state.publish,
+      publish,
       fn(event) {
         case
-          view.stream_event(
-            state.run_id,
-            state.run_id <> ":" <> int.to_string(step),
-            event,
-          )
+          view.stream_event(run_id, run_id <> ":" <> int.to_string(step), event)
         {
           Some(serialized) ->
-            case state.publish(serialized) {
+            case publish(serialized) {
               True -> types.Continue
               False -> types.Stop
             }
@@ -243,9 +246,7 @@ fn converse(
       fn(attempt, event) {
         case event {
           types.ArgumentsDelta(output_index, name, fragment) ->
-            case
-              state.progress_delta(step, attempt, output_index, name, fragment)
-            {
+            case progress_delta(step, attempt, output_index, name, fragment) {
               True -> types.Continue
               False -> types.Stop
             }
