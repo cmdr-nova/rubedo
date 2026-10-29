@@ -160,6 +160,15 @@ Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O schedu
 
 Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
 
+## quiet session actors
+
+Each session coalesces activity into one 100 ms timer. The first quiet tick
+clears the burst's dirty mark; another tick without activity calls OTP 28+'s
+stack-preserving `erlang:hibernate/0`. This compacts the actor's live heap and
+keeps its Gleam OTP receive loop and system-message handling intact. Any message
+wakes it immediately; the timer never delays handling a message. Existing
+`Collect` messages still perform a major collection when a handler drops state.
+
 ## finite actor calls
 
 `actor_call.try_call` uses a monitored process alias for its reply subject.

@@ -104,6 +104,41 @@ class SessionStatusPushTests(unittest.TestCase):
             )
 
     @exclusive
+    def test_quiet_session_hibernates_and_handles_the_next_turn(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            session = app.session()
+            app.prompt(session, "first turn").close()
+            app.idle(session)
+            probe = Inspection(app)
+            expression = (
+                "io:put_chars(Call(erlang, apply, [fun() -> "
+                "{some, {subject, Pid, _}} = 'albedo@daemon@session':live("
+                + "<<"
+                + json.dumps(session)
+                + ">>"
+                + "), {current_function, {_, F, _}} = process_info(Pid, current_function), "
+                "json:encode(atom_to_binary(F)) end, []]))"
+            )
+            deadline = time.monotonic() + 10
+            while True:
+                current = json.loads(probe.evaluate(expression))
+                # hibernate/0 keeps the caller's frame, so the actor waits in quiet.
+                if current == "quiet":
+                    break
+                if time.monotonic() >= deadline:
+                    self.fail(f"quiet session did not hibernate: {current}")
+                time.sleep(0.05)
+            app.prompt(session, "second turn").close()
+            app.idle(session)
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertIn(
+                "second turn", latest_user(self.provider.requests[-1]["request"])
+            )
+
+    @exclusive
     def test_kernel_notifications_do_not_retain_session_state(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"

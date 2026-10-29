@@ -324,6 +324,7 @@ pub type Message {
   /// actor never collects on its own, so without this the dropped history and
   /// the binaries it references stay resident until the next message.
   Collect
+  CollectQuiet
   Close(Subject(Nil))
   /// Stop the actor if nothing runs, waits, watches, or holds a live job or a
   /// running child, whose report will wake it. True when it stopped.
@@ -509,7 +510,13 @@ pub fn start(
       ),
     )
   })
-  |> actor.on_message(handle)
+  |> actor.on_message(fn(state, message) {
+    case message {
+      CollectQuiet -> Nil
+      _ -> activity(state.self, CollectQuiet)
+    }
+    handle(state, message)
+  })
   |> actor.start
   |> result.map(fn(p) {
     process.unlink(p.pid)
@@ -2253,6 +2260,10 @@ fn handle(
       collect()
       actor.continue(state)
     }
+    CollectQuiet -> {
+      quiet(state.self, CollectQuiet)
+      actor.continue(state)
+    }
     ClaimDeletion(request, token, deadline, reply) -> {
       let claimed = case
         !request.subtree && { busy(state) || state.booting != None }
@@ -2662,6 +2673,12 @@ fn label(kind: String, id: String) -> Nil
 
 @external(erlang, "albedo_session", "collect")
 fn collect() -> Nil
+
+@external(erlang, "albedo_session", "activity")
+fn activity(subject: Subject(Message), message: Message) -> Nil
+
+@external(erlang, "albedo_session", "quiet")
+fn quiet(subject: Subject(Message), message: Message) -> Nil
 
 @external(erlang, "albedo_wakes", "register")
 fn wakes_register(
@@ -4290,7 +4307,8 @@ fn finish_workspace(
 /// Whether a message only observes session state and must not settle a move.
 fn read_only(message: Message) -> Bool {
   case message {
-    ReadCapture(_)
+    CollectQuiet
+    | ReadCapture(_)
     | CaptureIn(_, _)
     | Released(_, _, _)
     | Deleted(_, _)

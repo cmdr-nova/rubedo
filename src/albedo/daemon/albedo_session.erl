@@ -1,5 +1,5 @@
 -module(albedo_session).
--export([kill/1, discard/1, collect/0, collect_over/1, decode_submission/1, new_generation/0]).
+-export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0]).
 kill(Pid) -> exit(Pid,kill), nil.
 %% Monotonic: idle time must not move when the wall clock does.
 discard(Path) -> file:delete(Path), nil.
@@ -11,6 +11,29 @@ collect_over(Words) ->
         {total_heap_size, Size} when Size > Words -> erlang:garbage_collect(), nil;
         _ -> nil
     end.
+
+%% One timer follows a burst; messages only mark it dirty, never add timers.
+activity(Subject, Message) ->
+    put(albedo_session_dirty, true),
+    case get(albedo_session_collecting) of
+        true -> nil;
+        _ ->
+            put(albedo_session_collecting, true),
+            later(Subject, Message)
+    end.
+
+quiet(Subject, Message) ->
+    case erase(albedo_session_dirty) of
+        true -> later(Subject, Message);
+        _ ->
+            erase(albedo_session_collecting),
+            erlang:hibernate(),
+            nil
+    end.
+
+later({subject, Pid, Tag}, Message) ->
+    albedo_clock:send_after(100, Pid, {Tag, Message}),
+    nil.
 
 decode_submission(Payload) -> binary_to_term(Payload, [safe]).
 
