@@ -45,6 +45,12 @@ holds the bound intake port (`publish` at boot, `clear` when the intake stops,
 `port` for readers). An integer copies nothing, and the one erase happens only
 when the intake gives up.
 
+Callbacks stored in ETS must capture compact arguments, not their owner's
+state record. `session_namespace.watch_kernel` binds the destination subject
+and message before creating its callback; capturing `state` there copies the
+loaded kernel and session state into the watcher table and into every kernel
+process that reads the callback.
+
 ## mutable provider caches
 
 `albedo_accounts` keeps transient account limits in `albedo_account_limits` ETS,

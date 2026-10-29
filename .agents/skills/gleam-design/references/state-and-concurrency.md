@@ -105,6 +105,8 @@ Do not mistake an effect description for an asynchronous execution primitive. Lu
 
 ## Account for cost and target
 
+Bind the fields a callback needs before building a closure stored in ETS or sent to another process. `fn() { send(state.self, state.changed) }` captures all of `state`, not just two fields. In albedo's 50-session probe, binding the subject and message first removed 10.7 MiB from the watcher table and about 49 MiB of process heaps; each notification had copied the oversized callback out of ETS.
+
 Prefer compact work inputs and results over sending an entire evolving graph on every event. Ordinary BEAM message data is copied, with important exceptions for reference-counted binaries and literals on the same node; ETS object operations also involve copying. Preserve semantics first, then measure fan-out, copying, retained snapshots, and mailbox sizes. [E01-E02]
 
 Use `persistent_term` only after establishing that updates are rare and accepting its update costs. It is optimized for reads; replacing complex values can induce VM-wide garbage-collection work. It is not a default store for changing sessions or per-token state. [E03]

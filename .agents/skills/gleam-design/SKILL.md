@@ -117,7 +117,8 @@ A function-valued field can still do IO.
 ## 5. Design the process protocol, not just its messages
 
 Keep private runtime state separate from the handle or startup data returned to
-callers. Hide message constructors behind ordinary functions unless callers
+callers. Bind individual fields before constructing a callback that crosses a
+process or ETS boundary; referencing `state.field` inside it captures `state`. Hide message constructors behind ordinary functions unless callers
 legitimately need the protocol for integration.
 
 Send operations that protect whole invariants. Prefer `Reserve(amount, reply)`

@@ -56,9 +56,9 @@ pub fn watch_kernel(
   case state.kernel {
     None -> state
     Some(kernel) -> {
-      python.watch(kernel.kernel, fn() {
-        process.send(state.self, state.kernel_changed)
-      })
+      let owner = state.self
+      let changed = state.kernel_changed
+      python.watch(kernel.kernel, fn() { process.send(owner, changed) })
       state
     }
   }

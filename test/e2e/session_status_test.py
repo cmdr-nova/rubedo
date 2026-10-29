@@ -103,6 +103,25 @@ class SessionStatusPushTests(unittest.TestCase):
                 json.load(changed)["resource"]["value"]["status"], "active"
             )
 
+    @exclusive
+    def test_kernel_notifications_do_not_retain_session_state(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            session = app.session()
+            app.prompt(session, "warm kernel").close()
+            app.idle(session)
+            sizes = json.loads(
+                Inspection(app).evaluate(
+                    "io:put_chars(Call(erlang, apply, [fun() -> "
+                    "json:encode([erts_debug:flat_size(F) || {_, F} <- "
+                    "ets:tab2list(albedo_kernel_watch)]) end, []]))"
+                )
+            )
+            self.assertTrue(sizes)
+            self.assertLess(max(sizes), 256)
+
     def test_stream_pushes_job_lifecycle_and_sidebar_changes(self):
         with Albedo(self.provider) as app:
             session = app.session()
