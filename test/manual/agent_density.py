@@ -110,6 +110,12 @@ def main():
     parser.add_argument("--settle", type=float, default=0.2)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--burst",
+        type=int,
+        default=0,
+        help="recall in this many agents at once after the sequential samples",
+    )
+    parser.add_argument(
         "--daemon-env",
         action="append",
         default=[],
@@ -229,6 +235,33 @@ def main():
                 "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
                 "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
             }
+            if args.burst:
+                prompts = [f"recall:burst{i}" for i in range(args.burst)]
+                started = time.perf_counter()
+                submitted = {}
+                for index, prompt in enumerate(prompts):
+                    submitted[prompt] = time.perf_counter()
+                    app.prompt(sessions[index % len(sessions)], prompt).close()
+                submit_ms = (time.perf_counter() - started) * 1000
+                with condition:
+                    if not condition.wait_for(
+                        lambda: all(p in finished for p in prompts), timeout=180
+                    ):
+                        raise AssertionError("burst results timed out")
+                burst = sorted((finished[p] - started) * 1000 for p in prompts)
+                own = sorted((finished[p] - submitted[p]) * 1000 for p in prompts)
+                result["burst_ms"] = {
+                    "agents": args.burst,
+                    "p50": burst[len(burst) // 2],
+                    "p95": burst[math.ceil(len(burst) * 0.95) - 1],
+                    "max": burst[-1],
+                    "submit_ms": submit_ms,
+                    "own_p50": own[len(own) // 2],
+                    "own_p95": own[math.ceil(len(own) * 0.95) - 1],
+                }
+                for index in range(args.burst):
+                    app.idle(sessions[index % len(sessions)], timeout=180)
+                print(json.dumps(result["burst_ms"]), flush=True)
             turns("mail")
             time.sleep(args.settle)
             result["states"].append(measure(app, "waiting_mail", args.agents, baseline))
