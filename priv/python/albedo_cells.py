@@ -1838,10 +1838,13 @@ def main():
     )
     READY.set()
     task = LOOP.create_task(serve())
-    QUIESCENCE = albedo_quiescence.Quiescence(
-        LOOP, RESOURCE_OWNERS, link_resources, refresh_work
-    )
-    LOOP.call_soon(refresh_work)
+    # Release eligibility is for the local owner; a remote kernel's stdio link
+    # has nobody reading it, and the timer would wake it every second.
+    if RUN_DIR is not None:
+        QUIESCENCE = albedo_quiescence.Quiescence(
+            LOOP, RESOURCE_OWNERS, link_resources, refresh_work
+        )
+        LOOP.call_soon(refresh_work)
     while not task.done():
         try:
             LOOP.run_until_complete(task)
