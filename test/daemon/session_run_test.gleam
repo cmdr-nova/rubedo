@@ -49,6 +49,7 @@ fn messages() -> session_run.Messages(Owner) {
     compacting: fn(_, _) { Unused },
     finished: fn(_, _) { Unused },
     collect: Unused,
+    acquire: fn(_, _) { Unused },
     boundary: fn(_, _) { Unused },
   )
 }

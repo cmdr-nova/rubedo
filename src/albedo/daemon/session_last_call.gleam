@@ -38,7 +38,10 @@ fn rebuild(
   #(session_state.State(message), Option(#(extension.SentCall, Int))),
   String,
 ) {
-  use kernel <- result.try(option.to_result(state.kernel, "no kernel"))
+  use kernel <- result.try(option.to_result(
+    session_state.composition(state),
+    "no composition",
+  ))
   use last <- result.try(requests.last_turn(
     runtime.ledger(state.host),
     state.info.id,

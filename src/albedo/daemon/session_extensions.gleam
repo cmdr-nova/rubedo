@@ -61,6 +61,8 @@ fn apply(
             session_state.State(
               ..state,
               kernel: kernel,
+              released: None,
+              prepared: None,
               context: session_state.unprepared(),
             )
           #(reloaded(state), Error(error))
@@ -71,9 +73,12 @@ fn apply(
             None -> state
           }
           let state =
+            // A composition kept without a kernel predates this reload.
             session_state.State(
               ..state,
               kernel: kernel,
+              released: None,
+              prepared: None,
               context: session_state.unprepared(),
             )
           let #(state, warnings) = case

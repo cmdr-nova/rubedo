@@ -61,6 +61,10 @@ pub type Messages(message) {
     compacting: fn(String, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
+    acquire: fn(
+      String,
+      Subject(Result(#(runtime.Session, Option(String)), String)),
+    ) -> message,
     boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
       message,
   )
@@ -279,6 +283,22 @@ pub fn drain_fn(
   }
 }
 
+/// The session's kernel for the call about to run. The session answers once
+/// one is live, booting or adopting one if it holds none, and refuses a run
+/// that was cancelled meanwhile.
+fn acquire_fn(
+  owner: Subject(message),
+  run_id: String,
+  messages: Messages(message),
+) -> fn() -> Result(#(runtime.Session, Option(String)), String) {
+  fn() {
+    confirm(owner, "python kernel", waiting: 185_000, sending: messages.acquire(
+      run_id,
+      _,
+    ))
+  }
+}
+
 /// Bookkeeping the turn can go on without: a stalled session actor must not
 /// kill the turn over it; fire and forget after the bound.
 fn report(owner: Subject(message), make: fn(Subject(Nil)) -> message) -> Nil {
@@ -385,7 +405,7 @@ fn label(kind: String, id: String) -> Nil
 
 pub fn start(
   state: session_state.State(message),
-  kernel: runtime.Session,
+  prepared: runtime.Prepared,
   client: extension.Upstream,
   model_history: List(types.Input),
   work: turn.Work,
@@ -407,7 +427,8 @@ pub fn start(
       state.info.model,
       state.info.effort,
       state.host,
-      kernel,
+      prepared,
+      acquire_fn(owner, run_id, messages),
       state.pin,
       client,
       publish_fn(owner, run_id, messages, stop, waiting: 30_000),

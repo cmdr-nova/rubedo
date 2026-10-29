@@ -91,6 +91,16 @@ pub fn rename_profiles(
   )
 }
 
+/// Whether the transcript ends with calls no result answers, which only the
+/// kernel that ran them can recover.
+pub fn needs_kernel(history: Option(List(transcript.Entry))) -> Bool {
+  case history {
+    Some(history) ->
+      tool_results.unanswered(history |> list.reverse |> raw_inputs) != []
+    None -> False
+  }
+}
+
 pub fn recover_pending(
   host: runtime.Runtime,
   history: Option(List(transcript.Entry)),

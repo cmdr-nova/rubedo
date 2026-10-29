@@ -151,6 +151,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     host: host,
     kernel: None,
     released: None,
+    prepared: None,
     home: home,
     self: process.new_subject(),
     history: Some([]),

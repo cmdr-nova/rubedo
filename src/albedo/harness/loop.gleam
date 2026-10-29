@@ -47,7 +47,11 @@ pub type Loop {
     model: String,
     effort: Option(String),
     host: runtime.Runtime,
-    kernel: runtime.Session,
+    /// The session's composition: instructions, tools, and hooks.
+    prepared: runtime.Prepared,
+    /// The session's kernel for one tool call, and the notice its arrival
+    /// left for the model; the turn holds no kernel between calls.
+    acquire: fn() -> Result(#(runtime.Session, Option(String)), String),
     pin: Pin,
     upstream: extension.Upstream,
     publish: fn(view.Event) -> Bool,
@@ -453,7 +457,7 @@ pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
   }
   state.report_pin(Some(evicted))
   let instructions = case changed {
-    True -> kernel_instructions(state.kernel)
+    True -> kernel_instructions(state.prepared)
     False -> request_instructions(state)
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
@@ -604,7 +608,7 @@ type Invoked {
 
 fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // Before the hooks, so they judge the cell that runs.
-  let call = runtime.as_cell(runtime.prepared(state.kernel), call)
+  let call = runtime.as_cell(state.prepared, call)
   let asked = hook.Call(call.id, call.name, call.arguments, None)
   let started = requests.now()
   use hook.Answer(calling, _) <- result.try(hooked(state, hook.Calling(asked)))
@@ -613,21 +617,17 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
       ..call,
       arguments: option.unwrap(calling.arguments, call.arguments),
     )
-  use output <- result.try(case calling.block {
-    Some(reason) ->
-      Ok(
-        types.ToolOutput(
-          call.id,
-          json.to_string(
-            json.object([
-              #("error", json.string("blocked by a hook: " <> reason)),
-            ]),
-          ),
-          [],
-        ),
-      )
+  use #(output, notice) <- result.try(case calling.block {
+    Some(reason) -> Ok(#(refused(call, "blocked by a hook: " <> reason), None))
     None ->
-      runtime.invoke(state.host, state.kernel, call, state.upstream.images)
+      case state.acquire() {
+        // The model hears why and may go on; a cancelled turn stops at its
+        // next checkpoint.
+        Error(why) -> Ok(#(refused(call, why), None))
+        Ok(#(kernel, notice)) ->
+          runtime.invoke(state.host, kernel, call, state.upstream.images)
+          |> result.map(fn(output) { #(output, notice) })
+      }
   })
   let body = case output {
     types.ToolOutput(_, body, _) -> body
@@ -635,7 +635,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   }
   let hook.Answer(called, by) =
     runtime.hook(
-      runtime.prepared(state.kernel),
+      state.prepared,
       hook.Called(
         hook.Call(..asked, arguments: call.arguments),
         body,
@@ -647,6 +647,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // A block after the call cannot undo it: its reason is context.
   let added =
     list.flatten([
+      option.values([notice]),
       calling.context,
       option.values([option.map(called.block, hook.input(by, _))]),
       called.context,
@@ -654,10 +655,19 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   Ok(Invoked(call, output, list.map(added, types.User), called.halt))
 }
 
+/// A call that did not run, answered in the JSON shape tools report errors in.
+fn refused(call: types.ToolCall, message: String) -> types.Input {
+  types.ToolOutput(
+    call.id,
+    json.to_string(json.object([#("error", json.string(message))])),
+    [],
+  )
+}
+
 /// Asks the session's hooks, shows the user their notes, and ends the turn
 /// if one of them asked to.
 fn hooked(state: Loop, event: hook.Event) -> Result(hook.Answer, String) {
-  let answer = runtime.hook(runtime.prepared(state.kernel), event)
+  let answer = runtime.hook(state.prepared, event)
   note(state, answer.verdict)
   case answer.verdict.halt {
     Some(reason) -> Error("stopped by a hook: " <> reason)
@@ -778,7 +788,7 @@ fn prepare(
 ) -> Result(compaction.Prepared, String) {
   runtime.prepare_view_scoped(
     state.host,
-    runtime.prepared(state.kernel),
+    state.prepared,
     state.model,
     request_source(state.upstream, state.model),
     extension.clean_endpoint(state.upstream.endpoint),
@@ -1158,12 +1168,12 @@ fn accepted_timeout(error: types.Error) -> Bool {
 }
 
 fn request_instructions(state: Loop) -> String {
-  instructions_for(state.pin, state.kernel)
+  instructions_for(state.pin, state.prepared)
 }
 
 /// The system prompt a request carries: the pinned one while a pin holds,
 /// else the kernel's current one.
-fn instructions_for(pin: Pin, kernel: runtime.Session) -> String {
+fn instructions_for(pin: Pin, kernel: runtime.Prepared) -> String {
   case pin {
     Pinned(prompt, _) -> prompt.instructions <> context_text(prompt.context)
     Unpinned -> kernel_instructions(kernel)
@@ -1180,7 +1190,7 @@ fn request(
   request_for(
     state.model,
     state.effort,
-    state.kernel,
+    state.prepared,
     instructions,
     readable(state.upstream.images, history),
   )
@@ -1218,7 +1228,7 @@ fn omitted_images(images: List(types.Image)) -> String {
 fn request_for(
   model: String,
   effort: Option(String),
-  kernel: runtime.Session,
+  kernel: runtime.Prepared,
   instructions: String,
   history: List(types.Input),
 ) -> types.Request {
@@ -1226,15 +1236,14 @@ fn request_for(
     model,
     Some(instructions),
     tool_results.pair(history),
-    runtime.tools(runtime.prepared(kernel)),
+    runtime.tools(kernel),
     None,
     types.Options(..types.defaults, effort: effort),
   )
 }
 
-fn kernel_instructions(kernel: runtime.Session) -> String {
-  runtime.instructions(runtime.prepared(kernel))
-  <> context_text(runtime.context(runtime.prepared(kernel)))
+fn kernel_instructions(kernel: runtime.Prepared) -> String {
+  runtime.instructions(kernel) <> context_text(runtime.context(kernel))
 }
 
 fn context_text(context: List(types.Input)) -> String {
@@ -1301,7 +1310,7 @@ fn settled(
 /// sent is for the caller to judge, by comparing their prefix identities.
 pub fn rebuild(
   host: runtime.Runtime,
-  kernel: runtime.Session,
+  kernel: runtime.Prepared,
   model: String,
   effort: Option(String),
   pin: Pin,
@@ -1310,7 +1319,7 @@ pub fn rebuild(
 ) -> Result(#(types.Request, requests.Prefix), String) {
   use prepared <- result.map(runtime.project_view_scoped(
     host,
-    runtime.prepared(kernel),
+    kernel,
     model,
     request_source(upstream, model),
     extension.clean_endpoint(upstream.endpoint),
@@ -1406,7 +1415,7 @@ fn summarize(
     request_for(
       model,
       state.effort,
-      state.kernel,
+      state.prepared,
       instructions,
       readable(state.upstream.images, history),
     )
