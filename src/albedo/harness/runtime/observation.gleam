@@ -128,10 +128,11 @@ pub fn composition_basis(
       case list.find(retained, fn(value) { value.inputs == inputs.key }) {
         Ok(observation) -> Ok(Some(observation))
         Error(_) -> {
-          use snapshot <- result.try(session_catalog.inspect(
+          use snapshot <- result.try(session_catalog.inspect_with(
             home,
             inventory,
             id,
+            inputs,
           ))
           use after <- result.try(session_catalog.inputs(home, inventory, id))
           case after.key == inputs.key {
@@ -162,7 +163,12 @@ pub fn desired(
   case list.find(retained, fn(value) { value.inputs == inputs.key }) {
     Ok(value) -> Ok(value)
     Error(_) -> {
-      use snapshot <- result.try(session_catalog.inspect(home, inventory, id))
+      use snapshot <- result.try(session_catalog.inspect_with(
+        home,
+        inventory,
+        id,
+        inputs,
+      ))
       use after <- result.try(session_catalog.inputs(home, inventory, id))
       case after.key == inputs.key {
         True -> Ok(runtime_state.Desired(inputs.key, inputs.saved, snapshot))

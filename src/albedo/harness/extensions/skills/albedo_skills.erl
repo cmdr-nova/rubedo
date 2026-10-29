@@ -13,6 +13,7 @@
 -define(MAX_RESOURCE_ENTRIES, 2048).
 -define(MAX_RESOURCE_DEPTH, 16).
 -define(MAX_READ_BYTES, 65536).
+-define(LINK_MEMO, albedo_skills_link_memo).
 
 xml_escape(Value) ->
     try
@@ -64,8 +65,37 @@ catalog(Workspace, Home, Builtin) ->
 inputs(Workspace, Home, Builtin) ->
     Roots = roots(text_list(Workspace), text_list(Home))
         ++ builtin_roots(text_list(Builtin)),
-    {Sources, _Count} = input_roots(Roots, [], 0),
-    Sources.
+    with_link_memo(fun() ->
+        {Sources, _Count} = input_roots(Roots, [], 0),
+        Sources
+    end).
+
+%% One walk resolves every skill's directory and file through the same path
+%% prefixes. Within the walk each component is looked at once instead of once
+%% per skill: on a machine starved of CPU every look is a wait, so the same
+%% facts are read in far fewer of them.
+with_link_memo(Fun) ->
+    Outer = put(?LINK_MEMO, #{}),
+    try Fun()
+    after
+        case Outer of
+            undefined -> erase(?LINK_MEMO);
+            _ -> put(?LINK_MEMO, Outer)
+        end
+    end.
+
+link_info(Path) ->
+    case get(?LINK_MEMO) of
+        undefined -> file:read_link_info(Path);
+        Memo ->
+            case Memo of
+                #{Path := Known} -> Known;
+                _ ->
+                    Fresh = file:read_link_info(Path),
+                    put(?LINK_MEMO, Memo#{Path => Fresh}),
+                    Fresh
+            end
+    end.
 
 input_roots([], Sources, Count) -> {lists:reverse(Sources), Count};
 input_roots([Root | Rest], Sources, Count) when Count >= ?MAX_SKILLS ->
@@ -83,7 +113,7 @@ input_entries(_Entries, Root, Sources, Count) when Count >= ?MAX_SKILLS ->
     {[{Root, limited} | Sources], Count};
 input_entries([Entry | Rest], Root, Sources, Count) ->
     Path = filename:join(Root, Entry),
-    case file:read_link_info(Path) of
+    case link_info(Path) of
         {ok, #file_info{type = Type}} when Type =:= directory; Type =:= symlink ->
             case file:read_file_info(Path) of
                 {ok, #file_info{type = directory}} ->
@@ -634,7 +664,7 @@ resolve_path(Path, Depth) ->
     resolve_parts(Root, Parts, Depth).
 
 resolve_parts(Current, [], Depth) ->
-    case file:read_link_info(Current) of
+    case link_info(Current) of
         {ok, #file_info{type = symlink}} -> resolve_link(Current, [], Depth);
         {ok, _} -> {ok, filename:absname(Current)};
         {error, Reason} -> {error, Reason}
@@ -645,7 +675,7 @@ resolve_parts(Current, [".." | Rest], Depth) ->
     resolve_parts(filename:dirname(Current), Rest, Depth);
 resolve_parts(Current, [Part | Rest], Depth) ->
     Candidate = filename:join(Current, Part),
-    case file:read_link_info(Candidate) of
+    case link_info(Candidate) of
         {ok, #file_info{type = symlink}} -> resolve_link(Candidate, Rest, Depth);
         {ok, _} -> resolve_parts(Candidate, Rest, Depth);
         {error, Reason} -> {error, Reason}
