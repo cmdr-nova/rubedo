@@ -145,7 +145,10 @@ spare_adopting(Port, Watch, Target, From, Ref, Adopted) ->
 
 spare_cleanup(Port, Target) ->
     catch port_close(Port),
-    verdict(supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)).
+    case verdict(supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)) of
+        ok -> {ok, nil};
+        Error -> Error
+    end.
 
 warm_launch(S, Launch) ->
     case maps:get(spare, S, none) of

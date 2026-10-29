@@ -1,8 +1,8 @@
 %% Exercise fresh-spare adoption through the real kernel/link stack.
 -module(albedo_kernel_spare_probe).
--export([run_json/2]).
+-export([run_json/3, stop_json/0]).
 
-run_json(Id, Cwd) ->
+run_json(Id, Cwd, ChangedBundle) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
@@ -10,6 +10,10 @@ run_json(Id, Cwd) ->
     Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
     {ok, Spare} = albedo_python:start_spare(Owner),
     true = albedo_python:spare_current(Spare),
+    case ChangedBundle of
+        <<>> -> ok;
+        PathToChange -> ok = file:write_file(PathToChange, <<"\n# changed after spare import\n">>, [append])
+    end,
     Start = erlang:monotonic_time(microsecond),
     {ok, {Kernel, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
         Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}),
@@ -31,6 +35,22 @@ run_json(Id, Cwd) ->
             json:encode(#{defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs})
         after albedo_python:stop(Restored) end
     after albedo_python:stop(Kernel) end.
+
+stop_json() ->
+    Owner = spawn(fun() -> receive stop -> ok end end),
+    {ok, Spare} = albedo_python:start_spare(Owner),
+    {ok, nil} = albedo_python:stop_spare(Spare),
+    false = albedo_python:spare_current(Spare),
+    {ok, Spare2} = albedo_python:start_spare(Owner),
+    Owner ! stop,
+    Wait = fun Again(0) -> error(spare_outlived_owner);
+               Again(N) -> case albedo_python:spare_current(Spare2) of
+                   false -> ok;
+                   true -> receive after 10 -> Again(N - 1) end
+               end
+           end,
+    Wait(500),
+    json:encode(#{stopped => true}).
 
 execute(Kernel, Id, Code) ->
     Data = iolist_to_binary(json:encode(#{type => <<"execute">>, id => Id, code => Code})),
