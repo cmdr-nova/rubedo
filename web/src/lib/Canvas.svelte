@@ -247,18 +247,18 @@
       }
       if (event.touches.length === 0) pinch = null;
     };
-    // Safari's own pinch would zoom the whole page instead.
+    // Safari's own pinch would zoom the whole page instead, from the top bar or the sidebar too.
     const noPageZoom = (event: Event) => event.preventDefault();
     const touchTypes = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
     for (const type of touchTypes) element.addEventListener(type, touch, { passive: false, capture: true });
-    element.addEventListener('gesturestart', noPageZoom);
-    element.addEventListener('gesturechange', noPageZoom);
+    document.addEventListener('gesturestart', noPageZoom);
+    document.addEventListener('gesturechange', noPageZoom);
     element.addEventListener('wheel', wheel, { passive: false, capture: true });
     element.addEventListener('pointerdown', grab, { capture: true });
     return () => {
       for (const type of touchTypes) element?.removeEventListener(type, touch, { capture: true });
-      element?.removeEventListener('gesturestart', noPageZoom);
-      element?.removeEventListener('gesturechange', noPageZoom);
+      document.removeEventListener('gesturestart', noPageZoom);
+      document.removeEventListener('gesturechange', noPageZoom);
       element?.removeEventListener('wheel', wheel, { capture: true });
       element?.removeEventListener('pointerdown', grab, { capture: true });
     };
