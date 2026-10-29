@@ -313,7 +313,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     def test_shutdown_stops_spares_but_detaches_an_adopted_kernel(self):
         self.boot()
         self.ready()
-        adopted = self.value("import os\nos.getpid()")
+        adopted = self.value("import os\nsentinel = 41\nos.getpid()")
         ready = self.ready(excluding={adopted})
         self.app.restart()
         wait_until(
@@ -322,3 +322,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             "a fresh spare survived daemon shutdown",
         )
         self.assertTrue(alive(adopted), "shutdown ended an adopted detached kernel")
+        self.assertEqual(
+            self.value("(os.getpid(), sentinel)"),
+            (adopted, 41),
+            "the restarted daemon did not reattach the adopted kernel",
+        )
