@@ -987,8 +987,9 @@ def save_kernel(path: str) -> dict[str, object]:
     for name, (save, _) in STATE_HOOKS.items():
         try:
             plugins[name] = save(path)
-        except Exception:
-            lost.append(name)  # that plugin's state, as before it could be saved
+        except Exception as error:
+            # Lost like before it could be saved; the reason reaches the daemon.
+            lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
     return {"archives": archives, "plugins": plugins, "lost": lost}
 
 
@@ -1013,8 +1014,8 @@ def restore_kernel(saved: object) -> list[str]:
         if name in plugins:
             try:
                 restore(plugins[name], captures)
-            except Exception:
-                lost.append(name)
+            except Exception as error:
+                lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
     return lost
 
 
