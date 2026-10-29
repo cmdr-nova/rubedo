@@ -2804,10 +2804,10 @@ fn prepare_submission(
 @external(erlang, "albedo_daemon", "env")
 fn env(name: String) -> String
 
-/// ALBEDO_KERNEL_LAZY=1: a turn starts from the session's composition and
-/// acquires its kernel at its first tool call.
+/// A turn starts from the session's composition and acquires its kernel at
+/// its first tool call, unless ALBEDO_KERNEL_LAZY is "0".
 fn lazy_kernel() -> Bool {
-  env("ALBEDO_KERNEL_LAZY") == "1"
+  env("ALBEDO_KERNEL_LAZY") != "0"
 }
 
 /// Whether a turn can start now. With lazy kernels it needs only the
@@ -2934,7 +2934,7 @@ fn hand_kernel(
 const acquire_refused = "the turn ended before its python kernel was ready"
 
 /// ALBEDO_KERNEL_REST_MS, else 3 s: how long a turn waits on its model before
-/// its idle kernel is released.
+/// its idle kernel is released; 0 keeps it for the whole turn.
 fn rest_ms() -> Int {
   case int.parse(env("ALBEDO_KERNEL_REST_MS")) {
     Ok(ms) if ms >= 0 -> ms
@@ -2946,7 +2946,10 @@ fn rest_ms() -> Int {
 /// `rest_ms`; its next tool call reacquires one. A tool call or the next
 /// request makes the timer stale.
 fn arm_rest(state: State, id: String) -> State {
-  case lazy_kernel() && runtime.release_with_spare(), state.kernel {
+  case
+    lazy_kernel() && runtime.release_with_spare() && rest_ms() > 0,
+    state.kernel
+  {
     True, Some(_) -> {
       let token = state.rest_token + 1
       let _ = clock.send_after(state.self, rest_ms(), RestKernel(id, token))

@@ -181,7 +181,7 @@ wakes it immediately; the timer never delays handling a message. Existing
 
 ## turns without a kernel
 
-With `ALBEDO_KERNEL_LAZY=1` a turn starts from the session's composition
+A turn starts from the session's composition
 (`session_state.composition`: the held kernel's, else the released one's, else
 `runtime.prepare_session_async`) and holds no Python kernel. The worker's
 `acquire` sends `AcquireKernel` before each tool call; the session answers with
@@ -189,10 +189,11 @@ its live kernel or parks the request behind `kernel_or_park`, and refuses it onc
 the run is cancelled. The adoption notice (restored or lost namespace) reaches
 the model as a user note after that call's result. A turn whose transcript ends
 in unanswered calls still waits for the kernel, which alone can recover them.
+`ALBEDO_KERNEL_LAZY=0` restores opening the kernel before the first request.
 
-With the spare pool on (`ALBEDO_KERNEL_RELEASE_WITH_SPARE=1`), each model
-request arms a rest timer: once the wait passes `ALBEDO_KERNEL_REST_MS` (3 s)
-with no tool call, the kernel is released through the resting release's guards
+While early release is on (the default; see kernel.md), each model request
+arms a rest timer: once the wait passes `ALBEDO_KERNEL_REST_MS` (3 s; 0 keeps
+the kernel for the whole turn) with no tool call, the kernel is released through the resting release's guards
 (no live work, no watcher, no transition, pool healthy), rechecked every second
 while they fail. Releasing at once cost 132 ms per step of a fast tool loop; at
 3 s a fast loop never releases.
