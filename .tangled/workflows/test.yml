@@ -9,7 +9,13 @@ engine: microvm
 image: nixos-large
 
 environment:
-  NIX_CONFIG: "experimental-features = nix-command flakes"
+  # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
+  # download short ("Transferred a partial file", "Requested range was not
+  # delivered"), Nix moves on to the next cache instead of failing the build.
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    extra-substituters = https://cache.nixos.org
+    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
   # Test daemons sync SQLite on every commit; on the VM's virtual disk a busy
   # host turns those syncs into multi-second stalls. Their scratch lives in RAM.
   TMPDIR: "/dev/shm"

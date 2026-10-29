@@ -83,8 +83,9 @@
       <kbd>/</kbd>
     </form>
     {#if onnew}
-      <button class="new" aria-label="new session" title="new session" onclick={onnew}>
+      <button class="new" aria-label="new session" title="new session (S)" onclick={onnew}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        <kbd>S</kbd>
       </button>
     {/if}
   </div>
@@ -200,22 +201,26 @@
     visibility: hidden;
   }
   .new {
-    display: grid;
+    display: flex;
     flex: none;
-    place-items: center;
-    width: 30px;
+    align-items: center;
+    gap: 5px;
     height: 30px;
-    padding: 0;
+    padding: 0 5px 0 7px;
     background: var(--field);
     border: 0;
     border-radius: 8px;
     cursor: pointer;
+    transition: background-color 120ms ease;
   }
   .new:hover {
     background: var(--selected);
   }
   .new svg {
     color: var(--accent);
+  }
+  .new kbd {
+    background: color-mix(in oklab, var(--text) 12%, transparent);
   }
   nav {
     flex: 1;

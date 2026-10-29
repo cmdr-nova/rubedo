@@ -24,7 +24,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// A replay position: the generation a sequence belongs to, and the sequence.
 pub fn cursor(cursor: session.Cursor) -> json.Json {

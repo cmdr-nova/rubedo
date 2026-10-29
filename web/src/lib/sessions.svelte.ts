@@ -41,6 +41,7 @@ class Sessions {
   #inflight: AbortController | undefined;
   #stopStream: (() => void) | null = null;
   #soon: ReturnType<typeof setTimeout> | undefined;
+  #savedAt = new Map<string, number>();
 
   start() {
     document.addEventListener('visibilitychange', () => (document.hidden ? this.#pause() : this.#resume()));
@@ -119,30 +120,59 @@ class Sessions {
 
   /** Pins or archives a session, shown at once and put back if the daemon refuses. */
   mark(id: string, change: { pinned?: boolean; archived?: boolean }) {
-    return this.#save(id, change, (session) => ({ ...session, preferences: { ...session.preferences, ...change, ...(change.pinned === false && { pin_order: null }) } }));
+    const nextOrder = change.pinned ? Math.max(-1, ...this.pins.map((pin) => pin.preferences.pin_order ?? -1)) + 1 : null;
+    return this.#save([id], id, change, (session) =>
+      session.id !== id
+        ? session
+        : {
+            ...session,
+            preferences: {
+              ...session.preferences,
+              ...change,
+              ...(change.pinned === false
+                ? { pin_order: null }
+                : change.pinned === true && session.preferences.pin_order === null
+                  ? { pin_order: nextOrder }
+                  : {}),
+            },
+          },
+    );
   }
 
   /** Moves a pinned session before another pinned one, or last for null. */
   movePin(id: string, before: string | null) {
     const order = this.pins.map((session) => session.id).filter((pin) => pin !== id);
     order.splice(before === null ? order.length : order.indexOf(before), 0, id);
-    return this.#save(id, { pin_before: before }, (session) => {
+    return this.#save(order, id, { pin_before: before }, (session) => {
       const place = order.indexOf(session.id);
       return place < 0 ? session : { ...session, preferences: { ...session.preferences, pin_order: place } };
     });
   }
 
-  async #save(id: string, preferences: PreferencePatch, show: (session: Session) => Session) {
-    const before = this.list;
+  async #save(touched: string[], id: string, preferences: PreferencePatch, show: (session: Session) => Session) {
+    const previous = new Map(
+      this.list.filter((session) => touched.includes(session.id)).map((session) => [session.id, session.preferences]),
+    );
+    const now = Date.now();
+    for (const sid of touched) this.#savedAt.set(sid, now);
     this.problem = '';
-    this.list = before.map(show);
+    this.list = this.list.map(show);
     try {
-      await configureSession(id, { preferences });
+      const saved = await configureSession(id, { preferences });
+      const settled = Date.now();
+      for (const sid of touched) this.#savedAt.set(sid, settled);
+      if (saved?.preferences) {
+        this.list = this.list.map((session) =>
+          session.id === id ? { ...session, preferences: { ...session.preferences, ...saved.preferences } } : session,
+        );
+      }
     } catch (error) {
-      this.list = before;
+      this.list = this.list.map((session) => {
+        const old = previous.get(session.id);
+        return old ? { ...session, preferences: old } : session;
+      });
       this.problem = error instanceof Error ? error.message : 'could not save';
     }
-    this.#later(0);
   }
 
   /** Reads the list again shortly, once for a burst of changes. */
@@ -166,7 +196,14 @@ class Sessions {
         notifications.changed(current, next);
         patched = patched.map((session, index) => (index === at ? next : session));
       } else if (event.type === 'mail') notifications.mail(event.data, patched);
-      else if (event.type === 'reset' || event.type === 'overflow' || event.type === 'invalidate') this.#later();
+      else if (event.type === 'invalidate') {
+        const ids: string[] = Array.isArray(event.data?.session_ids) ? event.data.session_ids : [];
+        const now = Date.now();
+        if (!event.data?.scope_dirty && ids.length > 0 && ids.every((sid) => now - (this.#savedAt.get(sid) ?? 0) < 2000)) {
+          continue;
+        }
+        this.#later();
+      } else if (event.type === 'reset' || event.type === 'overflow') this.#later();
     }
     if (patched !== this.list) this.list = patched;
   }

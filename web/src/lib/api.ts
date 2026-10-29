@@ -246,6 +246,7 @@ export async function models(profile: string): Promise<Model[]> {
 }
 
 export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'>;
+export type SessionConfiguration = components['schemas']['SessionConfiguration'];
 
 /** Starts a session in a folder; null choices take the defaults. */
 export function createSession(workspace: string, choice: Choice): Promise<Session> {
@@ -254,21 +255,25 @@ export function createSession(workspace: string, choice: Choice): Promise<Sessio
 }
 
 /** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */
-export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<void> {
+export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<SessionConfiguration | undefined> {
   try {
-    await patchConfiguration(sessionId, change);
+    return await patchConfiguration(sessionId, change);
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 412)) throw error;
-    await patchConfiguration(sessionId, change);
+    return await patchConfiguration(sessionId, change);
   }
 }
 
-async function patchConfiguration(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<void> {
+async function patchConfiguration(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<SessionConfiguration | undefined> {
   const url = `/sessions/${sessionId}?view=configuration`;
   const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);
   const etag = response.headers.get('etag') ?? '';
-  await request('PATCH', url, { body: change, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
+  const resource = await request<{ value?: SessionConfiguration }>('PATCH', url, {
+    body: change,
+    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
+  });
+  return resource?.value;
 }
 
 /** A session's current choice of profile, model and effort. */

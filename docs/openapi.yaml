@@ -39,7 +39,112 @@ tags:
 - name: webhooks
 - name: discord
 - name: proxy
+- name: terminals
 paths:
+  /terminals/{terminal_id}:
+    get:
+      operationId: attachTerminal
+      summary: Upgrade to interactive pseudo-terminal session
+      tags:
+      - terminals
+      description: |-
+        WebSocket upgrade endpoint for an interactive terminal. Authenticated by the same bearer token and origin policy as other daemon routes.
+        Binary frames carry raw terminal PTY bytes. Text frames are JSON objects for control commands:
+        {type:"ping"}, {type:"input",data:...}, {type:"resize",cols:...,rows:...}, {type:"signal",signal:"SIGINT"|"SIGTERM"|...}, {type:"restart",cols:...,rows:...}.
+        Server sends {type:"ready",id,cwd,shell,cols,rows,state,exit_code} on attach, binary frames for terminal output (including initial scrollback history),
+        {type:"exit",exit_code} when the shell process exits, and {type:"pong"} keepalives.
+      parameters:
+      - name: terminal_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: cwd
+        in: query
+        required: false
+        description: Initial working directory for the terminal session.
+        schema:
+          type: string
+      - name: session_id
+        in: query
+        required: false
+        description: Existing session ID to derive initial working directory from.
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: cols
+        in: query
+        required: false
+        description: Terminal column width (2-500, default 80).
+        schema:
+          type: integer
+          minimum: 2
+          maximum: 500
+      - name: rows
+        in: query
+        required: false
+        description: Terminal row height (1-200, default 24).
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: restart
+        in: query
+        required: false
+        description: Whether to restart an existing terminal process group.
+        schema:
+          type: boolean
+      - name: shell
+        in: query
+        required: false
+        description: Command or shell executable to run (defaults to user shell).
+        schema:
+          type: string
+      responses:
+        '101':
+          description: WebSocket connection established.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    delete:
+      operationId: closeTerminal
+      summary: Explicitly close an interactive pseudo-terminal session
+      tags:
+      - terminals
+      description: Terminates the pseudo-terminal process group and releases its resources.
+      parameters:
+      - name: terminal_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: Terminal session closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalClose'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /events:
     get:
       operationId: getEvents
@@ -5240,6 +5345,15 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    TerminalClose:
+      type: object
+      required:
+      - closed
+      properties:
+        closed:
+          $ref: '#/components/schemas/ID'
+      description: The interactive terminal session was closed and its process group ended.
+      additionalProperties: false
     ID:
       type: string
       minLength: 1

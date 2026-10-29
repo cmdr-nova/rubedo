@@ -351,7 +351,7 @@
         const lane = body?.querySelector<HTMLElement>(`[data-lane="${CSS.escape(step.lane)}"]`);
         if (!lane || !body) return;
         const top = lane.offsetTop - 48;
-        if (top < body.scrollTop || lane.offsetTop + lane.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+        if (top < body.scrollTop || lane.offsetTop + lane.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top;
       });
     }
   }

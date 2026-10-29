@@ -38,7 +38,10 @@
   let input = $state<HTMLInputElement>();
 
   onMount(() => {
-    if (autofocus) input?.focus();
+    if (autofocus) {
+      input?.focus();
+      queueMicrotask(() => input?.focus());
+    }
   });
 </script>
 
@@ -50,9 +53,11 @@
   {:else}
     <label class="head">
       <span class="prompt" aria-hidden="true">❯</span>
+      <!-- svelte-ignore a11y_autofocus -->
       <input
         bind:this={input}
         bind:value={query}
+        {autofocus}
         {onkeydown}
         type="text"
         {placeholder}
