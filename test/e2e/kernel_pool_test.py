@@ -349,6 +349,28 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(zygote), 15, "the stale zygote outlived its bundle"
         )
 
+    def test_opens_past_the_spares_fork_from_the_zygote(self):
+        self.boot(zygote="1")
+        [spare] = self.ready()
+        zygote = self.zygote_of(spare)
+        sessions = [self.app.session() for _ in range(3)]
+        for session in sessions:
+            self.cells.append("import os\nos.getpid()")
+            self.app.prompt(session, "run it").close()
+        pids = []
+        for session in sessions:
+            self.session = session
+            self.app.idle(session)
+            [result] = [
+                json.loads(part["value"])
+                for entry in self.app.history(session)["items"]
+                if entry["kind"] == "tool_result"
+                for part in entry["content"]
+                if part["kind"] == "json" and part["field"] == "result"
+            ]
+            pids.append(ast.literal_eval(result["value"]))
+        self.assertEqual({self.zygote_of(pid) for pid in pids}, {zygote})
+
     def test_an_empty_pool_uses_a_cold_kernel(self):
         self.boot(spares=0)
         pid = self.value("import os\nos.getpid()")

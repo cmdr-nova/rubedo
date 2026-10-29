@@ -169,9 +169,7 @@ spare_wait(Chan, Watch, Target) ->
                 Error -> From ! {Ref, Error}, spare_wait(Chan, Watch, Target)
             end;
         {spare_call, From, Ref, {adopt, Spec}} ->
-            Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
-                || {Name, Value} <- spare_environment()]),
-            chan_send(Chan, [json:encode(Spec#{environment => Environment}), $\n]),
+            chan_send(Chan, adoption(Spec)),
             spare_adopting(Chan, Watch, Target, From, Ref, maps:get(run_dir, Spec));
         stop -> spare_cleanup(Chan, Target);
         {'DOWN', Watch, process, _, _} -> spare_cleanup(Chan, Target);
@@ -210,11 +208,49 @@ spare_cleanup(Chan, Target) ->
         Error -> Error
     end.
 
-%% What a spare adopts: the daemon's environment without its secrets.
-spare_environment() ->
+%% The one line a spare adopts: the session's identity and the daemon's
+%% environment without its secrets.
+adoption(Spec) ->
     Blocked = [Name || {Name, false} <- clean_environment()],
-    [{Name, Value} || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
-                      not lists:member(Name, Blocked)].
+    Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
+        || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
+           not lists:member(Name, Blocked)]),
+    [json:encode(Spec#{environment => Environment}), $\n].
+
+%% A cold open with no spare in hand forks one from a zygote that is already
+%% running (a fork costs ~5 ms of CPU where a launch costs ~100), adopting it
+%% at once; without a zygote, or when the fork fails, the caller launches.
+forked_launch(S) ->
+    case whereis(albedo_zygote) of
+        undefined -> error;
+        Holder ->
+            Alias = alias(), Mon = monitor(process, Holder),
+            Holder ! {zygote_path, Alias, Mon, any},
+            Path = receive
+                {Mon, {ok, P}} -> P;
+                {Mon, _} -> none;
+                {'DOWN', Mon, process, Holder, _} -> none
+            after ?STARTUP_TIMEOUT -> none
+            end,
+            unalias(Alias), demonitor(Mon, [flush]),
+            case Path of
+                none -> error;
+                _ -> forked_adopt(Path, S)
+            end
+    end.
+
+forked_adopt(Path, S) ->
+    Watch = make_ref(),  %% no owner to watch: the relay waits itself
+    case spare_ready(spare_connect(Path), Watch, self()) of
+        {ok, Chan, Ready} ->
+            Ref = make_ref(),
+            Spec = #{cwd => maps:get(cwd, S), run_dir => maps:get(run_dir, S),
+                     modules => maps:get(modules, S), token => maps:get(token, S)},
+            chan_send(Chan, adoption(Spec)),
+            spare_adopting(Chan, Watch, target_of(Ready), self(), Ref, maps:get(run_dir, Spec)),
+            receive {Ref, {ok, nil}} -> ok; {Ref, _} -> error end;
+        _ -> error
+    end.
 
 %% The zygote: one interpreter per daemon that imported what a spare imports
 %% and forks a child per spare (albedo_zygote.py). Linux only unless
@@ -278,7 +314,7 @@ zygote_start(Owner) ->
 zygote_loop(Owner, Watch, Port, Path) ->
     receive
         {zygote_path, From, Ref, Asker} ->
-            From ! {Ref, case Asker of Owner -> {ok, Path}; _ -> none end},
+            From ! {Ref, case Asker of Owner -> {ok, Path}; any -> {ok, Path}; _ -> none end},
             zygote_loop(Owner, Watch, Port, Path);
         {'DOWN', Watch, process, Owner, _} -> ok;
         {Port, eof} -> ok;
@@ -287,7 +323,11 @@ zygote_loop(Owner, Watch, Port, Path) ->
 
 warm_launch(S, Launch) ->
     case maps:get(spare, S, none) of
-        none -> launch(Launch);
+        none ->
+            case forked_launch(S) of
+                ok -> 0;
+                error -> launch(Launch)
+            end;
         {some, {spare, Pid}} ->
             Spec = #{cwd => maps:get(cwd, S), run_dir => maps:get(run_dir, S),
                      modules => maps:get(modules, S), token => maps:get(token, S)},
