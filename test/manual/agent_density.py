@@ -7,6 +7,7 @@ The default keeps kernels resident; --idle-seconds and --settle test reaping.
 
 from __future__ import annotations
 
+import collections
 import os
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -53,24 +54,52 @@ def process_bytes(pid):
 
 
 def processes(app):
-    listing = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
-    result = [{"pid": app.connection["pid"], "kind": "daemon"}]
-    for line in listing.splitlines():
-        pid, command = line.strip().split(None, 1)
-        if str(app.home) in command and any(
-            name in command
-            for name in ("albedo_kernel.py", "albedo_bridge.py", "albedo_spare.py")
-        ):
-            result.append(
-                {
-                    "pid": int(pid),
-                    "kind": "spare"
-                    if "albedo_spare.py" in command
-                    else "kernel"
-                    if "albedo_kernel.py" in command
-                    else "bridge",
-                }
-            )
+    """The daemon and its Python processes: kernels, spares, bridges, the
+    zygote, and the children it forked (they keep the zygote's command line;
+    PSS apportions the pages they share with it)."""
+    rows = [
+        line.strip().split(None, 2)
+        for line in subprocess.check_output(
+            ["ps", "-axo", "pid=,ppid=,command="], text=True
+        ).splitlines()
+    ]
+    rows = [(int(pid), int(ppid), command) for pid, ppid, command in rows]
+    daemon = app.connection["pid"]
+    children: dict[int, list[int]] = {}
+    for pid, ppid, _ in rows:
+        children.setdefault(ppid, []).append(pid)
+    descendants, frontier = set(), [daemon]
+    while frontier:
+        for child in children.get(frontier.pop(), []):
+            if child not in descendants:
+                descendants.add(child)
+                frontier.append(child)
+    commands = {pid: command for pid, _, command in rows}
+    zygotes = {
+        pid
+        for pid, ppid, command in rows
+        if "albedo_zygote.py" in command
+        and pid in descendants
+        and "albedo_zygote.py" not in commands.get(ppid, "")
+    }
+    result = [{"pid": daemon, "kind": "daemon"}]
+    for pid, ppid, command in rows:
+        ours = str(app.home) in command or pid in descendants
+        if not ours:
+            continue
+        if pid in zygotes:
+            kind = "zygote"
+        elif ppid in zygotes:
+            kind = "forked"
+        elif "albedo_spare.py" in command:
+            kind = "spare"
+        elif "albedo_kernel.py" in command:
+            kind = "kernel"
+        elif "albedo_bridge.py" in command:
+            kind = "bridge"
+        else:
+            continue
+        result.append({"pid": pid, "kind": kind})
     return result
 
 
@@ -87,6 +116,7 @@ def measure(app, label, count, baseline):
         "agents": count,
         "total_bytes": total,
         "marginal_bytes_per_agent": (total - baseline) / count,
+        "kinds": dict(collections.Counter(item["kind"] for item in items)),
         "processes": items,
         "beam": json.loads(memory),
     }
