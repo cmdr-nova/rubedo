@@ -300,7 +300,11 @@ warm_launch(S, Launch) ->
 
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
 start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote, Spare}) ->
-    albedo_signals:warm(),
+    %% A remote kernel is ended over ssh; only local ones need the helper.
+    case Remote of
+        none -> albedo_signals:warm();
+        _ -> ok
+    end,
     Parent = self(), Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
         albedo_inspect:label(<<"albedo_kernel">>, Kernel),
