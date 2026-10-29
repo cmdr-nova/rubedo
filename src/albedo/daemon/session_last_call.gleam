@@ -10,6 +10,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_provider
 import albedo/daemon/session_state
 import albedo/daemon/transcript
+import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/loop
 import albedo/harness/runtime
@@ -27,17 +28,63 @@ pub fn restore(
   state: session_state.State(message),
 ) -> #(session_state.State(message), Option(#(extension.SentCall, Int))) {
   case rebuild(state) {
-    Ok(restored) -> restored
+    Ok(#(state, Some(rebuilt))) -> #(
+      state,
+      matching(
+        rebuilt.turn,
+        rebuilt.pings,
+        rebuilt.upstream,
+        rebuilt.request,
+        rebuilt.prefix,
+      ),
+    )
+    Ok(#(state, None)) -> #(state, None)
     Error(_) -> #(state, None)
   }
 }
 
+/// The last turn call's request with what the strategy observed building it,
+/// for a read of the prepared context after the kernel and snapshot went, or
+/// `None` on the same conditions as `restore`.
+pub fn restore_context(
+  state: session_state.State(message),
+) -> #(
+  session_state.State(message),
+  Option(#(types.Request, Option(compaction.Observation), types.Protocol)),
+) {
+  case rebuild(state) {
+    Ok(#(state, Some(rebuilt))) ->
+      case rebuilt.prefix == requests.row_prefix(rebuilt.turn) {
+        True -> #(
+          state,
+          Some(#(
+            rebuilt.request,
+            rebuilt.observation,
+            rebuilt.upstream.protocol,
+          )),
+        )
+        False -> #(state, None)
+      }
+    Ok(#(state, None)) -> #(state, None)
+    Error(_) -> #(state, None)
+  }
+}
+
+/// One turn call built again from the transcript.
+type Rebuilt {
+  Rebuilt(
+    turn: requests.Row,
+    pings: List(requests.Row),
+    upstream: extension.Upstream,
+    request: types.Request,
+    prefix: requests.Prefix,
+    observation: Option(compaction.Observation),
+  )
+}
+
 fn rebuild(
   state: session_state.State(message),
-) -> Result(
-  #(session_state.State(message), Option(#(extension.SentCall, Int))),
-  String,
-) {
+) -> Result(#(session_state.State(message), Option(Rebuilt)), String) {
   use kernel <- result.try(option.to_result(
     session_state.composition(state),
     "no composition",
@@ -67,16 +114,21 @@ fn rebuild(
             state.info.provider,
             state.info.protocol,
           ))
-          use #(request, prefix) <- result.map(loop.rebuild(
-            state.host,
-            kernel,
-            state.info.model,
-            state.info.effort,
-            state.pin,
-            upstream,
-            list.reverse(inputs),
-          ))
-          #(state, matching(turn, pings, upstream, request, prefix))
+          use #(request, prefix, observation) <- result.map(
+            loop.rebuild_observed(
+              state.host,
+              kernel,
+              state.info.model,
+              state.info.effort,
+              state.pin,
+              upstream,
+              list.reverse(inputs),
+            ),
+          )
+          #(
+            state,
+            Some(Rebuilt(turn, pings, upstream, request, prefix, observation)),
+          )
         }
         _ -> Ok(#(state, None))
       }

@@ -1,5 +1,6 @@
 //// Typed facts for native diagnostics inspecting a live session state.
 
+import albedo/daemon/context_snapshot
 import albedo/daemon/session_state.{type State}
 import albedo/daemon/tool_progress
 import albedo/daemon/turn
@@ -17,6 +18,11 @@ pub fn sequence(state: State(message)) -> Int {
 
 pub fn history_unloaded(state: State(message)) -> Bool {
   state.history == None
+}
+
+/// Whether the actor holds no prepared request (a read at rest rebuilds one).
+pub fn context_pending(state: State(message)) -> Bool {
+  context_snapshot.identity(state.context) == None
 }
 
 pub fn progress(state: State(message)) -> tool_progress.Projection {

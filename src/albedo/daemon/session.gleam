@@ -2145,7 +2145,10 @@ fn handle(
         reply,
         Nil,
       )
-    ReadContext(reply) -> answer(state, reply, state.context)
+    ReadContext(reply) -> {
+      let #(state, snapshot) = context_read(state)
+      answer(state, reply, snapshot)
+    }
     RecordUsage(id, metadata, reply) ->
       case turn.owner(state.activity, id) {
         Some(_) -> {
@@ -2276,6 +2279,7 @@ fn handle(
           kernel: None,
           released: Some(kernel),
           releasing: None,
+          context: session_state.unprepared(),
         )
           |> session_state.emit(view.note(
             "daemon",
@@ -2291,7 +2295,12 @@ fn handle(
         None -> {
           let evicted = state.history != None
           process.send(state.self, Collect)
-          answer(session_state.State(..state, history: None), reply, evicted)
+          answer(
+            session_state.State(..state, history: None)
+              |> forget_recomputed_context,
+            reply,
+            evicted,
+          )
         }
       }
     Collect -> {
@@ -4853,4 +4862,46 @@ fn release_kernel(
       )
     })
   session_state.State(..state, releasing: Some([]))
+}
+
+/// The prepared request a client reads at rest. A released session holds none
+/// (its actor keeps no request sections), so the last turn call is rebuilt from
+/// the transcript, as the cache warmer does after a restart, and kept until the
+/// next release or history eviction so a polling client does not rebuild it.
+fn context_read(state: State) -> #(State, context_snapshot.Snapshot) {
+  case
+    context_snapshot.identity(state.context),
+    turn.running(state.activity),
+    state.kernel
+  {
+    None, None, None ->
+      case session_last_call.restore_context(state) {
+        #(state, Some(#(request, observation, protocol))) -> {
+          let rebuilt =
+            context_snapshot.from_request(
+              Some(usage.now()),
+              state.info.provider,
+              conversation.protocol(protocol),
+              protocol,
+              request,
+              observation,
+            )
+          let snapshot = case state.latest_usage {
+            Some(metadata) -> context_snapshot.with_usage(rebuilt, metadata)
+            None -> rebuilt
+          }
+          #(session_state.State(..state, context: snapshot), snapshot)
+        }
+        #(state, None) -> #(state, state.context)
+      }
+    _, _, _ -> #(state, state.context)
+  }
+}
+
+/// A snapshot rebuilt for a session without a kernel goes with its history.
+fn forget_recomputed_context(state: State) -> State {
+  case state.kernel {
+    None -> session_state.State(..state, context: session_state.unprepared())
+    Some(_) -> state
+  }
 }

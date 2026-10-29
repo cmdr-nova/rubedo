@@ -6,12 +6,13 @@ from pathlib import Path
 import unittest
 
 from inspect_support import Inspection
-from harness import Albedo, Provider, Reply, ROOT, exclusive
+from harness import Albedo, Provider, Reply, ROOT, exclusive, resident_kernel
 
 
 # exclusive: enables daemon inspection and global rolling settings
 @exclusive
 class ContextRetentionTest(unittest.TestCase):
+    @resident_kernel
     def test_eviction_releases_replay_while_inspection_survives(self):
         payload = "REPLAY_SENTINEL:" + "x" * (256 * 1024)
         reply = Reply(

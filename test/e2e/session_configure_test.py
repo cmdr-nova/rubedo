@@ -137,7 +137,9 @@ class SessionConfigureTest(unittest.TestCase):
         changed = self.invoke("effort", " MEDIUM ")["ok"]
         self.assertEqual(changed["effort"], "medium")
         self.assertEqual(self.defaults(), defaults)
-        self.assertEqual(self.context()["state"], "pending")
+        # Effort is not part of the prepared request's sections: a session
+        # without a kernel may rebuild its context on demand.
+        self.assertIn(self.context()["state"], ("pending", "ready"))
 
         before = self.configuration()
         rejected = self.model("third", effort="high")

@@ -1317,6 +1317,24 @@ pub fn rebuild(
   upstream: extension.Upstream,
   original: List(types.Input),
 ) -> Result(#(types.Request, requests.Prefix), String) {
+  rebuild_observed(host, kernel, model, effort, pin, upstream, original)
+  |> result.map(fn(rebuilt) { #(rebuilt.0, rebuilt.1) })
+}
+
+/// `rebuild` with what the strategy observed preparing the request, which an
+/// inspector shows beside it.
+pub fn rebuild_observed(
+  host: runtime.Runtime,
+  kernel: runtime.Prepared,
+  model: String,
+  effort: Option(String),
+  pin: Pin,
+  upstream: extension.Upstream,
+  original: List(types.Input),
+) -> Result(
+  #(types.Request, requests.Prefix, Option(compaction.Observation)),
+  String,
+) {
   use prepared <- result.map(runtime.project_view_scoped(
     host,
     kernel,
@@ -1330,7 +1348,11 @@ pub fn rebuild(
   let history = prepared.inputs
   let instructions = instructions_for(settled(pin, original, history), kernel)
   let request = request_for(model, effort, kernel, instructions, history)
-  #(request, request_prefix(request, original, prepared.observation))
+  #(
+    request,
+    request_prefix(request, original, prepared.observation),
+    prepared.observation,
+  )
 }
 
 fn describe(
