@@ -893,11 +893,20 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotEqual(self.snapshot()["kernel"]["instance_id"], before)
         self.assertNotIn("/demo", [entry["slash_name"] for entry in self.commands()])
 
+    def test_compacting_a_session_that_never_ran_a_cell_opens_no_kernel(self):
+        self.turn("first turn")
+        self.turn("second turn")
+        self.change({"selection": {"extensions": {"lcm": True}}})
+        report = self.compact("lcm")
+        self.assertEqual(report["state"], "compacted", report)
+        self.assertEqual(self.snapshot()["kernel"]["state"], "none")
+
     # no spares: the test checks the same kernel survives a compaction change
     @no_spares
     def test_compaction_applies_saved_strategy_and_keeps_matching_kernel(self):
         self.turn("first turn")
-        self.turn("second turn")
+        # A cell opens the kernel the compaction must keep.
+        self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
         self.change({"selection": {"extensions": {"lcm": True}}})
         # Saving is separate from applying. Named compaction must compare with

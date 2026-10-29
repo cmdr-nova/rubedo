@@ -1751,7 +1751,8 @@ fn handle(
       case busy(state) {
         True -> answer(state, reply, Error("session must be idle to compact"))
         False ->
-          case kernel_or_park(state, Compact(strategy, reply)) {
+          // Compaction needs the composition, not a kernel.
+          case turn_or_park(state, Compact(strategy, reply)) {
             Error(state) -> actor.continue(state)
             Ok(state) -> compact(state, strategy, reply)
           }
@@ -1759,8 +1760,8 @@ fn handle(
     StopJob(id, reply) ->
       case state.kernel {
         Some(kernel) -> answer(state, reply, runtime.stop_job(kernel, id))
-        None ->
-          answer(state, reply, Error("no kernel attached to this session"))
+        // A kernel is released only with no live job, so none runs now.
+        None -> answer(state, reply, Error("job not found"))
       }
     Watch(owner, key, notify) -> {
       let watchers = case
@@ -2419,8 +2420,9 @@ fn finish_idle_work(
       case children_busy || occupied(state) {
         True -> answer(state, ack, Error("session must be idle to rewind"))
         False ->
+          // A summary needs the composition, not a kernel.
           case
-            kernel_or_park(
+            turn_or_park(
               state,
               StartSummary(checkpoint, instructions, out, ack),
             )
@@ -3512,6 +3514,7 @@ fn compact(
     True -> #(state, Error("session must be idle to compact"))
     False -> select_strategy(state, strategy)
   }
+  let state = recompose(state)
   let report =
     turn.CompactionReport(
       selection_applied: strategy != None && result.is_ok(selected),
@@ -3576,6 +3579,29 @@ fn compact(
         ),
         run_id,
       ))
+  }
+}
+
+/// The session's composition, prepared again when a selection change dropped
+/// it and no kernel carries one. The change itself already waited on the
+/// runtime, so waiting for the composition it built adds little.
+fn recompose(state: State) -> State {
+  case session_state.composition(state) {
+    Some(_) -> state
+    None -> {
+      let ready = process.new_subject()
+      runtime.prepare_session_async(
+        state.host,
+        state.info.id,
+        state.info.cwd,
+        process.send(ready, _),
+      )
+      case process.receive(ready, 60_000) {
+        Ok(Ok(prepared)) ->
+          session_state.State(..state, prepared: Some(prepared))
+        _ -> state
+      }
+    }
   }
 }
 
@@ -4812,17 +4838,20 @@ fn begin_release(
   state: State,
   reply: Option(Subject(Bool)),
 ) -> actor.Next(State, Message) {
-  case
-    state.kernel,
-    turn.running(state.activity),
+  let settled = !uses_kernel_transition(state) && state.booting == None
+  case state.kernel, turn.running(state.activity) {
     // Only published facts: unknown work retains the kernel without calling its owner.
-    uses_kernel_transition(state)
-    || state.booting != None
-    || option.map(state.kernel, runtime.live_work) != Some(Ok(0))
-  {
-    Some(kernel), None, False ->
-      actor.continue(release_kernel(state, kernel, reply))
-    _, _, _ -> release_answer(state, reply, False)
+    Some(kernel), None ->
+      case settled && runtime.live_work(kernel) == Ok(0) {
+        True -> actor.continue(release_kernel(state, kernel, reply))
+        False -> release_answer(state, reply, False)
+      }
+    // A resting session that never opened a kernel still drops the request
+    // it prepared, as a release would.
+    None, None if settled ->
+      session_state.State(..state, context: session_state.unprepared())
+      |> release_answer(reply, False)
+    _, _ -> release_answer(state, reply, False)
   }
 }
 

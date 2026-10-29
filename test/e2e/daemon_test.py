@@ -573,7 +573,16 @@ class DaemonTest(unittest.TestCase):
         # A drain step that cannot finish (here a session that cannot reach the
         # store) once left the daemon serving forever: the stop request's
         # timeout was checked and then never used.
-        with Albedo() as app:
+        # A cell leaves the session a kernel whose namespace closing saves.
+        provider = Provider(
+            lambda request: (
+                python("answer = 7")
+                if request["messages"][-1].get("role") == "user"
+                else text("ok")
+            )
+        )
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
             session = app.session()
             app.prompt(session, "hello").close()
             app.idle(session)

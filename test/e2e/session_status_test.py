@@ -155,7 +155,8 @@ class SessionStatusPushTests(unittest.TestCase):
 
         with Albedo(self.provider, prepare=prepare) as app:
             session = app.session()
-            app.prompt(session, "warm kernel").close()
+            # A job's cell opens a kernel, which the daemon then watches.
+            app.prompt(session, "start job").close()
             app.idle(session)
             sizes = json.loads(
                 Inspection(app).evaluate(
