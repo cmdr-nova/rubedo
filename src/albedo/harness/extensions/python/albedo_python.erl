@@ -87,73 +87,124 @@ spare_request(Pid, Request) ->
 spare_start(Owner, Parent, Ref) ->
     process_flag(trap_exit, true),
     Watch = monitor(process, Owner),
-    case paths() of
+    Ready = case zygote_path(Owner) of
+        {ok, Path} ->
+            case spare_ready(spare_connect(Path), Watch, Owner) of
+                {error, _} -> spare_ready(spare_port(), Watch, Owner);
+                Forked -> Forked
+            end;
+        none -> spare_ready(spare_port(), Watch, Owner)
+    end,
+    case Ready of
+        {ok, Chan, Fields = #{<<"pid">> := Pid}} ->
+            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
+            Parent ! {Ref, {ok, {spare, self()}}},
+            spare_wait(Chan, Watch, target_of(Fields));
         {error, Reason} -> Parent ! {Ref, {error, Reason}};
-        {ok, {Python, Bridge}} ->
-            %% No exit_status: with it, erts holds the eof until the process exits.
-            Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
-            Port = open_port({spawn_executable, binary_to_list(Python)},
-                [binary, {line, 1048576}, use_stdio, eof, hide,
-                 {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]}, {env, clean_environment()}]),
-            receive
-                {Port, {data, {eol, Data}}} ->
-                    Ready = try json:decode(Data) catch _:_ -> #{} end,
-                    case Ready of
-                        #{<<"ready">> := Bundle, <<"pid">> := Pid} when is_binary(Bundle), is_integer(Pid), Pid > 1 ->
-                            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
-                            Parent ! {Ref, {ok, {spare, self()}}},
-                            spare_wait(Port, Watch, target_of(Ready));
-                        _ -> port_close(Port), Parent ! {Ref, {error, {unavailable, <<"invalid spare readiness">>}}}
-                    end;
-                {Port, eof} -> port_close(Port), Parent ! {Ref, {error, {unavailable, <<"spare exited before imports completed">>}}};
-                {'DOWN', Watch, process, Owner, _} -> port_close(Port)
-            after ?STARTUP_TIMEOUT ->
-                port_close(Port), Parent ! {Ref, {error, {unavailable, <<"spare imports timed out">>}}}
-            end
+        owner_down -> ok
     end.
 
-spare_wait(Port, Watch, Target) ->
+%% A spare's stdio is a port to a fresh interpreter, or a connection to a
+%% child the zygote forked for it; both carry the same lines.
+spare_port() ->
+    case paths() of
+        {error, Reason} -> {error, Reason};
+        {ok, {Python, Bridge}} ->
+            Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
+            %% No exit_status: with it, erts holds the eof until the process exits.
+            {ok, open_port({spawn_executable, binary_to_list(Python)},
+                [binary, {line, 1048576}, use_stdio, eof, hide,
+                 {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]},
+                 {env, clean_environment()}])}
+    end.
+
+spare_connect(Path) ->
+    case gen_tcp:connect({local, Path}, 0, [local, binary, {packet, line}, {buffer, 1048576}, {active, true}], 1000) of
+        {ok, Socket} -> {ok, Socket};
+        {error, Reason} -> {error, {unavailable, detail(Reason)}}
+    end.
+
+spare_ready({error, Reason}, _, _) -> {error, Reason};
+spare_ready({ok, Chan}, Watch, Owner) ->
+    Line = receive
+        {Chan, {data, {eol, Data}}} -> {line, Data};
+        {tcp, Chan, Data} -> {line, string:trim(Data, trailing, "\n")};
+        {Chan, eof} -> closed;
+        {tcp_closed, Chan} -> closed;
+        {'DOWN', Watch, process, Owner, _} -> owner_down
+    after ?STARTUP_TIMEOUT -> timeout
+    end,
+    case Line of
+        {line, Text} ->
+            case try json:decode(Text) catch _:_ -> #{} end of
+                Ready = #{<<"ready">> := Bundle, <<"pid">> := Pid} when is_binary(Bundle), is_integer(Pid), Pid > 1 ->
+                    {ok, Chan, Ready};
+                _ -> chan_close(Chan), {error, {unavailable, <<"invalid spare readiness">>}}
+            end;
+        closed -> chan_close(Chan), {error, {unavailable, <<"spare exited before imports completed">>}};
+        timeout -> chan_close(Chan), {error, {unavailable, <<"spare imports timed out">>}};
+        owner_down -> chan_close(Chan), owner_down
+    end.
+
+%% A gen_tcp socket is a port too, so only the driver tells them apart.
+chan_send(Chan, Data) ->
+    case socket_chan(Chan) of
+        true -> gen_tcp:send(Chan, Data);
+        false -> port_command(Chan, Data)
+    end.
+
+chan_close(Chan) ->
+    case socket_chan(Chan) of
+        true -> gen_tcp:close(Chan);
+        false -> catch port_close(Chan)
+    end.
+
+socket_chan(Chan) -> erlang:port_info(Chan, name) =:= {name, "tcp_inet"}.
+
+spare_wait(Chan, Watch, Target) ->
     receive
         {spare_call, From, Ref, stop} ->
-            case spare_cleanup(Port, Target) of
+            case spare_cleanup(Chan, Target) of
                 {ok, nil} -> From ! {Ref, {ok, nil}};
-                Error -> From ! {Ref, Error}, spare_wait(Port, Watch, Target)
+                Error -> From ! {Ref, Error}, spare_wait(Chan, Watch, Target)
             end;
         {spare_call, From, Ref, {adopt, Spec}} ->
             Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
                 || {Name, Value} <- spare_environment()]),
-            port_command(Port, [json:encode(Spec#{environment => Environment}), $\n]),
-            spare_adopting(Port, Watch, Target, From, Ref, maps:get(run_dir, Spec));
-        stop -> spare_cleanup(Port, Target);
-        {'DOWN', Watch, process, _, _} -> spare_cleanup(Port, Target);
-        {Port, eof} -> spare_cleanup(Port, Target);
-        {'EXIT', Port, _} -> spare_cleanup(Port, Target)
+            chan_send(Chan, [json:encode(Spec#{environment => Environment}), $\n]),
+            spare_adopting(Chan, Watch, Target, From, Ref, maps:get(run_dir, Spec));
+        stop -> spare_cleanup(Chan, Target);
+        {'DOWN', Watch, process, _, _} -> spare_cleanup(Chan, Target);
+        {Chan, eof} -> spare_cleanup(Chan, Target);
+        {tcp_closed, Chan} -> spare_cleanup(Chan, Target);
+        {'EXIT', Chan, _} -> spare_cleanup(Chan, Target)
     end.
 
 %% The adopted kernel closes its stdout once its socket listens; a spare that
 %% died closes it too, so the socket decides.
-spare_adopting(Port, Watch, Target, From, Ref, RunDir) ->
+spare_adopting(Chan, Watch, Target, From, Ref, RunDir) ->
     receive
-        {Port, {data, _}} -> spare_adopting(Port, Watch, Target, From, Ref, RunDir);
-        {Port, eof} ->
+        {Chan, {data, _}} -> spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
+        {tcp, Chan, _} -> spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
+        Closed when Closed =:= {Chan, eof}; Closed =:= {tcp_closed, Chan} ->
             Socket = <<RunDir/binary, "/", ?SOCKET>>,
             case gen_tcp:connect({local, Socket}, 0, [local], 1000) of
                 {ok, Connection} ->
-                    gen_tcp:close(Connection), catch port_close(Port), From ! {Ref, {ok, nil}};
+                    gen_tcp:close(Connection), chan_close(Chan), From ! {Ref, {ok, nil}};
                 {error, _} ->
-                    case spare_cleanup(Port, Target) of
+                    case spare_cleanup(Chan, Target) of
                         {ok, nil} -> From ! {Ref, {error, lost}};
                         Error -> From ! {Ref, Error}
                     end
             end;
         {'DOWN', Watch, process, _, _} ->
-            spare_cleanup(Port, Target), From ! {Ref, {error, <<"spare owner stopped">>}}
+            spare_cleanup(Chan, Target), From ! {Ref, {error, <<"spare owner stopped">>}}
     after ?STARTUP_TIMEOUT ->
-        spare_cleanup(Port, Target), From ! {Ref, {error, <<"spare adoption timed out">>}}
+        spare_cleanup(Chan, Target), From ! {Ref, {error, <<"spare adoption timed out">>}}
     end.
 
-spare_cleanup(Port, Target) ->
-    catch port_close(Port),
+spare_cleanup(Chan, Target) ->
+    chan_close(Chan),
     case verdict(supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)) of
         ok -> {ok, nil};
         Error -> Error
@@ -164,6 +215,75 @@ spare_environment() ->
     Blocked = [Name || {Name, false} <- clean_environment()],
     [{Name, Value} || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
                       not lists:member(Name, Blocked)].
+
+%% The zygote: one interpreter per daemon that imported what a spare imports
+%% and forks a child per spare (albedo_zygote.py). Linux only unless
+%% ALBEDO_KERNEL_ZYGOTE=1; 0 turns it off. It serves the first runtime owner
+%% that asks, stops with that owner, and exits on its own once the bundle
+%% changes, so the next spare starts a fresh one. None means "use a port".
+zygote_path(Owner) ->
+    Enabled = case os:getenv("ALBEDO_KERNEL_ZYGOTE") of
+        "0" -> false;
+        "1" -> true;
+        _ -> os:type() =:= {unix, linux}
+    end,
+    case Enabled of
+        false -> none;
+        true ->
+            Holder = case whereis(albedo_zygote) of
+                undefined -> spawn(fun() -> zygote_start(Owner) end);
+                Pid -> Pid
+            end,
+            Alias = alias(), Mon = monitor(process, Holder),
+            Holder ! {zygote_path, Alias, Mon, Owner},
+            Result = receive
+                {Mon, Reply} -> Reply;
+                {'DOWN', Mon, process, Holder, _} -> none
+            after ?STARTUP_TIMEOUT -> none
+            end,
+            unalias(Alias), demonitor(Mon, [flush]), Result
+    end.
+
+zygote_start(Owner) ->
+    try register(albedo_zygote, self()) of
+        true ->
+            albedo_inspect:label(<<"albedo_zygote">>, <<>>),
+            Watch = monitor(process, Owner),
+            Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
+                                "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))),
+            Path = filename:join(Dir, "s"),
+            case {file:make_dir(Dir), paths()} of
+                {ok, {ok, {Python, Bridge}}} ->
+                    ok = file:change_mode(Dir, 8#700),
+                    Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
+                    Port = open_port({spawn_executable, binary_to_list(Python)},
+                        [binary, {line, 1048576}, use_stdio, eof, hide,
+                         {args, ["-u", binary_to_list(Script), Path]}, {env, clean_environment()}]),
+                    Ready = receive
+                        {Port, {data, {eol, _}}} -> ok;
+                        {Port, eof} -> closed
+                    after ?STARTUP_TIMEOUT -> timeout
+                    end,
+                    case Ready of
+                        ok -> zygote_loop(Owner, Watch, Port, list_to_binary(Path));
+                        _ -> ok
+                    end,
+                    catch port_close(Port);
+                _ -> ok
+            end,
+            file:del_dir_r(Dir)
+    catch error:badarg -> ok  %% another holder registered first; callers see DOWN
+    end.
+
+zygote_loop(Owner, Watch, Port, Path) ->
+    receive
+        {zygote_path, From, Ref, Asker} ->
+            From ! {Ref, case Asker of Owner -> {ok, Path}; _ -> none end},
+            zygote_loop(Owner, Watch, Port, Path);
+        {'DOWN', Watch, process, Owner, _} -> ok;
+        {Port, eof} -> ok;
+        {Port, {data, _}} -> zygote_loop(Owner, Watch, Port, Path)
+    end.
 
 warm_launch(S, Launch) ->
     case maps:get(spare, S, none) of

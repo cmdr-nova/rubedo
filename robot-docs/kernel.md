@@ -392,7 +392,19 @@ directly (no helper interpreter); it leaves the daemon's session and waits on on
 private stdin adoption frame. Adoption installs the session's cwd, sanitized
 launcher environment (sent by the custodian), module list, run directory, and
 token, then starts the ordinary kernel. The kernel closes its stdout once its
-socket listens; the custodian confirms that socket before reporting adoption. A spare is consumed once; it never sees
+socket listens; the custodian confirms that socket before reporting adoption.
+
+On Linux (or anywhere with `ALBEDO_KERNEL_ZYGOTE=1`; `0` turns it off) spares
+are forked rather than started. `albedo_zygote.py` imports what a spare imports,
+runs `gc.freeze()` so children share those pages, and forks one child per
+connection to its unix socket; the child speaks the same ready/adoption lines
+over that connection and gets its own event loop. The zygote stays
+single-threaded, is held by a registered `albedo_zygote` process that serves
+the first runtime owner and stops with it, and exits by itself when the bundle
+digest changes at a fork, so the next spare starts a fresh one. A forked child
+remembers the digest its code was imported from, so a bundle edit between fork
+and adoption is refused like any stale spare. Any zygote failure falls back to
+a directly started spare. A spare is consumed once; it never sees
 a second agent. Namespace restore still uses the existing state file.
 
 The native custodian monitors the runtime owner. Stopping an unused spare checks

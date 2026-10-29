@@ -4,6 +4,7 @@ import ast
 import os
 from pathlib import Path
 import socket
+import subprocess
 import time
 import unittest
 
@@ -34,7 +35,7 @@ exec env -i HOME={home} PATH="$path" SHELL={old}/loginsh /bin/sh -c "$*"
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, release=False, ssh=False):
+    def boot(self, *, spares=1, release=False, ssh=False, zygote=None):
         self.cells = []
 
         def script(request):
@@ -50,6 +51,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 ALBEDO_KERNEL_SPARES=str(spares),
                 ALBEDO_KERNEL_RELEASE_WITH_SPARE="1" if release else "0",
             )
+            if zygote is not None:
+                app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
             if ssh:
                 # On the daemon's PATH, so a kernel's environment is unchanged
                 # by connecting and only the connection itself can keep it.
@@ -276,6 +279,33 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         gate.touch()
         self.value("await job\n42")
         wait_until(lambda: not alive(pid), 15, "a finished job pinned its kernel")
+
+    def zygote_of(self, pid):
+        """The zygote that forked this spare, or None."""
+        parent = subprocess.check_output(
+            ["ps", "-o", "ppid=", "-p", str(pid)], text=True
+        ).strip()
+        command = subprocess.run(
+            ["ps", "-o", "command=", "-p", parent], capture_output=True, text=True
+        ).stdout
+        return int(parent) if "albedo_zygote.py" in command else None
+
+    def test_zygote_forks_spares_and_is_recycled_after_a_bundle_edit(self):
+        self.boot(zygote="1")
+        [spare] = self.ready()
+        zygote = self.zygote_of(spare)
+        self.assertIsNotNone(zygote, "the spare was not forked by a zygote")
+        self.assertEqual(self.value("import os\nos.getpid()"), spare)
+        with (self.bundle / "albedo_bundle.py").open("a") as source:
+            source.write(MARKER)
+        # A new session's kernel must run the edited code, not the zygote's.
+        self.session = self.app.session()
+        self.assertEqual(
+            self.value("import albedo_bundle\nalbedo_bundle.MARKER"), "new bundle"
+        )
+        wait_until(
+            lambda: not alive(zygote), 15, "the stale zygote outlived its bundle"
+        )
 
     def test_an_empty_pool_uses_a_cold_kernel(self):
         self.boot(spares=0)

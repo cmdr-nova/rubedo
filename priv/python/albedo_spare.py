@@ -18,13 +18,22 @@ PREIMPORT = (
 ).split()
 
 
-def main() -> None:
+def preimport() -> str:
+    """Import the packaged plugins; returns the bundle digest they came from."""
+    bundle = albedo_bundle.digest()
+    for name in PREIMPORT:
+        importlib.import_module("albedo_plugins." + name)
+    return bundle
+
+
+def main(bundle: str | None = None) -> None:
+    """Serve one adoption over stdio. `bundle` is the digest a forked child's
+    already imported code came from; adoption refuses a bundle edited since."""
     # The daemon starts this directly; a kernel never shares its session.
     if os.getpgrp() != os.getpid():
         os.setsid()
-    for name in PREIMPORT:
-        importlib.import_module("albedo_plugins." + name)
-    bundle = albedo_bundle.digest()
+    if bundle is None:
+        bundle = preimport()
     print(
         json.dumps(
             {
