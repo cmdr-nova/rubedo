@@ -114,10 +114,10 @@
       </span>
     {/if}
     {#if session}
-      <button class="place nodrag" title="Open terminal in {session.workspace}" onclick={() => boards.board?.openPty({ cwd: session.workspace, sessionId: data.sessionId, parent: id })}>
-        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" style="margin-right: 4px; opacity: 0.7;"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        <span class="place-text">{place(session.workspace)}</span>
+      <button class="terminal nodrag" aria-label="Open a terminal in {place(session.workspace)}" title="Open a terminal in {session.workspace}" onclick={() => boards.board?.openPty({ cwd: session.workspace, sessionId: data.sessionId, parent: id })}>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
+      <span class="place" title={session.workspace}><span class="place-text">{place(session.workspace)}</span></span>
     {/if}
   {/snippet}
 
@@ -138,6 +138,24 @@
     display: contents;
   }
 
+  /* As the menu icons beside it (MenuButton's .icon). */
+  .terminal {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 26px;
+    padding: 0 7px;
+    color: var(--muted);
+    background: var(--well);
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .terminal:hover {
+    color: var(--text);
+    background: var(--field);
+  }
   .place {
     display: inline-flex;
     flex: 0 1 auto;
@@ -147,18 +165,10 @@
     height: 26px;
     padding: 0 9px;
     color: var(--muted);
-    font: inherit;
     font-size: calc(11.5px * var(--ui-scale));
     line-height: 1;
     background: var(--well);
-    border: 0;
     border-radius: 8px;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  .place:hover {
-    color: var(--text);
-    background: var(--hover);
   }
   .place-text {
     min-width: 0;

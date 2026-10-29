@@ -139,14 +139,12 @@
     align-items: center;
     gap: 4px;
   }
+  /* Bare, as the close button beside it is: one box fewer in the bar. */
   .steps {
     display: flex;
     align-items: center;
     height: 24px;
-    padding: 0 2px;
     color: var(--muted);
-    background: var(--well);
-    border-radius: 7px;
   }
   .step {
     display: grid;
