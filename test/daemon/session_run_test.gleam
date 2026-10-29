@@ -164,7 +164,11 @@ pub fn a_stalled_commit_ends_the_turn_without_a_retry_test() -> Nil {
 }
 
 fn cancel(stop: turn.Latch) -> Nil {
-  let pid = process.self()
+  cancel_worker(stop, process.self())
+}
+
+/// Cancels a run whose worker is `pid`, which the cancel wakes.
+fn cancel_worker(stop: turn.Latch, pid: process.Pid) -> Nil {
   let monitor = process.monitor(pid)
   let _ =
     turn.cancel(
@@ -348,7 +352,7 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
       process.unlink(owner_pid)
       process.kill(owner_pid)
     }
-    False -> cancel(stop)
+    False -> cancel_worker(stop, worker)
   }
   process.receive(finished, 1000) |> should.equal(Ok(Error(types.Cancelled)))
   process.new_selector()

@@ -1,14 +1,15 @@
 //// A session's run bookkeeping as plain values: what a submission may do,
 //// whether a late worker message still belongs to the active run, and which
 //// stage a finished run leaves behind. The session actor performs every
-//// effect but the cancel latch; these functions only decide, so the rules
-//// are testable without a kernel, a provider, or an actor.
+//// effect but the cancel latch and its wake; these functions only decide, so
+//// the rules are testable without a kernel, a provider, or an actor.
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/compaction
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -134,6 +135,23 @@ fn raise(latch: Latch) -> Nil {
 
 pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
+}
+
+@external(erlang, "albedo_session", "wake_run")
+fn wake(worker: process.Pid) -> Nil
+
+/// `selector`, also answering `stopped` once the session raised this
+/// worker's latch: the cancel that raises it also wakes the worker.
+pub fn select_stop(
+  selector: process.Selector(payload),
+  stopped: payload,
+) -> process.Selector(payload) {
+  process.select_record(
+    selector,
+    tag: atom.create("albedo_run_stop"),
+    fields: 0,
+    mapping: fn(_) { stopped },
+  )
 }
 
 pub type Activity {
@@ -285,6 +303,7 @@ pub fn cancel(activity: Activity, cut_off: List(String)) -> Activity {
   case running(activity) {
     Some(run) -> {
       raise(run.stop)
+      wake(run.pid)
       Running(Run(..run, cancelled: True, cut_off:))
     }
     None -> activity

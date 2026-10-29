@@ -1,5 +1,5 @@
 -module(albedo_session).
--export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0]).
+-export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0, wake_run/1]).
 kill(Pid) -> exit(Pid,kill), nil.
 %% Monotonic: idle time must not move when the wall clock does.
 %% The saved job book (`.jobs.json`, robot-docs/kernel.md) goes with its state.
@@ -40,3 +40,9 @@ decode_submission(Payload) -> binary_to_term(Payload, [safe]).
 
 new_generation() ->
     base64:encode(crypto:strong_rand_bytes(16), #{mode => urlsafe, padding => false}).
+
+%% Tells a run's worker its cancel latch went up, so a worker waiting on its
+%% provider wakes for it instead of polling the latch.
+wake_run(Pid) ->
+    Pid ! {albedo_run_stop},
+    nil.
