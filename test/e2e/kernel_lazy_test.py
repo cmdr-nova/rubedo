@@ -95,11 +95,18 @@ class KernelLazyTests(unittest.TestCase):
 
     def start(self, slow_marker=None, crash_marker=None, **env):
         def prepare(app):
+            # The spare pool stays off unless a test asks for it: the edited
+            # kernel scripts below run only in a kernel booted cold, and the
+            # idle reap counts kernel processes.
             app.env.update(
-                ALBEDO_KERNEL_LAZY="1",
-                ALBEDO_TEST_TIME_SCALE="100",
-                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
-                **env,
+                {
+                    "ALBEDO_KERNEL_LAZY": "1",
+                    "ALBEDO_TEST_TIME_SCALE": "100",
+                    "ALBEDO_IDLE_SECONDS": str(IDLE_SECONDS),
+                    "ALBEDO_KERNEL_SPARES": "0",
+                    "ALBEDO_KERNEL_RELEASE_WITH_SPARE": "0",
+                    **env,
+                }
             )
             if slow_marker is not None or crash_marker is not None:
                 launcher, bundle = editable_daemon(app.root)
