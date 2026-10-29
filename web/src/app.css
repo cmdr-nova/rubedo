@@ -194,6 +194,25 @@ input:focus-visible,
   border: 0;
 }
 
+/* A drag on an edge, a corner or a title bar is always the canvas's, never a scroll. */
+.svelte-flow .svelte-flow__resize-control,
+.svelte-flow .window-handle,
+.svelte-flow .note-handle {
+  touch-action: none;
+}
+
+/* A finger needs far more to aim at than a pointer: the edges and corners reach well
+   past the window, still drawing nothing. */
+@media (pointer: coarse) {
+  .svelte-flow .window-edge {
+    border-width: 14px;
+  }
+  .svelte-flow .window-corner {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 /* Above the view controls in the same corner. */
 .svelte-flow__minimap {
   margin: 14px 14px 60px;

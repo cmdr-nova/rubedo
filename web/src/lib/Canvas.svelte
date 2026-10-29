@@ -216,9 +216,49 @@
       const { x, y, zoom } = board.viewport;
       board.setView({ x: x - event.deltaX, y: y - event.deltaY, zoom });
     };
+    // Two fingers on a touch screen, over the canvas or a window: the spot between them
+    // stays under them while their spread zooms the view and their travel pans it. One
+    // finger is left alone (it scrolls a window, or pans empty canvas through Svelte Flow).
+    // Until every finger lifts, moves go no further, so the finger left behind when the
+    // other lifts does not start a drag. Lifts still do: Svelte Flow saw the first finger
+    // land, and must see it go.
+    let pinch: { distance: number; mid: { x: number; y: number }; view: { x: number; y: number; zoom: number } } | null = null;
+    const spread = (touches: TouchList) => {
+      const [a, b] = [touches[0], touches[1]];
+      const rect = element!.getBoundingClientRect();
+      return {
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+        mid: { x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top },
+      };
+    };
+    const touch = (event: TouchEvent) => {
+      if (event.type === 'touchstart' && event.touches.length === 2) pinch = { ...spread(event.touches), view: { ...board.viewport } };
+      if (!pinch) return;
+      if (event.type === 'touchstart' || event.type === 'touchmove') {
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+      }
+      if (event.type === 'touchmove' && event.touches.length >= 2) {
+        const now = spread(event.touches);
+        const { view } = pinch;
+        const zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, (view.zoom * now.distance) / pinch.distance));
+        const at = { x: (pinch.mid.x - view.x) / view.zoom, y: (pinch.mid.y - view.y) / view.zoom };
+        board.setView({ x: now.mid.x - at.x * zoom, y: now.mid.y - at.y * zoom, zoom });
+      }
+      if (event.touches.length === 0) pinch = null;
+    };
+    // Safari's own pinch would zoom the whole page instead.
+    const noPageZoom = (event: Event) => event.preventDefault();
+    const touchTypes = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+    for (const type of touchTypes) element.addEventListener(type, touch, { passive: false, capture: true });
+    element.addEventListener('gesturestart', noPageZoom);
+    element.addEventListener('gesturechange', noPageZoom);
     element.addEventListener('wheel', wheel, { passive: false, capture: true });
     element.addEventListener('pointerdown', grab, { capture: true });
     return () => {
+      for (const type of touchTypes) element?.removeEventListener(type, touch, { capture: true });
+      element?.removeEventListener('gesturestart', noPageZoom);
+      element?.removeEventListener('gesturechange', noPageZoom);
       element?.removeEventListener('wheel', wheel, { capture: true });
       element?.removeEventListener('pointerdown', grab, { capture: true });
     };
@@ -285,9 +325,11 @@
 </div>
 
 <style>
+  /* Fingers scroll windows natively; a pinch is the canvas's, never the page's. */
   .canvas {
     position: absolute;
     inset: 0;
+    touch-action: pan-x pan-y;
   }
   .hand,
   .hand :global(*) {
