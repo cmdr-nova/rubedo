@@ -2211,6 +2211,12 @@ fn handle(
         False,
       )
     }
+    // Automatic release keeps a kernel whose namespace did not fully save.
+    Released(_, Ok(python.Saved(missed: [_, ..], ..)), None) -> {
+      let parked = option.unwrap(state.releasing, [])
+      list.each(parked, process.send(state.self, _))
+      actor.continue(session_state.State(..state, releasing: None))
+    }
     Released(kernel, Ok(_) as saved, reply) -> {
       let parked = option.unwrap(state.releasing, [])
       session_namespace.forget(kernel)
@@ -3619,6 +3625,7 @@ fn finish_turn(
     state.kernel,
     turn.running(state.activity),
     runtime.release_with_spare()
+    && state.watchers == []
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
     Some(_), None, True -> {

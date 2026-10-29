@@ -93,7 +93,7 @@ fn release_idle(
   let idle_ms = case
     runtime.release_with_spare() && runtime.spare_available(sweep.host)
   {
-    True -> 0
+    True -> sweep.detached_ms
     False -> sweep.idle_ms
   }
   reaper.victims(
@@ -166,7 +166,7 @@ fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
   let idle_ms = case
     runtime.release_with_spare() && runtime.spare_available(sweep.host)
   {
-    True -> 0
+    True -> sweep.detached_ms
     False -> sweep.idle_ms
   }
   runtime.held_kernels(sweep.host)
