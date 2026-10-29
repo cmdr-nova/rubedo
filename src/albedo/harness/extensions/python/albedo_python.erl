@@ -22,7 +22,7 @@
 -export([stale/1, mark_stale/2]).
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
--export([loop/1]). %% hibernate continuation
+-export([loop/1, relay_loop/3]). %% hibernate continuations
 
 -define(PROTOCOL, 1).
 %% Bridge, kernel and plugins, end to end. A kernel that exits fails at once
@@ -168,6 +168,8 @@ relay_loop(Owner, Watch, Connection) ->
         {tcp_error, Connection, _} -> Owner ! {self(), {exit_status, 0}};
         {Owner, close} -> gen_tcp:close(Connection);
         {'DOWN', Watch, process, Owner, _} -> gen_tcp:close(Connection)
+    after albedo_clock:delay(100) ->
+        erlang:hibernate(?MODULE, relay_loop, [Owner, Watch, Connection])
     end.
 
 %% The launcher's exit status; it gets the token as its one line of stdin.
