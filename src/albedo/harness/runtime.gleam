@@ -555,6 +555,10 @@ pub fn warnings(session: Session) -> List(String) {
   composition.warnings(session.composition)
 }
 
+pub fn prepared_warnings(prepared: Prepared) -> List(String) {
+  composition.warnings(prepared.composition)
+}
+
 pub fn kernel_pid(session: Session) -> Result(Int, Nil) {
   python.os_pid(session.kernel)
 }

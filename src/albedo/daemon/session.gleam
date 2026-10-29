@@ -2874,6 +2874,7 @@ fn prepared_opened(
     Some(#(_, parked)), Ok(prepared) ->
       session_state.State(..state, prepared: Some(prepared), booting: None)
       |> session_prompt.reconcile_prompt
+      |> warn(runtime.prepared_warnings(prepared))
       |> run_parked(parked)
   }
 }
@@ -3151,6 +3152,13 @@ fn prepared(state: State, head: Int) -> State {
   }
 }
 
+/// Shows what preparing the session's composition warned about.
+fn warn(state: State, warnings: List(String)) -> State {
+  list.fold(warnings, state, fn(state, warning) {
+    session_state.emit(state, view.note("daemon", "Warning: " <> warning))
+  })
+}
+
 fn kernel_opened(
   state: State,
   result: Result(runtime.Session, python.Error),
@@ -3177,10 +3185,8 @@ fn kernel_opened(
       session_state.State(..state, booting: Some(#(attempts + 1, parked)))
     }
     Some(#(_, parked)), Ok(kernel) -> {
-      let state = adopt(session_state.State(..state, booting: None), kernel)
-      list.fold(runtime.warnings(kernel), state, fn(state, warning) {
-        session_state.emit(state, view.note("daemon", "Warning: " <> warning))
-      })
+      adopt(session_state.State(..state, booting: None), kernel)
+      |> warn(runtime.warnings(kernel))
       |> run_parked(parked)
     }
     Some(#(_, parked)), Error(error) -> {
