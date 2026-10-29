@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 import importlib
 import inspect
 import keyword
@@ -146,6 +146,12 @@ class OutputCapture(Protocol):
 
     def read(self, offset: int = 0, limit: int = 4000) -> str: ...
 
+    def persist(self) -> dict[str, object] | None: ...
+
+
+SaveState = Callable[[str], object]
+RestoreState = Callable[[object, Mapping[str, OutputCapture]], None]
+
 
 @dataclass(frozen=True)
 class PythonApi:
@@ -193,6 +199,11 @@ class PythonApi:
     ) = None
     # A resource that cannot survive a namespace save keeps this kernel alive.
     owns_resources: Callable[[Callable[[], bool]], None] | None = None
+    # Registers a plugin's own state under its name: save(state_path) returns
+    # a picklable value, and a kernel restored from that state calls
+    # restore(value, captures) before unpickling the namespace; captures are
+    # the retained outputs revived from disk, by id.
+    on_state: Callable[[str, SaveState, RestoreState], None] | None = None
 
 
 class PythonPlugin(Protocol):

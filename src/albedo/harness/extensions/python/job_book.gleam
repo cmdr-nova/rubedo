@@ -1,14 +1,18 @@
 //// The kernel's own book of jobs: every job its run plugin still knows, the
 //// finished ones too, and pages of what they printed. The daemon asks the
 //// kernel each time and keeps nothing, so the book is as long-lived as the
-//// kernel's retained output.
+//// kernel's retained output; a released kernel's book is read from the file
+//// it saved beside its state.
 
 import albedo/harness/extensions/python/kernel.{type Kernel}
+import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, Some}
 import gleam/result
+import gleam/string
 
 /// One job. `state` is `running` or `exited`; times are wall-clock
 /// milliseconds, and `bytes` is everything the job has written.
@@ -125,6 +129,95 @@ fn refusal(code: String, error: String) -> Failure {
     _ -> Unavailable(error)
   }
 }
+
+/// The finished jobs a released kernel saved beside the session's state,
+/// newest first: what the routes show while no kernel is attached, so a
+/// viewer never boots one.
+pub fn saved_list(
+  home: String,
+  session: String,
+) -> Result(List(Record), Failure) {
+  use saved <- result.map(saved(home, session))
+  list.map(saved, fn(job) { job.record })
+}
+
+/// A page of a saved job's output, cut exactly as the kernel's read_window
+/// cuts a finished job's.
+pub fn saved_read(
+  home: String,
+  session: String,
+  id: String,
+  offset: Option(Int),
+  limit: Int,
+) -> Result(Page, Failure) {
+  use saved <- result.try(saved(home, session))
+  use job <- result.try(
+    list.find(saved, fn(job) { job.record.id == id })
+    |> result.replace_error(NoSuchJob),
+  )
+  case
+    window_read(
+      job.spill,
+      job.spilled,
+      job.record.bytes,
+      job.tail,
+      offset,
+      limit,
+    )
+  {
+    Ok(#(start, end, text)) -> Ok(Page(job.record, start, end, text))
+    Error(_) -> Error(OutputLost("requested output was not retained"))
+  }
+}
+
+type Saved {
+  Saved(
+    record: Record,
+    spill: Option(String),
+    spilled: Int,
+    tail: Option(BitArray),
+  )
+}
+
+fn saved(home: String, session: String) -> Result(List(Saved), Failure) {
+  // session_namespace.state_path's rule: an id that is no file name has none.
+  use <- bool.guard(
+    session == ""
+      || string.contains(session, "/")
+      || string.contains(session, ".."),
+    Ok([]),
+  )
+  let state_path = home <> "/kernels/" <> session <> ".state"
+  let job = {
+    use record <- decode.then(record())
+    use spill <- decode.field("spill", decode.optional(decode.string))
+    use spilled <- decode.field("spilled", decode.int)
+    use tail <- decode.field("tail", decode.optional(decode.string))
+    decode.success(Saved(
+      record,
+      spill,
+      spilled,
+      option.then(tail, fn(text) {
+        bit_array.base64_decode(text) |> option.from_result
+      }),
+    ))
+  }
+  json.parse(listing(state_path), decode.at(["jobs"], decode.list(job)))
+  |> result.replace_error(Unavailable("the saved job book is unreadable"))
+}
+
+@external(erlang, "albedo_job_window", "listing")
+fn listing(state_path: String) -> String
+
+@external(erlang, "albedo_job_window", "read")
+fn window_read(
+  spill: Option(String),
+  spilled: Int,
+  seen: Int,
+  tail: Option(BitArray),
+  offset: Option(Int),
+  limit: Int,
+) -> Result(#(Int, Int, String), Nil)
 
 fn record() -> decode.Decoder(Record) {
   use id <- decode.field("id", decode.string)

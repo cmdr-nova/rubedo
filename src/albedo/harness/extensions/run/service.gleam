@@ -34,12 +34,12 @@ pub fn operation() -> client_api.Operation {
 }
 
 pub fn handle(
-  _daemon: extension.Daemon,
+  daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(path, req) {
+  case dispatch(daemon.home, path, req) {
     Ok(value) -> value
     Error(error) -> api.fail(error)
   }
@@ -72,6 +72,7 @@ fn refusal(failure: job_book.Failure) -> String {
 }
 
 fn dispatch(
+  home: String,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
@@ -126,7 +127,13 @@ fn dispatch(
                   json.array(jobs, job_book.record_json)
                 })
                 |> result.map_error(refusal)
-              None -> Ok(json.array([], job_book.record_json))
+              // A released kernel's book, read from disk: viewing never boots one.
+              None ->
+                job_book.saved_list(home, id)
+                |> result.map(fn(jobs) {
+                  json.array(jobs, job_book.record_json)
+                })
+                |> result.map_error(refusal)
             }
           }),
         )
@@ -159,7 +166,10 @@ fn dispatch(
                 job_book.read(kernel, job, offset, limit)
                 |> result.map(job_book.page_json)
                 |> result.map_error(refusal)
-              None -> Error("job not found")
+              None ->
+                job_book.saved_read(home, id, job, offset, limit)
+                |> result.map(job_book.page_json)
+                |> result.map_error(refusal)
             }
           }),
         )

@@ -97,6 +97,8 @@ EXECUTING: set[str] = set()
 INTERRUPTS: dict[str, str] = {}
 QUIESCENCE: albedo_quiescence.Quiescence | None = None
 RESOURCE_OWNERS: list[Callable[[], bool]] = []
+# Plugins' own saved state (the run plugin's job book), by plugin name.
+STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
 LAST_WORK: tuple[int, bool] | None = None
 READY = threading.Event()
 NAMESPACE: dict[str, object] = {"__name__": "__main__"}
@@ -537,7 +539,7 @@ class Output:
         cell's subprocesses write land in that cell's own output instead.
         """
         return albedo_api.ReadyList(
-            {"id": c.id, "kind": c.kind, "bytes": c.seen, "retained": len(c.data)}
+            {"id": c.id, "kind": c.kind, "bytes": c.seen, "retained": c.retained}
             for c in ARCHIVES.values()
         )
 
@@ -968,14 +970,51 @@ def remember(capture: Capture) -> None:
             counts[held.kind] -= 1
 
 
+def save_kernel(path: str) -> dict[str, object]:
+    """Retained cell and job output, moved to spill files, and the plugins'
+    own state, so a kernel restored from `path` reads them as this one did."""
+    archives = [
+        saved
+        for capture in ARCHIVES.values()
+        if capture.kind in ("cell", "job")
+        for saved in [capture.persist()]
+        if saved is not None
+    ]
+    plugins: dict[str, object] = {}
+    for name, (save, _) in STATE_HOOKS.items():
+        try:
+            plugins[name] = save(path)
+        except Exception:
+            pass  # that plugin's state is lost, as before it could be saved
+    return {"archives": archives, "plugins": plugins}
+
+
+def restore_kernel(saved: object) -> None:
+    if not isinstance(saved, dict):
+        return
+    captures: dict[str, Capture] = {}
+    for entry in cast(list[dict[str, object]], saved.get("archives", [])):
+        capture = Capture.revive(entry)
+        captures[capture.id] = capture
+        if capture.id not in ARCHIVES:
+            remember(capture)
+    plugins = cast(dict[str, object], saved.get("plugins", {}))
+    for name, (_, restore) in STATE_HOOKS.items():
+        if name in plugins:
+            restore(plugins[name], captures)
+
+
 def state_reply(
     message: albedo_api.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
     if state is None:
+        path = message["path"]
         state = (
-            albedo_state.save_state(message["path"], NAMESPACE, DEFINITIONS, INJECTED)
+            albedo_state.save_state(
+                path, NAMESPACE, DEFINITIONS, INJECTED, save_kernel(path)
+            )
             if message["type"] == "snapshot"
-            else albedo_state.load_state(message["path"], NAMESPACE, DEFINITIONS)
+            else albedo_state.load_state(path, NAMESPACE, DEFINITIONS, restore_kernel)
         )
     return {
         "type": "done",
@@ -1801,6 +1840,9 @@ def main():
         on_stop_job=STOP_HANDLERS.append,
         on_job_view=JOB_VIEWS.append,
         owns_resources=RESOURCE_OWNERS.append,
+        on_state=lambda name, save, restore: STATE_HOOKS.update(
+            {name: (save, restore)}
+        ),
     )
     NAMESPACE.update(
         cells=Cells(),

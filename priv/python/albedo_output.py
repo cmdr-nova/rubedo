@@ -122,7 +122,8 @@ class JobOutput:
 
     def head(self, n: int = 4000, *, lines: int | None = None) -> Text:
         """The first n characters or lines, within the 64 KiB preview window."""
-        data = self.capture.data[:OUTPUT_PREVIEW]
+        size = min(OUTPUT_PREVIEW, self.capture.seen, self.capture.retained)
+        data = self.capture.read_bytes(0, size)
         result = excerpt(
             data.decode("utf-8", errors="ignore"),
             n,

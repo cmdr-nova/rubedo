@@ -1,12 +1,14 @@
 """Fresh spare kernels are single-use, bounded, and never adopted across a bundle edit."""
 
 import ast
+import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import time
 import unittest
+import urllib.parse
 
 from harness import Albedo, Provider, alive, exclusive, python, text, wait_until
 from inspect_support import Inspection
@@ -248,6 +250,46 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(
             lambda: not alive(pid), 15, "a closed remote connection pinned its kernel"
         )
+
+    def jobs_api(self, path, **query):
+        suffix = ("?" + urllib.parse.urlencode(query)) if query else ""
+        route = f"/extensions/run/sessions/{self.session}/jobs/{path}{suffix}"
+        with self.app.api(route) as response:
+            return json.load(response)
+
+    def test_release_keeps_retained_output_and_the_job_book(self):
+        self.boot(release=True)
+        self.ready()
+        # A cell whose output spills past the preview (its result is stored
+        # by reference, so it is not read back here), then one naming it.
+        self.cells.append("print('é' * 70000 + 'end')")
+        self.app.prompt(self.session, "run it").close()
+        self.app.idle(self.session)
+        cell, pid, job_id, text = self.value(
+            "import os, sys\n"
+            "job = run(sys.executable, '-c', 'print(\"first \\\\u00e9\"); print(\"second\")')\n"
+            "await job\n"
+            "([c['id'] for c in output.list() if c['bytes'] > 100000][0], os.getpid(), job.id, job.read())"
+        )
+        self.assertEqual(text, "first é\nsecond\n")
+        wait_until(lambda: not alive(pid), 15, "the resting kernel was not released")
+        # No kernel now: the routes answer from the saved book and wake none.
+        [job] = self.jobs_api("recent")["items"]
+        self.assertEqual(
+            (job["id"], job["state"], job["exit_code"]), (job_id, "exited", 0)
+        )
+        self.assertEqual(job["bytes"], 16)
+        page = self.jobs_api(f"{job_id}/output", offset=6, limit=4)
+        self.assertEqual(
+            (page["offset"], page["next_offset"], page["text"]), (6, 10, "é\ns")
+        )
+        self.assertEqual(self.jobs_api(f"{job_id}/output")["text"], text)
+        self.assertEqual(self.spare_pids() & {pid}, set())
+        restored = self.value(
+            f"(output.read({cell!r}, offset=139990, limit=100), jobs[{job_id!r}].tail(lines=1), "
+            f"jobs[{job_id!r}].exit_code, job.read())"
+        )
+        self.assertEqual(restored, ("ééééé" + "end\n", "second\n", 0, text))
 
     def test_spare_is_adopted_released_once_and_refilled(self):
         self.boot(release=True)

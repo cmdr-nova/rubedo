@@ -430,6 +430,26 @@ not written to namespace snapshots. Returning the environment to its original
 values permits release again. Eligibility is published with cell counts before
 results and refreshed once a second while the event loop can run.
 
+Release keeps what the kernel retained. At save, every retained cell and
+job output is described by a spill file under `$ALBEDO_HOME/output` (bytes
+held only in memory are copied there first, and the capture itself is left
+alone, so a save while work runs does not stop its spill), with the tail
+the file lacks kept in the index; the run plugin saves its finished-job book
+(ids, commands, exit codes, durations, start times) through `on_state`. Both
+go into the saved state, and a restore revives them before the namespace, so
+`output.read`, a job handle's `read`/`tail`/`head`, and `jobs` answer as
+before, from disk, holding no output in memory. Retention rules stay the
+kernel's: 16 cells, 64 jobs, 16 MiB spills, 14 days.
+
+The run plugin also writes `<state>.jobs.json` atomically beside the state:
+the finished jobs as the job book lists them, plus each one's spill path and
+stored tail. While no kernel is attached the run routes (`/jobs/recent`,
+`/jobs/<id>/output`) answer from it, so a viewer polling jobs never boots a
+kernel; with a kernel attached they ask the kernel as before.
+`albedo_job_window.erl` pages it exactly as `read_window` pages a finished
+job (`test/harness/saved_job_window_test.py` pages one file through both).
+The file is deleted with the state.
+
 A lossless namespace restore gives the model a short note that the namespace
 was restored and source definitions re-run. Missed values or ended work retain
 the detailed loss notice.

@@ -2,7 +2,8 @@
 -export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0]).
 kill(Pid) -> exit(Pid,kill), nil.
 %% Monotonic: idle time must not move when the wall clock does.
-discard(Path) -> file:delete(Path), nil.
+%% The saved job book (`.jobs.json`, robot-docs/kernel.md) goes with its state.
+discard(Path) -> file:delete(Path), file:delete(<<Path/binary, ".jobs.json">>), nil.
 collect() -> erlang:garbage_collect(), nil.
 %% Collects only when the heap has grown past Words, so a steady stream of small
 %% messages never pays for a collection.
