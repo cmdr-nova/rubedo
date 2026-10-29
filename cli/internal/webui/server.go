@@ -5,8 +5,10 @@
 package webui
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -157,6 +159,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
+	}
+	if r.URL.Path == "/" {
+		page, err := os.ReadFile(filepath.Join(s.dist, "index.html"))
+		if err != nil {
+			if os.IsNotExist(err) {
+				http.NotFound(w, r)
+			} else {
+				http.Error(w, "could not read the web client", http.StatusInternalServerError)
+			}
+			return
+		}
+		// Packaged files share an epoch mtime across releases. Validate the
+		// shell's bytes, never that date, including old date-only requests.
+		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(page)))
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
+		return
 	}
 	s.static.ServeHTTP(w, r)
 }

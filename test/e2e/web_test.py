@@ -1,4 +1,4 @@
-"""Detached web lifecycle and browser sign-in through the real CLI and daemon."""
+"""Web lifecycle, sign-in, and cross-release HTML caching through the real CLI/daemon."""
 
 import http.cookiejar
 import json
@@ -114,6 +114,87 @@ class WebTest(unittest.TestCase):
             client.open(base + "/api/sessions", timeout=3)
         restarted = self.web("--port", "0")
         self.assertEqual(restarted.split("key=")[1], link.split("key=")[1])
+
+    def test_html_revalidation_tracks_content_not_packaged_mtime(self):
+        index = self.app.workspace / "index.html"
+        first = b"<!doctype html><p>web fixture one</p>"
+        second = b"<!doctype html><p>web fixture two</p>"
+        legacy_date = "Thu, 01 Jan 1970 00:00:01 GMT"
+        index.write_bytes(first)
+        os.utime(index, (1, 1))
+        assets = self.app.workspace / "assets"
+        assets.mkdir()
+        asset = assets / "index-abc.js"
+        asset.write_text("console.log('fixture')")
+        os.utime(asset, (1, 1))
+        link = self.web("--port", "0")
+        client = self.browser(link)
+        base = link.split("/?")[0]
+
+        def fetch(path="/", headers=None, method="GET"):
+            request = urllib.request.Request(
+                base + path, headers=headers or {}, method=method
+            )
+            try:
+                response = client.open(request, timeout=3)
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                return response.status, response.headers, response.read()
+
+        status, before, body = fetch()
+        self.assertEqual((status, body), (200, first))
+        # Nix gives different builds the same timestamp and these pages also
+        # have equal sizes. Neither is a valid cross-release HTML validator.
+        index.write_bytes(second)
+        os.utime(index, (1, 1))
+        status, after, body = fetch(headers={"If-Modified-Since": legacy_date})
+        self.assertEqual((status, body), (200, second))
+        self.assertEqual(after["Cache-Control"], "no-cache")
+        self.assertNotIn("Last-Modified", after)
+        self.assertIsNotNone(before["ETag"])
+        self.assertIsNotNone(after["ETag"])
+        self.assertNotEqual(before["ETag"], after["ETag"])
+
+        for method, expected in [("GET", second), ("HEAD", b"")]:
+            with self.subTest(stale_etag=method):
+                status, headers, body = fetch(
+                    headers={
+                        "If-None-Match": before["ETag"],
+                        "If-Modified-Since": legacy_date,
+                    },
+                    method=method,
+                )
+                self.assertEqual((status, body), (200, expected))
+                self.assertEqual(headers["ETag"], after["ETag"])
+                self.assertEqual(int(headers["Content-Length"]), len(second))
+
+        for etag in [after["ETag"], "W/" + after["ETag"]]:
+            with self.subTest(current_etag=etag):
+                status, headers, body = fetch(
+                    headers={"If-None-Match": etag, "If-Modified-Since": legacy_date}
+                )
+                self.assertEqual((status, body), (304, b""))
+                self.assertEqual(headers["Cache-Control"], "no-cache")
+
+        status, headers, body = fetch("/index.html")
+        self.assertEqual((status, body), (200, second))
+        self.assertEqual(headers["ETag"], after["ETag"])
+        status, headers, _ = fetch("/assets/index-abc.js")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["Cache-Control"], "public, max-age=31536000, immutable"
+        )
+        status, _, body = fetch(
+            "/assets/index-abc.js", {"If-Modified-Since": legacy_date}
+        )
+        self.assertEqual((status, body), (304, b""))
+        status, _, body = fetch("/api/server")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["state"], "ready")
+        index.unlink()
+        status, _, _ = fetch()
+        self.assertEqual(status, 404)
 
     def test_busy_port_explains_startup_failure_without_waiting(self):
         with socket.socket() as listener:
