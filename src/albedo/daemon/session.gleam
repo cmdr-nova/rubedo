@@ -1408,7 +1408,9 @@ fn handle(
       case busy(state) || state.steering != [] {
         True -> actor.continue(state)
         False ->
-          case kernel_or_park(state, Rewarm) {
+          // Rewarming rebuilds the last request, which needs only the
+          // composition a turn would start from.
+          case turn_or_park(state, Rewarm) {
             Error(state) -> actor.continue(state)
             Ok(state) -> actor.continue(restore_last_call(state))
           }
