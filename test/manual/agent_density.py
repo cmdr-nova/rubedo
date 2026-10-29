@@ -7,6 +7,7 @@ The default keeps kernels resident; --idle-seconds and --settle test reaping.
 
 from __future__ import annotations
 
+import os
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
@@ -188,7 +189,9 @@ def main():
     result = {
         "platform": platform.platform(),
         "python": sys.version,
-        "commit": subprocess.check_output(
+        # A synced copy without .git (a remote run) names its commit itself.
+        "commit": os.environ.get("ALBEDO_DENSITY_COMMIT")
+        or subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
         ).strip(),
         "metric": "phys_footprint" if sys.platform == "darwin" else "pss",
