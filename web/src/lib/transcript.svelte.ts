@@ -407,12 +407,15 @@ export class Transcript {
       if (!turn || (!turn.answered && !turn.tools)) return;
       const elapsedMs = Math.max(0, turn.last - turn.start);
       const changed = { files: turn.files.size, added: turn.added, removed: turn.removed };
-      blocks.push({ kind: 'end', key: `end:${turn.id}`, turnId: turn.id, from: turn.from, mood: outcome(false, false, elapsedMs), seed: turn.last, elapsedMs, tools: turn.tools, text: turn.text, changed });
+      blocks.push({ kind: 'end', key: `end:${turn.id}:${turn.from}`, turnId: turn.id, from: turn.from, mood: outcome(false, false, elapsedMs), seed: turn.last, elapsedMs, tools: turn.tools, text: turn.text, changed });
     };
 
     for (const entry of this.entries) {
       const text = textOf(entry.content);
-      if (!turn || entry.turn_id !== turn.id) {
+      // An entry outside any turn (a system or scheduled note) shows where it landed but
+      // does not end the turn around it; that turn would sign off twice.
+      const loose = entry.turn_id === null && entry.kind !== 'user';
+      if (!turn || (entry.turn_id !== turn.id && !loose)) {
         signOff();
         turn = { id: entry.turn_id, from: entry.position, start: at(entry), last: at(entry), tools: 0, answered: false, files: new Set(), added: 0, removed: 0, text: '' };
       }
