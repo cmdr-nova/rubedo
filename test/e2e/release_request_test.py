@@ -28,7 +28,6 @@ class ReleaseRequestTests(unittest.TestCase):
             app.env.update(
                 ALBEDO_IDLE_SECONDS="1",
                 ALBEDO_KERNEL_SPARES="2",
-                ALBEDO_KERNEL_RELEASE_WITH_SPARE="1",
             )
 
         with Albedo(provider, protocol="responses", prepare=prepare) as app:

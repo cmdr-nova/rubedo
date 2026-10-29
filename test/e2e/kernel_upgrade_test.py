@@ -18,9 +18,8 @@ import unittest
 import urllib.error
 
 import harness
-from harness import resident_kernel
 from harness import alive
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, exclusive, no_spares, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon
 
 
@@ -96,7 +95,9 @@ class KernelUpgradeTests(Swaps):
             "import albedo_bundle, os\n(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
         )
 
-    @resident_kernel
+    # no spares: with a pool the idle kernel is released before the restart, so
+    # only a machine without spares reattaches an idle stale kernel to swap
+    @no_spares
     def test_restart_onto_a_new_bundle_swaps_the_kernel_and_keeps_variables(self):
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")
         self.edit_bundle()
@@ -180,7 +181,9 @@ class ModuleSkewTests(Swaps):
     def probe(self):
         return self.cell("import os\n(survivor, 'skills' in globals(), os.getpid())")
 
-    @resident_kernel
+    # no spares: with a pool the idle kernel is released before the restart, so
+    # only a machine without spares reattaches an idle stale kernel to swap
+    @no_spares
     def test_a_changed_module_set_swaps_the_kernel_and_keeps_variables(self):
         first, _ = self.cell(
             "import os\nsurvivor = 41\n('skills' in globals(), os.getpid())"
@@ -298,10 +301,13 @@ class ProtocolSkewTests(Swaps):
         self.assertFalse(self.stale())
         self.assert_gone(marker, kernel, job)
 
+    @exclusive
+    @exclusive
     def test_a_bundle_out_of_step_with_the_daemon_refuses_to_boot(self):
         """A python bundle on another protocol than the daemon's own makes
-        every fresh kernel stale at birth: the boot fails and says why,
-        instead of swapping one fresh kernel for another forever."""
+        every fresh kernel stale at birth: the boot fails and says why, to the
+        cell that needed it, instead of swapping one fresh kernel for another
+        forever."""
 
         def prepare(app):
             launcher, bundle = editable_daemon(app.root)
@@ -310,23 +316,18 @@ class ProtocolSkewTests(Swaps):
             link.write_text(link.read_text().replace("PROTOCOL = 1", "PROTOCOL = 2", 1))
 
         self.app.restart(prepare=prepare)
-        started = time.monotonic()
-        with self.app.prompt(self.session, "run it") as response:
-            input_id = json.load(response)["id"]
-        deadline = started + 10
-        while time.monotonic() < deadline:
-            with self.app.api(
-                f"/sessions/{self.session}/inputs/{input_id}"
-            ) as response:
-                receipt = json.load(response)
-            if receipt["blocking_reason"]:
-                break
-            time.sleep(0.05)
-        else:
-            self.fail("incompatible kernel did not expose a blocked input")
-        self.assertEqual(receipt["delivery"], "pending")
-        self.assertIn("out of step", receipt["blocking_reason"]["detail"], receipt)
-        self.assertIn("protocol", receipt["blocking_reason"]["detail"])
+        self.cells.append("print('ran')")
+        self.app.prompt(self.session, "run it").close()
+        self.app.idle(self.session, timeout=30)
+        outputs = [
+            item.get("output", "")
+            for item in self.provider.requests[-1]["request"]["input"]
+            if item.get("type") == "function_call_output"
+        ]
+        self.assertTrue(outputs, "the cell got no result")
+        self.assertIn("out of step", outputs[-1])
+        self.assertIn("protocol", outputs[-1])
+        self.assertNotIn("ran", outputs[-1])
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             self.assertEqual(json.load(response)["kernel"]["state"], "none")
 

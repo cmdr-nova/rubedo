@@ -3,8 +3,7 @@
 import json
 import unittest
 
-from harness import resident_kernel
-from harness import Albedo, Provider, Reply, python, text
+from harness import no_spares, exclusive, Albedo, Provider, Reply, python, text
 
 
 class PythonToolsTests(unittest.TestCase):
@@ -45,7 +44,7 @@ class PythonToolsTests(unittest.TestCase):
     def execute(self, code):
         return self.run_cell(code, self.app.session())["output"]
 
-    @resident_kernel
+    @exclusive
     def test_host_replies_preserve_escaped_call_ids_and_argument_errors(self):
         output = self.execute(
             "kernel = sys.modules['__main__']\n"
@@ -66,7 +65,8 @@ class PythonToolsTests(unittest.TestCase):
             },
         )
 
-    @resident_kernel
+    # no spares: the tools kept in a variable must be the same objects in the next turn
+    @no_spares
     def test_deleting_shadowed_tools_recovers_the_original_bindings(self):
         (self.app.workspace / "note.txt").write_text("recovered\n")
         session = self.app.session()

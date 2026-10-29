@@ -100,11 +100,9 @@ class KernelLazyTests(unittest.TestCase):
             # idle reap counts kernel processes.
             app.env.update(
                 {
-                    "ALBEDO_KERNEL_LAZY": "1",
                     "ALBEDO_TEST_TIME_SCALE": "100",
                     "ALBEDO_IDLE_SECONDS": str(IDLE_SECONDS),
                     "ALBEDO_KERNEL_SPARES": "0",
-                    "ALBEDO_KERNEL_RELEASE_WITH_SPARE": "0",
                     **env,
                 }
             )
@@ -251,11 +249,8 @@ class KernelLazyTests(unittest.TestCase):
         )
 
     def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self):
-        app = self.start(
-            ALBEDO_KERNEL_SPARES="1",
-            ALBEDO_KERNEL_RELEASE_WITH_SPARE="1",
-            ALBEDO_KERNEL_REST_MS="50",
-        )
+        # The time scale makes the 3 s rest threshold 30 ms.
+        app = self.start(ALBEDO_KERNEL_SPARES="1")
         session = app.session()
         place = app.workspace / "place"
         place.mkdir()

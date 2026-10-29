@@ -23,10 +23,8 @@ import time
 import unittest
 
 from harness import (
-    resident_kernel,
     LOOPBACK_REMOTE,
     Albedo,
-    alive,
     Provider,
     exclusive,
     operation_id,
@@ -567,7 +565,6 @@ job.id"""
 
     # exclusive: shortens the daemon's idle and unload limits, restarts
     @exclusive
-    @resident_kernel
     def test_a_parent_waiting_on_its_child_keeps_warming_once_released(self):
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         self.app.restart(
@@ -578,13 +575,16 @@ job.id"""
             )
         )
         parent, child = self.swarm()
-        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
-            (kernel,) = database.execute(
-                "SELECT pid FROM kernel_links WHERE session=?", (parent,)
-            ).fetchone()
-        # The idle sweep takes the kernel long before the first ping is due,
-        # and the unload sweep would stop the session with its warmer.
-        wait_for(lambda: not alive(kernel))
+
+        def released():
+            with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+                return not database.execute(
+                    "SELECT pid FROM kernel_links WHERE session=?", (parent,)
+                ).fetchone()
+
+        # The kernel is released long before the first ping is due, and the
+        # unload sweep would stop the session with its warmer.
+        wait_for(released)
         self.assertEqual(self.pings(self.requests("/parent/")), [])
         wait_for(lambda: self.pings(self.requests("/parent/")), timeout=40)
         self.gate.set()

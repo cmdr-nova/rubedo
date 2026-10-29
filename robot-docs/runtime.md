@@ -189,14 +189,13 @@ its live kernel or parks the request behind `kernel_or_park`, and refuses it onc
 the run is cancelled. The adoption notice (restored or lost namespace) reaches
 the model as a user note after that call's result. A turn whose transcript ends
 in unanswered calls still waits for the kernel, which alone can recover them.
-`ALBEDO_KERNEL_LAZY=0` restores opening the kernel before the first request.
 
-While early release is on (the default; see kernel.md), each model request
-arms a rest timer: once the wait passes `ALBEDO_KERNEL_REST_MS` (3 s; 0 keeps
-the kernel for the whole turn) with no tool call, the kernel is released through the resting release's guards
-(no live work, no watcher, no transition, pool healthy), rechecked every second
-while they fail. Releasing at once cost 132 ms per step of a fast tool loop; at
-3 s a fast loop never releases.
+Each model request arms a rest timer: once the wait passes `rest_ms` (3 s) with
+no tool call, the kernel is released through the resting release's guards (no
+live work, no watcher, no transition, pool healthy; see kernel.md), rechecked
+every second while they fail. Releasing at once cost 132 ms per step of a fast
+tool loop; at 3 s a fast loop never releases. A test shortens the wait with
+`ALBEDO_TEST_TIME_SCALE`.
 
 ## finite actor calls
 

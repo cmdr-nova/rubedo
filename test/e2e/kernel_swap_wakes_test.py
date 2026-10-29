@@ -88,6 +88,7 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
             time.sleep(0.1)
         self.fail("the cell completion wake never reached the model")
 
+    @exclusive
     def test_a_pending_cell_wake_survives_the_idle_kernel_swap(self):
         gate, code = self.held_cell()
         first, _ = self.cell(code)
@@ -116,17 +117,18 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
         )
         self.app.idle(self.session)
 
-        wake = self.wait_for_wake()
+        self.wait_for_wake()
         self.app.idle(self.session)
-        # The wake was admitted before the swap, so it rides the swapped
-        # kernel's turn together with the upgrade notice.
-        self.assertIn("The python kernel was upgraded to the new python bundle", wake)
-        self.assertRegex(wake, r"Restored: [^.]*\bsurvivor\b")
 
-        swapped, _ = self.cell(
+        # The wake was admitted before the swap and survived it; the upgrade
+        # notice reaches the model with the next cell, which runs on the
+        # swapped kernel.
+        swapped, prompt = self.cell(
             "import albedo_bundle, os\n"
             "(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
         )
+        self.assertIn("The python kernel was upgraded to the new python bundle", prompt)
+        self.assertRegex(prompt, r"Restored: [^.]*\bsurvivor\b")
         self.assertEqual(swapped.get("status"), "ok", swapped)
         survivor, marker, _pid = swapped["value"].strip("()").split(", ")
         self.assertEqual((survivor, marker), ("41", "'new bundle'"), swapped)

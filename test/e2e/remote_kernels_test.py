@@ -22,8 +22,7 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
-from harness import resident_kernel
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import Albedo, Provider, exclusive, no_spares, operation_id, python, text
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -141,6 +140,11 @@ def wait_for(predicate, timeout=15, message="condition not met"):
             return result
         time.sleep(0.1)
     raise AssertionError(message)
+
+
+# A live job keeps an idle kernel from being released between turns, as a
+# user's running work does.
+HOLD = "hold = run('sleep', '120')\n"
 
 
 # exclusive: sets daemon PATH for loopback SSH and local Python wrappers
@@ -596,10 +600,10 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("staging", seen)
 
-    @resident_kernel
+    @exclusive
     def test_a_bridge_killed_mid_cell_reattaches_over_ssh(self):
         session = self.create(f"fakehost:{self.project}")["id"]
-        first = self.cell(session, "import os\nos.getpid()")
+        first = self.cell(session, HOLD + "import os\nos.getpid()")
         (bridge,) = processes(
             f"{self.remote_home}/.albedo-remote/", script="albedo_bridge.py"
         )
@@ -623,18 +627,18 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         ]
         self.assertGreaterEqual(len(bridges), 2, "the reattach did not go over ssh")
 
-    @resident_kernel
+    @exclusive
     def test_a_remote_kernel_outlives_a_daemon_restart(self):
         session = self.create(f"fakehost:{self.project}")["id"]
-        first = self.cell(session, "import os\nsurvivor = 41\nos.getpid()")
+        first = self.cell(session, HOLD + "import os\nsurvivor = 41\nos.getpid()")
         self.app.restart(crash=True)
         after = self.cell(session, "survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
-    @resident_kernel
+    @exclusive
     def test_a_kernel_survives_ssh_being_down_while_the_daemon_restarts(self):
         session = self.create(f"fakehost:{self.project}")["id"]
-        first = self.cell(session, "import os\nsurvivor = 41\nos.getpid()")
+        first = self.cell(session, HOLD + "import os\nsurvivor = 41\nos.getpid()")
         self.down.touch()
         self.app.restart(crash=True)
         # Back shortly after the turn starts, while the startup attach and
@@ -815,7 +819,9 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(host["state"], "needs_auth", host)
         self.assertTrue(host["authentication"]["control_path"].endswith("/%C"), host)
 
-    @resident_kernel
+    # no spares: a local spare starts the local stop helper this test checks a
+    # remote kernel's end never uses
+    @no_spares
     def test_a_remote_kernel_is_ended_on_its_host_never_here(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         started = self.cell(

@@ -37,7 +37,7 @@ exec env -i HOME={home} PATH="$path" SHELL={old}/loginsh /bin/sh -c "$*"
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, release=False, ssh=False, zygote=None):
+    def boot(self, *, spares=1, ssh=False, zygote=None):
         self.cells = []
 
         def script(request):
@@ -51,7 +51,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 ALBEDO_DAEMON=str(launcher),
                 ALBEDO_INSPECT="1",
                 ALBEDO_KERNEL_SPARES=str(spares),
-                ALBEDO_KERNEL_RELEASE_WITH_SPARE="1" if release else "0",
             )
             if zygote is not None:
                 app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
@@ -119,7 +118,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         return ast.literal_eval(result["value"])
 
     def test_changed_environment_keeps_its_kernel_without_saving_secrets(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid = self.value(
             "import os\nos.environ['DENSITY_EPHEMERAL_SECRET']='private'\nos.getpid()"
@@ -138,7 +137,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
 
     def test_user_thread_survives_turn_end(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid = self.value(
             "import os, threading\n_gate=threading.Event()\n_worker=threading.Thread(target=_gate.wait, daemon=True)\n_worker.start()\nos.getpid()"
@@ -152,7 +151,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
 
     def test_listening_socket_survives_turn_end(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid, port = self.value(
             "import os, socket\n_server=socket.socket()\n_server.bind(('127.0.0.1', 0))\n_server.listen()\n(os.getpid(), _server.getsockname()[1])"
@@ -166,7 +165,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(lambda: not alive(pid), 15, "a closed server pinned its kernel")
 
     def test_user_timer_survives_turn_end(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid = self.value(
             "import os\n_timer=asyncio.get_running_loop().call_later(300, lambda: None)\nos.getpid()"
@@ -180,7 +179,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
 
     def test_user_async_task_survives_turn_end(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid = self.value(
             "import os\n_task=asyncio.create_task(asyncio.sleep(300))\nos.getpid()"
@@ -196,7 +195,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     def test_owned_cua_driver_survives_turn_end(self):
         from cua_test import FAKE_DRIVER
 
-        self.boot(release=True)
+        self.boot()
         route = f"/sessions/{self.session}?view=configuration"
         with self.app.api(route) as response:
             response.read()
@@ -224,7 +223,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
 
     def test_owned_browser_survives_turn_end(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         pid = self.value(
             "_browser=await browser.spawn()\n_page=await _browser.new_page()\nos.getpid()"
@@ -236,7 +235,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(lambda: not alive(pid), 15, "a closed browser pinned its kernel")
 
     def test_open_remote_connection_survives_turn_end(self):
-        self.boot(release=True, ssh=True)
+        self.boot(ssh=True)
         self.ready()
         pid = self.value(
             "_rem = await remote.connect('oldhost')\nassert _rem._stdin is None\nos.getpid()"
@@ -258,7 +257,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             return json.load(response)
 
     def test_release_keeps_retained_output_and_the_job_book(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         # A cell whose output spills past the preview (its result is stored
         # by reference, so it is not read back here), then one naming it.
@@ -292,7 +291,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertEqual(restored, ("ééééé" + "end\n", "second\n", 0, text))
 
     def test_spare_is_adopted_released_once_and_refilled(self):
-        self.boot(release=True)
+        self.boot()
         before = self.ready()
         first = self.value("import os\nsentinel = 41\nos.getpid()")
         self.assertIn(first, before, "the first cell did not adopt a spare")
@@ -309,7 +308,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertTrue(self.ready().isdisjoint({first, second}))
 
     def test_live_background_work_keeps_the_adopted_kernel(self):
-        self.boot(release=True)
+        self.boot()
         self.ready()
         gate = self.app.workspace / "background-gate"
         program = f"import pathlib, time; p = pathlib.Path({str(gate)!r}); exec('while not p.exists(): time.sleep(0.01)')"
@@ -355,7 +354,9 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         zygote = self.zygote_of(spare)
         sessions = [self.app.session() for _ in range(3)]
         for session in sessions:
-            self.cells.append("import os\nos.getpid()")
+            # The kernel may be released once its turn ends, so it names its
+            # parent itself.
+            self.cells.append("import os\nos.getppid()")
             self.app.prompt(session, "run it").close()
         pids = []
         for session in sessions:
@@ -369,7 +370,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 if part["kind"] == "json" and part["field"] == "result"
             ]
             pids.append(ast.literal_eval(result["value"]))
-        self.assertEqual({self.zygote_of(pid) for pid in pids}, {zygote})
+        self.assertEqual(set(pids), {zygote})
 
     def test_an_empty_pool_uses_a_cold_kernel(self):
         self.boot(spares=0)
@@ -396,7 +397,11 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     def test_shutdown_stops_spares_but_detaches_an_adopted_kernel(self):
         self.boot()
         self.ready()
-        adopted = self.value("import os\nsentinel = 41\nos.getpid()")
+        # A live job keeps the adopted kernel from being released before the
+        # restart, as a user's running work does.
+        adopted = self.value(
+            "import os\nsentinel = 41\nhold = run('sleep', '120')\nos.getpid()"
+        )
         ready = self.ready(excluding={adopted})
         self.app.restart()
         wait_until(

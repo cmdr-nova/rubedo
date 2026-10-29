@@ -7,7 +7,6 @@ import threading
 import time
 import urllib.error
 
-from harness import resident_kernel
 from harness import Albedo, Provider, exclusive, operation_id, text
 from operations_test import InputScenario
 
@@ -233,7 +232,7 @@ class OperationRetentionTests(InputScenario):
                 database.execute("SELECT count(*) FROM pending_inputs").fetchone()[0], 0
             )
 
-    @resident_kernel
+    @exclusive
     def test_continuation_marker_survives_receipt_pruning_and_restart(self):
         session = self.app.session()
         self.app.prompt(session, "start").close()
@@ -263,7 +262,9 @@ class OperationRetentionTests(InputScenario):
         while time.monotonic() < deadline:
             with self.app.api(f"/sessions/{session}?tail=0") as response:
                 kernel = json.load(response)["kernel"]
-            if kernel["state"] == "attached":
+            # Text turns never open a kernel; one that had a kernel waits for it
+            # to reattach.
+            if kernel["state"] in ("attached", "none"):
                 break
             time.sleep(0.05)
         else:

@@ -1845,11 +1845,6 @@ pub fn when_pool_healthy(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
   process.send(runtime.subject, runtime_state.WhenPoolHealthy(answer))
 }
 
-/// On unless ALBEDO_KERNEL_RELEASE_WITH_SPARE is "0".
-pub fn release_with_spare() -> Bool {
-  env("ALBEDO_KERNEL_RELEASE_WITH_SPARE") != "0"
-}
-
 fn spare_target() -> Int {
   env("ALBEDO_KERNEL_SPARES")
   |> int.parse

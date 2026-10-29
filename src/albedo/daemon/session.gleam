@@ -2801,34 +2801,20 @@ fn prepare_submission(
   }
 }
 
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String
-
-/// A turn starts from the session's composition and acquires its kernel at
-/// its first tool call, unless ALBEDO_KERNEL_LAZY is "0".
-fn lazy_kernel() -> Bool {
-  env("ALBEDO_KERNEL_LAZY") != "0"
-}
-
-/// Whether a turn can start now. With lazy kernels it needs only the
-/// composition, unless it owes results for calls a crash interrupted, which
-/// only the kernel can recover.
+/// Whether a turn can start now. It needs only the composition, since it
+/// acquires its kernel at its first tool call, unless it owes results for calls
+/// a crash interrupted, which only the kernel can recover.
 fn turn_ready(state: State) -> #(State, Bool) {
   let #(state, kernel) = session_namespace.ready(state)
-  case lazy_kernel() {
-    False -> #(state, kernel != None)
-    True -> {
-      let state = session_history.ensure_history(state) |> result.unwrap(state)
-      case session_history.needs_kernel(state.history) {
-        True -> #(state, kernel != None)
-        False -> #(state, session_state.composition(state) != None)
-      }
-    }
+  let state = session_history.ensure_history(state) |> result.unwrap(state)
+  case session_history.needs_kernel(state.history) {
+    True -> #(state, kernel != None)
+    False -> #(state, session_state.composition(state) != None)
   }
 }
 
 /// `kernel_or_park` for a turn: the state when it can start now, else `work`
-/// parked until the kernel, or with lazy kernels just the composition, is here.
+/// parked until the composition, or the kernel a turn owes results to, is here.
 fn turn_or_park(state: State, work: Message) -> Result(State, State) {
   case state.closing, uses_kernel_transition(state) {
     True, _ -> Error(state)
@@ -2838,8 +2824,7 @@ fn turn_or_park(state: State, work: Message) -> Result(State, State) {
         #(state, True) -> Ok(state)
         #(state, False) ->
           case
-            lazy_kernel()
-            && option.is_none(state.booting)
+            option.is_none(state.booting)
             && !session_history.needs_kernel(state.history)
           {
             True -> Error(request_composition(state, work))
@@ -2934,29 +2919,22 @@ fn hand_kernel(
 
 const acquire_refused = "the turn ended before its python kernel was ready"
 
-/// ALBEDO_KERNEL_REST_MS, else 3 s: how long a turn waits on its model before
-/// its idle kernel is released; 0 keeps it for the whole turn.
-fn rest_ms() -> Int {
-  case int.parse(env("ALBEDO_KERNEL_REST_MS")) {
-    Ok(ms) if ms >= 0 -> ms
-    _ -> 3000
-  }
-}
+/// How long a turn waits on its model before its idle kernel is released.
+/// Releasing at once cost a fast tool loop 132 ms per step; at 3 s a fast loop
+/// never releases.
+const rest_ms = 3000
 
 /// A turn about to wait on its model releases its kernel if the wait outlasts
 /// `rest_ms`; its next tool call reacquires one. A tool call or the next
 /// request makes the timer stale.
 fn arm_rest(state: State, id: String) -> State {
-  case
-    lazy_kernel() && runtime.release_with_spare() && rest_ms() > 0,
-    state.kernel
-  {
-    True, Some(_) -> {
+  case state.kernel {
+    Some(_) -> {
       let token = state.rest_token + 1
-      let _ = clock.send_after(state.self, rest_ms(), RestKernel(id, token))
+      let _ = clock.send_after(state.self, rest_ms, RestKernel(id, token))
       session_state.State(..state, rest_token: token)
     }
-    _, _ -> state
+    None -> state
   }
 }
 
@@ -3907,8 +3885,7 @@ fn request_resting_release(state: State) -> Nil {
   case
     state.kernel,
     turn.running(state.activity),
-    runtime.release_with_spare()
-    && state.watchers == []
+    state.watchers == []
     && state.releasing == None
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
