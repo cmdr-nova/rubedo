@@ -165,6 +165,7 @@ warm_launch(S, Launch) ->
 
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
 start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote, Spare}) ->
+    albedo_signals:warm(),
     Parent = self(), Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
         albedo_inspect:label(<<"albedo_kernel">>, Kernel),
@@ -1187,8 +1188,13 @@ supervise(S, Targets, TermMs, KillMs) ->
         _ ->
             case local_paths() of
                 {ok, {Python, Script}} ->
-                    Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
-                    run_helper(Python, [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
+                    case albedo_signals:request(Request, ?HELPER_WAIT) of
+                        unavailable ->
+                            Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
+                            run_helper(Python, [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
+                        {error, _} = Failed -> Failed;
+                        Answer -> decode_answer(Answer)
+                    end;
                 {error, Reason} -> {error, detail(Reason)}
             end
     end.
@@ -1249,11 +1255,13 @@ collect(Port, Buffer, Deadline) ->
 
 decode_verdict(Buffer) ->
     try json:decode(Buffer) of
-        #{<<"ok">> := true, <<"targets">> := Targets} when is_list(Targets) -> {ok, Targets};
-        #{<<"ok">> := false, <<"error">> := Error} -> {error, Error};
-        _ -> {error, <<"termination helper returned no verdict">>}
+        Answer -> decode_answer(Answer)
     catch _:Reason -> {error, detail({bad_verdict, Reason, Buffer})}
     end.
+
+decode_answer(#{<<"ok">> := true, <<"targets">> := Targets}) when is_list(Targets) -> {ok, Targets};
+decode_answer(#{<<"ok">> := false, <<"error">> := Error}) -> {error, Error};
+decode_answer(_) -> {error, <<"termination helper returned no verdict">>}.
 
 verdict({ok, Verdicts}) -> verdict(Verdicts);
 verdict({error, Reason}) when is_binary(Reason) -> {error, Reason};
