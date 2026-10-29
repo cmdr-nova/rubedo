@@ -11,8 +11,9 @@
 
 start() -> start(#{}).
 
-%% Options: long_gc and long_schedule in ms, large_heap in words, report/1 for
-%% each line, and name (the registered name, `undefined` for none). Returns
+%% Options: long_gc and long_schedule in ms, large_heap in words, busy_port
+%% (default true), max_lines per window, report/1 for each line, and name (the
+%% registered name, `undefined` for none). Returns
 %% once the monitor is installed, so nothing after it goes unwatched.
 start(Options) ->
     Name = maps:get(name, Options, ?MODULE),
@@ -29,24 +30,25 @@ init(Parent, Options) ->
     erlang:system_monitor(self(), [
         {long_gc, maps:get(long_gc, Options, 250)},
         {long_schedule, maps:get(long_schedule, Options, 250)},
-        {large_heap, maps:get(large_heap, Options, 4 * 1024 * 1024)},
-        busy_port]),
+        {large_heap, maps:get(large_heap, Options, 4 * 1024 * 1024)}
+        | [busy_port || maps:get(busy_port, Options, true)]]),
     Parent ! {self(), watching},
     Report = maps:get(report, Options, fun log/1),
-    loop(Report, erlang:monotonic_time(millisecond), 0, 0).
+    Max = maps:get(max_lines, Options, ?MAX_LINES),
+    loop(Report, Max, erlang:monotonic_time(millisecond), 0, 0).
 
-loop(Report, Since, Lines, Dropped) ->
+loop(Report, Max, Since, Lines, Dropped) ->
     receive
         {monitor, Pid, Kind, Info} ->
             Now = erlang:monotonic_time(millisecond),
             {Since1, Lines1, Dropped1} = window(Report, Now, Since, Lines, Dropped),
             Overloaded = element(2, process_info(self(), message_queue_len)) > ?MAX_QUEUE,
-            case Lines1 < ?MAX_LINES andalso not Overloaded of
+            case Lines1 < Max andalso not Overloaded of
                 true ->
                     Report(describe(Pid, Kind, Info)),
-                    loop(Report, Since1, Lines1 + 1, Dropped1);
+                    loop(Report, Max, Since1, Lines1 + 1, Dropped1);
                 false ->
-                    loop(Report, Since1, Lines1, Dropped1 + 1)
+                    loop(Report, Max, Since1, Lines1, Dropped1 + 1)
             end
     end.
 
