@@ -274,7 +274,7 @@ fn compact(
 ) -> Result(List(types.Input), String) {
   runtime.compact_history_scoped(
     host,
-    session,
+    runtime.prepared(session),
     "model",
     "model",
     None,
@@ -309,7 +309,7 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
   let prepare = fn(reported) {
     runtime.prepare_view_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model",
       "model",
       None,
@@ -347,7 +347,7 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
   let assert Ok(_) =
     runtime.prepare_view_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model",
       "model",
       None,
@@ -692,7 +692,7 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
   let assert Ok(prepared) =
     runtime.prepare_view_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model",
       "model",
       None,
@@ -756,7 +756,7 @@ fn prepare_reported(
 ) -> Result(compaction.Prepared, String) {
   runtime.prepare_view_scoped(
     host,
-    session,
+    runtime.prepared(session),
     "model",
     "model",
     None,

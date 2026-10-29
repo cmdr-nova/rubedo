@@ -39,6 +39,20 @@ pub type Installed {
   )
 }
 
+/// A session's composition without a kernel: everything a turn needs to build a
+/// request, run hooks, and declare tools. `runtime.prepared` takes it from a
+/// `Session`; `runtime.prepare_session_async` makes one without booting Python.
+pub type Prepared {
+  Prepared(
+    id: String,
+    cwd: String,
+    owner: store.Store,
+    composition: composition.Composition,
+    instructions: String,
+    context: List(types.Input),
+  )
+}
+
 pub type Session {
   Session(
     id: String,
@@ -219,11 +233,9 @@ pub type Preparation {
   Preparation(generation: Reference, work: PreparedWork)
 }
 
+/// Someone who needs a session's composition without its kernel.
 pub type CommandWaiter {
-  CommandWaiter(
-    cwd: String,
-    reply: Subject(Result(#(List(command.Command), command.Context), String)),
-  )
+  CommandWaiter(answer: fn(Result(Cached, String)) -> Nil)
 }
 
 pub type State {
@@ -269,6 +281,8 @@ pub type State {
 pub const boot_slots = 4
 
 pub type Message {
+  /// The session's prepared composition, booting no kernel.
+  Prepare(String, String, fn(Result(Prepared, python.Error)) -> Nil)
   FillSpares
   SpareReady(Reference, Result(python.Spare, python.Error))
   SpareStopped(Reference, python.Spare, Result(Nil, String))

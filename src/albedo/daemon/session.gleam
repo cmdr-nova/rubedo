@@ -3271,7 +3271,9 @@ fn compact(
   let report =
     turn.CompactionReport(
       selection_applied: strategy != None && result.is_ok(selected),
-      effective_strategy: option.then(state.kernel, runtime.compaction_name),
+      effective_strategy: option.then(state.kernel, fn(kernel) {
+        runtime.compaction_name(runtime.prepared(kernel))
+      }),
       state: "failed",
       observation: None,
       failure: None,
@@ -3285,10 +3287,12 @@ fn compact(
     use #(state, kernel, client) <- result.try(
       prepare_submission(state) |> result.map_error(submission_error),
     )
-    use strategy <- result.try(case runtime.compaction_name(kernel) {
-      Some(strategy) -> Ok(strategy)
-      None -> Error("no compaction strategy is enabled")
-    })
+    use strategy <- result.try(
+      case runtime.compaction_name(runtime.prepared(kernel)) {
+        Some(strategy) -> Ok(strategy)
+        None -> Error("no compaction strategy is enabled")
+      },
+    )
     use history <- result.try(projected_inputs(state))
     use _ <- result.try(case history {
       [] -> Error("no conversation history to compact")
@@ -3867,7 +3871,7 @@ fn observe(state: State, event: extension.SessionEvent) -> Nil {
   case option.or(state.kernel, state.released) {
     Some(kernel) ->
       runtime.observe(
-        kernel,
+        runtime.prepared(kernel),
         background_handle(state.info.id, state.self),
         event,
       )

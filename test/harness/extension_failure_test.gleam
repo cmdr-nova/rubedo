@@ -97,7 +97,7 @@ fn plugin_only(name: String, plugin: extension.Plugin) -> extension.Extension {
 }
 
 fn tool_names(session: runtime.Session) -> List(String) {
-  runtime.tools(session) |> list.map(fn(tool) { tool.name })
+  runtime.tools(runtime.prepared(session)) |> list.map(fn(tool) { tool.name })
 }
 
 fn warned_about(session: runtime.Session, name: String) -> Bool {
@@ -228,7 +228,7 @@ pub fn a_crashing_observer_leaves_the_session_working_test() -> Nil {
       healthy("working"),
     ])
   runtime.observe(
-    session,
+    runtime.prepared(session),
     extension.Session(
       "broken-extension-test",
       fn(_, _) { Error("no upstream") },

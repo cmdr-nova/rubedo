@@ -173,7 +173,7 @@ pub fn remember_prompt(
           runtime.ledger(state.host),
           state.info.id,
           conversation.PinnedPrompt(instructions, context),
-          requests.tools_hash(runtime.tools(kernel)),
+          requests.tools_hash(runtime.tools(runtime.prepared(kernel))),
         )
       {
         Ok(_) -> state
@@ -200,7 +200,7 @@ pub fn reconcile_prompt(
     |> option.map(fn(prompt) { conversation.PinnedPrompt(prompt.0, prompt.1) })
   let tools =
     option.map(state.kernel, fn(kernel) {
-      requests.tools_hash(runtime.tools(kernel))
+      requests.tools_hash(runtime.tools(runtime.prepared(kernel)))
     })
   case conversation.known_prompt(runtime.ledger(state.host), state.info.id) {
     Error(error) ->

@@ -43,7 +43,7 @@ pub fn main() -> Nil {
   list.each(managed, fn(prepared) {
     report("  managed " <> prepared.extension, prepared.value)
   })
-  report("  instructions", runtime.instructions(session))
-  report("  context", runtime.context(session))
+  report("  instructions", runtime.instructions(runtime.prepared(session)))
+  report("  context", runtime.context(runtime.prepared(session)))
   runtime.stop(host)
 }

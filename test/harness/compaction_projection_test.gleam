@@ -71,7 +71,7 @@ fn projections_write_nothing(
   let assert Ok(_) =
     runtime.compact_history_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model",
       "model",
       None,
@@ -84,7 +84,7 @@ fn projections_write_nothing(
     let assert Ok(inputs) =
       runtime.prepare_history_with(
         host,
-        session,
+        runtime.prepared(session),
         "model",
         "",
         fn(_) { Error("a projection must not summarize") },

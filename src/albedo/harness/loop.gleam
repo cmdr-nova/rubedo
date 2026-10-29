@@ -604,7 +604,7 @@ type Invoked {
 
 fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // Before the hooks, so they judge the cell that runs.
-  let call = runtime.as_cell(state.kernel, call)
+  let call = runtime.as_cell(runtime.prepared(state.kernel), call)
   let asked = hook.Call(call.id, call.name, call.arguments, None)
   let started = requests.now()
   use hook.Answer(calling, _) <- result.try(hooked(state, hook.Calling(asked)))
@@ -635,7 +635,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   }
   let hook.Answer(called, by) =
     runtime.hook(
-      state.kernel,
+      runtime.prepared(state.kernel),
       hook.Called(
         hook.Call(..asked, arguments: call.arguments),
         body,
@@ -657,7 +657,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
 /// Asks the session's hooks, shows the user their notes, and ends the turn
 /// if one of them asked to.
 fn hooked(state: Loop, event: hook.Event) -> Result(hook.Answer, String) {
-  let answer = runtime.hook(state.kernel, event)
+  let answer = runtime.hook(runtime.prepared(state.kernel), event)
   note(state, answer.verdict)
   case answer.verdict.halt {
     Some(reason) -> Error("stopped by a hook: " <> reason)
@@ -778,7 +778,7 @@ fn prepare(
 ) -> Result(compaction.Prepared, String) {
   runtime.prepare_view_scoped(
     state.host,
-    state.kernel,
+    runtime.prepared(state.kernel),
     state.model,
     request_source(state.upstream, state.model),
     extension.clean_endpoint(state.upstream.endpoint),
@@ -1226,14 +1226,15 @@ fn request_for(
     model,
     Some(instructions),
     tool_results.pair(history),
-    runtime.tools(kernel),
+    runtime.tools(runtime.prepared(kernel)),
     None,
     types.Options(..types.defaults, effort: effort),
   )
 }
 
 fn kernel_instructions(kernel: runtime.Session) -> String {
-  runtime.instructions(kernel) <> context_text(runtime.context(kernel))
+  runtime.instructions(runtime.prepared(kernel))
+  <> context_text(runtime.context(runtime.prepared(kernel)))
 }
 
 fn context_text(context: List(types.Input)) -> String {
@@ -1309,7 +1310,7 @@ pub fn rebuild(
 ) -> Result(#(types.Request, requests.Prefix), String) {
   use prepared <- result.map(runtime.project_view_scoped(
     host,
-    kernel,
+    runtime.prepared(kernel),
     model,
     request_source(upstream, model),
     extension.clean_endpoint(upstream.endpoint),

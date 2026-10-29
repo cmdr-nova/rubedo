@@ -2,7 +2,6 @@
 
 import albedo/daemon/note
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dynamic/decode
@@ -48,7 +47,6 @@ pub type Context {
   Context(
     store: store.Store,
     session: String,
-    kernel: kernel.Kernel,
     model: String,
     source: String,
     pinned_tokens: Int,
