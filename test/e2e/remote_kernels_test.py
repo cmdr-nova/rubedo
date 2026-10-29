@@ -466,6 +466,10 @@ print('complete output preserved for all three job kinds')
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("complete output preserved", result["output"])
         self.assertIn("refusals preserve destinations", result["output"])
+        # Spills stay in the remote user's home: a shared /tmp directory another
+        # user owns would refuse them all.
+        spills = self.remote_home / ".albedo-remote" / "output"
+        self.assertTrue(spills.is_dir() and any(spills.iterdir()), spills)
 
     def test_job_spill_is_live_and_failures_preserve_artifacts(self):
         session = self.create(str(self.app.workspace))["id"]

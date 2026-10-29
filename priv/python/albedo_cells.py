@@ -1757,9 +1757,12 @@ def main():
         os.setsid()
     modules = open_link(sys.argv)
     # Beside the run directories: $ALBEDO_HOME/output, ~/.albedo-remote/output.
+    # A shared /tmp directory another user created would refuse every spill.
     albedo_capture.prune_spills(
         os.path.join(os.path.dirname(os.path.dirname(RUN_DIR)), "output")
         if RUN_DIR is not None
+        else os.path.join(os.path.expanduser("~"), ".albedo-remote", "output")
+        if os.environ.get("ALBEDO_REMOTE_TARGET")
         else os.path.join(tempfile.gettempdir(), "albedo-output")
     )
     _ = os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
