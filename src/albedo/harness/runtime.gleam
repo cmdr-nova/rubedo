@@ -238,7 +238,6 @@ pub fn start_with_config(
         warming: dict.new(),
         retired_spares: [],
         spare_retry: False,
-        spare_waiters: dict.new(),
         stopping: dict.new(),
         failed_stops: dict.new(),
         shutdown: None,
@@ -671,7 +670,7 @@ fn refuse(
       process.send(reply, Error(reason))
       True
     }
-    runtime_state.WhenSpareAvailable(_, answer) -> {
+    runtime_state.WhenPoolHealthy(answer) -> {
       answer(False)
       True
     }
@@ -778,8 +777,14 @@ fn serve(
       process.send(reply, list.any(state.spares, python.spare_current))
       continue(boot.boot_next(state))
     }
-    runtime_state.WhenSpareAvailable(id, answer) ->
-      continue(boot.when_spare_available(state, id, answer) |> boot.boot_next)
+    runtime_state.PoolHealthy(reply) -> {
+      process.send(reply, boot.pool_healthy(state))
+      continue(state)
+    }
+    runtime_state.WhenPoolHealthy(answer) -> {
+      answer(boot.pool_healthy(state))
+      continue(state)
+    }
     runtime_state.Open(id, cwd, answer) ->
       case dict.get(state.sessions, id), dict.get(state.booting, id) {
         Ok(session), _ ->
@@ -1128,11 +1133,7 @@ fn serve(
       )
     runtime_state.Stop(reply) ->
       continue(
-        boot.notify_spare_waiters(
-          runtime_state.State(..state, shutdown: Some(reply)),
-          False,
-        )
-        |> boot.boot_next,
+        runtime_state.State(..state, shutdown: Some(reply)) |> boot.boot_next,
       )
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
@@ -1144,13 +1145,7 @@ fn serve(
     }
     runtime_state.Detach(reply) -> {
       process.send(reply, Nil)
-      continue(
-        boot.notify_spare_waiters(
-          runtime_state.State(..state, detaching: True),
-          False,
-        )
-        |> boot.boot_next,
-      )
+      continue(runtime_state.State(..state, detaching: True) |> boot.boot_next)
     }
     runtime_state.Reattach(id, cwd, reply) ->
       continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
@@ -1794,12 +1789,17 @@ pub fn spare_available(runtime: Runtime) -> Bool {
   |> result.unwrap(False)
 }
 
-pub fn when_spare_available(
-  runtime: Runtime,
-  id: String,
-  answer: fn(Bool) -> Nil,
-) -> Nil {
-  process.send(runtime.subject, runtime_state.WhenSpareAvailable(id, answer))
+/// Whether spare-backed release may run: the pool is enabled and not failing.
+/// Release does not wait for a ready spare; a drained pool costs the next open
+/// a cold boot.
+pub fn pool_healthy(runtime: Runtime) -> Bool {
+  actor_call.try_call(runtime.subject, 1000, runtime_state.PoolHealthy)
+  |> result.unwrap(False)
+}
+
+/// `pool_healthy` answered through `answer` without waiting for the runtime.
+pub fn when_pool_healthy(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
+  process.send(runtime.subject, runtime_state.WhenPoolHealthy(answer))
 }
 
 pub fn release_with_spare() -> Bool {

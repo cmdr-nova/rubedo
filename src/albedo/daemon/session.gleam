@@ -3630,7 +3630,7 @@ fn finish_turn(
   {
     Some(_), None, True -> {
       let self = state.self
-      runtime.when_spare_available(state.host, state.info.id, fn(available) {
+      runtime.when_pool_healthy(state.host, fn(available) {
         case available {
           True -> process.send(self, ReleaseResting)
           False -> Nil

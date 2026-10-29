@@ -131,7 +131,7 @@ Reserve at the point of use. The owner removes the resource from its ready list 
 
 Give every asynchronous warmup or cleanup a ticket. A result that arrives after an invalidation (reload, upgrade, shutdown) is retired through a stop request instead of entering the pool. A cleanup that fails stays counted against the cap, so a failing stop cannot trigger unbounded refills.
 
-A waiter list needs a bound and a wake rule. A session that finds the pool empty registers one callback, replacing any earlier one. One completed warmup notifies all waiters, because the action that waiters take (releasing their kernel) does not consume the resource.
+Gate an action on pool health, not on a ready item, when the action does not consume the item. Releasing a kernel waited for a ready spare in the first design and converged slowly: at 200 agents 148 kernels were still resident 20 s later. Gating on pool health released all of them at once, at the price of a cold open when the pool is drained.
 
 A native result shape is part of the type contract. A helper that returned the atom `ok` where the typed API required `{ok, nil}` crashed the caller's `case` and hung the open until its deadline. Test the refusal path of a native call (stale bundle) as well as the success path.
 

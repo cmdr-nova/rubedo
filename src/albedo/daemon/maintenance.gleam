@@ -91,7 +91,7 @@ fn release_idle(
     })
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
   let idle_ms = case
-    runtime.release_with_spare() && runtime.spare_available(sweep.host)
+    runtime.release_with_spare() && runtime.pool_healthy(sweep.host)
   {
     True -> sweep.detached_ms
     False -> sweep.idle_ms
@@ -164,7 +164,7 @@ fn unload_quiet(
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
   let idle_ms = case
-    runtime.release_with_spare() && runtime.spare_available(sweep.host)
+    runtime.release_with_spare() && runtime.pool_healthy(sweep.host)
   {
     True -> sweep.detached_ms
     False -> sweep.idle_ms

@@ -477,7 +477,6 @@ pub fn spare_ready(
   case outcome {
     Ok(spare) if valid ->
       runtime_state.State(..state, spares: [spare, ..state.spares])
-      |> notify_spare_waiters(state.shutdown == None && !state.detaching)
     Ok(spare) -> retire_spares(state, state.spares, [spare])
     Error(_) -> {
       let _ = clock.send_after(state.self, 1000, runtime_state.FillSpares)
@@ -521,38 +520,11 @@ fn retire_spares(
   )
 }
 
-/// One spare permits every resting session to release; only an open consumes it.
-pub fn notify_spare_waiters(
-  state: runtime_state.State,
-  available: Bool,
-) -> runtime_state.State {
-  state.spare_waiters
-  |> dict.values
-  |> list.each(fn(answer) { answer(available) })
-  runtime_state.State(..state, spare_waiters: dict.new())
-}
-
-pub fn when_spare_available(
-  state: runtime_state.State,
-  id: String,
-  answer: fn(Bool) -> Nil,
-) -> runtime_state.State {
-  case
-    list.any(state.spares, python.spare_current),
-    state.spare_target > 0 && !state.detaching
-  {
-    True, True -> {
-      answer(True)
-      state
-    }
-    False, True ->
-      runtime_state.State(
-        ..state,
-        spare_waiters: dict.insert(state.spare_waiters, id, answer),
-      )
-    _, False -> {
-      answer(False)
-      state
-    }
-  }
+/// The pool is enabled and not failing. Release does not wait for a ready
+/// spare, so a drained pool costs the next open a cold boot.
+pub fn pool_healthy(state: runtime_state.State) -> Bool {
+  state.spare_target > 0
+  && state.shutdown == None
+  && !state.detaching
+  && !state.spare_retry
 }

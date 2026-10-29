@@ -244,7 +244,6 @@ fn enqueue_stop(
 ) -> runtime_state.State {
   runtime_state.State(
     ..state,
-    spare_waiters: dict.delete(state.spare_waiters, id),
     stopping: dict.insert(
       state.stopping,
       id,

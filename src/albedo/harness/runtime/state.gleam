@@ -246,7 +246,6 @@ pub type State {
     warming: Dict(Reference, Bool),
     retired_spares: List(python.Spare),
     spare_retry: Bool,
-    spare_waiters: Dict(String, fn(Bool) -> Nil),
     /// Reserved until stop confirmation; separate from boot admission.
     stopping: Dict(String, Stopping),
     failed_stops: Dict(String, String),
@@ -274,7 +273,8 @@ pub type Message {
   SpareReady(Reference, Result(python.Spare, python.Error))
   SpareStopped(Reference, python.Spare, Result(Nil, String))
   SpareAvailable(Subject(Bool))
-  WhenSpareAvailable(String, fn(Bool) -> Nil)
+  PoolHealthy(Subject(Bool))
+  WhenPoolHealthy(fn(Bool) -> Nil)
   /// Answered through the callback, never by blocking the caller: a session
   /// actor asks and keeps serving while its kernel boots.
   Open(String, String, fn(Result(Session, python.Error)) -> Nil)
