@@ -109,12 +109,14 @@
   function showHover(n: number, tile: HTMLElement) {
     clearTimeout(hoverTimer);
     if (!editor) return;
-    const host = editor.closest('.composer')?.getBoundingClientRect();
+    const composer = editor.closest<HTMLElement>('.composer');
+    const host = composer?.getBoundingClientRect();
     const rect = tile.getBoundingClientRect();
-    if (!host) return;
-    const center = rect.left - host.left + rect.width / 2;
-    const clamped = Math.max(82, Math.min(host.width - 82, center));
-    const bottom = host.bottom - rect.top + 8;
+    if (!composer || !host) return;
+    const scale = composer.offsetWidth ? host.width / composer.offsetWidth : 1;
+    const center = (rect.left - host.left + rect.width / 2) / scale;
+    const clamped = Math.max(82, Math.min(composer.offsetWidth - 82, center));
+    const bottom = (host.bottom - rect.top) / scale + 8;
     hovered = { n, left: clamped, bottom };
   }
 
@@ -322,10 +324,11 @@
         return;
       }
     }
-    // Escape in an empty field stops the turn, as in the terminal.
-    if (event.key === 'Escape' && busy && !text) {
+    // Escape in an empty field stops the turn, as in the terminal; otherwise it leaves the field so canvas shortcuts work.
+    if (event.key === 'Escape') {
       event.preventDefault();
-      stop();
+      if (busy && !text) stop();
+      else editor?.blur();
       return;
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {

@@ -7,6 +7,23 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ];
 
+/** When a message was sent: the time today, with the date before it when from an earlier day. */
+export function stamp(ms: number, now = Date.now()): string {
+  if (!ms) return '';
+  const date = new Date(ms);
+  const current = new Date(now);
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+  if (date.toDateString() === current.toDateString()) return time;
+  const day = date
+    .toLocaleDateString([], {
+      month: 'short',
+      day: 'numeric',
+      ...(date.getFullYear() !== current.getFullYear() ? { year: 'numeric' } : {}),
+    })
+    .toLowerCase();
+  return `${day}, ${time}`;
+}
+
 /** "4m", "2h", "3d": short enough for a list row. */
 export function ago(iso: string | null, now = Date.now()): string {
   if (!iso) return '';

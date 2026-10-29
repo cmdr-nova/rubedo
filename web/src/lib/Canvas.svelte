@@ -32,7 +32,7 @@
   // too; the middle button drags it from the empty canvas, and over a card it
   // stays the browser's middle click; holding alt (option) drags a window by any
   // part of it, not only its title bar.
-  let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
+  let { board, onpalette, onnew, minimap, mapWidth }: { board: Board; onpalette: () => void; onnew: () => void; minimap: boolean; mapWidth: number } = $props();
 
   const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, agents: AgentsNode, artifact: ArtifactNode, chip: ChipNode, note: NoteNode, pty: PtyNode };
 
@@ -49,15 +49,29 @@
   const READABLE = 0.6;
   let element = $state<HTMLElement>();
 
-  function scrollerAt(under: HTMLElement | null): HTMLElement | null {
-    if (board.viewport.zoom < READABLE) return null;
-    const scroller = under?.closest<HTMLElement>('.nowheel') ?? null;
-    return scroller && scroller.scrollHeight > scroller.clientHeight ? scroller : null;
+  function readableAt(under: Element | null): boolean {
+    if (board.viewport.zoom >= READABLE) return true;
+    const id = under?.closest<HTMLElement>('.svelte-flow__node')?.dataset.id;
+    return !!id && board.viewport.zoom * board.windowZoom(id) >= READABLE;
+  }
+
+  /** What an up-down scroll over `under` moves: the innermost box with room that way, else the window's own scroller. */
+  function scrollerAt(under: HTMLElement | null, dy: number): HTMLElement | null {
+    if (!readableAt(under)) return null;
+    let fallback: HTMLElement | null = null;
+    for (let box = under; box && !box.classList.contains('svelte-flow__node'); box = box.parentElement) {
+      if (box.scrollHeight <= box.clientHeight + 1) continue;
+      const overflow = getComputedStyle(box).overflowY;
+      if (overflow !== 'auto' && overflow !== 'scroll') continue;
+      if (dy < 0 ? box.scrollTop > 0 : box.scrollTop + box.clientHeight < box.scrollHeight - 1) return box;
+      if (box.classList.contains('nowheel')) fallback ??= box;
+    }
+    return fallback;
   }
 
   // The path crosses into shadow roots, so Pierre's code element counts.
-  function scrollsSideways(event: WheelEvent) {
-    if (board.viewport.zoom < READABLE) return false;
+  function scrollsSideways(event: WheelEvent, under: Element | null) {
+    if (!readableAt(under)) return false;
     for (const target of event.composedPath()) {
       if (!(target instanceof HTMLElement) || target.classList.contains('svelte-flow__node')) break;
       const overflow = getComputedStyle(target).overflowX;
@@ -144,33 +158,43 @@
     const wheel = (event: WheelEvent) => {
       const rect = element!.getBoundingClientRect();
       const under = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement | null;
+      if (event.altKey) {
+        const node = under?.closest<HTMLElement>('.svelte-flow__node');
+        if (node?.dataset.id) {
+          event.preventDefault();
+          board.zoomWindowBy(node.dataset.id, zoomFactor(event));
+          return;
+        }
+      }
+      const readable = readableAt(under);
       if (event.ctrlKey || event.metaKey) {
         // A readable window that zooms itself (a trace's timeline) takes the pinch.
-        if (board.viewport.zoom >= READABLE && under?.closest('.zooms-itself')) return;
+        if (readable && under?.closest('.zooms-itself')) return;
         event.preventDefault();
         board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top });
         return;
       }
       // A menu floating over the canvas, or a view that pans and zooms itself (the agents tree), keeps
       // every scroll over it, even with nothing left to scroll.
-      if (board.viewport.zoom >= READABLE && under?.closest('.holds-wheel')) return;
+      if (readable && under?.closest('.holds-wheel')) return;
       if (event.timeStamp - lastWheel > 140) gesture = null;
       lastWheel = event.timeStamp;
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
-      if (!vertical && board.viewport.zoom >= READABLE && under?.closest('.zooms-itself')) return;
-      if (!vertical && gesture !== 'canvas' && scrollsSideways(event)) return;
-      const scroller = gesture === 'canvas' ? null : scrollerAt(under);
+      if (!vertical && readable && under?.closest('.zooms-itself')) return;
+      if (!vertical && gesture !== 'canvas' && scrollsSideways(event, under)) return;
+      const scroller = gesture === 'canvas' ? null : scrollerAt(under, event.deltaY);
       // A two-finger scroll over a window often starts with a 1-2 px sideways wobble as
-      // both fingers land; calling preventDefault on that first event cancels native
-      // scrolling of the window for the whole gesture.
+      // both fingers land, so a small sideways delta still scrolls the window.
       if (scroller && (gesture === 'scroller' || vertical || Math.abs(event.deltaX) <= 6)) {
         if (Math.abs(event.deltaY) > 0) gesture = 'scroller';
-        // When the window was just panned under a stationary pointer, the browser's wheel
-        // transaction still targets the canvas pane until the pointer moves; scroll it here.
-        if ((event.target as HTMLElement | null)?.closest('.nowheel') !== scroller) {
-          event.preventDefault();
-          scroller.scrollTop += pixels(event, event.deltaY);
-        }
+        // Scrolled here, never left to the browser: its scroll latching can stay on the
+        // canvas after a pinch over it or a pan under a still pointer, and the window
+        // then never moves. Divided by the window's scale so the text follows the fingers.
+        event.preventDefault();
+        const scale = scroller.clientHeight ? scroller.getBoundingClientRect().height / scroller.clientHeight : 1;
+        const by = pixels(event, event.deltaY) / scale;
+        if (Math.abs(by) >= 50) scroller.scrollBy({ top: by, behavior: 'smooth' });
+        else scroller.scrollTop += by;
         return;
       }
       gesture = 'canvas';
@@ -238,7 +262,10 @@
       <p class="face kaomoji" aria-hidden="true">(・ω・)ﾉ</p>
       <p class="lead">an empty board</p>
       <p>open a session to start. windows can sit anywhere; pinch to zoom out and see them all. double-click to leave a note.</p>
-      <button onclick={onpalette}>open a session <kbd>{shortcut('K')}</kbd></button>
+      <div class="empty-actions">
+        <button onclick={onpalette}>open a session <kbd>{shortcut('K')}</kbd></button>
+        <button onclick={onnew}>new session <kbd>S</kbd></button>
+      </div>
     </div>
   {/if}
 </div>
@@ -291,12 +318,18 @@
     font-size: calc(15px * var(--ui-scale));
     font-weight: 560;
   }
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
   .empty button {
     display: flex;
     align-items: center;
     gap: 10px;
     height: 34px;
-    margin-top: 12px;
     padding: 0 8px 0 14px;
     color: var(--text);
     font: inherit;

@@ -100,6 +100,7 @@
   <textarea
     bind:this={field}
     class="nodrag nowheel"
+    style:zoom={data.zoom && data.zoom !== 1 ? data.zoom : undefined}
     value={data.text}
     readonly={data.sent}
     oninput={(event) => board?.updateNote(id, { text: event.currentTarget.value })}

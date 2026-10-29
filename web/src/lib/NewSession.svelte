@@ -25,11 +25,35 @@
   const shown = $derived(rank(recent, query, (entry) => homePath(entry.location)).slice(0, 8));
   // A typed absolute or home path is a folder in itself.
   const typed = $derived(/^(~|\/|[\w.-]+@?[\w.-]*:)/.test(query.trim()) ? query.trim() : null);
+  const choices = $derived(typed ? [typed, ...shown.map((entry) => entry.location).filter((loc) => loc !== typed)] : shown.map((entry) => entry.location));
 
   $effect(() => {
     dialog?.showModal();
-    recentWorkspaces().then((found) => (recent = found)).catch(() => {});
+    recentWorkspaces()
+      .then((found) => {
+        recent = found;
+        if (!folder && found[0]) folder = found[0].location;
+      })
+      .catch(() => {});
   });
+
+  $effect(() => {
+    if (typed) folder = typed;
+    else if (query.trim() && shown[0]) folder = shown[0].location;
+  });
+
+  function folderKeydown(event: KeyboardEvent) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key] ?? (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
+    if (step && choices.length) {
+      event.preventDefault();
+      const index = Math.max(0, choices.indexOf(folder ?? ''));
+      folder = choices[(index + step + choices.length) % choices.length];
+    } else if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      if (!folder && choices[0]) folder = choices[0];
+      if (folder && profile && !starting) start();
+    }
+  }
 
   async function open(location: string) {
     problem = '';
@@ -57,7 +81,18 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} onclick={(event) => event.target === dialog && onclose()} aria-label="new session">
+<dialog
+  bind:this={dialog}
+  onclose={onclose}
+  onclick={(event) => event.target === dialog && onclose()}
+  onkeydown={(event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && folder && profile && !starting) {
+      event.preventDefault();
+      start();
+    }
+  }}
+  aria-label="new session"
+>
   <form method="dialog" class="sheet" onsubmit={(event) => (event.preventDefault(), start())}>
     <header class="sheet-head">
       <h2>new session</h2>
@@ -80,7 +115,7 @@
             {/each}
           </SearchCard>
         {:else}
-          <SearchCard bind:query placeholder="a folder you've used, or a path…" ariaLabel="folder" foot={recentFoot}>
+          <SearchCard bind:query placeholder="a folder you've used, or a path…" ariaLabel="folder" autofocus onkeydown={folderKeydown} foot={recentFoot}>
             {#if typed}
               <button type="button" class="row" class:selected={folder === typed} onclick={() => (folder = typed!)}>
                 <span class="path">{typed}</span>

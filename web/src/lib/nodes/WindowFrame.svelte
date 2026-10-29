@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Handle, NodeResizer, Position } from '@xyflow/svelte';
   import type { Snippet } from 'svelte';
-  import { SIZE } from '../board.svelte';
+  import { SIZE, WINDOW_ZOOM } from '../board.svelte';
   import { boards } from '../boards.svelte';
 
   // The frame every window shares: a title bar to drag it by, a close
@@ -27,6 +27,9 @@
     minHeight?: number;
     children: Snippet;
   } = $props();
+
+  const zoom = $derived(boards.board?.windowZoom(id) ?? 1);
+  const percent = $derived(Math.round(zoom * 100));
 </script>
 
 <NodeResizer {minWidth} {minHeight} lineClass="window-edge" handleClass="window-corner" />
@@ -38,11 +41,37 @@
   <header class="window-handle">
     <h2 {title}>{title}</h2>
     {#if meta}<span class="meta">{@render meta()}</span>{/if}
-    <button class="close nodrag" aria-label="Close window" title="Close window" onclick={() => boards.board?.remove(id)}>
+    <div class="zoom nodrag" class:scaled={percent !== 100} role="group" aria-label="Window zoom">
+      <button
+        class="step"
+        aria-label="Zoom window out"
+        title="Zoom window out (⌥−)"
+        disabled={zoom <= WINDOW_ZOOM.min}
+        onclick={() => boards.board?.stepWindowZoom(id, -1)}
+      >
+        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+      </button>
+      <button
+        class="level"
+        aria-label="Window zoom {percent}%, reset to 100%"
+        title="Window zoom (click or ⌥0 for 100%)"
+        onclick={() => boards.board?.zoomWindow(id, 1)}
+      >{percent}%</button>
+      <button
+        class="step"
+        aria-label="Zoom window in"
+        title="Zoom window in (⌥+)"
+        disabled={zoom >= WINDOW_ZOOM.max}
+        onclick={() => boards.board?.stepWindowZoom(id, 1)}
+      >
+        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 8h8M8 4v8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+      </button>
+    </div>
+    <button class="close nodrag" aria-label="Close window" title="Close window (W)" onclick={() => boards.board?.remove(id)}>
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
     </button>
   </header>
-  <div class="body nodrag">
+  <div class="body nodrag" style:zoom={zoom !== 1 ? zoom : undefined} style:--window-zoom={zoom}>
     {@render children()}
   </div>
 </article>
@@ -110,6 +139,50 @@
     gap: 6px;
     color: var(--muted);
     font-size: calc(12px * var(--canvas-scale));
+  }
+  .zoom {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 24px;
+    padding: 0 2px;
+    color: var(--muted);
+    background: var(--well);
+    border-radius: 7px;
+  }
+  .zoom button {
+    display: grid;
+    place-items: center;
+    height: 20px;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .zoom .step {
+    width: 18px;
+  }
+  .zoom .level {
+    min-width: 32px;
+    padding: 0 3px;
+    font-size: calc(11px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .zoom.scaled .level {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .zoom button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .zoom button:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
   .close {
     display: grid;

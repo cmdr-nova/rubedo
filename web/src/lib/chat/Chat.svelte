@@ -9,6 +9,7 @@
   import { compose, drafts } from '../notes';
   import { draftOf } from './drafts';
   import type { Attached } from './attachments';
+  import { stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Made } from '../transcript.svelte';
@@ -377,8 +378,15 @@
             {#if group.text.trim()}
               <div class="bubble" class:unseen>{group.text}</div>
             {/if}
-            {#if transcript.receipt === group.key && group.state !== 'failed'}
-              <Receipt state={group.state} />
+            {#if group.at || (transcript.receipt === group.key && group.state !== 'failed')}
+              <span class="user-foot">
+                {#if group.at}
+                  <time class="stamp" datetime={new Date(group.at).toISOString()} title={new Date(group.at).toLocaleString()}>{stamp(group.at)}</time>
+                {/if}
+                {#if transcript.receipt === group.key && group.state !== 'failed'}
+                  <Receipt state={group.state} />
+                {/if}
+              </span>
             {/if}
             {#if group.state === 'failed'}
               <span class="problem">
@@ -396,14 +404,21 @@
         {:else if group.kind === 'work'}
           <WorkSteps steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
+          {@const metaText = [group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '', group.tools ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}` : ''].filter(Boolean).join(' · ')}
+          {@const hasReview = !!(group.changed.files && group.turnId)}
           <p class="end" class:hot={hot === group.key} data-end={group.key}>
             <span class="face kaomoji" title={group.mood}>{face(group.mood, group.seed)}</span>
-            <span class="meta">{[group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '', group.tools ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}` : ''].filter(Boolean).join(' · ')}</span>
-            {#if group.changed.files && group.turnId}
+            {#if metaText}
+              <span class="meta">{metaText}</span>
+            {/if}
+            {#if hasReview}
               <button class="review" title="review this turn's changes" aria-expanded={inline ? shown?.at === group.key : undefined} onclick={() => review(group.key, group.turnId!, group.from)}>
                 review {group.changed.files} {group.changed.files === 1 ? 'file' : 'files'}
                 {#if group.changed.added || group.changed.removed}<span class="added">+{group.changed.added}</span> <span class="removed">−{group.changed.removed}</span>{/if}
               </button>
+            {/if}
+            {#if group.seed}
+              <time class="stamp" datetime={new Date(group.seed).toISOString()} title={new Date(group.seed).toLocaleString()}>{metaText && !hasReview ? `· ${stamp(group.seed)}` : stamp(group.seed)}</time>
             {/if}
             {#if group.turnId && group.tools && !inline}
               <button class="act" title="trace this turn and its agents on a timeline" aria-label="trace" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>
@@ -683,6 +698,18 @@
   }
   .plate .meta {
     font-weight: 400;
+  }
+  .user-foot {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    font-size: calc(11.5px * var(--canvas-scale));
+  }
+  .stamp {
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .you {
     color: var(--you);

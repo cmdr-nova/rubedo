@@ -42,8 +42,8 @@
   // behind the window, which is not meant to scroll at all.
   function scroll(target: HTMLElement) {
     if (!body) return;
-    const zoom = viewport.current.zoom || 1;
-    const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / zoom - 8;
+    const scale = body.clientHeight ? body.getBoundingClientRect().height / body.clientHeight : viewport.current.zoom || 1;
+    const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale - 8;
     pinned = body.scrollHeight - top - body.clientHeight < 40;
     body.scrollTo({ top, behavior: 'smooth' });
   }
@@ -145,7 +145,7 @@
   </div>
   {#if files?.length}
     <footer class="send">
-      <textarea bind:value={summary} rows="1" placeholder={waiting.length ? 'overall, optional' : 'overall, or + beside a line to leave a note'}></textarea>
+      <textarea bind:value={summary} rows="1" placeholder={waiting.length ? 'overall, optional' : 'overall, or + beside a line to leave a note'} onkeydown={(event) => event.key === 'Escape' && event.currentTarget.blur()}></textarea>
       {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
       <button disabled={sending || (!waiting.length && !summary.trim())} onclick={send}>
         send review{waiting.length ? ` · ${waiting.length}` : ''}

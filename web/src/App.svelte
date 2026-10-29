@@ -110,11 +110,13 @@
     [['spc', 'grab'], 'pan'],
     [[mac ? '⌥' : 'alt', 'move'], 'move window'],
     [[mac ? 'cmd' : 'ctrl', 'scroll'], 'zoom'],
+    [[mac ? '⌥' : 'alt', 'scroll'], 'window zoom'],
     [['⇧1'], 'fit all'],
     [['⌥←→'], 'windows'],
+    [['S'], 'new session'],
+    [['T'], 'terminal'],
     [['spc', 'click', 'click'], 'zoom at'],
     [['click', 'click'], 'note'],
-    [['T'], 'terminal'],
   ] as const;
   let viewShown = $state(false);
   /** The overview map is as wide as the controls it sits on. */
@@ -135,6 +137,11 @@
   });
   sessions.start();
 
+  function focusFilter() {
+    if (!railOpen) peek = true;
+    tick().then(() => search?.focus());
+  }
+
   function openTerminal(cwd?: string, sessionId?: string) {
     const selected = boards.board?.nodes.find((node) => node.selected);
     const session = selected?.type === 'session' ? sessions.byId.get(selected.data.sessionId) : undefined;
@@ -144,30 +151,34 @@
   }
 
   const commands: Omit<Item, 'kind' | 'key'>[] = [
-    { label: 'new session', run: () => (newOpen = true) },
+    { label: 'new session', hint: 'S', run: () => (newOpen = true) },
     { label: 'new terminal', hint: 'T', run: () => openTerminal() },
-    { label: 'new board', run: () => boards.create() },
+    { label: 'new board', hint: 'B', run: () => boards.create() },
     { label: 'rename board', hint: 'F2', run: () => (boards.renaming = boards.active) },
     { label: 'next board', hint: '⇧]', run: () => boards.step(1) },
     { label: 'previous board', hint: '⇧[', run: () => boards.step(-1) },
-    { label: 'close board tab', run: () => boards.active && boards.close(boards.active) },
+    { label: 'close board tab', hint: '⇧W', run: () => boards.active && boards.close(boards.active) },
     { label: 'delete board', run: () => boards.active && boards.delete(boards.active) },
     { label: 'new note', hint: 'N', run: () => boards.board?.noteAt() },
     { label: 'send all notes', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
-    { label: 'about albedo', run: () => (aboutOpen = true) },
+    { label: 'about albedo', hint: '?', run: () => (aboutOpen = true) },
     { label: 'fit all windows', hint: '⇧1', run: () => boards.board?.fit() },
     { label: 'zoom to 100%', hint: '⇧0', run: () => boards.board?.zoomTo(1) },
+    { label: 'zoom window in', hint: '⌥+', run: () => zoomSelectedWindow(1) },
+    { label: 'zoom window out', hint: '⌥−', run: () => zoomSelectedWindow(-1) },
+    { label: 'window zoom to 100%', hint: '⌥0', run: () => zoomSelectedWindow(0) },
     { label: 'next window', hint: '⌥→', run: () => boards.board?.step(1) },
     { label: 'previous window', hint: '⌥←', run: () => boards.board?.step(-1) },
-    { label: 'close window', run: () => closeSelected() },
+    { label: 'close window', hint: 'W', run: () => closeSelected() },
     { label: 'toggle overview map', hint: 'M', run: () => (minimap = !minimap) },
     { label: 'toggle sessions', hint: '[', run: () => (railOpen = !railOpen) },
-    { label: 'refresh sessions', run: () => sessions.refresh() },
-    { label: 'settings', hint: '⌘,', run: () => (settingsOpen = true) },
+    { label: 'filter sessions', hint: '/', run: () => focusFilter() },
+    { label: 'refresh sessions', hint: 'R', run: () => sessions.refresh() },
+    { label: 'settings', hint: shortcut(','), run: () => (settingsOpen = true) },
     { label: 'theme: follow the system', run: () => (prefs.theme = 'system') },
     { label: 'theme: light', run: () => (prefs.theme = 'light') },
     { label: 'theme: dark', run: () => (prefs.theme = 'dark') },
-    { label: 'open an artifact…', run: () => (gallery = 'open') },
+    { label: 'open an artifact…', hint: 'A', run: () => (gallery = 'open') },
     { label: 'delete an artifact…', run: () => (gallery = 'delete') },
   ];
 
@@ -229,9 +240,36 @@
     board.zoomTo(next / 100);
   }
 
+  function targetWindowId(): string | null {
+    const board = boards.board;
+    if (!board) return null;
+    const selected = board.nodes.find((node) => node.selected);
+    if (selected) return selected.id;
+    const hovered = document.querySelector<HTMLElement>('.svelte-flow__node:hover')?.dataset.id;
+    if (hovered) return hovered;
+    return board.nodes.length === 1 ? board.nodes[0].id : null;
+  }
+
+  function zoomSelectedWindow(by: 1 | -1 | 0) {
+    const id = targetWindowId();
+    if (!id) return;
+    if (by === 0) boards.board?.zoomWindow(id, 1);
+    else boards.board?.stepWindowZoom(id, by);
+  }
+
   function closeSelected() {
     const selected = boards.board?.nodes.find((node) => node.selected);
     if (selected) boards.board?.remove(selected.id);
+  }
+
+  function focusSelectedWindow(): boolean {
+    const id = targetWindowId();
+    if (!id) return false;
+    const node = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(id)}"]`);
+    const field = node?.querySelector<HTMLElement>('.editor, textarea, input[type="search"], input[type="text"]');
+    if (!field) return false;
+    field.focus();
+    return true;
   }
 
   function keydown(event: KeyboardEvent) {
@@ -245,10 +283,13 @@
       paletteOpen = !paletteOpen;
       return;
     }
-    if (paletteOpen || typing(event) || event.metaKey || event.ctrlKey) return;
+    if (paletteOpen || gallery || newOpen || typing(event) || event.metaKey || event.ctrlKey) return;
     if (event.altKey) {
       if (event.key === 'ArrowRight') boards.board?.step(1);
       else if (event.key === 'ArrowLeft') boards.board?.step(-1);
+      else if (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+' || event.key === '=') zoomSelectedWindow(1);
+      else if (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-' || event.key === '_') zoomSelectedWindow(-1);
+      else if (event.code === 'Digit0' || event.code === 'Numpad0' || event.key === '0') zoomSelectedWindow(0);
       else return;
       return event.preventDefault();
     }
@@ -258,14 +299,21 @@
     else if (event.key === 'F2') boards.renaming = boards.active;
     else if (event.key === '!' && event.code === 'Digit1') boards.board?.fit();
     else if (event.key === ')' && event.code === 'Digit0') boards.board?.zoomTo(1);
+    else if (event.key === 's' || event.key === 'c' || event.key === 'N') newOpen = true;
+    else if (event.key === 't' || event.key === 'T') openTerminal();
+    else if (event.key === 'b') boards.create();
+    else if (event.key === 'w') closeSelected();
+    else if (event.key === 'W') boards.active && boards.close(boards.active);
+    else if (event.key === 'a') gallery = 'open';
+    else if (event.key === 'r') sessions.refresh();
+    else if (event.key === '?') aboutOpen = !aboutOpen;
     else if (event.key === 'm') minimap = !minimap;
     else if (event.key === 'n') boards.board?.noteAt();
     else if (event.key === '+' || event.key === '=') zoomStep(1);
     else if (event.key === '-' || event.key === '_') zoomStep(-1);
-    else if (event.key === '/') {
-      // A hidden sidebar comes out floating, held there by the filter's focus.
-      if (!railOpen) peek = true;
-      tick().then(() => search?.focus());
+    else if (event.key === '/') focusFilter();
+    else if (event.key === 'Enter' && (event.target === document.body || (event.target as Element | null)?.closest('.svelte-flow'))) {
+      if (!focusSelectedWindow()) return;
     } else return;
     event.preventDefault();
   }
@@ -296,7 +344,7 @@
         <span>search</span>
         <kbd>{shortcut('K')}</kbd>
       </button>
-      <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={aboutOpen} title="about albedo" onclick={() => (aboutOpen = !aboutOpen)}>
+      <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={aboutOpen} title="about albedo (?)" onclick={() => (aboutOpen = !aboutOpen)}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg>
       </button>
       <button class="icon" class:on={settingsOpen} data-settings-toggle aria-label="Settings" aria-expanded={settingsOpen} title="Settings ({shortcut(',')})" onclick={() => (settingsOpen = !settingsOpen)}>
@@ -324,7 +372,7 @@
     {/if}
     {#if boards.board}
       {#key boards.board}
-        <Canvas board={boards.board} {minimap} mapWidth={controlsWidth} onpalette={() => (paletteOpen = true)} />
+        <Canvas board={boards.board} {minimap} mapWidth={controlsWidth} onpalette={() => (paletteOpen = true)} onnew={() => (newOpen = true)} />
       {/key}
       <div class="view" class:shown={viewShown} onpointerenter={() => clearTimeout(viewTimer)} onpointerleave={lingerView} role="presentation">
         <p class="hints" aria-hidden="true">

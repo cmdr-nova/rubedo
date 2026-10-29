@@ -10,7 +10,7 @@ import { formatGap, outcome, type Mood } from './moods';
 // fetched when it is needed: message text at once, tool output on opening.
 
 export type Block =
-  | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string }
+  | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; at: number; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string }
   | { kind: 'assistant'; key: string; text: string; plate: boolean }
   | { kind: 'thinking'; key: string; text: string; ms: number | null }
   | { kind: 'tool'; key: string; name: string; entry: HistoryEntry; done: boolean; trace?: Trace; failed: boolean }
@@ -82,6 +82,7 @@ interface Pending {
   id: string;
   text: string;
   images: Attached[];
+  at: number;
   /** The daemon has it, waiting for the loop to take it into the conversation. */
   accepted?: boolean;
   error?: string;
@@ -337,7 +338,7 @@ export class Transcript {
   }
 
   async send(text: string, images: Attached[] = []) {
-    const send = { id: uuidv7(), text, images };
+    const send = { id: uuidv7(), text, images, at: Date.now() };
     this.pending = [...this.pending, send];
     await this.#deliver(send);
   }
@@ -420,7 +421,7 @@ export class Transcript {
         case 'user': {
           const gap = previous && at(entry) - previous >= AWAY_MS ? formatGap(at(entry) - previous) : null;
           const from = entry.mail?.sender_label?.toLowerCase() ?? (entry.turn_type && !['user', 'chat'].includes(entry.turn_type) ? entry.turn_type : null);
-          blocks.push({ kind: 'user', key: entry.id, text, images: picturesOf(entry), from, gap, state: 'seen' });
+          blocks.push({ kind: 'user', key: entry.id, text, images: picturesOf(entry), from, gap, at: at(entry), state: 'seen' });
           speaker = 'you';
           break;
         }
@@ -473,7 +474,7 @@ export class Transcript {
     }
     for (const send of this.pending) {
       const images = send.images.map((image) => ({ src: image.preview }));
-      blocks.push({ kind: 'user', key: `pending:${send.id}`, text: send.text, images, from: null, gap: null, state: send.error ? 'failed' : send.accepted ? 'sent' : 'sending', error: send.error });
+      blocks.push({ kind: 'user', key: `pending:${send.id}`, text: send.text, images, from: null, gap: null, at: send.at, state: send.error ? 'failed' : send.accepted ? 'sent' : 'sending', error: send.error });
     }
     return blocks;
   }

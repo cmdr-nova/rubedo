@@ -12,30 +12,30 @@ import { growInto } from './agentTree';
 // A view opened from a window names it as its parent; the canvas draws a
 // faint line between them, so a board reads as conversations with the
 // papers each one spread around it.
-export type SessionWindow = Node<{ sessionId: string; parent?: string }, 'session'>;
+export type SessionWindow = Node<{ sessionId: string; parent?: string; zoom?: number }, 'session'>;
 /** The changes one turn made, walked file by file. `from` is the turn's first history position. */
 /** `jump` asks the window to bring one file into view; `at` makes each ask new. */
-export type ReviewWindow = Node<{ sessionId: string; turnId: string; from: number; parent?: string; jump?: { path: string; at: number } }, 'review'>;
+export type ReviewWindow = Node<{ sessionId: string; turnId: string; from: number; parent?: string; jump?: { path: string; at: number }; zoom?: number }, 'review'>;
 /** A background job's output, following the job; `job` is its id in the session's kernel. */
-export type TerminalWindow = Node<{ sessionId: string; job: string; parent?: string }, 'terminal'>;
+export type TerminalWindow = Node<{ sessionId: string; job: string; parent?: string; zoom?: number }, 'terminal'>;
 /** An interactive pseudo-terminal window running a live shell session. */
-export type PtyWindow = Node<{ terminalId: string; sessionId?: string; cwd?: string; title?: string; parent?: string }, 'pty'>;
+export type PtyWindow = Node<{ terminalId: string; sessionId?: string; cwd?: string; title?: string; parent?: string; zoom?: number }, 'pty'>;
 /**
  * A task's trace: the turn at `from` and the turns after it until the person
  * types again, with `earlier` of the turns before it.
  */
-export type TraceWindow = Node<{ sessionId: string; from: number; earlier?: number; parent?: string }, 'trace'>;
+export type TraceWindow = Node<{ sessionId: string; from: number; earlier?: number; parent?: string; zoom?: number }, 'trace'>;
 /** The agents of the family whose root is `sessionId`, as a tree. */
-export type AgentsWindow = Node<{ sessionId: string; parent?: string; fit?: { width: number; height: number } }, 'agents'>;
+export type AgentsWindow = Node<{ sessionId: string; parent?: string; fit?: { width: number; height: number }; zoom?: number }, 'agents'>;
 /**
  * A page the agent made, beside the chat it came from. `version` pins one
  * version, or is null to follow the newest; `latest` is the newest version
  * this board has heard of, so a window learns of the next one without asking.
  */
-export type ArtifactWindow = Node<{ artifact: string; sessionId: string; version: number | null; latest: number; parent?: string }, 'artifact'>;
+export type ArtifactWindow = Node<{ artifact: string; sessionId: string; version: number | null; latest: number; parent?: string; zoom?: number }, 'artifact'>;
 export type ChipKind = 'model' | 'artifacts' | 'agents' | 'jobs';
 /** A title-bar chip dragged out of a chat window onto the canvas, tied to that window; closing it docks it back into the title bar. */
-export type ChipWindow = Node<{ sessionId: string; chip: ChipKind; parent: string }, 'chip'>;
+export type ChipWindow = Node<{ sessionId: string; chip: ChipKind; parent: string; zoom?: number }, 'chip'>;
 /**
  * What a note is about. The quote is taken when the note is tied, so a sent
  * note says what it pointed at even if that has since scrolled or closed.
@@ -55,7 +55,7 @@ export type Target =
  * An unsent note goes with its session's next message unless it is `alone`,
  * sent only by its own button.
  */
-export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
+export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean; zoom?: number }, 'note'>;
 export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
 
 /** Which title-bar chip lists and opens a given window type, when undocked. */
@@ -81,7 +81,23 @@ type Flow = ReturnType<typeof useSvelteFlow>;
 
 export const SIZE = { width: 560, minWidth: 360, minHeight: 320 };
 export const ZOOM = { min: 0.1, max: 1.5 };
+export const WINDOW_ZOOM = { min: 0.5, max: 2 };
 const GAP = 32;
+
+function clampWindowZoom(zoom: unknown): number | undefined {
+  if (typeof zoom !== 'number' || !Number.isFinite(zoom)) return undefined;
+  const clamped = Math.round(Math.min(WINDOW_ZOOM.max, Math.max(WINDOW_ZOOM.min, zoom)) * 100) / 100;
+  return clamped === 1 ? undefined : clamped;
+}
+
+function withWindowZoom<T extends { zoom?: number }>(data: T): T {
+  const zoom = clampWindowZoom(data.zoom);
+  if (zoom === undefined) {
+    const { zoom: _, ...rest } = data;
+    return rest as T;
+  }
+  return { ...data, zoom };
+}
 
 interface Saved {
   nodes: Window[];
@@ -130,12 +146,12 @@ export class Board {
     const key = (this.#key = `albedo.board.v2:${id}`);
     const saved = load(key);
     // A note or chip window takes the height of what it holds; other windows keep the height they were given.
-    this.nodes = saved.nodes.map((node) =>
+    this.nodes = saved.nodes.map((node): Window =>
       node.type === 'note'
-        ? { ...node, height: undefined, data: aloneOnce(node.data), dragHandle: HANDLES.note, selected: false }
+        ? { ...node, height: undefined, data: withWindowZoom(aloneOnce(node.data)), dragHandle: HANDLES.note, selected: false }
         : node.type === 'chip'
-          ? { ...node, width: node.width ?? CHIP.width, height: undefined, dragHandle: '.window-handle', selected: false }
-          : { ...node, height: node.height ?? 720, dragHandle: '.window-handle', selected: false },
+          ? { ...node, width: node.width ?? CHIP.width, height: undefined, data: withWindowZoom(node.data), dragHandle: '.window-handle', selected: false }
+          : ({ ...node, height: node.height ?? 720, data: withWindowZoom(node.data), dragHandle: '.window-handle', selected: false } as Window),
     );
     this.viewport = saved.viewport ?? { x: 40, y: 72, zoom: 1 };
     this.#stop = $effect.root(() => {
@@ -188,6 +204,31 @@ export class Board {
   zoomTo(zoom: number) {
     const pane = paneRect();
     if (pane) this.zoomAt(zoom / this.viewport.zoom, { x: pane.width / 2, y: pane.height / 2 });
+  }
+
+  /** One window's own zoom, 1 when at 100%. */
+  windowZoom(id: string): number {
+    return this.nodes.find((node) => node.id === id)?.data.zoom ?? 1;
+  }
+
+  /** Sets one window's own zoom, clamped to WINDOW_ZOOM. */
+  zoomWindow(id: string, zoom: number) {
+    const next = clampWindowZoom(zoom);
+    this.nodes = this.nodes.map((node) =>
+      node.id === id ? ({ ...node, data: withWindowZoom({ ...node.data, zoom: next }) } as Window) : node,
+    );
+  }
+
+  /** Multiplies one window's zoom by `factor` (trackpad pinch or Alt+scroll). */
+  zoomWindowBy(id: string, factor: number) {
+    this.zoomWindow(id, this.windowZoom(id) * factor);
+  }
+
+  /** Steps one window's zoom in or out by 10 points, landing on a multiple of 10. */
+  stepWindowZoom(id: string, by: 1 | -1) {
+    const percent = Math.round(this.windowZoom(id) * 100);
+    const next = by > 0 ? Math.floor(percent / 10) * 10 + 10 : Math.ceil(percent / 10) * 10 - 10;
+    this.zoomWindow(id, next / 100);
   }
 
   /**
@@ -394,7 +435,7 @@ export class Board {
   /** The session a window belongs to, for sending what is tied to it. */
   sessionOf(window: string): string | null {
     const node = this.nodes.find((candidate) => candidate.id === window);
-    return node && node.type !== 'note' ? node.data.sessionId : null;
+    return node && node.type !== 'note' ? (node.data.sessionId ?? null) : null;
   }
 
   #open(window: Pick<Exclude<Window, NoteWindow>, 'id' | 'type' | 'data'>, width = SIZE.width) {
