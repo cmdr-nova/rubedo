@@ -21,6 +21,7 @@ import urllib.parse
 
 from inspect_support import Inspection
 from harness import (
+    resident_kernel,
     Albedo,
     Provider,
     Reply,
@@ -567,6 +568,7 @@ class DaemonTest(unittest.TestCase):
 
     # exclusive: holds the daemon's store locked while it shuts down
     @exclusive
+    @resident_kernel
     def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(self):
         # A drain step that cannot finish (here a session that cannot reach the
         # store) once left the daemon serving forever: the stop request's

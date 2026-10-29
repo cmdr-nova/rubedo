@@ -6,6 +6,7 @@ import json
 import urllib.error
 import unittest
 
+from harness import resident_kernel
 from harness import latest_user
 from harness import Albedo, Provider, exclusive, python, text
 
@@ -42,6 +43,7 @@ class KernelResetTests(unittest.TestCase):
         self.app.idle(session)
         return latest_user(self.provider.requests[-1]["request"])
 
+    @resident_kernel
     def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_none(self):
         app = self.app
         session = app.session()

@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import uuid
 
+from harness import resident_kernel
 from harness import ROOT, Albedo, Provider, exclusive, latest_user, python, text
 from inspect_support import Inspection
 
@@ -139,6 +140,7 @@ class SessionStatusPushTests(unittest.TestCase):
             )
 
     @exclusive
+    @resident_kernel
     def test_kernel_notifications_do_not_retain_session_state(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"

@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import unittest
 
+from harness import resident_kernel
 from harness import Albedo, Provider, ROOT, exclusive, release_fifo, text, wait_until
 from inspect_support import Inspection
 from kernel_support import editable_daemon
@@ -204,6 +205,7 @@ class SessionConfigureTest(unittest.TestCase):
             release.set()
             self.app.idle(self.session)
 
+    @resident_kernel
     def test_commands_reject_changes_during_kernel_boot(self):
         self.app.prompt(self.session, "wait for the kernel").close()
         wait_until(

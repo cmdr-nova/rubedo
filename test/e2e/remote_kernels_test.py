@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
+from harness import resident_kernel
 from harness import Albedo, Provider, exclusive, operation_id, python, text
 
 FAKE_SSH = """#!/bin/sh
@@ -591,6 +592,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("staging", seen)
 
+    @resident_kernel
     def test_a_bridge_killed_mid_cell_reattaches_over_ssh(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, "import os\nos.getpid()")
@@ -617,6 +619,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         ]
         self.assertGreaterEqual(len(bridges), 2, "the reattach did not go over ssh")
 
+    @resident_kernel
     def test_a_remote_kernel_outlives_a_daemon_restart(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, "import os\nsurvivor = 41\nos.getpid()")
@@ -624,6 +627,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         after = self.cell(session, "survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
+    @resident_kernel
     def test_a_kernel_survives_ssh_being_down_while_the_daemon_restarts(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, "import os\nsurvivor = 41\nos.getpid()")

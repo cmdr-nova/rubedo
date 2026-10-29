@@ -9,6 +9,7 @@ import unittest
 import urllib.error
 
 from harness import (
+    resident_kernel,
     Albedo,
     Provider,
     exclusive,
@@ -99,6 +100,7 @@ class AgentsSwarmTests(unittest.TestCase):
             provider.close()
 
     @exclusive
+    @resident_kernel
     def test_closed_child_does_not_start_when_its_kernel_finishes_booting(self):
         def script(request):
             if request["messages"][-1].get("role") != "user":

@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from harness import resident_kernel
 from harness import alive, latest_user
 from harness import Albedo, Provider, exclusive, python, text
 from stream_support import StreamProbe
@@ -87,6 +88,7 @@ class IdleReapTests(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
+    @resident_kernel
     def test_idle_kernel_reaps_and_restores_variables_with_notices(self):
         app = self.app
         existing = set(kernels(app.home))
@@ -148,6 +150,7 @@ class IdleReapTests(unittest.TestCase):
             outputs,
         )
 
+    @resident_kernel
     def test_reattached_kernel_without_a_loaded_session_is_released(self):
         app = self.app
         app.restart(prepare=lambda a: a.env.update(ALBEDO_IDLE_SECONDS="600"))

@@ -23,6 +23,7 @@ import time
 import unittest
 
 from harness import (
+    resident_kernel,
     LOOPBACK_REMOTE,
     Albedo,
     alive,
@@ -566,6 +567,7 @@ job.id"""
 
     # exclusive: shortens the daemon's idle and unload limits, restarts
     @exclusive
+    @resident_kernel
     def test_a_parent_waiting_on_its_child_keeps_warming_once_released(self):
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         self.app.restart(

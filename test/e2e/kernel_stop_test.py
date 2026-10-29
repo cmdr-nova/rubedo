@@ -3,12 +3,14 @@
 import json
 import unittest
 
+from harness import resident_kernel
 from harness import ROOT, Albedo, Provider, exclusive, python, text
 from inspect_support import Inspection
 
 
 @exclusive
 class KernelStopTests(unittest.TestCase):
+    @resident_kernel
     def test_runtime_serves_reads_and_other_boots_while_stopping(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"

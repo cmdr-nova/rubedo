@@ -14,6 +14,7 @@ import time
 import unittest
 import urllib.error
 
+from harness import resident_kernel
 from harness import Albedo, Provider, exclusive, operation_id, python, text
 from image_limits_test import png
 
@@ -575,6 +576,7 @@ class PreparingOperationsTests(InputScenario):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
+    @resident_kernel
     def test_kernel_preparation_admission_survives_restart(self):
         session = self.app.session()
         input_id = operation_id()
@@ -596,6 +598,7 @@ class PreparingOperationsTests(InputScenario):
             [entry["input_id"] for entry in self.users(session)], [input_id]
         )
 
+    @resident_kernel
     def test_full_kernel_opening_queue_delivers_once_and_replays_rejection(self):
         session = self.app.session()
         inputs = [

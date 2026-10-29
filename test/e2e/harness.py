@@ -160,6 +160,14 @@ def exclusive(target):
     return target
 
 
+def resident_kernel(target):
+    """Like `exclusive`, and the daemon keeps every kernel resident: the test
+    observes a kernel's pid, link row or reattachment, which a released kernel
+    has none of. A test that only reads a kernel's results does not need this."""
+    target._e2e_resident = True
+    return exclusive(target)
+
+
 _providers = {}
 _provider_ids = itertools.count(1)
 _server = None
@@ -690,6 +698,13 @@ def latest_user(request):
         ),
         "",
     )
+
+
+def prompt_text(request):
+    """The last user's text without a trailing `<system-note>`: a daemon note
+    (a restore after a kernel release, a switch) rides on the user turn, and a
+    scripted provider keyed on the prompt must still match it."""
+    return latest_user(request).split("<system-note>")[0]
 
 
 def wait_until(condition, seconds, message):

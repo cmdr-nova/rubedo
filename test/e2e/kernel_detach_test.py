@@ -17,6 +17,7 @@ import time
 import unittest
 
 import harness
+from harness import resident_kernel
 from harness import alive
 from harness import Albedo, Provider, exclusive, python, text
 
@@ -73,6 +74,7 @@ class KernelDetachTests(unittest.TestCase):
         ]
         return results[-1]
 
+    @resident_kernel
     def test_variables_survive_graceful_and_crash_restarts(self):
         first = self.cell("import os\nsurvivor = 41\nos.getpid()")
         self.app.restart()
@@ -103,6 +105,7 @@ class KernelDetachTests(unittest.TestCase):
         self.assertEqual(survivor, 42)
         self.assertNotEqual(pid, kernel)
 
+    @resident_kernel
     def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(self):
         """The copy carries this daemon's kernel records (socket, token,
         process group); its daemon forgets them instead of attaching."""
@@ -125,6 +128,7 @@ class KernelDetachTests(unittest.TestCase):
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
+    @resident_kernel
     def test_a_connection_dropped_mid_cell_still_delivers_the_result(self):
         first = self.cell("import os\nos.getpid()")
         self.assertEqual(bridges(self.app.home), [], "a local kernel kept a bridge")
@@ -243,6 +247,7 @@ class KernelDetachTests(unittest.TestCase):
         self.assertIn("<system-note>The python kernel restarted", prompt)
         self.assertIn(f"Jobs stopped by the restart: {handle} (sleep 300)", prompt)
 
+    @resident_kernel
     def test_a_restart_tells_the_model_when_nothing_was_running(self):
         self.cell("survivor = 1")
         self.app.restart()

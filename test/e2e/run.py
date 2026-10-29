@@ -63,6 +63,10 @@ def execute(test, daemon):
 
 def execute_alone(test):
     daemon = harness.Daemon("exclusive")
+    if marked(test, "_e2e_resident"):
+        daemon.env.update(
+            ALBEDO_KERNEL_SPARES="0", ALBEDO_KERNEL_RELEASE_WITH_SPARE="0"
+        )
     try:
         return execute(test, daemon)
     finally:

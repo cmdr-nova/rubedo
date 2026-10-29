@@ -9,6 +9,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
+from harness import resident_kernel
 from harness import Albedo, Provider, exclusive, operation_id, python, text
 
 
@@ -644,6 +645,7 @@ class ExtensionTests(unittest.TestCase):
 
     # exclusive: restarts the daemon
     @exclusive
+    @resident_kernel
     def test_reload_pins_system_prompt_until_compaction(self):
         self.turn("first turn")
         catalog_route = f"/sessions/{self.sid}/catalog"
@@ -868,6 +870,7 @@ class ExtensionTests(unittest.TestCase):
         )
         self.assertIn("older conversation summary", json.dumps(requests[-1]["input"]))
 
+    @resident_kernel
     def test_failed_snapshot_retains_kernel_and_saved_choice_for_retry(self):
         self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
@@ -890,6 +893,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotEqual(self.snapshot()["kernel"]["instance_id"], before)
         self.assertNotIn("/demo", [entry["slash_name"] for entry in self.commands()])
 
+    @resident_kernel
     def test_compaction_applies_saved_strategy_and_keeps_matching_kernel(self):
         self.turn("first turn")
         self.turn("second turn")
