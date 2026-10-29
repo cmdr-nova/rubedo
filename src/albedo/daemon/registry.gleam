@@ -407,6 +407,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             },
             fn() { list.each(workers, session.close) },
           )
+          step("stopping terminals", fn() { albedo_terminals_stop() })
+          step("stopping terminals", fn() { albedo_terminals_stop() })
           step("stopping the runtime", fn() { runtime.stop(host) })
         })
       })
@@ -1105,6 +1107,9 @@ fn holding(
 ) -> State {
   State(..state, sessions: dict.insert(state.sessions, id, pair))
 }
+
+@external(erlang, "albedo_terminals", "stop_all")
+fn albedo_terminals_stop() -> Nil
 
 @external(erlang, "albedo_daemon", "shutdown")
 fn shutdown() -> Nil

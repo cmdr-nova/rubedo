@@ -2,6 +2,7 @@ import { sendMessage, uuidv7 } from './api';
 import { artifacts } from './artifacts.svelte';
 import { sessions } from './sessions.svelte';
 import type { Board, NoteWindow } from './board.svelte';
+import { place } from './format';
 import { tidy } from './quote';
 
 // Sending notes: each says what it was tied to, then what was written. Notes
@@ -43,11 +44,13 @@ function part(board: Board, note: NoteWindow): string {
 export function windowName(board: Board, window: string): string {
   const node = board.nodes.find((candidate) => candidate.id === window);
   if (!node || node.type === 'note') return 'a closed window';
-  const name = sessions.byId.get(node.data.sessionId)?.name || 'untitled session';
+  const sid = node.data.sessionId;
+  const name = (sid ? sessions.byId.get(sid)?.name : undefined) || 'untitled session';
   if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
   if (node.type === 'trace') return `the trace of ${name}`;
   if (node.type === 'agents') return `the agents of ${name}`;
   if (node.type === 'chip') return `the ${node.data.chip === 'model' ? 'context' : node.data.chip} of ${name}`;
+  if (node.type === 'pty') return node.data.cwd ? `the terminal in ${place(node.data.cwd)}` : `the terminal of ${name}`;
   return node.type === 'review' ? `the review of ${name}` : node.type === 'terminal' ? `a terminal of ${name}` : name;
 }
 

@@ -114,6 +114,7 @@
     [['⌥←→'], 'windows'],
     [['spc', 'click', 'click'], 'zoom at'],
     [['click', 'click'], 'note'],
+    [['T'], 'terminal'],
   ] as const;
   let viewShown = $state(false);
   /** The overview map is as wide as the controls it sits on. */
@@ -134,8 +135,17 @@
   });
   sessions.start();
 
+  function openTerminal(cwd?: string, sessionId?: string) {
+    const selected = boards.board?.nodes.find((node) => node.selected);
+    const session = selected?.type === 'session' ? sessions.byId.get(selected.data.sessionId) : undefined;
+    const targetCwd = cwd ?? session?.workspace ?? undefined;
+    const targetSessionId = sessionId ?? session?.id ?? undefined;
+    boards.board?.openPty({ cwd: targetCwd, sessionId: targetSessionId, parent: selected?.id });
+  }
+
   const commands: Omit<Item, 'kind' | 'key'>[] = [
     { label: 'new session', run: () => (newOpen = true) },
+    { label: 'new terminal', hint: 'T', run: () => openTerminal() },
     { label: 'new board', run: () => boards.create() },
     { label: 'rename board', hint: 'F2', run: () => (boards.renaming = boards.active) },
     { label: 'next board', hint: '⇧]', run: () => boards.step(1) },

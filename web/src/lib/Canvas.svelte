@@ -16,6 +16,7 @@
   import SessionNode from './nodes/SessionNode.svelte';
   import ArtifactNode from './nodes/ArtifactNode.svelte';
   import ChipNode from './nodes/ChipNode.svelte';
+  import PtyNode from './nodes/PtyNode.svelte';
 
   // Mounted again on every tab switch (keyed on the board), so each board
   // opens on its own saved view.
@@ -33,7 +34,7 @@
   // part of it, not only its title bar.
   let { board, onpalette, minimap, mapWidth }: { board: Board; onpalette: () => void; minimap: boolean; mapWidth: number } = $props();
 
-  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, agents: AgentsNode, artifact: ArtifactNode, chip: ChipNode, note: NoteNode };
+  const nodeTypes: NodeTypes = { session: SessionNode, review: ReviewNode, terminal: TerminalNode, trace: TraceNode, agents: AgentsNode, artifact: ArtifactNode, chip: ChipNode, note: NoteNode, pty: PtyNode };
 
   // A double-click on empty canvas leaves a note there. Holding space, a
   // double-click anywhere, over windows too, takes the view there instead.

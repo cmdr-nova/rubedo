@@ -18,6 +18,8 @@ export type SessionWindow = Node<{ sessionId: string; parent?: string }, 'sessio
 export type ReviewWindow = Node<{ sessionId: string; turnId: string; from: number; parent?: string; jump?: { path: string; at: number } }, 'review'>;
 /** A background job's output, following the job; `job` is its id in the session's kernel. */
 export type TerminalWindow = Node<{ sessionId: string; job: string; parent?: string }, 'terminal'>;
+/** An interactive pseudo-terminal window running a live shell session. */
+export type PtyWindow = Node<{ terminalId: string; sessionId?: string; cwd?: string; title?: string; parent?: string }, 'pty'>;
 /**
  * A task's trace: the turn at `from` and the turns after it until the person
  * types again, with `earlier` of the turns before it.
@@ -54,7 +56,7 @@ export type Target =
  * sent only by its own button.
  */
 export type NoteWindow = Node<{ text: string; target?: Target; sent?: boolean; alone?: boolean }, 'note'>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
 
 /** Which title-bar chip lists and opens a given window type, when undocked. */
 export function chipForWindow(node: Window): ChipKind | null {
@@ -238,6 +240,13 @@ export class Board {
   /** Opens a background job's output beside the window of the session that started it. */
   openTerminal(sessionId: string, job: string, parent?: string) {
     this.#open({ id: `terminal:${sessionId}:${job}`, type: 'terminal', data: { sessionId, job, parent } }, 640);
+  }
+
+  /** Opens an interactive terminal window with a live shell. */
+  openPty(options: { terminalId?: string; sessionId?: string; cwd?: string; title?: string; parent?: string } = {}) {
+    const terminalId = options.terminalId ?? uuidv7();
+    const id = `pty:${terminalId}`;
+    this.#open({ id, type: 'pty', data: { terminalId, sessionId: options.sessionId, cwd: options.cwd, title: options.title, parent: options.parent } }, 640);
   }
 
   /** Whether a chat window's title-bar chip has been torn off onto the canvas. */

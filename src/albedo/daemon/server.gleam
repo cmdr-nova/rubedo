@@ -9,6 +9,7 @@ import albedo/daemon/http_events
 import albedo/daemon/http_resources
 import albedo/daemon/http_session_collection
 import albedo/daemon/http_sessions
+import albedo/daemon/http_terminals
 import albedo/daemon/http_transcript
 import albedo/daemon/http_wire
 import albedo/daemon/listener
@@ -174,7 +175,6 @@ fn bind_listener(
 
 /// A port that will not bind, and why.
 type BindFailure {
-  AddressInUse
   Unbindable(reason: String)
 }
 
@@ -610,6 +610,8 @@ fn daemon_route(
     Get, ["hosts"] -> http_resources.hosts(config, registry, req)
     Post, ["hosts", target, "probe"] -> http_resources.probe(target, req)
     Get, ["events"] -> http_events.attach(config, registry, live)
+    Get, ["terminals", id] -> http_terminals.attach(registry, id, req, live)
+    Delete, ["terminals", id] -> http_terminals.delete(id, req)
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
@@ -813,6 +815,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["auth"]
     | ["sessions"]
     | ["events"] -> Some("GET")
+    ["terminals", _] -> Some("GET, DELETE")
     ["settings"] -> Some("GET, PATCH")
     ["sessions", _] -> Some("GET, PUT, PATCH, DELETE")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")

@@ -4,6 +4,34 @@
  */
 
 export interface paths {
+    "/terminals/{terminal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to interactive pseudo-terminal session
+         * @description WebSocket upgrade endpoint for an interactive terminal. Authenticated by the same bearer token and origin policy as other daemon routes.
+         *     Binary frames carry raw terminal PTY bytes. Text frames are JSON objects for control commands:
+         *     {type:"ping"}, {type:"input",data:...}, {type:"resize",cols:...,rows:...}, {type:"signal",signal:"SIGINT"|"SIGTERM"|...}, {type:"restart",cols:...,rows:...}.
+         *     Server sends {type:"ready",id,cwd,shell,cols,rows,state,exit_code} on attach, binary frames for terminal output (including initial scrollback history),
+         *     {type:"exit",exit_code} when the shell process exits, and {type:"pong"} keepalives.
+         */
+        get: operations["attachTerminal"];
+        put?: never;
+        post?: never;
+        /**
+         * Explicitly close an interactive pseudo-terminal session
+         * @description Terminates the pseudo-terminal process group and releases its resources.
+         */
+        delete: operations["closeTerminal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -1418,6 +1446,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The interactive terminal session was closed and its process group ended. */
+        TerminalClose: {
+            closed: components["schemas"]["ID"];
+        };
         /** @description Opaque identity. Never infer a resource type or route from its contents. */
         ID: string;
         /**
@@ -5123,6 +5155,73 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    attachTerminal: {
+        parameters: {
+            query?: {
+                /** @description Initial working directory for the terminal session. */
+                cwd?: string;
+                /** @description Existing session ID to derive initial working directory from. */
+                session_id?: components["schemas"]["ID"];
+                /** @description Terminal column width (2-500, default 80). */
+                cols?: number;
+                /** @description Terminal row height (1-200, default 24). */
+                rows?: number;
+                /** @description Whether to restart an existing terminal process group. */
+                restart?: boolean;
+                /** @description Command or shell executable to run (defaults to user shell). */
+                shell?: string;
+            };
+            header?: never;
+            path: {
+                terminal_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket connection established. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    closeTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                terminal_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Terminal session closed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalClose"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     getEvents: {
         parameters: {
             query?: never;

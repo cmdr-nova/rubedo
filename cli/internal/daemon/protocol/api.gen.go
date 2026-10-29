@@ -3254,6 +3254,12 @@ type TargetNotification struct {
 	SessionID ID `json:"session_id"`
 }
 
+// TerminalClose The interactive terminal session was closed and its process group ended.
+type TerminalClose struct {
+	// Closed Opaque identity. Never infer a resource type or route from its contents.
+	Closed ID `json:"closed"`
+}
+
 // TextContent defines model for TextContent.
 type TextContent struct {
 	Kind string `json:"kind"`
@@ -4011,6 +4017,27 @@ type GetStorageParams struct {
 	SessionsNext *PageToken `form:"sessions_next,omitempty" json:"sessions_next,omitempty"`
 	FilesNext    *PageToken `form:"files_next,omitempty" json:"files_next,omitempty"`
 	Limit        *Limit     `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// AttachTerminalParams defines parameters for AttachTerminal.
+type AttachTerminalParams struct {
+	// Cwd Initial working directory for the terminal session.
+	Cwd *string `form:"cwd,omitempty" json:"cwd,omitempty"`
+
+	// SessionID Existing session ID to derive initial working directory from.
+	SessionID *ID `form:"session_id,omitempty" json:"session_id,omitempty"`
+
+	// Cols Terminal column width (2-500, default 80).
+	Cols *int64 `form:"cols,omitempty" json:"cols,omitempty"`
+
+	// Rows Terminal row height (1-200, default 24).
+	Rows *int64 `form:"rows,omitempty" json:"rows,omitempty"`
+
+	// Restart Whether to restart an existing terminal process group.
+	Restart *bool `form:"restart,omitempty" json:"restart,omitempty"`
+
+	// Shell Command or shell executable to run (defaults to user shell).
+	Shell *string `form:"shell,omitempty" json:"shell,omitempty"`
 }
 
 // GetWorkspacesParams defines parameters for GetWorkspaces.
@@ -5261,6 +5288,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /storage (the `GetStorage` operationId).
 	GetStorage(ctx context.Context, params *GetStorageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CloseTerminal Explicitly close an interactive pseudo-terminal session
+	//
+	// Terminates the pseudo-terminal process group and releases its resources.
+	//
+	// Corresponds with DELETE /terminals/{terminal_id} (the `CloseTerminal` operationId).
+	CloseTerminal(ctx context.Context, terminalID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachTerminal Upgrade to interactive pseudo-terminal session
+	//
+	// WebSocket upgrade endpoint for an interactive terminal. Authenticated by the same bearer token and origin policy as other daemon routes.
+	// Binary frames carry raw terminal PTY bytes. Text frames are JSON objects for control commands:
+	// {type:"ping"}, {type:"input",data:...}, {type:"resize",cols:...,rows:...}, {type:"signal",signal:"SIGINT"|"SIGTERM"|...}, {type:"restart",cols:...,rows:...}.
+	// Server sends {type:"ready",id,cwd,shell,cols,rows,state,exit_code} on attach, binary frames for terminal output (including initial scrollback history),
+	// {type:"exit",exit_code} when the shell process exits, and {type:"pong"} keepalives.
+	//
+	// Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
+	AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWorkspaces Browse recent locations or a directory
 	//
@@ -7636,6 +7681,44 @@ func (c *Client) PatchSettingsWithApplicationMergePatchPlusJSONBody(ctx context.
 // Corresponds with GET /storage (the `GetStorage` operationId).
 func (c *Client) GetStorage(ctx context.Context, params *GetStorageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetStorageRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CloseTerminal Explicitly close an interactive pseudo-terminal session
+//
+// Terminates the pseudo-terminal process group and releases its resources.
+//
+// Corresponds with DELETE /terminals/{terminal_id} (the `CloseTerminal` operationId).
+func (c *Client) CloseTerminal(ctx context.Context, terminalID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCloseTerminalRequest(c.Server, terminalID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachTerminal Upgrade to interactive pseudo-terminal session
+//
+// WebSocket upgrade endpoint for an interactive terminal. Authenticated by the same bearer token and origin policy as other daemon routes.
+// Binary frames carry raw terminal PTY bytes. Text frames are JSON objects for control commands:
+// {type:"ping"}, {type:"input",data:...}, {type:"resize",cols:...,rows:...}, {type:"signal",signal:"SIGINT"|"SIGTERM"|...}, {type:"restart",cols:...,rows:...}.
+// Server sends {type:"ready",id,cwd,shell,cols,rows,state,exit_code} on attach, binary frames for terminal output (including initial scrollback history),
+// {type:"exit",exit_code} when the shell process exits, and {type:"pong"} keepalives.
+//
+// Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
+func (c *Client) AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachTerminalRequest(c.Server, terminalID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -13213,6 +13296,161 @@ func NewGetStorageRequest(server string, params *GetStorageParams) (*http.Reques
 		if params.Limit != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCloseTerminalRequest constructs an http.Request for the CloseTerminal method
+func NewCloseTerminalRequest(server string, terminalID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "terminal_id", terminalID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/terminals/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAttachTerminalRequest constructs an http.Request for the AttachTerminal method
+func NewAttachTerminalRequest(server string, terminalID ID, params *AttachTerminalParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "terminal_id", terminalID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/terminals/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cwd != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cwd", *params.Cwd, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.SessionID != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "session_id", *params.SessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cols != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cols", *params.Cols, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Rows != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "rows", *params.Rows, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Restart != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "restart", *params.Restart, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Shell != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "shell", *params.Shell, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
