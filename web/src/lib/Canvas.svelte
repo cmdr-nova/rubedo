@@ -46,13 +46,19 @@
       board.centreOn(at, JUMP_ZOOM);
     } else if ((event.target as HTMLElement).classList.contains('svelte-flow__pane')) board.noteAt(at);
   }
-  const READABLE = 0.6;
+  /**
+   * How tall, in physical pixels, a window's text must be on this screen for the
+   * window to keep the wheel; smaller, a scroll over it pans the canvas. Measured
+   * rather than a fixed zoom: a Retina screen or the browser's own zoom
+   * (devicePixelRatio counts both) leaves text readable far further out.
+   */
+  const LEGIBLE_PX = 8;
   let element = $state<HTMLElement>();
 
   function readableAt(under: Element | null): boolean {
-    if (board.viewport.zoom >= READABLE) return true;
     const id = under?.closest<HTMLElement>('.svelte-flow__node')?.dataset.id;
-    return !!id && board.viewport.zoom * board.windowZoom(id) >= READABLE;
+    const text = prefs.text.own ? prefs.text.canvas : prefs.text.ui;
+    return text * board.viewport.zoom * (id ? board.windowZoom(id) : 1) * devicePixelRatio >= LEGIBLE_PX;
   }
 
   /** What an up-down scroll over `under` moves: the innermost box with room that way, else the window's own scroller. */
