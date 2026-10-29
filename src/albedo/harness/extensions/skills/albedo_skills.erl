@@ -48,6 +48,9 @@ builtin_root() ->
 %% Built-in skills rank below every workspace and user skill, so a same-named
 %% skill there replaces one silently instead of reporting a duplicate.
 catalog(Workspace, Home, Builtin) ->
+    with_link_memo(fun() -> catalog_scan(Workspace, Home, Builtin) end).
+
+catalog_scan(Workspace, Home, Builtin) ->
     try case scan(Workspace, Home, Builtin) of
         {ok, {Candidates, Diagnostics, _Truncated}} ->
             Skills = [selected_metadata(Name, Description, Lexical, Source)
@@ -75,13 +78,11 @@ inputs(Workspace, Home, Builtin) ->
 %% per skill: on a machine starved of CPU every look is a wait, so the same
 %% facts are read in far fewer of them.
 with_link_memo(Fun) ->
-    Outer = put(?LINK_MEMO, #{}),
-    try Fun()
-    after
-        case Outer of
-            undefined -> erase(?LINK_MEMO);
-            _ -> put(?LINK_MEMO, Outer)
-        end
+    case get(?LINK_MEMO) of
+        undefined ->
+            put(?LINK_MEMO, #{}),
+            try Fun() after erase(?LINK_MEMO) end;
+        _ -> Fun()
     end.
 
 link_info(Path) ->
@@ -127,6 +128,9 @@ input_entries([Entry | Rest], Root, Sources, Count) ->
     end.
 
 discover(Workspace, Home, Builtin) ->
+    with_link_memo(fun() -> discover_scan(Workspace, Home, Builtin) end).
+
+discover_scan(Workspace, Home, Builtin) ->
     case scan(Workspace, Home, Builtin) of
         {ok, {Candidates, Diagnostics, Limited}} ->
             Fingerprints = [bounded_fingerprint(text_list(Source))
@@ -386,7 +390,7 @@ scan_entries([Entry | Rest], Root, {Selected, Candidates} = State,
     end.
 
 candidate(Candidate, Entry) ->
-    case file:read_link_info(Candidate) of
+    case link_info(Candidate) of
         {ok, #file_info{type = Type}} when Type =:= directory; Type =:= symlink ->
             case realpath(Candidate) of
                 {ok, Directory} ->
