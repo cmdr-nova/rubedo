@@ -8,6 +8,7 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/ssh
+import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/erlang/process
 import gleam/int
@@ -669,30 +670,48 @@ fn revive(
     Some(notice), _ if notice == lost_notice ->
       session_state.State(..state, kernel: Some(kernel))
     _, None | _, Some([]) -> session_state.State(..state, kernel: Some(kernel))
-    _, Some(_) -> {
-      let #(state, ended) = end_unfinished(state)
-      let jobs =
-        list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
-      let revived = case state_path(state.home, state.info.id) {
-        Some(path) -> runtime.load_state(kernel, path, state_timeout)
-        None -> Error(python.Invalid("session has no state file"))
+    // A lazy kernel's first boot comes after its turn is committed: a
+    // transcript without a tool result never had a namespace to lose.
+    _, Some(entries) ->
+      case list.any(entries, fn(entry) { is_tool_output(entry.input) }) {
+        False -> session_state.State(..state, kernel: Some(kernel))
+        True -> revive_saved(state, kernel, lost_jobs)
       }
-      case revived {
-        Ok(python.Saved([_, ..], _, _, _, _) as saved) ->
-          adopted(
-            state,
-            kernel,
-            restored_notice(saved, jobs, ended),
-            restored_text(saved, jobs, ended),
-          )
-        _ ->
-          adopted(
-            state,
-            kernel,
-            lost_notice_for(jobs, ended),
-            lost_text(jobs, ended),
-          )
-      }
-    }
+  }
+}
+
+fn is_tool_output(input: types.Input) -> Bool {
+  case input {
+    types.ToolOutput(..) -> True
+    _ -> False
+  }
+}
+
+fn revive_saved(
+  state: session_state.State(message),
+  kernel: runtime.Session,
+  lost_jobs: List(#(String, String)),
+) -> session_state.State(message) {
+  let #(state, ended) = end_unfinished(state)
+  let jobs = list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
+  let revived = case state_path(state.home, state.info.id) {
+    Some(path) -> runtime.load_state(kernel, path, state_timeout)
+    None -> Error(python.Invalid("session has no state file"))
+  }
+  case revived {
+    Ok(python.Saved([_, ..], _, _, _, _) as saved) ->
+      adopted(
+        state,
+        kernel,
+        restored_notice(saved, jobs, ended),
+        restored_text(saved, jobs, ended),
+      )
+    _ ->
+      adopted(
+        state,
+        kernel,
+        lost_notice_for(jobs, ended),
+        lost_text(jobs, ended),
+      )
   }
 }
