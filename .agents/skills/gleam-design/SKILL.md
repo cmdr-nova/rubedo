@@ -186,6 +186,8 @@ Allocate a finite set of process names at application composition time, not per
 request or inside repeatedly restarted initialization. Avoid unbounded atom
 creation. Use direct subjects or a suitable dynamic registry where required.
 
+For a pool of single-use resources (spares, tickets, waiter callbacks), read the "Pooled single-use resources" section of [state and concurrency](references/state-and-concurrency.md).
+
 Keep these BEAM-specific rules out of JavaScript-only designs. Encapsulated local
 mutation in a foreign implementation can preserve an immutable API; it does not
 justify exposing shared mutable objects to arbitrary callers.

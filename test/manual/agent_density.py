@@ -109,6 +109,13 @@ def main():
     parser.add_argument("--idle-seconds", type=int, default=3600)
     parser.add_argument("--settle", type=float, default=0.2)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--daemon-env",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="environment variable for the private daemon (repeatable)",
+    )
     args = parser.parse_args()
     if args.agents < 1 or args.samples < 1:
         parser.error("agents and samples must be positive")
@@ -157,6 +164,7 @@ def main():
             ALBEDO_INSPECT="1",
             ALBEDO_IDLE_SECONDS=str(args.idle_seconds),
             ALBEDO_CELL_BACKGROUND_SECONDS="0.2",
+            **dict(item.split("=", 1) for item in args.daemon_env),
         )
 
     provider = Provider(script, chunk_size=100000)

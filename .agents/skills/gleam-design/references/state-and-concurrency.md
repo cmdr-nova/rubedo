@@ -122,3 +122,17 @@ Use `persistent_term` only after establishing that updates are rare and acceptin
 Put changing rate-limit marks and TTL results in lifetime-owned ETS, not compound persistent terms. In albedo's OTP 29 probe with 8,000 parked processes, 200 account-limit updates took 4.66 ms with persistent-term map replacement and 0.49 ms with ETS. ETS added about 28 ns per lookup. Use a separate entry per independently updated key; replacing a whole shared map also loses concurrent updates. Keep expired-entry cleanup and owner lifetime explicit.
 
 Keep Erlang-specific ownership, ETS, names, and supervision rules out of JavaScript-only code. Stdlib's private JavaScript dictionary transients show another approach: tightly scoped mutation behind an immutable public API [S29]. That is not shared-memory actor coordination and not a general license to expose the transients. Preserve encapsulation and test each supported target.
+
+## Pooled single-use resources
+
+The runtime's spare Python kernels (robot-docs/kernel.md, "fresh spare kernels") show the rules for a pool of resources that a process owns but another process consumes.
+
+Reserve at the point of use. The owner removes the resource from its ready list in the same message handler that starts the worker. Checking availability and taking it in two messages lets two sessions adopt one spare. An availability read stays advisory: a caller that acts on it must tolerate an empty pool, here by a cold boot.
+
+Give every asynchronous warmup or cleanup a ticket. A result that arrives after an invalidation (reload, upgrade, shutdown) is retired through a stop request instead of entering the pool. A cleanup that fails stays counted against the cap, so a failing stop cannot trigger unbounded refills.
+
+A waiter list needs a bound and a wake rule. A session that finds the pool empty registers one callback, replacing any earlier one. One completed warmup notifies all waiters, because the action that waiters take (releasing their kernel) does not consume the resource.
+
+A native result shape is part of the type contract. A helper that returned the atom `ok` where the typed API required `{ok, nil}` crashed the caller's `case` and hung the open until its deadline. Test the refusal path of a native call (stale bundle) as well as the success path.
+
+Decide release from published facts only. The session actor reads cached observations and treats an unknown count as live work, so it never waits on the kernel owner and never releases a kernel it could not inspect.
