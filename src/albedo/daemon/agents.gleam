@@ -10,12 +10,14 @@ import gleam/option.{type Option}
 
 pub type Op {
   /// `parent` starts a child named `name` on `model` ("" for its own) with
-  /// `task` as its first letter.
+  /// `task` as its first letter. An optional `effort` overrides the model's
+  /// default reasoning effort.
   Spawn(
     parent: String,
     name: String,
     task: String,
     model: String,
+    effort: Option(String),
     cwd: String,
     verifier: String,
     cyber_access: option.Option(String),
@@ -28,6 +30,7 @@ pub type Op {
     model: String,
     cwd: String,
     role: String,
+    effort: Option(String),
   )
   /// Switch an owned session at its next model request.
   Switch(caller: String, session: String, model: String)

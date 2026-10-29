@@ -745,7 +745,7 @@ pub fn start(
                 agents.RestartedKernel(session.kernel_restart_json(report))
               })
             }
-            agents.Spawn(parent, _, _, model, _, _, intent) -> {
+            agents.Spawn(parent, _, _, model, _, _, _, intent) -> {
               let choice = resolve(parent, model)
               let checked = case choice, intent {
                 Ok(#(provider, selected)), Some("daybreak_blue") ->
@@ -774,7 +774,7 @@ pub fn start(
               actor.call(self, 60_000, AgentOp(op, Some(checked), _))
               |> result.try(run_agent_plan(self, _))
             }
-            agents.Start(caller, _, _, model, _, _) ->
+            agents.Start(caller, _, _, model, _, _, _) ->
               actor.call(self, 60_000, AgentOp(
                 op,
                 Some(resolve(caller, model)),
@@ -1041,6 +1041,7 @@ fn create_peer(
   choice: child_models.Choice,
   cwd: String,
   role: String,
+  requested_effort: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use #(cached, _) <- result.try(
@@ -1056,6 +1057,14 @@ fn create_peer(
     |> result.map_error(fn(failure) { failure.detail }),
   )
   use #(provider, selected_model) <- result.try(choice)
+  let efforts =
+    session_provider.model_efforts(
+      state.host,
+      state.config.home,
+      provider.name,
+      selected_model,
+    )
+  use effort <- result.try(agent_effort(efforts, requested_effort))
   let info =
     conversation.Info(
       id: new_id(),
@@ -1066,12 +1075,7 @@ fn create_peer(
       protocol: provider.protocol,
       stage: conversation.Idle,
       last_assistant_at: None,
-      effort: extension.default_effort(session_provider.model_efforts(
-        state.host,
-        state.config.home,
-        provider.name,
-        selected_model,
-      )),
+      effort: effort,
       fast: False,
       cyber_access: None,
     )
@@ -1106,6 +1110,7 @@ fn create_child(
   cwd: String,
   verifier: String,
   choice: child_models.Choice,
+  requested_effort: Option(String),
   cyber_access: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
@@ -1129,6 +1134,7 @@ fn create_child(
       provider.name,
       selected_model,
     )
+  use effort <- result.try(agent_effort(efforts, requested_effort))
   let info =
     conversation.Info(
       id: new_id(),
@@ -1139,7 +1145,7 @@ fn create_child(
       provider: provider.name,
       model: selected_model,
       protocol: provider.protocol,
-      effort: extension.default_effort(efforts),
+      effort: effort,
       fast: False,
       cyber_access: cyber_access,
     )
@@ -1217,6 +1223,35 @@ fn run_agent_plan(
   }
 }
 
+fn agent_effort(
+  efforts: List(String),
+  requested: Option(String),
+) -> Result(Option(String), String) {
+  case requested {
+    None -> Ok(extension.default_effort(efforts))
+    Some(effort) ->
+      case list.contains(efforts, effort) {
+        True -> Ok(Some(effort))
+        False ->
+          case efforts {
+            [] ->
+              Error(
+                "unsupported effort "
+                <> effort
+                <> "; this model does not support reasoning effort",
+              )
+            _ ->
+              Error(
+                "unsupported effort "
+                <> effort
+                <> "; available: "
+                <> string.join(efforts, ", "),
+              )
+          }
+      }
+  }
+}
+
 fn agent_op(
   state: State,
   op: agents.Op,
@@ -1230,13 +1265,23 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _, cwd, verifier, intent) -> #(
+    agents.Spawn(parent, name, task, _, effort, cwd, verifier, intent) -> #(
       state,
-      create_child(state, parent, name, task, cwd, verifier, choice, intent),
+      create_child(
+        state,
+        parent,
+        name,
+        task,
+        cwd,
+        verifier,
+        choice,
+        effort,
+        intent,
+      ),
     )
-    agents.Start(caller, task, name, _, cwd, role) -> #(
+    agents.Start(caller, task, name, _, cwd, role, effort) -> #(
       state,
-      create_peer(state, caller, task, name, choice, cwd, role),
+      create_peer(state, caller, task, name, choice, cwd, role, effort),
     )
     agents.Running(id) -> #(
       state,

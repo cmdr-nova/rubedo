@@ -75,6 +75,7 @@ class Agent:
         *,
         name: str,
         model: str,
+        effort: str | None = None,
         deliverable: str | None = None,
         evidence_bar: str | None = None,
         falsifier: str | None = None,
@@ -92,6 +93,8 @@ class Agent:
         for label, value in (("task", task), ("name", name), ("model", model)):
             if not isinstance(value, str) or not value.strip():
                 raise TypeError(f"{label} must be a non-empty str")
+        if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+            raise TypeError("effort must be a non-empty str")
         # The flag dies with the kernel a rest replaces, so a model from the
         # list still spawns.
         if not _models_seen and not _listed(model, await _offered()):
@@ -111,6 +114,8 @@ class Agent:
             verifier=verifier,
         )
         payload: dict[str, object] = {"task": brief, "name": name, "model": model}
+        if effort is not None:
+            payload["effort"] = effort.strip().lower()
         if verifier is not None:
             payload["verifier"] = verifier.strip()
         if cyber_access is not None:
@@ -366,6 +371,7 @@ class Agents:
         cwd: str | None = None,
         role: str | None = None,
         worktree: Worktree | bool = False,
+        effort: str | None = None,
     ) -> "Agent":
         """Start a root peer owned by this session; its first letter is a request.
         `worktree=True` runs it in a fresh worktree of the repository at `cwd`
@@ -374,6 +380,8 @@ class Agents:
             isinstance(value, str) and value.strip() for value in (task, name, model)
         ):
             raise TypeError("task, name, and model must be non-empty strings")
+        if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+            raise TypeError("effort must be a non-empty str")
         payload: dict[str, object] = {
             "task": task,
             "name": name,
@@ -381,6 +389,8 @@ class Agents:
             "cwd": _directory(cwd),
             "role": role or "",
         }
+        if effort is not None:
+            payload["effort"] = effort.strip().lower()
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
         return _agent(cast(dict, await _act("agents.start", payload)))

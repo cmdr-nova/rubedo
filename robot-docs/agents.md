@@ -30,7 +30,15 @@ found = await resources.query("cargo", cwd="~/proj/albedo")   # across sessions
 - `running=False` means no active turn. A new child can be waiting for kernel
   preparation with an empty transcript; neither observation proves spawn failed.
   End the parent turn and wait for mail instead of cancelling on that snapshot.
+- `effort` optionally overrides a tier supported by the selected model. When
+  omitted, agent creation selects `medium` if supported; otherwise it uses the
+  first listed tier among `high`, `xhigh`, and `max`, or the last listed tier
+  when none of those are available. Models without supported tiers leave effort
+  unset. This selection does not inherit the parent's current effort or the
+  provider profile's saved effort. Unsupported explicit tiers are rejected
+  before creation; when supported tiers are available, the error lists them.
 - spawn never returns the child's answer: the answer arrives later as `<mail>` and starts the parent's next turn. a child about to end its turn without answering is reminded once (a [hook](hooks.md)); one that still ends without answering forwards its last message, marked `unreviewed`. a child whose turn fails formats the error in plain words (`daemon/child_failure.gleam`: quota exhausted, rate limit, credential, timeout, provider unavailable, or a cleaned one-line error, followed by its last message if any); when an idle parent receives a failure letter it holds 400 ms so siblings failing together merge into one grouped `unreviewed` summary (`agents stopped together: N stopped due to ...`) instead of interrupting the parent one by one. The parent's status reads `preparing` during the hold, so a client that waits for it to settle does not move on before the failure turn starts.
+
 - `verifier` is an optional shell command stored on the child's `session_family` row (up to 4096 characters). When set, normal `mail.submit` to the parent and `Stopping` while a reply is owed run the command in the child's workspace (in its own process group, 300 s timeout) and refuse with its exit status and output until it exits 0. To ask questions or clarify without completing, the child uses `await mail.request("parent", ...)`; to report an unavoidable blocker when the verifier fails, `await mail.submit("parent", ..., blocker=True)`. Mail to siblings or other sessions is unaffected. The parent (and only the parent) changes the command with `await child.set_verifier(command)` or removes it with `set_verifier(None)`; the same 4096-character limit applies, the next check uses the new value (none after a clear), and the child gets a note in its transcript so it stops working around the old one. Clear a verifier that can no longer pass, such as one that depends on a merged branch or a deleted worktree.
 - names resolve inside the family (children, siblings, parent); anything else takes a session id.
 - any session may look up and read any other: `get`, `messages`, and `search_messages` resolve names and ids the way mail does, and closed agents stay readable. cancel and close work on your own children only. `cancel(tree=True)` and `cancel_all()` stop parents before their children, so a stopped agent cannot answer by spawning, and answer the sessions that were running; they never close or delete anything. the model cannot delete an agent; it asks the user.
@@ -94,7 +102,7 @@ against this machine's pids.
 
 ## root peers, roles, and snapshots
 
-`agents.start(task, name=None, model=None, cwd=None, role=None)` creates a root peer
+`agents.start(task, name=None, model=None, cwd=None, role=None, effort=None)` creates a root peer
 rather than a child. The task is delivered as a request, and only the starter may
 close or cancel that peer. `agents.set_role(text, id=None)` stores optional free-form
 role text (trimmed to 512 characters). `agents.sessions` reports `role`,
@@ -185,7 +193,7 @@ Direct parent deletion requires a successful child lookup. Tree deletion collect
 
 `await mail.request(to, body)` creates a request; the recipient owes the sender until it sends any letter. Peer messages do not create obligations; a child still owes its parent after a task or ordinary message. `await mail.open()` returns bounded `owed` and `awaiting` entries. A letter to a session that moved to another daemon goes on there (robot-docs/workspaces.md, "mail and handles after a move"): its receipt is `queued` with `forwarding` saying where it waits (`queued for vassago, unreachable since …`), and `mail.open()` entries carry the same field. One that waits a day comes back as `not delivered: …`, which closes an open request. Names, "parent" and handles keep working across the two daemons; calls on a relative the daemon can't reach are refused with `<name> lives on <host>, which this daemon can't reach; ask from there`. `await agents.set_role(text, id=None)` stores optional trimmed metadata for workspace views; it is not prompt context.
 
-Peers are root sessions started with `await agents.start(task, name, model, cwd=None, role=None)`. They have no family parent and do not count against child limits. The starter alone may cancel or close its peers. A peer's context names its starter and tells it to answer the starter's requests with `mail.submit(<starter id>, result)`. Without it, peers answered in their last message and spent two more requests resending it as mail after the reminder. Session snapshots expose role, provenance, pinned state, and open request counts.
+Peers are root sessions started with `await agents.start(task, name, model, cwd=None, role=None, effort=None)`. They have no family parent and do not count against child limits. The starter alone may cancel or close its peers. A peer's context names its starter and tells it to answer the starter's requests with `mail.submit(<starter id>, result)`. Without it, peers answered in their last message and spent two more requests resending it as mail after the reminder. Session snapshots expose role, provenance, pinned state, and open request counts.
 
 ## Blue child opt-in
 

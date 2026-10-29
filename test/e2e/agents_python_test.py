@@ -6,7 +6,7 @@ import re
 import time
 import unittest
 
-from harness import Albedo, Provider, latest_user, python, text
+from harness import Albedo, Provider, exclusive, latest_user, python, text
 
 LEAD = """try:
     await agents.self.spawn('guess', name='guess', model='alpha/fixture-guessed')
@@ -239,6 +239,159 @@ class AgentsPythonTests(unittest.TestCase):
                 self.assertFalse(
                     any('kind="unreviewed"' in r["user"] for r in observed())
                 )
+        finally:
+            provider.close()
+
+    @exclusive
+    def test_agent_creation_uses_requested_supported_efforts(self):
+        def script(request):
+            if latest_user(request) == "set agent efforts":
+                return python(
+                    "models = await agents.models()\n"
+                    "child = await agents.self.spawn(\n"
+                    "    'child task', name='high-child', model=models[0], effort=' HIGH '\n"
+                    ")\n"
+                    "peer = await agents.start(\n"
+                    "    'peer task', 'low-peer', models[0], effort=' LOW '\n"
+                    ")\n"
+                    "default_child = await agents.self.spawn(\n"
+                    "    'default task', name='default-child', model=models[0]\n"
+                    ")\n"
+                    "try:\n"
+                    "    await agents.self.spawn(\n"
+                    "        'bad task', name='bad-child', model=models[0], effort='bogus'\n"
+                    "    )\n"
+                    "except AgentsError as error:\n"
+                    "    print('EFFORT_REJECTED', error)\n"
+                    "try:\n"
+                    "    await agents.start(\n"
+                    "        'bad peer task', 'bad-peer', models[0],\n"
+                    "        effort='bogus',\n"
+                    "    )\n"
+                    "except AgentsError as error:\n"
+                    "    print('PEER_EFFORT_REJECTED', error)\n"
+                    "try:\n"
+                    "    await agents.self.spawn(\n"
+                    "        'blank task', name='blank-child', model=models[0],\n"
+                    "        effort='   ',\n"
+                    "    )\n"
+                    "except TypeError as error:\n"
+                    "    print('BLANK_SPAWN_REJECTED', error)\n"
+                    "try:\n"
+                    "    await agents.start(\n"
+                    "        'blank peer task', 'blank-peer', models[0],\n"
+                    "        effort='   ',\n"
+                    "    )\n"
+                    "except TypeError as error:\n"
+                    "    print('BLANK_START_REJECTED', error)\n"
+                    "assert not await agents.sessions(query='bad-peer')\n"
+                    "print('BAD_PEER_NOT_CREATED')\n"
+                    "print('EFFORT_CREATED', child.name, peer.name, default_child.name, "
+                    "sorted(agent.name for agent in await agents.self.children()))"
+                )
+            return text("done")
+
+        provider = Provider(script)
+        profile = f"effort-{provider.route}"
+        providers = {
+            profile: {
+                "extension": "openai",
+                "baseUrl": provider.url,
+                "apiKey": "key",
+                "model": "o3-mini",
+                "protocol": "chat_completions",
+            }
+        }
+
+        def prepare(app):
+            (app.home / "models.json").write_text(
+                json.dumps(
+                    {
+                        "openai": {
+                            "api": provider.url,
+                            "models": {
+                                "o3-mini": {
+                                    "id": "o3-mini",
+                                    "reasoning_options": [
+                                        {
+                                            "type": "effort",
+                                            "values": ["low", "medium", "high"],
+                                        }
+                                    ],
+                                }
+                            },
+                        }
+                    }
+                )
+            )
+
+        try:
+            with Albedo(provider, providers=providers, prepare=prepare) as app:
+                lead = app.session()
+                app.prompt(lead, "set agent efforts").close()
+                app.idle(lead, timeout=60)
+
+                def efforts_seen():
+                    return {
+                        item["request"].get("reasoning_effort")
+                        for item in provider.requests
+                    }
+
+                def efforts_for_task(task):
+                    return {
+                        item["request"].get("reasoning_effort")
+                        for item in provider.requests
+                        if any(
+                            message.get("role") == "user"
+                            and 'kind="task"' in str(message.get("content", ""))
+                            and task in str(message.get("content", ""))
+                            for message in item["request"]["messages"]
+                        )
+                    }
+
+                wait_for(
+                    lambda: (
+                        {"high", "low"} <= efforts_seen()
+                        and efforts_for_task("default task") == {"medium"}
+                    ),
+                    timeout=60,
+                )
+
+                def outputs():
+                    return [
+                        str(message.get("content", ""))
+                        for item in provider.requests
+                        for message in item["request"]["messages"]
+                        if message.get("role") == "tool"
+                    ]
+
+                output = wait_for(
+                    lambda: next(
+                        (value for value in outputs() if "EFFORT_CREATED" in value),
+                        None,
+                    ),
+                    timeout=60,
+                )
+                self.assertIn(
+                    "EFFORT_CREATED high-child low-peer default-child", output
+                )
+                self.assertIn("['default-child', 'high-child']", output)
+                self.assertEqual(efforts_for_task("default task"), {"medium"})
+                self.assertIn(
+                    "EFFORT_REJECTED unsupported effort bogus; available: low, medium, high",
+                    output,
+                )
+                self.assertIn(
+                    "PEER_EFFORT_REJECTED unsupported effort bogus; available: low, medium, high",
+                    output,
+                )
+                self.assertIn(
+                    "BLANK_SPAWN_REJECTED effort must be a non-empty str", output
+                )
+                self.assertIn(
+                    "BLANK_START_REJECTED effort must be a non-empty str", output
+                )
+                self.assertIn("BAD_PEER_NOT_CREATED", output)
         finally:
             provider.close()
 
