@@ -367,6 +367,9 @@ pub fn stoppable(
               process.kill(helper)
               #(Error(types.Cancelled), ServedCall(None, None))
             })
+          // The request is built; what building it left behind need not
+          // stay on the worker's heap for the whole provider wait.
+          let _ = collect_garbage()
           let #(outcome, served) = await_stream(helper, selector, stop)
           save_call(slot, served)
           process.demonitor_process(monitor)
@@ -396,6 +399,9 @@ fn await_stream(
       }
   }
 }
+
+@external(erlang, "erlang", "garbage_collect")
+fn collect_garbage() -> Bool
 
 @external(erlang, "albedo_native", "new_id")
 fn new_id() -> String
