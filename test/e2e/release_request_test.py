@@ -41,6 +41,11 @@ class ReleaseRequestTests(unittest.TestCase):
             app.prompt(session, "again").close()
             app.idle(session)
             requests = [item["request"] for item in provider.requests]
+            self.assertEqual(
+                latest_user(provider.requests[before]["request"]),
+                "again",
+                "a lossless restore added a note to the turn",
+            )
             last_before, first_after = requests[before - 1], requests[before]
             self.assertEqual(first_after["tools"], last_before["tools"])
             self.assertEqual(

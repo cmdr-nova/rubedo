@@ -262,20 +262,20 @@ fn missed_names(missed: List(#(String, String))) -> String {
   |> string.join(", ")
 }
 
+/// What the model is told when a saved namespace came back, or nothing. A
+/// restore is lossless when no variable was missed, no job or cell ended, every
+/// definition re-ran, and the kernel reports no retained output or job book
+/// lost; it says nothing then. A state saved before the kernel reported that
+/// is not known lossless. Library-internal module state is not detectable and
+/// does not count.
 fn restored_notice(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
-) -> String {
-  case saved.missed, jobs, cells {
-    [], [], [] ->
-      "<system-note>The python namespace was restored from disk."
-      <> case saved.defs {
-        [] -> ""
-        _ -> " Functions, classes, and imports were re-run from source."
-      }
-      <> "</system-note>"
-    _, _, _ -> detailed_restored_notice(saved, jobs, cells)
+) -> Option(String) {
+  case saved.missed, jobs, cells, saved.output_lost {
+    [], [], [], Some([]) -> None
+    _, _, _, _ -> Some(detailed_restored_notice(saved, jobs, cells))
   }
 }
 
@@ -372,7 +372,7 @@ pub fn released_text(
 ) -> String {
   let prefix = "python kernel released: " <> reason <> "; "
   case saved {
-    Ok(python.Saved([_, ..] as names, missed, engine, _defs, _largest)) ->
+    Ok(python.Saved([_, ..] as names, missed, engine, _defs, _largest, _lost)) ->
       prefix
       <> int.to_string(list.length(names))
       <> " variables saved to disk"
@@ -412,10 +412,10 @@ pub fn ready(
 fn adopted(
   state: session_state.State(message),
   kernel: runtime.Session,
-  notice: String,
+  notice: Option(String),
   text: String,
 ) -> session_state.State(message) {
-  session_state.State(..state, kernel: Some(kernel), notice: Some(notice))
+  session_state.State(..state, kernel: Some(kernel), notice: notice)
   |> session_state.emit(view.note("daemon", text))
 }
 
@@ -589,7 +589,7 @@ fn upgraded(
   adopted(
     state,
     kernel,
-    upgraded_notice(carried, ended),
+    Some(upgraded_notice(carried, ended)),
     upgraded_text(carried, ended),
   )
 }
@@ -699,7 +699,7 @@ fn revive_saved(
     None -> Error(python.Invalid("session has no state file"))
   }
   case revived {
-    Ok(python.Saved([_, ..], _, _, _, _) as saved) ->
+    Ok(python.Saved([_, ..], _, _, _, _, _) as saved) ->
       adopted(
         state,
         kernel,
@@ -710,7 +710,7 @@ fn revive_saved(
       adopted(
         state,
         kernel,
-        lost_notice_for(jobs, ended),
+        Some(lost_notice_for(jobs, ended)),
         lost_text(jobs, ended),
       )
   }

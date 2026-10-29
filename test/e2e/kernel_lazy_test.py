@@ -166,12 +166,13 @@ class KernelLazyTests(unittest.TestCase):
             any("recalled 7 [1, 2, 3]" in item.get("output", "") for item in after),
             after,
         )
+        # The restore lost nothing, so the model is told nothing.
         notices = [
             json.dumps(item)
             for item in after
-            if item.get("role") == "user" and "restored from disk" in json.dumps(item)
+            if item.get("role") == "user" and "<system-note>" in json.dumps(item)
         ]
-        self.assertEqual(len(notices), 1, after)
+        self.assertEqual(notices, [], after)
 
     def test_interrupt_while_the_kernel_starts_runs_no_cell(self):
         slow = Path("/tmp") / f"albedo-slow-{time.monotonic_ns()}"

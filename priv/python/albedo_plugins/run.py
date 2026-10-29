@@ -834,6 +834,8 @@ def save_jobs(path: str) -> list[dict[str, object]]:
         )
     listing.reverse()  # newest first, as job_list answers
     sidecar = path + ".jobs.json"
+    # The first save of a home runs before the state file's own directory exists.
+    os.makedirs(os.path.dirname(sidecar) or ".", exist_ok=True)
     fd, temporary = tempfile.mkstemp(
         dir=os.path.dirname(sidecar) or ".", prefix=".jobs."
     )

@@ -114,10 +114,8 @@ class IdleReapTests(unittest.TestCase):
 
         self.turn(session, "recall them")
         prompt = latest_user(self.provider.requests[-1]["request"])
-        self.assertTrue(prompt.startswith("recall them<system-note>"), prompt)
-        self.assertIn("namespace was restored from disk", prompt)
-        self.assertNotIn("variables are gone", prompt)
-        self.assertNotIn("earlier cells are gone", prompt)
+        # A restore that lost nothing tells the model nothing.
+        self.assertEqual(prompt, "recall them")
         self.assertTrue(
             any(
                 "recalled 7 [1, 2, 3]" in item.get("output", "")
@@ -146,7 +144,7 @@ class IdleReapTests(unittest.TestCase):
             for item in self.provider.requests[-1]["request"]["input"]
         ]
         self.assertTrue(
-            any("handles helper [1] 0 true EndedJob" in output for output in outputs),
+            any("handles helper [1] 0 true Job" in output for output in outputs),
             outputs,
         )
 

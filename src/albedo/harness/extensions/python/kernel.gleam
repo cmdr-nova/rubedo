@@ -217,6 +217,9 @@ pub type Saved {
     engine: String,
     defs: List(String),
     largest: List(#(String, Int)),
+    /// Retained cell output and job book that did not come back; `None` for a
+    /// state saved before the kernel reported it, which is not known lossless.
+    output_lost: Option(List(String)),
   )
 }
 
@@ -281,6 +284,11 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
     [],
     decode.list(largest_entry),
   )
+  use output_lost <- decode.optional_field(
+    "output_lost",
+    None,
+    decode.map(names, Some),
+  )
   use failure <- decode.optional_field("error", "", decode.string)
   decode.success(case failure {
     "" ->
@@ -290,6 +298,7 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
         engine,
         defs,
         largest,
+        output_lost,
       ))
     message -> Error(Invalid(message))
   })
@@ -902,15 +911,14 @@ pub fn upgrade(
     })
     use restored <- result.try(case saved {
       None ->
-        Ok(
-          Saved(
-            [],
-            [#("namespace", "the old kernel could not save it")],
-            "",
-            [],
-            [],
-          ),
-        )
+        Ok(Saved(
+          [],
+          [#("namespace", "the old kernel could not save it")],
+          "",
+          [],
+          [],
+          None,
+        ))
       Some(snapshot) ->
         restore(kernel, path, state_timeout)
         |> result.map(fn(restored) {
