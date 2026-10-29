@@ -1,6 +1,7 @@
 """Fresh spare kernels are single-use, bounded, and never adopted across a bundle edit."""
 
 import ast
+import os
 from pathlib import Path
 import subprocess
 import socket
@@ -11,12 +12,30 @@ from harness import Albedo, Provider, alive, exclusive, python, text, wait_until
 from inspect_support import Inspection
 from kernel_support import MARKER, ModelCells, editable_daemon
 
+# An ssh that runs its command here with no environment of its own. Host
+# `oldhost` reaches a python too old for a kernel, so remote.connect degrades
+# to command mode: a connection that holds no process or descriptor.
+FAKE_SSH = """#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+target=$1
+shift
+path={path}
+[ "$target" = oldhost ] && path={old}:$path
+exec env -i HOME={home} PATH="$path" SHELL=/bin/sh /bin/sh -c "$*"
+"""
+
 
 @exclusive
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, release=False):
+    def boot(self, *, spares=1, release=False, ssh=False):
         self.cells = []
 
         def script(request):
@@ -32,6 +51,20 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 ALBEDO_KERNEL_SPARES=str(spares),
                 ALBEDO_KERNEL_RELEASE_WITH_SPARE="1" if release else "0",
             )
+            if ssh:
+                # On the daemon's PATH, so a kernel's environment is unchanged
+                # by connecting and only the connection itself can keep it.
+                local, old, home = (app.root / name for name in ("bin", "old", "rhome"))
+                for directory in (local, old, home):
+                    directory.mkdir()
+                path = f"{app.daemon.env['PATH']}"
+                (local / "ssh").write_text(
+                    FAKE_SSH.format(path=path, old=old, home=home)
+                )
+                (old / "python3").write_text("#!/bin/sh\necho 3.9\n")
+                for script in (local / "ssh", old / "python3"):
+                    script.chmod(0o755)
+                app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
@@ -203,6 +236,22 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertEqual(self.value("await _page.evaluate('1+1')"), 2)
         self.value("await _browser.close()\ndel _page, _browser\n42")
         wait_until(lambda: not alive(pid), 15, "a closed browser pinned its kernel")
+
+    def test_open_remote_connection_survives_turn_end(self):
+        self.boot(release=True, ssh=True)
+        self.ready()
+        pid = self.value(
+            "_rem = await remote.connect('oldhost')\nassert _rem._stdin is None\nos.getpid()"
+        )
+        time.sleep(1.2)
+        self.assertTrue(alive(pid), "an open remote connection was ended")
+        self.assertEqual(
+            self.value("(os.getpid(), len(remote.connections()))"), (pid, 1)
+        )
+        self.value("await _rem.close()\ndel _rem\n42")
+        wait_until(
+            lambda: not alive(pid), 15, "a closed remote connection pinned its kernel"
+        )
 
     def test_spare_is_adopted_released_once_and_refilled(self):
         self.boot(release=True)
