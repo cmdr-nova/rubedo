@@ -201,6 +201,14 @@ window), widening is the fix.
 
 ## registry host lookup
 
+While the registry is open it publishes its runtime host in `albedo_registry_host`
+(a `albedo_registry` table), and `registry.host` reads it without a call; a
+session already running is likewise answered from `albedo_sessions` by
+`registry.lookup`. Shutdown withdraws the host first, so every later read falls
+back to the actor and gets its closed-daemon error. Only a session that must
+start goes through the actor. With 8,000 concurrent clients the host+lookup pair
+took 19.3 ms median through the actor and under 1 µs read directly.
+
 `daemon/registry.host` owns the five-second runtime-host lookup. Callers retain
 `Result(Runtime, String)` and map failures at the HTTP boundary. Reuse this
 function rather than sending `Host` with a local copy of its timeout. Timer-driven operation and creation-receipt pruning runs on the single scheduling worker, not on the registry, so pruning behind a writer does not block host and loaded-session lookups. Session activation still registers its live owner on the writer, serialized with deletion claims, and can delay registry requests while that writer is busy. Page

@@ -393,6 +393,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       // caller queued behind the drain gets an answer, not a dead callee.
       let workers = workers(state)
       let host = state.host
+      withdraw_host(process.self())
       process.spawn_unlinked(fn() {
         drain_within(deadline_ms, fn(step) {
           case stop_kernels {
@@ -548,6 +549,10 @@ pub fn start(
     let stage = case process.is_alive(store.owner(ledger)) {
       True -> Open
       False -> Orphaned
+    }
+    case stage {
+      Open -> publish_host(process.self(), host)
+      _ -> Nil
     }
     use saved <- result.try(case stage {
       Open -> conversation.list(ledger)
@@ -1522,16 +1527,42 @@ fn call(
   |> result.flatten
 }
 
+/// The host is read from a table the open registry publishes; a closing or
+/// absent registry has withdrawn it, and the actor then answers with its error.
 pub fn host(registry: Subject(Message)) -> Result(runtime.Runtime, String) {
-  call(registry, Host)
+  case published_host(registry) {
+    Ok(host) -> Ok(host)
+    Error(_) -> call(registry, Host)
+  }
 }
 
+/// A session already running is answered from the live table, without the
+/// registry actor; only a session that must start goes through it.
 pub fn lookup(
   registry: Subject(Message),
   id: String,
 ) -> Result(session.Session, String) {
-  call(registry, Lookup(id, _))
+  case published_host(registry), session.live(id) {
+    Ok(_), Some(worker) -> Ok(worker)
+    _, _ -> call(registry, Lookup(id, _))
+  }
 }
+
+fn published_host(registry: Subject(Message)) -> Result(runtime.Runtime, Nil) {
+  case process.subject_owner(registry) {
+    Ok(pid) -> find_host(pid)
+    Error(_) -> Error(Nil)
+  }
+}
+
+@external(erlang, "albedo_registry_host", "publish")
+fn publish_host(registry: process.Pid, host: runtime.Runtime) -> Nil
+
+@external(erlang, "albedo_registry_host", "withdraw")
+fn withdraw_host(registry: process.Pid) -> Nil
+
+@external(erlang, "albedo_registry_host", "find")
+fn find_host(registry: process.Pid) -> Result(runtime.Runtime, Nil)
 
 pub fn existing(
   registry: Subject(Message),

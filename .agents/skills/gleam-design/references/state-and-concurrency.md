@@ -113,6 +113,8 @@ Prefer compact work inputs and results over sending an entire evolving graph on 
 
 Compact quiet port owners and forwarding relays after frame bursts, not only on process exit. Albedo's 50-agent probe reclaimed 0.36–0.58 MiB per kernel owner and 0.22–0.41 MiB per socket relay with 100 ms quiet hibernation. The quiet interval determines when to reclaim garbage; a message wakes the process immediately.
 
+Read-mostly facts that every request asks an actor for belong in a table the actor publishes while it is open and withdraws before it closes, with the actor as fallback. Albedo's registry host and live-session lookups went from 19.3 ms median (8,000 concurrent callers queued on one actor) to under 1 µs. Withdraw first on shutdown so readers fall back to the actor's refusal instead of reading a closing owner.
+
 Use `persistent_term` only after establishing that updates are rare and accepting its update costs. It is optimized for reads; replacing complex values can induce VM-wide garbage-collection work. It is not a default store for changing sessions or per-token state. [E03]
 
 Put changing rate-limit marks and TTL results in lifetime-owned ETS, not compound persistent terms. In albedo's OTP 29 probe with 8,000 parked processes, 200 account-limit updates took 4.66 ms with persistent-term map replacement and 0.49 ms with ETS. ETS added about 28 ns per lookup. Use a separate entry per independently updated key; replacing a whole shared map also loses concurrent updates. Keep expired-entry cleanup and owner lifetime explicit.
