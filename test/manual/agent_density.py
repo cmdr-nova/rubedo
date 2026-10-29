@@ -1,0 +1,271 @@
+"""Measure private-daemon agent density and first-cell latency, without a real model.
+
+Run with nix develop -c python3 test/manual/agent_density.py --agents 50
+--output /tmp/density/baseline-50.json. ALBEDO_TEST_DAEMON may name a snapshot.
+The default keeps kernels resident; --idle-seconds and --settle test reaping.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import ctypes
+import json
+import math
+from pathlib import Path
+import platform
+import sqlite3
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test/e2e"))
+import harness  # noqa: E402
+from harness import Albedo, Daemon, Provider, latest_user, python, text  # noqa: E402
+from inspect_support import Inspection  # noqa: E402
+
+DEFINE = """import fractions
+answer = 7
+rows = [1, 2, 3]
+def helper(x):
+    return fractions.Fraction(x, answer)
+print('DENSITY_READY')
+"""
+RECALL = "assert helper(21) == 3 and rows == [1, 2, 3]; print('DENSITY_OK')"
+
+
+def process_bytes(pid):
+    """Physical footprint on Darwin, proportional resident bytes on Linux."""
+    if sys.platform == "darwin":
+        buffer = ctypes.create_string_buffer(96)
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if libproc.proc_pid_rusage(pid, 0, buffer) != 0:
+            raise OSError(f"cannot read footprint of pid {pid}")
+        return struct.unpack_from("=Q", buffer.raw, 72)[0]
+    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+        if line.startswith("Pss:"):
+            return int(line.split()[1]) * 1024
+    raise RuntimeError(f"no PSS for pid {pid}")
+
+
+def processes(app):
+    listing = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
+    result = [{"pid": app.connection["pid"], "kind": "daemon"}]
+    for line in listing.splitlines():
+        pid, command = line.strip().split(None, 1)
+        if str(app.home) + "/run/" in command and any(
+            name in command for name in ("albedo_kernel.py", "albedo_bridge.py")
+        ):
+            result.append(
+                {
+                    "pid": int(pid),
+                    "kind": "kernel" if "albedo_kernel.py" in command else "bridge",
+                }
+            )
+    return result
+
+
+def measure(app, label, count, baseline):
+    items = processes(app)
+    for item in items:
+        item["bytes"] = process_bytes(item["pid"])
+    total = sum(item["bytes"] for item in items)
+    memory = Inspection(app).evaluate(
+        "io:put_chars(json:encode(maps:from_list(Call(erlang, memory, []))))"
+    )
+    result = {
+        "state": label,
+        "agents": count,
+        "total_bytes": total,
+        "marginal_bytes_per_agent": (total - baseline) / count,
+        "processes": items,
+        "beam": json.loads(memory),
+    }
+    print(
+        json.dumps(
+            {
+                key: value
+                for key, value in result.items()
+                if key not in ("processes", "beam")
+            }
+        ),
+        flush=True,
+    )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agents", type=int, default=1)
+    parser.add_argument("--samples", type=int, default=10)
+    parser.add_argument("--idle-seconds", type=int, default=3600)
+    parser.add_argument("--settle", type=float, default=0.2)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.agents < 1 or args.samples < 1:
+        parser.error("agents and samples must be positive")
+    harness.snapshot_daemon()
+    daemon = Daemon("density")
+    release_model = threading.Event()
+    condition = threading.Condition()
+    finished = {}
+    held = set()
+    failures = []
+    recipient = ""
+    gate = daemon.root / "cell-gate"
+
+    def script(request):
+        prompt = latest_user(request).split("<system-note>")[0]
+        if request["input"][-1].get("role") == "user":
+            if prompt.startswith("define:"):
+                return python(DEFINE)
+            if prompt.startswith("recall:"):
+                return python(RECALL)
+            if prompt.startswith("mail:"):
+                return python(f"await mail.request({recipient!r}, 'density waiting')")
+            if prompt.startswith("model:"):
+                with condition:
+                    held.add(prompt)
+                    condition.notify_all()
+                if not release_model.wait(300):
+                    failures.append("model gate timed out")
+                return text("released")
+            if prompt.startswith("cell:"):
+                return python(
+                    "while not Path(" + repr(str(gate)) + ").exists():\n"
+                    "    await asyncio.sleep(0.05)\n" + RECALL,
+                    timeout_ms=300000,
+                )
+        output = "".join(item.get("output", "") for item in request["input"])
+        if prompt.startswith("recall:") and "DENSITY_OK" not in output:
+            failures.append(f"namespace round-trip failed: {prompt}: {output}")
+        with condition:
+            finished[prompt] = time.perf_counter()
+            condition.notify_all()
+        return text("ok")
+
+    def prepare(app):
+        app.env.update(
+            ALBEDO_INSPECT="1",
+            ALBEDO_IDLE_SECONDS=str(args.idle_seconds),
+            ALBEDO_CELL_BACKGROUND_SECONDS="0.2",
+        )
+
+    provider = Provider(script, chunk_size=100000)
+    result = {
+        "platform": platform.platform(),
+        "python": sys.version,
+        "commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip(),
+        "metric": "phys_footprint" if sys.platform == "darwin" else "pss",
+        "options": {**vars(args), "output": str(args.output)},
+        "states": [],
+    }
+    try:
+        with (
+            harness.on_daemon(daemon),
+            Albedo(provider, protocol="responses", prepare=prepare) as app,
+        ):
+            recipient = app.session()
+            turn_prompt = "recipient warmup"
+            app.prompt(recipient, turn_prompt).close()
+            app.idle(recipient)
+            baseline = sum(process_bytes(item["pid"]) for item in processes(app))
+            result["empty_daemon_bytes"] = baseline
+            sessions = [app.session() for _ in range(args.agents)]
+            result["states"].append(measure(app, "created", args.agents, baseline))
+
+            def turn(pair):
+                session, prompt = pair
+                app.prompt(session, prompt).close()
+                app.idle(session, timeout=180)
+
+            def turns(state):
+                with ThreadPoolExecutor(max_workers=min(8, args.agents)) as pool:
+                    list(
+                        pool.map(
+                            turn,
+                            [
+                                (session, f"{state}:{index}")
+                                for index, session in enumerate(sessions)
+                            ],
+                        )
+                    )
+
+            turns("define")
+            time.sleep(args.settle)
+            result["states"].append(measure(app, "resting", args.agents, baseline))
+            latencies = []
+            for index in range(args.samples):
+                prompt = f"recall:{index}"
+                started = time.perf_counter()
+                app.prompt(sessions[index % len(sessions)], prompt).close()
+                with condition:
+                    if not condition.wait_for(lambda: prompt in finished, timeout=60):
+                        raise AssertionError("first cell result timed out")
+                    latencies.append((finished[prompt] - started) * 1000)
+                app.idle(sessions[index % len(sessions)])
+                time.sleep(args.settle)
+            ordered = sorted(latencies)
+            result["first_cell_ms"] = {
+                "samples": latencies,
+                "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
+                "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
+            }
+            turns("mail")
+            time.sleep(args.settle)
+            result["states"].append(measure(app, "waiting_mail", args.agents, baseline))
+            for index, session in enumerate(sessions):
+                app.prompt(session, f"model:{index}").close()
+            with condition:
+                if not condition.wait_for(
+                    lambda: len(held) == args.agents, timeout=180
+                ):
+                    raise AssertionError(f"only {len(held)} model waits admitted")
+            time.sleep(args.settle)
+            result["states"].append(
+                measure(app, "waiting_model", args.agents, baseline)
+            )
+            release_model.set()
+            for session in sessions:
+                app.idle(session, timeout=180)
+            turns("cell")
+            with sqlite3.connect(app.home / "albedo.sqlite") as database:
+                result["running_kernel_links"] = database.execute(
+                    "SELECT count(*) FROM kernel_links"
+                ).fetchone()[0]
+            result["states"].append(measure(app, "running_cell", args.agents, baseline))
+            gate.touch()
+            for session in sessions:
+                app.idle(session, timeout=180)
+            result["namespace_correct"] = not failures
+            if failures:
+                raise AssertionError(failures)
+            print(json.dumps(result["first_cell_ms"]), flush=True)
+    finally:
+        release_model.set()
+        gate.touch()
+        daemon.shutdown()
+        deadline = time.monotonic() + 10
+        while True:
+            leftovers = subprocess.check_output(
+                ["ps", "-axo", "pid=,command="], text=True
+            )
+            result["cleanup_remaining"] = [
+                line for line in leftovers.splitlines() if str(daemon.home) in line
+            ]
+            if not result["cleanup_remaining"] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
+        if result["cleanup_remaining"]:
+            raise AssertionError(result["cleanup_remaining"])
+
+
+if __name__ == "__main__":
+    main()
