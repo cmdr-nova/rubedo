@@ -243,6 +243,9 @@ func (m ChatModel) header(width int) string {
 	if m.Effort != "" {
 		model += ":" + m.Effort
 	}
+	if m.Fast {
+		model += "  ϟ"
+	}
 	counts := m.glanceCounts()
 	folds := pathFolds(workspace)
 	type layout struct {

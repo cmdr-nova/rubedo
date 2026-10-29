@@ -125,6 +125,7 @@ type ChatModel struct {
 	Host                string // the label of a remote workspace's host; "" when local
 	Model               string
 	Effort              string
+	Fast                bool
 	Provider            string
 	CopyStatus          string
 	settledToolLabel    string
@@ -273,6 +274,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 		Host:         sessionHost(*session),
 		Model:        session.Model,
 		Effort:       session.Effort,
+		Fast:         session.Fast,
 		Provider:     session.Provider,
 		Glances:      session.Glances,
 		client:       client,

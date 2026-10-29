@@ -54,6 +54,8 @@ func init() {
 		shotState{name: "settled-cjk-title", view: func(w, h int) string {
 			return renderSettledChatShot("東京e\u0301界のファイルを検索する", "# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
 		}},
+		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
+		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
 	)
 }
@@ -86,6 +88,14 @@ func renderSettledChatShot(title, code string, width, height int) string {
 	})
 	m.SetSize(width, height)
 	m.refreshViewportContent()
+	return m.View()
+}
+
+func renderFastChatShot(fast bool, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/work", Model: "claude-opus-5-5", Effort: "high", Fast: fast}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.SetSize(width, height)
 	return m.View()
 }
 

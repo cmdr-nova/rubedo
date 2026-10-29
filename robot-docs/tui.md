@@ -104,6 +104,8 @@ the transcript keeps a window, not the whole session: `settledLines` holds at mo
 
 ## the frame
 
+the chat header keeps the model and optional reasoning effort at the right of its title rule. when the persisted session fast flag is true it adds a small `⚡` after `model:effort`; off is unchanged. the flag comes from the session snapshot and the daemon's normal pushed session updates, not a client-side probe.
+
 the chat's frame is one string: header, notices, the transcript pane, the status line, the chips, the composer, the command menu and the footer, joined and padded. three pieces cost more than building all the rest, so each is built once per change and reused (`frameCache` in `chat_view.go`):
 
 - the transcript body: the viewport's rows padded to the pane's width with the glance column appended beside them (`joinBody`), cached on the pane's rows, its width and the column.

@@ -235,6 +235,7 @@
   const label = $derived(
     [
       shownModel ?? 'model',
+      session.fast ? 'Fast mode on' : null,
       shownEffort ? `effort: ${shownEffort}` : null,
       queued ? (problem ? 'model choice not saved' : 'queued for next turn') : null,
       problem || null,
@@ -351,6 +352,16 @@
   {/if}
 {/snippet}
 
+{#snippet fastIndicator()}
+  {#if session.fast}
+    <span class="fast-indicator" title="Fast mode on" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m13 2-9 12h7l-1 8 10-12h-7z" />
+      </svg>
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet choicePane()}
   {#if open}
     <div
@@ -387,6 +398,7 @@
         <button type="button" class="model-pick-row model-chip" aria-expanded={open} aria-label={label} onclick={show}>
           <span class="mp-left">
             <span class="mp-name">{shownModel ?? 'model'}</span>
+            {@render fastIndicator()}
             {#if shownProfile}
               <span class="mp-prof">{shownProfile}</span>
             {/if}
@@ -426,6 +438,7 @@
       onclick={show}
     >
       <span class="name">{shownModel ?? 'model'}</span>
+      {@render fastIndicator()}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
       {#if usage}
         <span class="sep" aria-hidden="true">·</span>
@@ -460,7 +473,7 @@
         </span>
       {/if}
     </button>
-    {#if !open && (problem || contextLine)}
+    {#if !open && (problem || contextLine || session.fast)}
       <div
         class="tip"
         class:down
@@ -469,6 +482,7 @@
         style:transform={shift ? `translateX(${shift}px)` : undefined}
         role="tooltip"
       >
+        {#if session.fast}<div>Fast mode on</div>{/if}
         {#if problem}<div class="tip-problem">{problem}</div>{/if}
         {#if contextLine}{@render meterContent()}{/if}
       </div>
@@ -519,6 +533,12 @@
     border-radius: 8px;
     cursor: pointer;
     transition: background-color 120ms ease, color 120ms ease;
+  }
+  .fast-indicator {
+    display: inline-flex;
+    flex: none;
+    align-self: center;
+    color: var(--accent);
   }
   .model-chip.has-effort {
     height: 28px;
