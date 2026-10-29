@@ -2276,7 +2276,6 @@ fn handle(
           kernel: None,
           released: Some(kernel),
           releasing: None,
-          context: session_state.unprepared(),
         )
           |> session_state.emit(view.note(
             "daemon",

@@ -401,6 +401,12 @@ class Daemon:
             self.env["ALBEDO_DAEMON"] = _executable
         if "ALBEDO_TEST_CLI" in os.environ:
             self.env["ALBEDO_TEST_CLI"] = os.environ["ALBEDO_TEST_CLI"]
+        # Opt-in: NAME=VALUE pairs, space separated, for every test daemon, so
+        # the whole suite can run under a non-default daemon setting. A test's
+        # own `prepare` still overrides them.
+        for pair in os.environ.get("ALBEDO_E2E_DAEMON_ENV", "").split():
+            name, _, value = pair.partition("=")
+            self.env[name] = value
         # A (soft, hard) open-file limit the CLI, and so the daemon it boots,
         # starts under; None passes on the test process's own.
         self.open_files = None
