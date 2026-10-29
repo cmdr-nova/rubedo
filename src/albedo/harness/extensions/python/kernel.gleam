@@ -21,6 +21,21 @@ import gleam/string
 
 pub type Kernel
 
+pub type Spare
+
+/// Last published live cells and jobs; unknown never means idle.
+@external(erlang, "albedo_python", "live_work")
+pub fn live_work(kernel: Kernel) -> Result(Int, Nil)
+
+@external(erlang, "albedo_python", "start_spare")
+pub fn start_spare(owner: process.Pid) -> Result(Spare, Error)
+
+@external(erlang, "albedo_python", "stop_spare")
+pub fn stop_spare(spare: Spare) -> Result(Nil, String)
+
+@external(erlang, "albedo_python", "spare_current")
+pub fn spare_current(spare: Spare) -> Bool
+
 pub type Observation {
   Observation(
     instance_id: String,
@@ -113,6 +128,7 @@ type Boot {
     owned: String,
     fresh: Bool,
     remote: Option(Remote),
+    spare: Option(Spare),
   )
 }
 
@@ -201,6 +217,9 @@ pub type Saved {
     engine: String,
     defs: List(String),
     largest: List(#(String, Int)),
+    /// Retained cell output and job book that did not come back; `None` for a
+    /// state saved before the kernel reported it, which is not known lossless.
+    output_lost: Option(List(String)),
   )
 }
 
@@ -265,6 +284,11 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
     [],
     decode.list(largest_entry),
   )
+  use output_lost <- decode.optional_field(
+    "output_lost",
+    None,
+    decode.map(names, Some),
+  )
   use failure <- decode.optional_field("error", "", decode.string)
   decode.success(case failure {
     "" ->
@@ -274,6 +298,7 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
         engine,
         defs,
         largest,
+        output_lost,
       ))
     message -> Error(Invalid(message))
   })
@@ -501,10 +526,47 @@ pub fn open(
   host: fn(String, Dynamic) -> String,
   modules: List(String),
 ) -> Result(#(Kernel, Opened), Error) {
+  open_with_spare(store, session, cwd, host, modules, None)
+}
+
+/// Open the session's kernel, consuming the supplied spare on every outcome.
+pub fn open_with_spare(
+  store: store.Store,
+  session: String,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+  spare: Option(Spare),
+) -> Result(#(Kernel, Opened), Error) {
+  let opened = open_inner(store, session, cwd, host, modules, spare)
+  let cleanup = case spare {
+    Some(spare) -> stop_spare(spare)
+    None -> Ok(Nil)
+  }
+  case cleanup {
+    Ok(_) -> opened
+    Error(reason) -> Error(Unavailable("spare cleanup failed: " <> reason))
+  }
+}
+
+fn open_inner(
+  store: store.Store,
+  session: String,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+  spare: Option(Spare),
+) -> Result(#(Kernel, Opened), Error) {
   use _ <- result.try(
     reconcile_stages(store, session) |> result.map_error(Unavailable),
   )
-  use #(modules, runs, boot) <- result.try(booter(store, cwd, host, modules))
+  use #(modules, runs, boot) <- result.try(booter_with_spare(
+    store,
+    cwd,
+    host,
+    modules,
+    spare,
+  ))
   case reattach(store, session, cwd, modules, boot) {
     Ok(kernel) -> Ok(#(kernel, Attached))
     Error(Nil) -> {
@@ -620,6 +682,23 @@ fn booter(
   ),
   Error,
 ) {
+  booter_with_spare(store, cwd, host, modules, None)
+}
+
+fn booter_with_spare(
+  store: store.Store,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+  spare: Option(Spare),
+) -> Result(
+  #(
+    String,
+    Result(String, Error),
+    fn(link.Record, Bool) -> Result(Kernel, Error),
+  ),
+  Error,
+) {
   use #(python, bridge) <- result.try(paths())
   use #(path, runs, reach) <- result.try(place(cwd))
   let modules = json.to_string(json.array(modules, json.string))
@@ -642,6 +721,7 @@ fn booter(
         owned: record.owned,
         fresh: fresh,
         remote: remote,
+        spare: spare,
       ))
     }),
   )
@@ -831,21 +911,21 @@ pub fn upgrade(
     })
     use restored <- result.try(case saved {
       None ->
-        Ok(
-          Saved(
-            [],
-            [#("namespace", "the old kernel could not save it")],
-            "",
-            [],
-            [],
-          ),
-        )
+        Ok(Saved(
+          [],
+          [#("namespace", "the old kernel could not save it")],
+          "",
+          [],
+          [],
+          None,
+        ))
       Some(snapshot) ->
         restore(kernel, path, state_timeout)
         |> result.map(fn(restored) {
           Saved(
             ..restored,
-            missed: list.append(snapshot.missed, restored.missed),
+            // The restore reports the save's skips again.
+            missed: list.unique(list.append(snapshot.missed, restored.missed)),
             largest: snapshot.largest,
           )
         })

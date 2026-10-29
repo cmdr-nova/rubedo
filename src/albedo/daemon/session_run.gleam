@@ -61,6 +61,10 @@ pub type Messages(message) {
     compacting: fn(String, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
+    acquire: fn(
+      String,
+      Subject(Result(#(runtime.Session, Option(String)), String)),
+    ) -> message,
     boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
       message,
   )
@@ -279,6 +283,22 @@ pub fn drain_fn(
   }
 }
 
+/// The session's kernel for the call about to run. The session answers once
+/// one is live, booting or adopting one if it holds none, and refuses a run
+/// that was cancelled meanwhile.
+fn acquire_fn(
+  owner: Subject(message),
+  run_id: String,
+  messages: Messages(message),
+) -> fn() -> Result(#(runtime.Session, Option(String)), String) {
+  fn() {
+    confirm(owner, "python kernel", waiting: 185_000, sending: messages.acquire(
+      run_id,
+      _,
+    ))
+  }
+}
+
 /// Bookkeeping the turn can go on without: a stalled session actor must not
 /// kill the turn over it; fire and forget after the bound.
 fn report(owner: Subject(message), make: fn(Subject(Nil)) -> message) -> Nil {
@@ -286,10 +306,9 @@ fn report(owner: Subject(message), make: fn(Subject(Nil)) -> message) -> Nil {
   Nil
 }
 
-/// How often a worker waiting on the provider checks its run's stop latch.
-/// The check is one atomic read, so the cost is wakeups, and an interrupt
-/// settles within one interval of the latch going up.
-const stop_poll_ms = 25
+/// How often a waiting worker reads its latch anyway. A cancel wakes it at
+/// once (`turn.select_stop`); this only bounds a wake that went missing.
+const stop_poll_ms = 60_000
 
 type ServedCall {
   ServedCall(account: Option(String), explanation: Option(String))
@@ -341,12 +360,12 @@ pub fn stoppable(
             })
           let selector =
             process.new_selector()
-            |> process.select_map(answer, fn(outcome) { outcome })
-            |> process.select_specific_monitor(monitor, fn(_) {
-              process.unlink(helper)
-              process.kill(helper)
-              #(Error(types.Cancelled), ServedCall(None, None))
-            })
+            |> process.select_map(answer, Ok)
+            |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+            |> turn.select_stop(Error(Nil))
+          // The request is built; what building it left behind need not
+          // stay on the worker's heap for the whole provider wait.
+          let _ = collect_garbage()
           let #(outcome, served) = await_stream(helper, selector, stop)
           save_call(slot, served)
           process.demonitor_process(monitor)
@@ -357,25 +376,37 @@ pub fn stoppable(
   )
 }
 
+/// The helper's answer, or `Cancelled` once the run is stopped or its session
+/// is gone (the selector answers `Error(Nil)` for both).
 fn await_stream(
   helper: process.Pid,
-  selector: process.Selector(#(Result(types.Turn, types.Error), ServedCall)),
+  selector: process.Selector(
+    Result(#(Result(types.Turn, types.Error), ServedCall), Nil),
+  ),
   stop: turn.Latch,
 ) -> #(Result(types.Turn, types.Error), ServedCall) {
   case turn.raised(stop) {
-    True -> {
-      // Unlink before killing so the helper's forced exit cannot kill its worker.
-      process.unlink(helper)
-      process.kill(helper)
-      #(Error(types.Cancelled), ServedCall(None, None))
-    }
+    True -> abandon(helper)
     False ->
       case process.selector_receive(selector, stop_poll_ms) {
-        Ok(outcome) -> outcome
+        Ok(Ok(outcome)) -> outcome
+        Ok(Error(Nil)) -> abandon(helper)
         Error(Nil) -> await_stream(helper, selector, stop)
       }
   }
 }
+
+fn abandon(
+  helper: process.Pid,
+) -> #(Result(types.Turn, types.Error), ServedCall) {
+  // Unlink before killing so the helper's forced exit cannot kill its worker.
+  process.unlink(helper)
+  process.kill(helper)
+  #(Error(types.Cancelled), ServedCall(None, None))
+}
+
+@external(erlang, "erlang", "garbage_collect")
+fn collect_garbage() -> Bool
 
 @external(erlang, "albedo_native", "new_id")
 fn new_id() -> String
@@ -385,7 +416,7 @@ fn label(kind: String, id: String) -> Nil
 
 pub fn start(
   state: session_state.State(message),
-  kernel: runtime.Session,
+  prepared: runtime.Prepared,
   client: extension.Upstream,
   model_history: List(types.Input),
   work: turn.Work,
@@ -407,7 +438,8 @@ pub fn start(
       state.info.model,
       state.info.effort,
       state.host,
-      kernel,
+      prepared,
+      acquire_fn(owner, run_id, messages),
       state.pin,
       client,
       publish_fn(owner, run_id, messages, stop, waiting: 30_000),

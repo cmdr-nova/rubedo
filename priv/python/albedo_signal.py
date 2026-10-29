@@ -11,6 +11,7 @@ verdict.
 from __future__ import annotations
 
 import signal
+import threading
 
 import asyncio
 import json
@@ -53,19 +54,17 @@ def target(spec: object) -> albedo_proc.Group:
     )
 
 
-def supervise(request: object) -> dict[str, object]:
+async def supervise_async(request: object) -> dict[str, object]:
     if not isinstance(request, dict):
         raise ValueError("request must be an object")
     specs = request.get("targets")
     if not isinstance(specs, list):
         raise ValueError("request needs a target list")
     targets = [target(spec) for spec in specs]
-    endings = asyncio.run(
-        albedo_proc.terminate(
-            targets,
-            term=budget(request, "term_ms", TERM_MS),
-            kill=budget(request, "kill_ms", KILL_MS),
-        )
+    endings = await albedo_proc.terminate(
+        targets,
+        term=budget(request, "term_ms", TERM_MS),
+        kill=budget(request, "kill_ms", KILL_MS),
     )
     return {
         "targets": [
@@ -73,6 +72,49 @@ def supervise(request: object) -> dict[str, object]:
             for spec, ending in zip(specs, endings)
         ]
     }
+
+
+def supervise(request: object) -> dict[str, object]:
+    return asyncio.run(supervise_async(request))
+
+
+async def serve() -> None:
+    """Answer one JSON request per stdin line until end of input.
+
+    The daemon keeps one of these running, so a stop does not pay for an
+    interpreter start. Requests run concurrently; each answer is one stdout line
+    carrying the request's id. The first line says the interpreter is ready.
+    """
+    loop = asyncio.get_running_loop()
+    lines: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def read() -> None:
+        for line in sys.stdin:
+            loop.call_soon_threadsafe(lines.put_nowait, line)
+        loop.call_soon_threadsafe(lines.put_nowait, None)
+
+    threading.Thread(target=read, daemon=True).start()
+
+    async def answer(line: str) -> None:
+        identity = None
+        try:
+            message = json.loads(line)
+            identity = message["id"]
+            reply: dict[str, object] = {
+                "ok": True,
+                **await supervise_async(message["request"]),
+            }
+        except Exception as error:
+            reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        print(json.dumps({"id": identity, "answer": reply}), flush=True)
+
+    print(json.dumps({"ready": True}), flush=True)
+    running: set[asyncio.Task[None]] = set()
+    while (line := await lines.get()) is not None:
+        task = asyncio.create_task(answer(line))
+        running.add(task)
+        task.add_done_callback(running.discard)
+    await asyncio.gather(*running)
 
 
 def main(request: str) -> int:
@@ -87,6 +129,9 @@ def main(request: str) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--serve"]:
+        asyncio.run(serve())
+        sys.exit(0)
     # Default SIGALRM terminates even a wedged interpreter; no Python handler.
     # The owning port waits longer than this before reporting a helper timeout.
     signal.signal(signal.SIGALRM, signal.SIG_DFL)

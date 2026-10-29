@@ -1,20 +1,27 @@
 """A Python crash injects exactly one reset notice without corrupting history; a
-daemon crash leaves the detached kernel alive, so it injects only the line that
-says nothing was lost."""
+daemon crash leaves a kernel with live work alive, so its next cell is told the
+kernel reattached and the work carried on."""
 
 import json
 import urllib.error
 import unittest
 
-from harness import latest_user
-from harness import Albedo, Provider, exclusive, python, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    is_note,
+    prompt_text,
+    python,
+    text,
+    turn_notes,
+)
 
 NOTICE = (
     "<system-note>The python kernel got reset and all variables are lost</system-note>"
 )
 REATTACHED = (
-    "<system-note>The python kernel reattached; its variables and jobs carried on."
-    " Nothing was running.</system-note>"
+    "<system-note>The python kernel reattached; its variables and jobs carried on"
 )
 
 
@@ -22,13 +29,20 @@ REATTACHED = (
 @exclusive
 class KernelResetTests(unittest.TestCase):
     def setUp(self):
+        cells = {
+            # A live job holds the kernel through the crash, as a user's would.
+            "first prompt": "job = run('sleep', '60')\nanswer = 7",
+            "after restart": "print(answer, job.exit_code)",
+            "lose kernel": "await job.stop()\nimport os; os._exit(1)",
+            "recover kernel": "print('kernel-ready')",
+        }
+
         def script(request):
-            if request["input"][-1].get("role") == "user":
-                prompt = latest_user(request)
-                if prompt == "lose kernel":
-                    return python("import os; os._exit(1)")
-                if prompt == "recover kernel" + NOTICE:
-                    return python("print('kernel-ready')")
+            last = request["input"][-1]
+            if last.get("role") == "user" and not is_note(last):
+                code = cells.get(prompt_text(request))
+                if code is not None:
+                    return python(code)
             return text("ok")
 
         self.provider = Provider(script)
@@ -38,38 +52,37 @@ class KernelResetTests(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
 
     def turn(self, session, prompt):
+        """The notes the model saw in this turn."""
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
-        return latest_user(self.provider.requests[-1]["request"])
+        return turn_notes(self.provider.requests[-1]["request"])
 
-    def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_none(self):
+    def outputs(self):
+        return [
+            item.get("output", "")
+            for item in self.provider.requests[-1]["request"]["input"]
+            if item.get("type") == "function_call_output"
+        ]
+
+    def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_reattaches(self):
         app = self.app
         session = app.session()
-        self.assertEqual(self.turn(session, "first prompt"), "first prompt")
+        self.assertEqual(self.turn(session, "first prompt"), [])
         unused = app.session()
         app.restart(crash=True)
-        self.assertEqual(
-            self.turn(unused, "unused session's first prompt"),
-            "unused session's first prompt",
-        )
+        self.assertEqual(self.turn(unused, "unused session's first prompt"), [])
         with self.assertRaises(urllib.error.HTTPError) as rejected:
             app.prompt(session, "   ").close()
         self.assertEqual(rejected.exception.code, 400)
-        self.assertEqual(
-            self.turn(session, "after restart"), "after restart" + REATTACHED
-        )
-        self.assertEqual(self.turn(session, "ordinary turn"), "ordinary turn")
-        self.assertEqual(self.turn(session, "lose kernel"), "lose kernel")
-        self.assertEqual(
-            self.turn(session, "recover kernel"), "recover kernel" + NOTICE
-        )
-        self.assertTrue(
-            any(
-                "kernel-ready" in item.get("output", "")
-                for item in self.provider.requests[-1]["request"]["input"]
-            )
-        )
-        self.assertEqual(self.turn(session, "still alive"), "still alive")
+        [reattached] = self.turn(session, "after restart")
+        self.assertTrue(reattached.startswith(REATTACHED), reattached)
+        self.assertIn("Jobs still running", reattached)
+        self.assertIn("7 None", self.outputs()[-1])
+        self.assertEqual(self.turn(session, "ordinary turn"), [])
+        self.assertEqual(self.turn(session, "lose kernel"), [])
+        self.assertEqual(self.turn(session, "recover kernel"), [NOTICE])
+        self.assertIn("kernel-ready", self.outputs()[-1])
+        self.assertEqual(self.turn(session, "still alive"), [])
         users = [
             part["text"]
             for entry in app.history(session)["items"]

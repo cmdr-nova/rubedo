@@ -21,15 +21,13 @@ pub fn try_call(
   case process.subject_owner(subject) {
     Error(_) -> Error(CalleeDown)
     Ok(callee) -> {
-      let reply = process.new_subject()
-      let monitor = process.monitor(callee)
+      use reply, monitor <- with_reply(callee)
       process.send(subject, make_request(reply))
       let answer =
         process.new_selector()
         |> process.select_map(reply, Ok)
         |> process.select_specific_monitor(monitor, fn(_) { Error(CalleeDown) })
         |> process.selector_receive(timeout)
-      process.demonitor_process(monitor)
       case answer {
         Ok(outcome) -> outcome
         Error(_) -> Error(TimedOut)
@@ -37,3 +35,9 @@ pub fn try_call(
     }
   }
 }
+
+@external(erlang, "albedo_actor_call", "with_reply")
+fn with_reply(
+  callee: process.Pid,
+  run: fn(Subject(reply), process.Monitor) -> result,
+) -> result

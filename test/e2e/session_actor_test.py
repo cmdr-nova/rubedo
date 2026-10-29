@@ -6,6 +6,7 @@ import threading
 import unittest
 
 from harness import (
+    no_spares,
     ROOT,
     Albedo,
     Provider,
@@ -61,6 +62,8 @@ class SessionActorStallTests(unittest.TestCase):
                 storage.call("release")
             self.assertTrue(self.wait_file(marker).startswith("{ok,"))
 
+    # no spares: the test stalls the runtime and releases a kernel it opened itself
+    @no_spares
     def test_release_does_not_wait_for_runtime_and_reset_precedes_next_open(self):
         def script(request):
             if request["messages"][-1].get("role") == "tool":

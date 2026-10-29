@@ -68,7 +68,7 @@ pub fn legacy_item_count_state_resumes_and_compaction_upgrades_it_test() -> Nil 
   let assert Ok([types.User(summary), _, ..tail]) =
     runtime.prepare_history_with(
       host,
-      session,
+      runtime.prepared(session),
       "model-a",
       "",
       fn(_) { Error("must not summarize") },
@@ -86,7 +86,7 @@ pub fn legacy_item_count_state_resumes_and_compaction_upgrades_it_test() -> Nil 
   let assert Ok(_) =
     runtime.compact_history_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model-a",
       "model-a",
       None,
@@ -134,7 +134,7 @@ pub fn long_eviction_summarizes_in_chunks_test() -> Nil {
   let assert Ok(_) =
     runtime.compact_history_scoped(
       host,
-      session,
+      runtime.prepared(session),
       "model-a",
       "model-a",
       None,

@@ -95,5 +95,26 @@ pub fn finite_calls_remove_monitors_and_down_messages_test() -> Nil {
   monitor_state() |> should.equal(before)
 }
 
+pub fn a_late_reply_cannot_accumulate_after_a_timeout_test() -> Nil {
+  let held = process.new_subject()
+  let subject =
+    server(fn(message) {
+      case message {
+        Ping(reply) -> process.send(held, reply)
+        Die -> Nil
+      }
+      actor.continue(Nil)
+    })
+  let before = mailbox_size()
+  actor_call.try_call(subject, 20, Ping)
+  |> should.equal(Error(actor_call.TimedOut))
+  let assert Ok(reply) = process.receive(held, 2000)
+  process.send(reply, "late")
+  mailbox_size() |> should.equal(before)
+}
+
+@external(erlang, "albedo_actor_call_test_support", "mailbox_size")
+fn mailbox_size() -> Int
+
 @external(erlang, "albedo_actor_call_test_support", "monitor_state")
 fn monitor_state() -> #(Int, Int)

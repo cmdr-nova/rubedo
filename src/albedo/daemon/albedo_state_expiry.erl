@@ -21,7 +21,7 @@ reclaim_one(Dir, Name0, Expired, Protected, Known, Now, {Count, Bytes}) ->
                         not lists:member(Id, Known) andalso Now - Mtime >= 86400,
                     Target = (lists:member(Id, Expired) andalso not lists:member(Id, Protected)) orelse OldOrphan,
                     case Target andalso file:delete(Path) of
-                        ok -> {Count + 1, Bytes + Size};
+                        ok -> file:delete(<<Path/binary, ".jobs.json">>), {Count + 1, Bytes + Size};
                         _ -> {Count, Bytes}
                     end;
                 _ -> {Count, Bytes}

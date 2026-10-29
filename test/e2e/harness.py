@@ -160,6 +160,15 @@ def exclusive(target):
     return target
 
 
+def no_spares(target):
+    """Like `exclusive`, on a daemon with no spare pool: nothing is released
+    early, so an idle kernel stays up between turns as on a machine configured
+    with `ALBEDO_KERNEL_SPARES=0`. For a test whose subject is something else
+    that reads one kernel across turns; say why at the use."""
+    target._e2e_no_spares = True
+    return exclusive(target)
+
+
 _providers = {}
 _provider_ids = itertools.count(1)
 _server = None
@@ -401,6 +410,12 @@ class Daemon:
             self.env["ALBEDO_DAEMON"] = _executable
         if "ALBEDO_TEST_CLI" in os.environ:
             self.env["ALBEDO_TEST_CLI"] = os.environ["ALBEDO_TEST_CLI"]
+        # Opt-in: NAME=VALUE pairs, space separated, for every test daemon, so
+        # the whole suite can run under a non-default daemon setting. A test's
+        # own `prepare` still overrides them.
+        for pair in os.environ.get("ALBEDO_E2E_DAEMON_ENV", "").split():
+            name, _, value = pair.partition("=")
+            self.env[name] = value
         # A (soft, hard) open-file limit the CLI, and so the daemon it boots,
         # starts under; None passes on the test process's own.
         self.open_files = None
@@ -684,6 +699,47 @@ def latest_user(request):
         ),
         "",
     )
+
+
+def prompt_text(request):
+    """The last user's text without a trailing `<system-note>`: a daemon note
+    (a restore after a kernel release, a switch) rides on the user turn, and a
+    scripted provider keyed on the prompt must still match it. A note sent on
+    its own, after a cell's result, is not the prompt."""
+    messages = request.get("messages", request.get("input", []))
+    return next(
+        (
+            str(item.get("content", "")).split("<system-note>")[0]
+            for item in reversed(messages)
+            if item.get("role") == "user" and not is_note(item)
+        ),
+        "",
+    )
+
+
+def is_note(item):
+    """Whether a request item is a daemon note sent on its own."""
+    return item.get("role") == "user" and str(item.get("content", "")).startswith(
+        "<system-note>"
+    )
+
+
+def turn_notes(request):
+    """The daemon notes since the last prompt: those riding on it, and those
+    sent after a cell's result, such as the one a kernel's arrival leaves."""
+    messages = request.get("messages", request.get("input", []))
+    users = [
+        str(item.get("content", "")) for item in messages if item.get("role") == "user"
+    ]
+    prompts = [
+        i for i, text in enumerate(users) if not text.startswith("<system-note>")
+    ]
+    since = users[prompts[-1] :] if prompts else users
+    return [
+        "<system-note>" + part
+        for text in since
+        for part in text.split("<system-note>")[1:]
+    ]
 
 
 def wait_until(condition, seconds, message):

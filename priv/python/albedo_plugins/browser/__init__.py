@@ -133,10 +133,17 @@ async def _cleanup() -> None:
         await launch.cleanup_all()
 
 
+def owns_resources() -> bool:
+    launch = sys.modules.get(f"{__name__}.launch")
+    return launch is not None and bool(launch._LIVE)
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     hooks.attach_image = api.attach_image
     hooks.unobserved = albedo_trace.unobserved
     api.on_shutdown(_cleanup)
+    if api.owns_resources is not None:
+        api.owns_resources(owns_resources)
     return {
         "browser": browser,
         "BrowserError": BrowserError,

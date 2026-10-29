@@ -21,6 +21,7 @@ import urllib.parse
 
 from inspect_support import Inspection
 from harness import (
+    no_spares,
     Albedo,
     Provider,
     Reply,
@@ -566,12 +567,22 @@ class DaemonTest(unittest.TestCase):
                 self.assertEqual(response.status, 200)
 
     # exclusive: holds the daemon's store locked while it shuts down
-    @exclusive
+    # no spares: shutdown must find a session still holding its kernel
+    @no_spares
     def test_a_shutdown_stopped_by_a_stalled_step_still_ends_by_its_deadline(self):
         # A drain step that cannot finish (here a session that cannot reach the
         # store) once left the daemon serving forever: the stop request's
         # timeout was checked and then never used.
-        with Albedo() as app:
+        # A cell leaves the session a kernel whose namespace closing saves.
+        provider = Provider(
+            lambda request: (
+                python("answer = 7")
+                if request["messages"][-1].get("role") == "user"
+                else text("ok")
+            )
+        )
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
             session = app.session()
             app.prompt(session, "hello").close()
             app.idle(session)

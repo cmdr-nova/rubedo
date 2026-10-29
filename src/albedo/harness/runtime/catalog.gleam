@@ -149,6 +149,17 @@ pub fn inspect(
   id: String,
 ) -> Result(Snapshot, String) {
   use observed_inputs <- result.try(inputs(home, inventory, id))
+  inspect_with(home, inventory, id, observed_inputs)
+}
+
+/// `inspect` for a caller that already read `observed_inputs` and rechecks
+/// them afterwards, so the source files are not walked a second time.
+pub fn inspect_with(
+  home: String,
+  inventory: Inventory,
+  id: String,
+  observed_inputs: Inputs,
+) -> Result(Snapshot, String) {
   use captured <- result.try(conversation.capture(inventory.ledger, id))
   use summaries <- result.try(selection.summaries(
     inventory.ledger,

@@ -7,6 +7,8 @@ The default keeps kernels resident; --idle-seconds and --settle test reaping.
 
 from __future__ import annotations
 
+import collections
+import os
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
@@ -24,7 +26,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/e2e"))
 import harness  # noqa: E402
-from harness import Albedo, Daemon, Provider, latest_user, python, text  # noqa: E402
+from harness import Albedo, Daemon, Provider, python, text  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
 DEFINE = """import fractions
@@ -52,23 +54,101 @@ def process_bytes(pid):
 
 
 def processes(app):
-    listing = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
-    result = [{"pid": app.connection["pid"], "kind": "daemon"}]
-    for line in listing.splitlines():
-        pid, command = line.strip().split(None, 1)
-        if str(app.home) + "/run/" in command and any(
-            name in command for name in ("albedo_kernel.py", "albedo_bridge.py")
-        ):
-            result.append(
-                {
-                    "pid": int(pid),
-                    "kind": "kernel" if "albedo_kernel.py" in command else "bridge",
-                }
-            )
+    """The daemon and its Python processes: kernels, spares, bridges, the
+    zygote, and the children it forked (they keep the zygote's command line;
+    PSS apportions the pages they share with it)."""
+    rows = [
+        line.strip().split(None, 2)
+        for line in subprocess.check_output(
+            ["ps", "-axo", "pid=,ppid=,command="], text=True
+        ).splitlines()
+    ]
+    rows = [(int(pid), int(ppid), command) for pid, ppid, command in rows]
+    daemon = app.connection["pid"]
+    children: dict[int, list[int]] = {}
+    for pid, ppid, _ in rows:
+        children.setdefault(ppid, []).append(pid)
+    descendants, frontier = set(), [daemon]
+    while frontier:
+        for child in children.get(frontier.pop(), []):
+            if child not in descendants:
+                descendants.add(child)
+                frontier.append(child)
+    commands = {pid: command for pid, _, command in rows}
+    zygotes = {
+        pid
+        for pid, ppid, command in rows
+        if "albedo_zygote.py" in command
+        and pid in descendants
+        and "albedo_zygote.py" not in commands.get(ppid, "")
+    }
+    result = [{"pid": daemon, "kind": "daemon"}]
+    for pid, ppid, command in rows:
+        ours = str(app.home) in command or pid in descendants
+        if not ours:
+            continue
+        if pid in zygotes:
+            kind = "zygote"
+        elif ppid in zygotes:
+            kind = "forked"
+        elif "albedo_spare.py" in command:
+            kind = "spare"
+        elif "albedo_kernel.py" in command:
+            kind = "kernel"
+        elif "albedo_bridge.py" in command:
+            kind = "bridge"
+        else:
+            continue
+        result.append({"pid": pid, "kind": kind})
     return result
 
 
-def measure(app, label, count, baseline):
+_TIMEBASE = None
+
+
+def process_cpu(pid):
+    """User plus system CPU seconds a live process has used, or None if gone."""
+    global _TIMEBASE
+    if sys.platform == "darwin":
+        buffer = ctypes.create_string_buffer(96)
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if libproc.proc_pid_rusage(pid, 0, buffer) != 0:
+            return None
+        user, system = struct.unpack_from("=QQ", buffer.raw, 16)
+        if _TIMEBASE is None:
+            # rusage times are mach absolute ticks, not nanoseconds on arm64.
+            info = (ctypes.c_uint32 * 2)()
+            ctypes.CDLL("/usr/lib/libSystem.dylib").mach_timebase_info(info)
+            _TIMEBASE = info[0] / info[1]
+        return (user + system) * _TIMEBASE / 1e9
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return None
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def cpu_snapshot(app):
+    """CPU seconds of the daemon and its Python processes, by pid and kind."""
+    snapshot = {}
+    for item in processes(app):
+        seconds = process_cpu(item["pid"])
+        if seconds is not None:
+            snapshot[item["pid"]] = (item["kind"], seconds)
+    return snapshot
+
+
+def cpu_spent(before, after):
+    """CPU used between two snapshots, by kind; a process that started in
+    between counts from zero, one that ended in between is lost."""
+    spent = {}
+    for pid, (kind, seconds) in after.items():
+        start = before[pid][1] if pid in before else 0.0
+        spent[kind] = spent.get(kind, 0.0) + max(0.0, seconds - start)
+    return spent
+
+
+def measure(app, label, count, baseline, window=0.0):
     items = processes(app)
     for item in items:
         item["bytes"] = process_bytes(item["pid"])
@@ -81,15 +161,32 @@ def measure(app, label, count, baseline):
         "agents": count,
         "total_bytes": total,
         "marginal_bytes_per_agent": (total - baseline) / count,
+        "kinds": dict(collections.Counter(item["kind"] for item in items)),
         "processes": items,
         "beam": json.loads(memory),
     }
+    if window > 0:
+        before = cpu_snapshot(app)
+        time.sleep(window)
+        spent = cpu_spent(before, cpu_snapshot(app))
+        total = sum(spent.values())
+        result["idle_cpu"] = {
+            "window_s": window,
+            "cpu_s": total,
+            "by_kind": spent,
+            "per_agent_ms_per_s": total / count / window * 1000,
+        }
     print(
         json.dumps(
             {
                 key: value
                 for key, value in result.items()
-                if key not in ("processes", "beam")
+                if key not in ("processes", "beam", "idle_cpu")
+            }
+            | {
+                "idle_cpu_ms_per_agent_s": result.get("idle_cpu", {}).get(
+                    "per_agent_ms_per_s"
+                )
             }
         ),
         flush=True,
@@ -104,6 +201,25 @@ def main():
     parser.add_argument("--idle-seconds", type=int, default=3600)
     parser.add_argument("--settle", type=float, default=0.2)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--idle-window",
+        type=float,
+        default=0.0,
+        help="seconds of CPU sampling after each idle state's memory reading",
+    )
+    parser.add_argument(
+        "--burst",
+        type=int,
+        default=0,
+        help="recall in this many agents at once after the sequential samples",
+    )
+    parser.add_argument(
+        "--daemon-env",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="environment variable for the private daemon (repeatable)",
+    )
     args = parser.parse_args()
     if args.agents < 1 or args.samples < 1:
         parser.error("agents and samples must be positive")
@@ -118,8 +234,19 @@ def main():
     gate = daemon.root / "cell-gate"
 
     def script(request):
-        prompt = latest_user(request).split("<system-note>")[0]
-        if request["input"][-1].get("role") == "user":
+        # Notes (a restored namespace, hook context) arrive as their own user
+        # items; neither is the prompt nor starts a fresh turn.
+        users = [
+            item.get("content", "")
+            for item in request["input"]
+            if item.get("role") == "user"
+            and not str(item.get("content", "")).startswith("<system-note>")
+        ]
+        prompt = (users[-1] if users else "").split("<system-note>")[0]
+        last = request["input"][-1]
+        if last.get("role") == "user" and not str(last.get("content", "")).startswith(
+            "<system-note>"
+        ):
             if prompt.startswith("define:"):
                 return python(DEFINE)
             if prompt.startswith("recall:"):
@@ -152,13 +279,16 @@ def main():
             ALBEDO_INSPECT="1",
             ALBEDO_IDLE_SECONDS=str(args.idle_seconds),
             ALBEDO_CELL_BACKGROUND_SECONDS="0.2",
+            **dict(item.split("=", 1) for item in args.daemon_env),
         )
 
     provider = Provider(script, chunk_size=100000)
     result = {
         "platform": platform.platform(),
         "python": sys.version,
-        "commit": subprocess.check_output(
+        # A synced copy without .git (a remote run) names its commit itself.
+        "commit": os.environ.get("ALBEDO_DENSITY_COMMIT")
+        or subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
         ).strip(),
         "metric": "phys_footprint" if sys.platform == "darwin" else "pss",
@@ -171,13 +301,24 @@ def main():
             Albedo(provider, protocol="responses", prepare=prepare) as app,
         ):
             recipient = app.session()
-            turn_prompt = "recipient warmup"
+            turn_prompt = "cell:recipient"
             app.prompt(recipient, turn_prompt).close()
             app.idle(recipient)
             baseline = sum(process_bytes(item["pid"]) for item in processes(app))
             result["empty_daemon_bytes"] = baseline
+            if args.idle_window > 0:
+                before = cpu_snapshot(app)
+                time.sleep(args.idle_window)
+                spent = cpu_spent(before, cpu_snapshot(app))
+                result["empty_idle_cpu"] = {
+                    "window_s": args.idle_window,
+                    "cpu_s": sum(spent.values()),
+                    "by_kind": spent,
+                }
             sessions = [app.session() for _ in range(args.agents)]
-            result["states"].append(measure(app, "created", args.agents, baseline))
+            result["states"].append(
+                measure(app, "created", args.agents, baseline, args.idle_window)
+            )
 
             def turn(pair):
                 session, prompt = pair
@@ -196,9 +337,27 @@ def main():
                         )
                     )
 
+            phase_cpu = result["phase_cpu"] = {}
+
+            def charge(name, operations, before):
+                spent = cpu_spent(before, cpu_snapshot(app))
+                total = sum(spent.values())
+                phase_cpu[name] = {
+                    "operations": operations,
+                    "cpu_s": total,
+                    "by_kind": spent,
+                    "per_operation_ms": total / operations * 1000,
+                }
+
+            before = cpu_snapshot(app)
             turns("define")
             time.sleep(args.settle)
-            result["states"].append(measure(app, "resting", args.agents, baseline))
+            # A cell in a new session, then whatever release the settle allows.
+            charge("first_turn_and_release", args.agents, before)
+            result["states"].append(
+                measure(app, "resting", args.agents, baseline, args.idle_window)
+            )
+            before = cpu_snapshot(app)
             latencies = []
             for index in range(args.samples):
                 prompt = f"recall:{index}"
@@ -210,15 +369,49 @@ def main():
                     latencies.append((finished[prompt] - started) * 1000)
                 app.idle(sessions[index % len(sessions)])
                 time.sleep(args.settle)
+            # Each sample restores a namespace if it was released, runs a cell,
+            # and settles, which may release it again.
+            charge("recall_turn", args.samples, before)
             ordered = sorted(latencies)
             result["first_cell_ms"] = {
                 "samples": latencies,
                 "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
                 "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
             }
+            if args.burst:
+                before = cpu_snapshot(app)
+                prompts = [f"recall:burst{i}" for i in range(args.burst)]
+                started = time.perf_counter()
+                submitted = {}
+                for index, prompt in enumerate(prompts):
+                    submitted[prompt] = time.perf_counter()
+                    app.prompt(sessions[index % len(sessions)], prompt).close()
+                submit_ms = (time.perf_counter() - started) * 1000
+                with condition:
+                    if not condition.wait_for(
+                        lambda: all(p in finished for p in prompts), timeout=180
+                    ):
+                        raise AssertionError("burst results timed out")
+                burst = sorted((finished[p] - started) * 1000 for p in prompts)
+                own = sorted((finished[p] - submitted[p]) * 1000 for p in prompts)
+                result["burst_ms"] = {
+                    "agents": args.burst,
+                    "p50": burst[len(burst) // 2],
+                    "p95": burst[math.ceil(len(burst) * 0.95) - 1],
+                    "max": burst[-1],
+                    "submit_ms": submit_ms,
+                    "own_p50": own[len(own) // 2],
+                    "own_p95": own[math.ceil(len(own) * 0.95) - 1],
+                }
+                for index in range(args.burst):
+                    app.idle(sessions[index % len(sessions)], timeout=180)
+                charge("burst", args.burst, before)
+                print(json.dumps(result["burst_ms"]), flush=True)
             turns("mail")
             time.sleep(args.settle)
-            result["states"].append(measure(app, "waiting_mail", args.agents, baseline))
+            result["states"].append(
+                measure(app, "waiting_mail", args.agents, baseline, args.idle_window)
+            )
             for index, session in enumerate(sessions):
                 app.prompt(session, f"model:{index}").close()
             with condition:
@@ -228,7 +421,7 @@ def main():
                     raise AssertionError(f"only {len(held)} model waits admitted")
             time.sleep(args.settle)
             result["states"].append(
-                measure(app, "waiting_model", args.agents, baseline)
+                measure(app, "waiting_model", args.agents, baseline, args.idle_window)
             )
             release_model.set()
             for session in sessions:

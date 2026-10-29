@@ -22,19 +22,68 @@ models(Home0, Endpoint0) ->
     end.
 
 %% A changed key (a new login) is a different entry, so it is asked at once.
+%% One fetcher asks per entry: callers that arrive while it waits share its wait
+%% and its answer, a failure included, instead of each opening a connection.
 remembered(Endpoint, Key) ->
     Entry = {Endpoint, erlang:phash2(Key)},
+    case fresh(Entry) of
+        {ok, Result} -> Result;
+        none ->
+            Fetcher = fetcher(Entry, Endpoint, Key),
+            Monitor = monitor(process, Fetcher),
+            receive {'DOWN', Monitor, process, Fetcher, _} -> ok
+            after ?FETCH_TIMEOUT_MS + ?CONNECT_TIMEOUT_MS + 1000 ->
+                demonitor(Monitor, [flush])
+            end,
+            case fresh(Entry) of
+                {ok, Result} -> Result;
+                none -> {error, <<"could not reach endpoint: timeout">>}
+            end
+    end.
+
+fresh(Entry) ->
     Now = erlang:monotonic_time(millisecond),
     case albedo_registry:lookup(albedo_openai_models, Entry) of
-        {ok, {Until, Result}} when Until > Now -> Result;
-        _ ->
+        {ok, {Until, Result}} when Until > Now -> {ok, Result};
+        _ -> none
+    end.
+
+%% The process asking this entry's endpoint: the one already asking, or a new one
+%% that records its answer, clears the claim and exits.
+fetcher(Entry, Endpoint, Key) ->
+    Claim = {asking, Entry},
+    albedo_registry:register(albedo_openai_models, table_ready, true),
+    case ets:lookup(albedo_openai_models, Claim) of
+        [{_, Asking}] ->
+            case is_process_alive(Asking) of
+                true -> Asking;
+                false ->
+                    ets:delete_object(albedo_openai_models, {Claim, Asking}),
+                    fetcher(Entry, Endpoint, Key)
+            end;
+        [] -> start_fetcher(Claim, Entry, Endpoint, Key)
+    end.
+
+start_fetcher(Claim, Entry, Endpoint, Key) ->
+    Parent = self(),
+    Fetcher = spawn(fun() ->
+        receive {Parent, go} -> ok end,
+        try
             Result = fetch(Endpoint, Key),
             Ttl = case Result of {ok, _} -> ?LISTED_TTL_MS; _ -> ?FAILED_TTL_MS end,
             Fetched = erlang:monotonic_time(millisecond),
             albedo_registry:register(albedo_openai_models, Entry, {Fetched + Ttl, Result}),
             ets:select_delete(albedo_openai_models,
-                [{{'_', {'$1', '_'}}, [{'=<', '$1', Fetched}], [true]}]),
-            Result
+                [{{'_', {'$1', '_'}}, [{'=<', '$1', Fetched}], [true]}])
+        after
+            ets:delete(albedo_openai_models, Claim)
+        end
+    end),
+    case ets:insert_new(albedo_openai_models, {Claim, Fetcher}) of
+        true -> Fetcher ! {Parent, go}, Fetcher;
+        false ->
+            exit(Fetcher, kill),
+            fetcher(Entry, Endpoint, Key)
     end.
 
 curated(Endpoint) ->

@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from harness import alive, latest_user
+from harness import no_spares, alive, latest_user
 from harness import Albedo, Provider, exclusive, python, text
 from stream_support import StreamProbe
 
@@ -87,6 +87,9 @@ class IdleReapTests(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
+    # no spares: the idle limit releases kernels only on a machine without spares;
+    # with a pool they go when the turn ends
+    @no_spares
     def test_idle_kernel_reaps_and_restores_variables_with_notices(self):
         app = self.app
         existing = set(kernels(app.home))
@@ -112,8 +115,8 @@ class IdleReapTests(unittest.TestCase):
 
         self.turn(session, "recall them")
         prompt = latest_user(self.provider.requests[-1]["request"])
-        self.assertTrue(prompt.startswith("recall them<system-note>"), prompt)
-        self.assertIn("restored from disk: answer, rows", prompt)
+        # A restore that lost nothing tells the model nothing.
+        self.assertEqual(prompt, "recall them")
         self.assertTrue(
             any(
                 "recalled 7 [1, 2, 3]" in item.get("output", "")
@@ -142,10 +145,13 @@ class IdleReapTests(unittest.TestCase):
             for item in self.provider.requests[-1]["request"]["input"]
         ]
         self.assertTrue(
-            any("handles helper [1] 0 true EndedJob" in output for output in outputs),
+            any("handles helper [1] 0 true Job" in output for output in outputs),
             outputs,
         )
 
+    # no spares: a kernel left idle across a crash exists only without spares; with
+    # a pool it is released when the turn ends
+    @no_spares
     def test_reattached_kernel_without_a_loaded_session_is_released(self):
         app = self.app
         app.restart(prepare=lambda a: a.env.update(ALBEDO_IDLE_SECONDS="600"))

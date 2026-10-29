@@ -19,6 +19,7 @@ from harness import (
     Reply,
     exclusive,
     latest_user,
+    prompt_text,
     operation_id,
     python,
     text,
@@ -203,7 +204,7 @@ class AgentsTests(unittest.TestCase):
         def dispatch(request):
             if (
                 request["messages"][-1].get("role") == "user"
-                and latest_user(request) == marker
+                and prompt_text(request) == marker
             ):
                 return python(
                     "import json\n"
@@ -237,7 +238,7 @@ class AgentsTests(unittest.TestCase):
 
         def dispatch(request):
             messages = request.get("messages", request.get("input", []))
-            if messages[-1].get("role") == "user" and latest_user(request) == marker:
+            if messages[-1].get("role") == "user" and prompt_text(request) == marker:
                 return python(source)
             return answer(request)
 
@@ -354,7 +355,7 @@ class AgentsTests(unittest.TestCase):
 
         def dispatch(request):
             if (
-                latest_user(request) == marker
+                prompt_text(request) == marker
                 and request["messages"][-1]["role"] == "user"
             ):
                 entered.set()
@@ -416,7 +417,7 @@ class AgentsTests(unittest.TestCase):
 
         def dispatch(request):
             if (
-                latest_user(request) == marker
+                prompt_text(request) == marker
                 and request["messages"][-1]["role"] == "user"
             ):
                 return python(
@@ -458,7 +459,7 @@ class AgentsTests(unittest.TestCase):
         marker = "receive an opaque response before the switch"
 
         def dispatch(request):
-            if request["model"] == old_model and latest_user(request) == marker:
+            if request["model"] == old_model and prompt_text(request) == marker:
                 entered.set()
                 if not release.wait(timeout=30):
                     raise AssertionError("test never released opaque response")
@@ -670,7 +671,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         def progress(request):
             if (
                 request["messages"][-1].get("role") == "user"
-                and latest_user(request) == marker
+                and prompt_text(request) == marker
             ):
                 return python('await agents.progress("tracing delivery")')
             return answer(request)
@@ -1345,7 +1346,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         def dispatch(request):
             if (
                 request["messages"][-1].get("role") == "user"
-                and latest_user(request) == marker
+                and prompt_text(request) == marker
             ):
                 return python(
                     "try:\n"
@@ -1382,7 +1383,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         def dispatch(request):
             if (
                 request["messages"][-1].get("role") == "user"
-                and latest_user(request) == marker
+                and prompt_text(request) == marker
             ):
                 return python(
                     "peer = await agents.start("

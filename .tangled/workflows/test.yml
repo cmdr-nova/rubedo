@@ -2,7 +2,7 @@
 # the local ./test.sh runs only the e2e areas a change touches.
 when:
   - event: ["push", "pull_request"]
-    branch: ["main"]
+    branch: ["main", "density"]
   - event: ["manual"]
 
 engine: microvm

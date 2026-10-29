@@ -8,6 +8,7 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/ssh
+import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/erlang/process
 import gleam/int
@@ -56,9 +57,9 @@ pub fn watch_kernel(
   case state.kernel {
     None -> state
     Some(kernel) -> {
-      python.watch(kernel.kernel, fn() {
-        process.send(state.self, state.kernel_changed)
-      })
+      let owner = state.self
+      let changed = state.kernel_changed
+      python.watch(kernel.kernel, fn() { process.send(owner, changed) })
       state
     }
   }
@@ -261,7 +262,24 @@ fn missed_names(missed: List(#(String, String))) -> String {
   |> string.join(", ")
 }
 
+/// What the model is told when a saved namespace came back, or nothing. A
+/// restore is lossless when no variable was missed, no job or cell ended, every
+/// definition re-ran, and the kernel reports no retained output or job book
+/// lost; it says nothing then. A state saved before the kernel reported that
+/// is not known lossless. Library-internal module state is not detectable and
+/// does not count.
 fn restored_notice(
+  saved: python.Saved,
+  jobs: List(String),
+  cells: List(#(String, String)),
+) -> Option(String) {
+  case saved.missed, jobs, cells, saved.output_lost {
+    [], [], [], Some([]) -> None
+    _, _, _, _ -> Some(detailed_restored_notice(saved, jobs, cells))
+  }
+}
+
+fn detailed_restored_notice(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
@@ -354,7 +372,7 @@ pub fn released_text(
 ) -> String {
   let prefix = "python kernel released: " <> reason <> "; "
   case saved {
-    Ok(python.Saved([_, ..] as names, missed, engine, _defs, _largest)) ->
+    Ok(python.Saved([_, ..] as names, missed, engine, _defs, _largest, _lost)) ->
       prefix
       <> int.to_string(list.length(names))
       <> " variables saved to disk"
@@ -394,10 +412,10 @@ pub fn ready(
 fn adopted(
   state: session_state.State(message),
   kernel: runtime.Session,
-  notice: String,
+  notice: Option(String),
   text: String,
 ) -> session_state.State(message) {
-  session_state.State(..state, kernel: Some(kernel), notice: Some(notice))
+  session_state.State(..state, kernel: Some(kernel), notice: notice)
   |> session_state.emit(view.note("daemon", text))
 }
 
@@ -571,7 +589,7 @@ fn upgraded(
   adopted(
     state,
     kernel,
-    upgraded_notice(carried, ended),
+    Some(upgraded_notice(carried, ended)),
     upgraded_text(carried, ended),
   )
 }
@@ -652,30 +670,50 @@ fn revive(
     Some(notice), _ if notice == lost_notice ->
       session_state.State(..state, kernel: Some(kernel))
     _, None | _, Some([]) -> session_state.State(..state, kernel: Some(kernel))
-    _, Some(_) -> {
-      let #(state, ended) = end_unfinished(state)
-      let jobs =
-        list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
-      let revived = case state_path(state.home, state.info.id) {
-        Some(path) -> runtime.load_state(kernel, path, state_timeout)
-        None -> Error(python.Invalid("session has no state file"))
+    // A lazy kernel's first boot comes after its turn is committed: a
+    // transcript without a tool result never had a namespace to lose.
+    _, Some(entries) ->
+      case list.any(entries, fn(entry) { is_tool_output(entry.input) }) {
+        False -> session_state.State(..state, kernel: Some(kernel))
+        True -> revive_saved(state, kernel, lost_jobs)
       }
-      case revived {
-        Ok(python.Saved([_, ..], _, _, _, _) as saved) ->
-          adopted(
-            state,
-            kernel,
-            restored_notice(saved, jobs, ended),
-            restored_text(saved, jobs, ended),
-          )
-        _ ->
-          adopted(
-            state,
-            kernel,
-            lost_notice_for(jobs, ended),
-            lost_text(jobs, ended),
-          )
-      }
-    }
+  }
+}
+
+fn is_tool_output(input: types.Input) -> Bool {
+  case input {
+    types.ToolOutput(..) -> True
+    _ -> False
+  }
+}
+
+fn revive_saved(
+  state: session_state.State(message),
+  kernel: runtime.Session,
+  lost_jobs: List(#(String, String)),
+) -> session_state.State(message) {
+  let #(state, ended) = end_unfinished(state)
+  let jobs = list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
+  let revived = case state_path(state.home, state.info.id) {
+    Some(path) -> runtime.load_state(kernel, path, state_timeout)
+    None -> Error(python.Invalid("session has no state file"))
+  }
+  // A namespace saved with no variables came back whole too: only a state
+  // that could not be read means the variables are lost.
+  case revived {
+    Ok(saved) ->
+      adopted(
+        state,
+        kernel,
+        restored_notice(saved, jobs, ended),
+        restored_text(saved, jobs, ended),
+      )
+    _ ->
+      adopted(
+        state,
+        kernel,
+        Some(lost_notice_for(jobs, ended)),
+        lost_text(jobs, ended),
+      )
   }
 }

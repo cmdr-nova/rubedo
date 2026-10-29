@@ -63,6 +63,8 @@ def execute(test, daemon):
 
 def execute_alone(test):
     daemon = harness.Daemon("exclusive")
+    if marked(test, "_e2e_no_spares"):
+        daemon.env.update(ALBEDO_KERNEL_SPARES="0")
     try:
         return execute(test, daemon)
     finally:

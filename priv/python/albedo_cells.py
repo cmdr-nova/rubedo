@@ -12,6 +12,7 @@ import albedo_link
 import albedo_memory
 from albedo_protocol import parse_incoming
 import albedo_proc
+import albedo_quiescence
 import albedo_shell
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import cast
@@ -94,6 +95,11 @@ FINISHED_IMAGE_BYTES = 8 * 1024 * 1024
 EXECUTING: set[str] = set()
 # Interrupts that arrived while their cell was still queued, by cell id.
 INTERRUPTS: dict[str, str] = {}
+QUIESCENCE: albedo_quiescence.Quiescence | None = None
+RESOURCE_OWNERS: list[Callable[[], bool]] = []
+# Plugins' own saved state (the run plugin's job book), by plugin name.
+STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
+LAST_WORK: tuple[int, bool] | None = None
 READY = threading.Event()
 NAMESPACE: dict[str, object] = {"__name__": "__main__"}
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
@@ -252,6 +258,7 @@ def hello() -> dict[str, object]:
         "leader": albedo_proc.leader_token(os.getpid()),
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
+        "quiescent": LAST_WORK[1] if LAST_WORK is not None else False,
     }
 
 
@@ -532,7 +539,7 @@ class Output:
         cell's subprocesses write land in that cell's own output instead.
         """
         return albedo_api.ReadyList(
-            {"id": c.id, "kind": c.kind, "bytes": c.seen, "retained": len(c.data)}
+            {"id": c.id, "kind": c.kind, "bytes": c.seen, "retained": c.retained}
             for c in ARCHIVES.values()
         )
 
@@ -963,14 +970,66 @@ def remember(capture: Capture) -> None:
             counts[held.kind] -= 1
 
 
+def save_kernel(path: str) -> dict[str, object]:
+    """Retained cell and job output, described by spill files, and the plugins'
+    own state, so a kernel restored from `path` reads them as this one did.
+    What could not be kept is named in "lost" for the restore to report."""
+    archives: list[dict[str, object]] = []
+    lost: list[str] = []
+    for capture in ARCHIVES.values():
+        if capture.kind in ("cell", "job"):
+            saved = capture.persist()
+            if saved is None:
+                lost.append(capture.id)
+            else:
+                archives.append(saved)
+    plugins: dict[str, object] = {}
+    for name, (save, _) in STATE_HOOKS.items():
+        try:
+            plugins[name] = save(path)
+        except Exception as error:
+            # Lost like before it could be saved; the reason reaches the daemon.
+            lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
+    return {"archives": archives, "plugins": plugins, "lost": lost}
+
+
+def restore_kernel(saved: object) -> list[str]:
+    """Revive retained output and the plugins' state; returns what was lost:
+    output the save could not keep or whose file is gone, and plugin state
+    that would not save or restore."""
+    if not isinstance(saved, dict):
+        return []
+    lost = list(cast(list[str], saved.get("lost", [])))
+    captures: dict[str, Capture] = {}
+    for entry in cast(list[dict[str, object]], saved.get("archives", [])):
+        capture = Capture.revive(entry)
+        if capture.spill is not None and not os.path.exists(capture.spill):
+            lost.append(capture.id)
+            continue
+        captures[capture.id] = capture
+        if capture.id not in ARCHIVES:
+            remember(capture)
+    plugins = cast(dict[str, object], saved.get("plugins", {}))
+    for name, (_, restore) in STATE_HOOKS.items():
+        if name in plugins:
+            try:
+                restore(plugins[name], captures)
+            except Exception as error:
+                lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
+    return lost
+
+
 def state_reply(
     message: albedo_api.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
     if state is None:
+        path = message["path"]
         state = (
-            albedo_state.save_state(message["path"], NAMESPACE, DEFINITIONS, INJECTED)
+            albedo_state.save_state(
+                path, NAMESPACE, DEFINITIONS, INJECTED, save_kernel(path)
+            )
             if message["type"] == "snapshot"
-            else albedo_state.load_state(message["path"], NAMESPACE, DEFINITIONS)
+            else albedo_state.load_state(path, NAMESPACE, DEFINITIONS, restore_kernel)
         )
     return {
         "type": "done",
@@ -1494,6 +1553,39 @@ async def finish_background(
         CELL_ANNOUNCER = LOOP.create_task(announce_cells())
 
 
+def link_resources() -> tuple[set[threading.Thread], set[int]]:
+    if isinstance(LINK, albedo_link.SocketLink):
+        return LINK.resources()
+    return set(), set()
+
+
+RECHECK: asyncio.TimerHandle | None = None
+
+
+def recheck_work() -> None:
+    global RECHECK
+    RECHECK = None
+    publish_work()
+
+
+def publish_work() -> None:
+    global LAST_WORK, RECHECK
+    quiet = QUIESCENCE is not None and QUIESCENCE.ready()
+    observation = (len(CELL_TASKS), quiet)
+    if not quiet and not CELL_TASKS and RECHECK is None:
+        # A finishing cell's own task and timer thread are still unwinding;
+        # sample again soon instead of waiting for the periodic refresh.
+        RECHECK = LOOP.call_later(0.05, recheck_work)
+    if observation != LAST_WORK:
+        LAST_WORK = observation
+        send({"type": "cells", "live": observation[0], "quiescent": quiet})
+
+
+def refresh_work() -> None:
+    publish_work()
+    LOOP.call_later(1.0, refresh_work)
+
+
 def retain_cell_result(id: str, done: dict[str, object]) -> None:
     FINISHED[id] = done
     while len(FINISHED) > FINISHED_LIMIT:
@@ -1518,7 +1610,7 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         capture.end_spill()
         capture.images.clear()
         remember(capture)
-    send({"type": "cells", "live": len(CELL_TASKS)})
+    publish_work()
 
 
 def cell_timers(
@@ -1604,7 +1696,7 @@ async def serve():
         CELL_TASKS[capture.id] = task
         CELL_CAPTURES[capture.id] = capture
         CELL_STARTS[capture.id] = albedo_memory.footprint() or 0
-        send({"type": "cells", "live": len(CELL_TASKS)})
+        publish_work()
         interrupted = INTERRUPTS.pop(capture.id, None)
         if interrupted is not None:
             capture.interruption = interrupted
@@ -1714,14 +1806,17 @@ class Bindings(ModuleType):
 
 
 def main():
-    global NATIVE_FD
+    global NATIVE_FD, QUIESCENCE
     if os.getpgrp() != os.getpid():
         os.setsid()
     modules = open_link(sys.argv)
     # Beside the run directories: $ALBEDO_HOME/output, ~/.albedo-remote/output.
+    # A shared /tmp directory another user created would refuse every spill.
     albedo_capture.prune_spills(
         os.path.join(os.path.dirname(os.path.dirname(RUN_DIR)), "output")
         if RUN_DIR is not None
+        else os.path.join(os.path.expanduser("~"), ".albedo-remote", "output")
+        if os.environ.get("ALBEDO_REMOTE_TARGET")
         else os.path.join(tempfile.gettempdir(), "albedo-output")
     )
     _ = os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
@@ -1759,6 +1854,10 @@ def main():
         attach_image=attach_image,
         on_stop_job=STOP_HANDLERS.append,
         on_job_view=JOB_VIEWS.append,
+        owns_resources=RESOURCE_OWNERS.append,
+        on_state=lambda name, save, restore: STATE_HOOKS.update(
+            {name: (save, restore)}
+        ),
     )
     NAMESPACE.update(
         cells=Cells(),
@@ -1796,6 +1895,13 @@ def main():
     )
     READY.set()
     task = LOOP.create_task(serve())
+    # Release eligibility is for the local owner; a remote kernel's stdio link
+    # has nobody reading it, and the timer would wake it every second.
+    if RUN_DIR is not None:
+        QUIESCENCE = albedo_quiescence.Quiescence(
+            LOOP, RESOURCE_OWNERS, link_resources, refresh_work
+        )
+        LOOP.call_soon(refresh_work)
     while not task.done():
         try:
             LOOP.run_until_complete(task)

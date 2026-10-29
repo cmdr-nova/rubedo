@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 
-from harness import latest_user, wait_until
+from harness import is_note, latest_user, prompt_text, turn_notes, wait_until
 from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
@@ -27,12 +27,15 @@ LOST = (
 class StateExpiryTests(unittest.TestCase):
     def setUp(self):
         def script(request):
-            if request["input"][-1].get("role") == "user":
-                prompt = latest_user(request)
+            last = request["input"][-1]
+            if last.get("role") == "user" and not is_note(last):
+                prompt = prompt_text(request)
                 if prompt.startswith("remember"):
                     return python("answer = 7")
                 if prompt.startswith("pin"):
                     return python("job = run('sleep', '25')\nanswer = 8")
+                if prompt.startswith("recall"):
+                    return python("answer")
             return text("ok")
 
         self.provider = Provider(script)
@@ -67,6 +70,7 @@ class StateExpiryTests(unittest.TestCase):
         self.app.idle(session)
         return latest_user(self.provider.requests[-1]["request"])
 
+    @exclusive
     def test_an_idle_session_loses_its_state_and_a_live_kernel_keeps_it(self):
         idle, live = self.app.session(), self.app.session()
         # A saved state lasts from its idle save to its expiry, a few wall
@@ -86,7 +90,8 @@ class StateExpiryTests(unittest.TestCase):
             lambda: not self.state(idle).exists(), 30, "an idle session kept its state"
         )
         self.assertTrue(self.state(live).exists(), "a live kernel lost its state")
-        self.assertEqual(self.turn(idle, "recall it"), "recall it" + LOST)
+        self.turn(idle, "recall it")
+        self.assertEqual(turn_notes(self.provider.requests[-1]["request"]), [LOST])
 
     def test_old_orphan_state_goes_at_startup_and_a_young_one_stays(self):
         kernels = self.app.home / "kernels"

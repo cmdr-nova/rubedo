@@ -166,7 +166,10 @@ fn changes(previous: String, current: String) -> String {
 pub fn remember_prompt(
   state: session_state.State(message),
 ) -> session_state.State(message) {
-  case state.kernel, runtime.peek_prompt(state.host, state.info.id) {
+  case
+    session_state.composition(state),
+    runtime.peek_prompt(state.host, state.info.id)
+  {
     Some(kernel), Some(#(instructions, context)) ->
       case
         conversation.remember_prompt(
@@ -199,7 +202,7 @@ pub fn reconcile_prompt(
     runtime.peek_prompt(state.host, state.info.id)
     |> option.map(fn(prompt) { conversation.PinnedPrompt(prompt.0, prompt.1) })
   let tools =
-    option.map(state.kernel, fn(kernel) {
+    option.map(session_state.composition(state), fn(kernel) {
       requests.tools_hash(runtime.tools(kernel))
     })
   case conversation.known_prompt(runtime.ledger(state.host), state.info.id) {

@@ -2,6 +2,7 @@
 //// upgrades, and observations into a bounded set of workers, and reattaches
 //// recorded kernels after a daemon restart.
 
+import albedo/clock
 import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/extensions/python/kernel as python
@@ -15,6 +16,7 @@ import albedo/harness/runtime/upgrade
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
+import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -22,6 +24,10 @@ import gleam/result
 /// Admit the oldest eligible request, preserving order within each class.
 /// Kernels belong to the store and outlive the workers that prepare them.
 pub fn boot_next(state: runtime_state.State) -> runtime_state.State {
+  schedule(refill(discard_stale_spares(state)))
+}
+
+fn schedule(state: runtime_state.State) -> runtime_state.State {
   let running = runtime_state.active(state)
   let preparations = running - state.observing
   let queued_stops =
@@ -36,6 +42,7 @@ pub fn boot_next(state: runtime_state.State) -> runtime_state.State {
     list.split_while(state.waiting, fn(request) {
       case request {
         runtime_state.StopKernel(..) -> stops >= 2
+        runtime_state.WarmSpare(..) -> running >= runtime_state.boot_slots - 1
         runtime_state.Observe(..) ->
           running >= runtime_state.boot_slots
           || state.observing >= runtime_state.boot_slots - 1
@@ -57,8 +64,9 @@ pub fn boot_next(state: runtime_state.State) -> runtime_state.State {
               _ -> 0
             },
         )
-      start(state, request)
-      boot_next(state)
+      let #(state, spare) = reserve_spare(state, request)
+      start(state, request, spare)
+      schedule(state)
     }
     [] -> state
   }
@@ -88,11 +96,39 @@ fn work(
 fn start(
   state: runtime_state.State,
   request: runtime_state.BootRequest,
+  spare: Option(python.Spare),
 ) -> Nil {
   let self = state.self
+  let assert Ok(runtime_owner) = process.subject_owner(self)
   let owner = state.ledger
   let inventory = observation.composition_inventory(state)
   case request {
+    runtime_state.WarmSpare(ticket) ->
+      work(
+        self,
+        fn() {
+          protect.attempt(fn() { python.start_spare(runtime_owner) })
+          |> result.replace_error(python.Unavailable("spare worker exited"))
+          |> result.flatten
+        },
+        runtime_state.SpareReady(ticket, _),
+        fn(outcome) {
+          case outcome {
+            Ok(spare) -> {
+              let _ = python.stop_spare(spare)
+              Nil
+            }
+            Error(_) -> Nil
+          }
+        },
+      )
+    runtime_state.StopSpare(ticket, spare) ->
+      work(
+        self,
+        fn() { python.stop_spare(spare) },
+        runtime_state.SpareStopped(ticket, spare, _),
+        fn(_) { Nil },
+      )
     runtime_state.StopKernel(id, generation, run) ->
       stop_work(self, run, runtime_state.Stopped(id, generation, _))
     runtime_state.Observe(id, home, reply, retries) -> {
@@ -140,7 +176,9 @@ fn start(
         self,
         fn() {
           case
-            protect.attempt(fn() { kernels.open_kernel(owner, id, cached) })
+            protect.attempt(fn() {
+              kernels.open_with_spare(owner, id, cached, spare)
+            })
           {
             Ok(result) -> result
             Error(crash) ->
@@ -352,10 +390,17 @@ pub fn shutdown(state: runtime_state.State, reply: Subject(Nil)) -> Nil {
   let sessions = dict.values(state.sessions)
   let compositions = dict.values(state.compositions)
   let detach = state.detaching
+  let spares = list.append(state.spares, state.retired_spares)
   let ledger = state.ledger
   stop_work(
     state.self,
     fn() {
+      list.each(spares, fn(spare) {
+        case python.stop_spare(spare) {
+          Error(reason) -> io.println_error("spare shutdown: " <> reason)
+          Ok(_) -> Nil
+        }
+      })
       list.each(sessions, fn(session) {
         case detach {
           True -> python.detach(session.kernel)
@@ -370,4 +415,116 @@ pub fn shutdown(state: runtime_state.State, reply: Subject(Nil)) -> Nil {
     },
     runtime_state.ShutdownComplete(reply, _),
   )
+}
+
+/// Reserve a ready spare before the worker starts. A ticket is never returned.
+fn reserve_spare(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+) -> #(runtime_state.State, Option(python.Spare)) {
+  case request, state.spares {
+    runtime_state.BootKernel(..), [spare, ..rest] -> #(
+      runtime_state.State(..state, spares: rest),
+      Some(spare),
+    )
+    _, _ -> #(state, None)
+  }
+}
+
+/// Refill behind ordinary work and retain a finite ticket for every warmup.
+fn refill(state: runtime_state.State) -> runtime_state.State {
+  let #(background, foreground) =
+    list.partition(state.waiting, fn(request) {
+      case request {
+        runtime_state.WarmSpare(_) -> True
+        _ -> False
+      }
+    })
+  let state =
+    runtime_state.State(..state, waiting: list.append(foreground, background))
+  let missing =
+    state.spare_target
+    - list.length(state.spares)
+    - dict.size(state.warming)
+    - list.length(state.retired_spares)
+  case
+    missing > 0
+    && state.shutdown == None
+    && !state.detaching
+    && !state.spare_retry
+  {
+    False -> state
+    True -> {
+      let ticket = reference.new()
+      runtime_state.State(
+        ..state,
+        warming: dict.insert(state.warming, ticket, False),
+        waiting: list.append(state.waiting, [runtime_state.WarmSpare(ticket)]),
+      )
+      |> refill
+    }
+  }
+}
+
+pub fn spare_ready(
+  state: runtime_state.State,
+  ticket: Reference,
+  outcome: Result(python.Spare, python.Error),
+) -> runtime_state.State {
+  let valid = dict.get(state.warming, ticket) == Ok(False)
+  let state =
+    runtime_state.State(..state, warming: dict.delete(state.warming, ticket))
+  case outcome {
+    Ok(spare) if valid ->
+      runtime_state.State(..state, spares: [spare, ..state.spares])
+    Ok(spare) -> retire_spares(state, state.spares, [spare])
+    Error(_) -> {
+      let _ = clock.send_after(state.self, 1000, runtime_state.FillSpares)
+      runtime_state.State(..state, spare_retry: True)
+    }
+  }
+}
+
+pub fn invalidate_spares(state: runtime_state.State) -> runtime_state.State {
+  let state =
+    runtime_state.State(
+      ..state,
+      warming: dict.map_values(state.warming, fn(_, _) { True }),
+    )
+  retire_spares(state, [], state.spares)
+}
+
+fn discard_stale_spares(state: runtime_state.State) -> runtime_state.State {
+  let #(current, stale) = list.partition(state.spares, python.spare_current)
+  retire_spares(state, current, stale)
+}
+
+fn retire_spares(
+  state: runtime_state.State,
+  current: List(python.Spare),
+  stale: List(python.Spare),
+) -> runtime_state.State {
+  list.fold(
+    stale,
+    runtime_state.State(..state, spares: current),
+    fn(state, spare) {
+      let ticket = reference.new()
+      runtime_state.State(
+        ..state,
+        warming: dict.insert(state.warming, ticket, True),
+        waiting: list.append(state.waiting, [
+          runtime_state.StopSpare(ticket, spare),
+        ]),
+      )
+    },
+  )
+}
+
+/// The pool is enabled and not failing. Release does not wait for a ready
+/// spare, so a drained pool costs the next open a cold boot.
+pub fn pool_healthy(state: runtime_state.State) -> Bool {
+  state.spare_target > 0
+  && state.shutdown == None
+  && !state.detaching
+  && !state.spare_retry
 }

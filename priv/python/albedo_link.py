@@ -246,6 +246,7 @@ class SocketLink:
         self.jobs = JobBook()
         self.epoch = 0
         self.connection: socket.socket | None = None
+        self.threads: set[threading.Thread] = set()
         self.detached_at = time.monotonic()
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         # Bound relative to the run directory: sun_path holds ~104 bytes and a
@@ -270,6 +271,11 @@ class SocketLink:
     def attached(self) -> bool:
         return self.connection is not None
 
+    def resources(self) -> tuple[set[threading.Thread], set[int]]:
+        with self.lock:
+            sockets = [self.listener, self.connection]
+            return set(self.threads), {s.fileno() for s in sockets if s is not None}
+
     def idle_for(self) -> float:
         """Seconds with nothing attached; zero while attached."""
         if self.connection is not None:
@@ -280,9 +286,12 @@ class SocketLink:
         """Accept attaches forever; each connection reads on its own thread."""
         while True:
             connection, _ = self.listener.accept()
-            threading.Thread(
+            thread = threading.Thread(
                 target=self._session, args=(connection, dispatch), daemon=True
-            ).start()
+            )
+            with self.lock:
+                self.threads.add(thread)
+            thread.start()
 
     def _write(self, data: bytes) -> None:
         connection = self.connection
@@ -372,3 +381,5 @@ class SocketLink:
             pass
         finally:
             self._detach(connection)
+            with self.lock:
+                self.threads.discard(threading.current_thread())

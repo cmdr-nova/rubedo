@@ -8,7 +8,7 @@ import re
 import struct
 import tempfile
 import time
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 import albedo_api
 import albedo_trace
@@ -70,6 +70,12 @@ class Capture:
         self.spill: str | None = None
         self.spilled: int = 0
         self._spill_file: BinaryIO | None = None
+        self._copy: tuple[int, str] | None = None  # persist()'s file, at `seen` bytes
+
+    def _new_spill_file(self) -> tuple[int, str]:
+        return tempfile.mkstemp(
+            prefix=re.sub(r"[^\w.-]", "_", self.id) + "-", suffix=".txt", dir=SPILL_DIR
+        )
 
     def spills(self) -> bool:
         return self.kind in {"cell", "job"} and SPILL_DIR is not None
@@ -114,11 +120,7 @@ class Capture:
             if self.spill is not None or self.spilled or SPILL_DIR is None:
                 return  # closed, full, refused, or failed
             try:
-                fd, path = tempfile.mkstemp(
-                    prefix=re.sub(r"[^\w.-]", "_", self.id) + "-",
-                    suffix=".txt",
-                    dir=SPILL_DIR,
-                )
+                fd, path = self._new_spill_file()
                 self._spill_file = os.fdopen(fd, "wb", buffering=0)
                 self.spill = path
                 # Before this write the stream fit in `data` whole.
@@ -169,8 +171,53 @@ class Capture:
         limit = min(limit, PREVIEW)
         if limit <= 0:
             return b""
+        if self._tail is None and not self.data and self.spill and self.seen:
+            # Revived: the whole output is in the spill file.
+            start = max(0, self.seen - limit)
+            return self.read_bytes(start, self.seen - start)
         source = self.data if self._tail is None else self._tail
         return bytes(source[-limit:])
+
+    def persist(self) -> dict[str, object] | None:
+        """What a later kernel needs to read this output again, with the bytes
+        held only in memory copied to a file; None when that copy fails. The
+        capture itself is unchanged, so output still being written goes on."""
+        spill, spilled = self.spill, max(self.spilled, 0)
+        if spill is None and self.data:
+            if self._copy is not None and self._copy[0] == self.seen:
+                spill = self._copy[1]
+            elif SPILL_DIR is None:
+                return None
+            else:
+                try:
+                    fd, spill = self._new_spill_file()
+                    with os.fdopen(fd, "wb") as file:
+                        file.write(self.data)
+                except OSError:
+                    return None
+                self._copy = (self.seen, spill)
+            spilled = len(self.data)
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "seen": self.seen,
+            "spill": spill,
+            "spilled": spilled,
+            # The end the file lacks: output past what was kept on disk.
+            "tail": self.tail() if self.seen > spilled else None,
+        }
+
+    @classmethod
+    def revive(cls, saved: dict[str, object]) -> Capture:
+        """A capture read from its spill file, holding no output in memory."""
+        capture = cls(str(saved["id"]), str(saved["kind"]))
+        capture.seen = int(cast(int, saved["seen"]))
+        capture.spill = cast("str | None", saved["spill"])
+        capture.spilled = int(cast(int, saved["spilled"]))
+        tail = saved.get("tail")
+        if isinstance(tail, bytes):
+            capture._tail = bytearray(tail)
+        return capture
 
     @property
     def retained(self) -> int:

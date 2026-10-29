@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -307,7 +308,12 @@ func mustEval(t *testing.T, p string) string {
 //
 // The TUI starts the session on the active profile, so this runs alone.
 func TestTUIStartsASessionOnAHostPickedLikeAFolder(t *testing.T) {
-	profile := providerRoute(t, echoReply)
+	profile := providerRoute(t, func(request map[string]any) string {
+		if toolAnswered(request) {
+			return "done"
+		}
+		return pythonCall("import os\nprint('cwd', os.getcwd())")
+	})
 	picked := filepath.Join(suite.remoteHome, "proj", fmt.Sprintf("picked-%d", os.Getpid()))
 	if err := os.MkdirAll(picked, 0o755); err != nil {
 		t.Fatal(err)
@@ -337,14 +343,15 @@ func TestTUIStartsASessionOnAHostPickedLikeAFolder(t *testing.T) {
 		t.Fatalf("the session's location did not decode: %+v", l)
 	}
 
-	// its kernel boots on the host, and the status says it is attached
+	// its first cell boots the kernel on the host and runs in the picked folder
 	if _, err := daemon.NewChatClient(conn(t), session.ID).Send(context.Background(), "hello there", nil); err != nil {
 		t.Fatal(err)
 	}
-	waitIdle(t, session.ID, profile, 1)
-	status, err := daemon.NewChatClient(conn(t), session.ID).GetStatus(context.Background())
-	if err != nil || status.KernelLink != "attached" {
-		t.Fatalf("after a turn the kernel status is %+v (%v)", status, err)
+	waitIdle(t, session.ID, profile, 2)
+	requests := suite.provider.requests(profile)
+	answered, _ := json.Marshal(requests[len(requests)-1])
+	if !strings.Contains(string(answered), "cwd "+picked) {
+		t.Fatalf("the cell did not run in gohost:%s: %s", picked, answered)
 	}
 
 	// a host ssh cannot reach says why and is never picked

@@ -35,6 +35,9 @@ open(URL, Headers, Body, Timeout)
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),
+                    %% Encoding the request left garbage the caller may sit on
+                    %% for the whole response; drop it before waiting.
+                    erlang:garbage_collect(),
                     {ok, {albedo_http, self(), Ref}};
                 {error, _} = Error -> Error
             end;
@@ -150,7 +153,7 @@ start(#{transport := Transport, host := Host, port := Port} = Request,
                 ok ->
                     Guard = maps:get(guard, Request),
                     Retry = case {Pooled, Guard} of
-                        {true, undefined} -> {Request, Headers, Body};
+                        {true, undefined} -> {Request, Headers, compact(Body)};
                         _ -> none
                     end,
                     {ok, #{socket => Socket, transport => Transport,
@@ -250,6 +253,13 @@ write(Send, [{image, Size, Read} | Rest], Hasher) ->
 write(Send, [{attest, _, _} = Segment | Rest], Hasher) ->
     Value = marker_value(Segment, Rest, Hasher),
     then(Send(Value), fun() -> write(Send, Rest, done) end).
+
+%% A plain body as one binary: a retry keeps it off the heap, not as the
+%% encoder's many small pieces. Segmented bodies stay as they are.
+compact(Body) ->
+    try iolist_to_binary(Body)
+    catch error:badarg -> Body
+    end.
 
 then(ok, Next) -> Next();
 then({error, _} = Error, _) -> Error.

@@ -6,7 +6,7 @@ import shutil
 import tempfile
 
 import harness
-from harness import Albedo, Provider, latest_user
+from harness import Albedo, Provider, prompt_text, turn_notes
 
 MARKER = '\nMARKER = "new bundle"\n'
 
@@ -51,7 +51,8 @@ class ModelCells:
     session: str
 
     def cell(self, code):
-        """Run one cell through a model turn; its result and the turn's prompt."""
+        """Run one cell through a model turn; its result, and the turn's prompt
+        followed by the notes the model saw with it or after the cell."""
         self.cells.append(code)
         self.app.prompt(self.session, "run it").close()
         self.app.idle(self.session)
@@ -67,5 +68,5 @@ class ModelCells:
             for r in reversed(self.provider.requests)
             if any(i.get("role") == "user" for i in r["request"]["input"])
         )
-        prompt = latest_user(request)
+        prompt = prompt_text(request) + "".join(turn_notes(request))
         return results[-1], prompt

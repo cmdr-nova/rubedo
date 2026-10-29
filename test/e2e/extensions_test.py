@@ -9,7 +9,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import no_spares, Albedo, Provider, exclusive, operation_id, python, text
 
 
 SKILL = "---\nname: demo\ndescription: catalog-only fixture description\n---\nBODY_MUST_NOT_AUTOLOAD\n"
@@ -643,7 +643,8 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotIn("duplicate skill", json.dumps(request["input"]))
 
     # exclusive: restarts the daemon
-    @exclusive
+    # no spares: a release would prepare the composition again and announce it twice
+    @no_spares
     def test_reload_pins_system_prompt_until_compaction(self):
         self.turn("first turn")
         catalog_route = f"/sessions/{self.sid}/catalog"
@@ -868,6 +869,8 @@ class ExtensionTests(unittest.TestCase):
         )
         self.assertIn("older conversation summary", json.dumps(requests[-1]["input"]))
 
+    # no spares: the test needs the kernel whose snapshot fails to stay up
+    @no_spares
     def test_failed_snapshot_retains_kernel_and_saved_choice_for_retry(self):
         self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
@@ -890,9 +893,20 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotEqual(self.snapshot()["kernel"]["instance_id"], before)
         self.assertNotIn("/demo", [entry["slash_name"] for entry in self.commands()])
 
-    def test_compaction_applies_saved_strategy_and_keeps_matching_kernel(self):
+    def test_compacting_a_session_that_never_ran_a_cell_opens_no_kernel(self):
         self.turn("first turn")
         self.turn("second turn")
+        self.change({"selection": {"extensions": {"lcm": True}}})
+        report = self.compact("lcm")
+        self.assertEqual(report["state"], "compacted", report)
+        self.assertEqual(self.snapshot()["kernel"]["state"], "none")
+
+    # no spares: the test checks the same kernel survives a compaction change
+    @no_spares
+    def test_compaction_applies_saved_strategy_and_keeps_matching_kernel(self):
+        self.turn("first turn")
+        # A cell opens the kernel the compaction must keep.
+        self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
         self.change({"selection": {"extensions": {"lcm": True}}})
         # Saving is separate from applying. Named compaction must compare with

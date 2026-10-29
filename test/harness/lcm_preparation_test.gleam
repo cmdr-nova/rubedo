@@ -81,7 +81,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
     count_decodes(store.owner(ledger), fn() {
       runtime.prepare_history_with(
         host,
-        session,
+        runtime.prepared(session),
         "model",
         "",
         fn(_) { panic as "below-trigger preparation must not summarize" },
@@ -116,7 +116,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
     count_decodes(store.owner(ledger), fn() {
       runtime.compact_history_scoped(
         host,
-        session,
+        runtime.prepared(session),
         "model",
         "model",
         None,
@@ -133,7 +133,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
     count_decodes(store.owner(ledger), fn() {
       runtime.compact_history_scoped(
         host,
-        session,
+        runtime.prepared(session),
         "model",
         "model",
         None,

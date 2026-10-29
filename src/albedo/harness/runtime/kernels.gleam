@@ -71,12 +71,22 @@ pub fn open_kernel(
   id: String,
   cached: runtime_state.Cached,
 ) -> Result(runtime_state.Session, python.Error) {
-  python.open(
+  open_with_spare(owner, id, cached, None)
+}
+
+pub fn open_with_spare(
+  owner: store.Store,
+  id: String,
+  cached: runtime_state.Cached,
+  spare: Option(python.Spare),
+) -> Result(runtime_state.Session, python.Error) {
+  python.open_with_spare(
     owner,
     id,
     cached.cwd,
     kernel_routes(owner, id, cached.composition),
     composition.python_modules(cached.composition),
+    spare,
   )
   |> result.map(fn(opened) {
     let origin = case opened.1 {

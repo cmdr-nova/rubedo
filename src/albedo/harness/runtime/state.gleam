@@ -39,6 +39,20 @@ pub type Installed {
   )
 }
 
+/// A session's composition without a kernel: everything a turn needs to build a
+/// request, run hooks, and declare tools. `runtime.prepared` takes it from a
+/// `Session`; `runtime.prepare_session_async` makes one without booting Python.
+pub type Prepared {
+  Prepared(
+    id: String,
+    cwd: String,
+    owner: store.Store,
+    composition: composition.Composition,
+    instructions: String,
+    context: List(types.Input),
+  )
+}
+
 pub type Session {
   Session(
     id: String,
@@ -153,6 +167,8 @@ pub type ObservationResult {
 }
 
 pub type BootRequest {
+  WarmSpare(ticket: Reference)
+  StopSpare(ticket: Reference, spare: python.Spare)
   StopKernel(
     id: String,
     generation: Reference,
@@ -217,11 +233,9 @@ pub type Preparation {
   Preparation(generation: Reference, work: PreparedWork)
 }
 
+/// Someone who needs a session's composition without its kernel.
 pub type CommandWaiter {
-  CommandWaiter(
-    cwd: String,
-    reply: Subject(Result(#(List(command.Command), command.Context), String)),
-  )
+  CommandWaiter(answer: fn(Result(Cached, String)) -> Nil)
 }
 
 pub type State {
@@ -238,6 +252,12 @@ pub type State {
     waiting: List(BootRequest),
     /// Observation workers share the same admission budget as preparation.
     observing: Int,
+    spares: List(python.Spare),
+    spare_target: Int,
+    /// False admits a warmup result; True retires it or tracks cleanup.
+    warming: Dict(Reference, Bool),
+    retired_spares: List(python.Spare),
+    spare_retry: Bool,
     /// Reserved until stop confirmation; separate from boot admission.
     stopping: Dict(String, Stopping),
     failed_stops: Dict(String, String),
@@ -261,6 +281,14 @@ pub type State {
 pub const boot_slots = 4
 
 pub type Message {
+  /// The session's prepared composition, booting no kernel.
+  Prepare(String, String, fn(Result(Prepared, python.Error)) -> Nil)
+  FillSpares
+  SpareReady(Reference, Result(python.Spare, python.Error))
+  SpareStopped(Reference, python.Spare, Result(Nil, String))
+  SpareAvailable(Subject(Bool))
+  PoolHealthy(Subject(Bool))
+  WhenPoolHealthy(fn(Bool) -> Nil)
   /// Answered through the callback, never by blocking the caller: a session
   /// actor asks and keeps serving while its kernel boots.
   Open(String, String, fn(Result(Session, python.Error)) -> Nil)
@@ -358,11 +386,22 @@ pub fn active(state: State) -> Int {
   let queued_preparations =
     list.count(state.waiting, fn(request) {
       case request {
-        Observe(..) | StopKernel(..) -> False
+        Observe(..) | StopKernel(..) | WarmSpare(..) | StopSpare(..) -> False
         _ -> True
       }
     })
-  dict.size(state.booting) - queued_preparations + state.observing
+  let queued_spares =
+    list.count(state.waiting, fn(request) {
+      case request {
+        WarmSpare(..) | StopSpare(..) -> True
+        _ -> False
+      }
+    })
+  dict.size(state.booting)
+  - queued_preparations
+  + state.observing
+  + dict.size(state.warming)
+  - queued_spares
 }
 
 /// Opens a generation for the session: its kernel work is on the way, and

@@ -105,8 +105,8 @@ actor(Id) ->
         erlang:garbage_collect(Pid),
         DidRelease
     end),
-    {ok, Pending} = 'albedo@daemon@session':prepared_context(Session, none),
-    {pending, _} = Pending,
+    %% A read at rest rebuilds the request, so retention is read from the state.
+    ContextCleared = 'albedo@daemon@session_diagnostics':context_pending(sys:get_state(Pid)),
     SessionMonitor = monitor(process, Pid),
     _ = 'albedo@daemon@session':close(Session),
     Stopped = receive {'DOWN', SessionMonitor, process, Pid, _} -> true after 5000 -> false end,
@@ -114,7 +114,7 @@ actor(Id) ->
       history_readable => element(1, HistoryPage) =:= ok,
       actor_binary_bytes => Retained, replay_backing_binary_bytes => Backing,
       replay_backing_before_bytes => lists:sum(maps:values(LargePointers)),
-      kernel_released => Released, context_cleared => element(1, Pending) =:= pending,
+      kernel_released => Released, context_cleared => ContextCleared,
       actor_stopped => Stopped, workers_terminated => true,
       phases => [EvictionMetric, IdleMetric, ClearMetric]}.
 actor_json(Id) -> iolist_to_binary(json:encode(actor(Id))).

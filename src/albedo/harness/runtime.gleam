@@ -41,6 +41,10 @@ import gleam/string
 pub type Runtime =
   runtime_state.Runtime
 
+/// A session's composition without a kernel; see `runtime/state`.
+pub type Prepared =
+  runtime_state.Prepared
+
 /// One session's kernel and prepared composition; see `runtime/state`.
 pub type Session =
   runtime_state.Session
@@ -221,6 +225,7 @@ pub fn start_with_config(
         default_enabled,
         quarantined,
       ))
+    process.send(subject, runtime_state.FillSpares)
     Ok(
       actor.initialised(runtime_state.State(
         ledger: ledger,
@@ -232,6 +237,11 @@ pub fn start_with_config(
         booting: dict.new(),
         waiting: [],
         observing: 0,
+        spares: [],
+        spare_target: spare_target(),
+        warming: dict.new(),
+        retired_spares: [],
+        spare_retry: False,
         stopping: dict.new(),
         failed_stops: dict.new(),
         shutdown: None,
@@ -294,6 +304,33 @@ pub fn open_session_async(
     Ok(id) -> process.send(runtime.subject, runtime_state.Open(id, cwd, answer))
     Error(invalid) -> answer(Error(invalid))
   }
+}
+
+/// The session's composition for `cwd`, prepared without booting a kernel;
+/// `answer` runs once it is ready or has failed.
+pub fn prepare_session_async(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Prepared, python.Error)) -> Nil,
+) -> Nil {
+  case kernels.checked_id(id) {
+    Ok(id) ->
+      process.send(runtime.subject, runtime_state.Prepare(id, cwd, answer))
+    Error(invalid) -> answer(Error(invalid))
+  }
+}
+
+/// The kernel-free part of a session.
+pub fn prepared(session: Session) -> Prepared {
+  runtime_state.Prepared(
+    session.id,
+    session.cwd,
+    session.owner,
+    session.composition,
+    session.instructions,
+    session.context,
+  )
 }
 
 /// Save a desired extension choice and apply it to an idle session.
@@ -376,8 +413,8 @@ pub fn peek_prompt(
 }
 
 /// Extension context blocks included in this session's system instructions.
-pub fn context(session: Session) -> List(types.Input) {
-  session.context
+pub fn context(prepared: Prepared) -> List(types.Input) {
+  prepared.context
 }
 
 pub fn extension_summaries(
@@ -518,6 +555,10 @@ pub fn warnings(session: Session) -> List(String) {
   composition.warnings(session.composition)
 }
 
+pub fn prepared_warnings(prepared: Prepared) -> List(String) {
+  composition.warnings(prepared.composition)
+}
+
 pub fn kernel_pid(session: Session) -> Result(Int, Nil) {
   python.os_pid(session.kernel)
 }
@@ -560,7 +601,7 @@ pub fn execute(
   code: String,
   timeout_ms: Int,
 ) -> Result(Execution, String) {
-  use _ <- result.try(owned_by(runtime, session))
+  use _ <- result.try(owned_by(runtime, session.owner))
   use id <- result.try(journal.begin(runtime.ledger, session.id, code))
   let outcome =
     python.execute_saved(session.kernel, id, code, timeout_ms, types.any_images)
@@ -572,8 +613,8 @@ pub fn cell(runtime: Runtime, id: String) -> Result(journal.Cell, String) {
   journal.get(runtime.ledger, id)
 }
 
-fn owned_by(runtime: Runtime, session: Session) -> Result(Nil, String) {
-  case session.owner == runtime.ledger {
+fn owned_by(runtime: Runtime, owner: store.Store) -> Result(Nil, String) {
+  case owner == runtime.ledger {
     True -> Ok(Nil)
     False -> Error("session belongs to another runtime")
   }
@@ -586,6 +627,7 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
         dict.size(state.booting) == 0
         && dict.size(state.stopping) == 0
         && state.observing == 0
+        && dict.size(state.warming) == 0
       {
         True -> {
           boot.shutdown(state, reply)
@@ -663,8 +705,16 @@ fn refuse(
       process.send(reply, Error(reason))
       True
     }
+    runtime_state.WhenPoolHealthy(answer) -> {
+      answer(False)
+      True
+    }
     runtime_state.Peek(_, _, reply) -> {
       process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.Prepare(_, _, answer) -> {
+      answer(Error(python.Unavailable(reason)))
       True
     }
     runtime_state.ObserveComposition(_, _, reply) -> {
@@ -707,6 +757,7 @@ fn settling(
     runtime_state.Open(id, ..)
     | runtime_state.Upgrade(id, ..)
     | runtime_state.Peek(id, ..)
+    | runtime_state.Prepare(id, ..)
     | runtime_state.Reattach(id, ..)
     | runtime_state.Reset(id, ..)
     | runtime_state.Forget(id, ..)
@@ -741,6 +792,39 @@ fn serve(
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
   case message {
+    runtime_state.FillSpares ->
+      continue(boot.boot_next(runtime_state.State(..state, spare_retry: False)))
+    runtime_state.SpareReady(ticket, result) ->
+      continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
+    runtime_state.SpareStopped(ticket, spare, outcome) -> {
+      case outcome {
+        Error(reason) -> io.println_error("spare stop: " <> reason)
+        Ok(_) -> Nil
+      }
+      continue(
+        runtime_state.State(
+          ..state,
+          warming: dict.delete(state.warming, ticket),
+          retired_spares: case outcome {
+            Error(_) -> [spare, ..state.retired_spares]
+            Ok(_) -> state.retired_spares
+          },
+        )
+        |> boot.boot_next,
+      )
+    }
+    runtime_state.SpareAvailable(reply) -> {
+      process.send(reply, list.any(state.spares, python.spare_current))
+      continue(boot.boot_next(state))
+    }
+    runtime_state.PoolHealthy(reply) -> {
+      process.send(reply, boot.pool_healthy(state))
+      continue(state)
+    }
+    runtime_state.WhenPoolHealthy(answer) -> {
+      answer(boot.pool_healthy(state))
+      continue(state)
+    }
     runtime_state.Open(id, cwd, answer) ->
       case dict.get(state.sessions, id), dict.get(state.booting, id) {
         Ok(session), _ ->
@@ -819,7 +903,8 @@ fn serve(
       )
     runtime_state.Upgrade(id, answer) ->
       continue(
-        upgrade.start_kernel_upgrade(state, id, answer) |> boot.boot_next,
+        upgrade.start_kernel_upgrade(boot.invalidate_spares(state), id, answer)
+        |> boot.boot_next,
       )
     runtime_state.UpgradedKernel(id, generation, previous, outcome, answer) ->
       continue(
@@ -834,10 +919,19 @@ fn serve(
         |> boot.boot_next,
       )
     runtime_state.Reload(id, cwd, change, reply) ->
-      continue(reload.reload(state, id, cwd, change, reply) |> boot.boot_next)
+      continue(
+        reload.reload(boot.invalidate_spares(state), id, cwd, change, reply)
+        |> boot.boot_next,
+      )
     runtime_state.ReloadDesired(id, cwd, reply) ->
       continue(
-        reload.start_desired_reload(state, id, cwd, reply) |> boot.boot_next,
+        reload.start_desired_reload(
+          boot.invalidate_spares(state),
+          id,
+          cwd,
+          reply,
+        )
+        |> boot.boot_next,
       )
     runtime_state.Reloaded(id, generation, previous, outcome, reply) ->
       continue(
@@ -1050,6 +1144,10 @@ fn serve(
     }
     runtime_state.Peek(id, cwd, reply) ->
       continue(preparation.peek(state, id, cwd, reply) |> boot.boot_next)
+    runtime_state.Prepare(id, cwd, answer) ->
+      continue(
+        preparation.prepare_only(state, id, cwd, answer) |> boot.boot_next,
+      )
     runtime_state.Reset(id, reply) ->
       continue(
         kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
@@ -1078,7 +1176,9 @@ fn serve(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
       )
     runtime_state.Stop(reply) ->
-      continue(runtime_state.State(..state, shutdown: Some(reply)))
+      continue(
+        runtime_state.State(..state, shutdown: Some(reply)) |> boot.boot_next,
+      )
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
         Error(reason) -> io.println_error("runtime stop: " <> reason)
@@ -1089,7 +1189,7 @@ fn serve(
     }
     runtime_state.Detach(reply) -> {
       process.send(reply, Nil)
-      continue(runtime_state.State(..state, detaching: True))
+      continue(runtime_state.State(..state, detaching: True) |> boot.boot_next)
     }
     runtime_state.Reattach(id, cwd, reply) ->
       continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
@@ -1101,8 +1201,8 @@ fn serve(
   }
 }
 
-pub fn tools(session: Session) -> List(types.Tool) {
-  composition.tools(session.composition)
+pub fn tools(prepared: Prepared) -> List(types.Tool) {
+  composition.tools(prepared.composition)
   |> list.map(fn(tool) { tool.definition })
 }
 
@@ -1136,7 +1236,7 @@ pub fn invoke(
   call: types.ToolCall,
   images: types.ImageLimits,
 ) -> Result(types.Input, String) {
-  use _ <- result.try(owned_by(runtime, session))
+  use _ <- result.try(owned_by(runtime, session.owner))
   case tool_call(runtime, session, call, images) {
     Error(_) ->
       Ok(refusal(
@@ -1156,9 +1256,9 @@ pub fn invoke(
 /// `call` as the python cell it stands for when it names a kernel binding
 /// (`files.find`, `web_search`) and no tool: models trained on native tools
 /// call the bindings directly. Any other call comes back unchanged.
-pub fn as_cell(session: Session, call: types.ToolCall) -> types.ToolCall {
+pub fn as_cell(prepared: Prepared, call: types.ToolCall) -> types.ToolCall {
   let declared = fn(name) {
-    composition.tools(session.composition)
+    composition.tools(prepared.composition)
     |> list.any(fn(tool) { tool.definition.name == name })
   }
   case !declared(call.name) && declared("python") && binding(call.name) {
@@ -1237,28 +1337,28 @@ pub fn recover(
   }
 }
 
-pub fn instructions(session: Session) -> String {
-  session.instructions
+pub fn instructions(prepared: Prepared) -> String {
+  prepared.instructions
 }
 
 /// Asks every hook this session composed about one step of its turn.
-pub fn hook(session: Session, event: hook.Event) -> hook.Answer {
-  hook.ask(composition.hooks(session.composition), event)
+pub fn hook(prepared: Prepared, event: hook.Event) -> hook.Answer {
+  hook.ask(composition.hooks(prepared.composition), event)
 }
 
 /// Tells every extension this session composed about one of its events.
 pub fn observe(
-  session: Session,
+  prepared: Prepared,
   handle: extension.Session,
   event: extension.SessionEvent,
 ) -> Nil {
-  list.each(composition.observers(session.composition), fn(observe) {
+  list.each(composition.observers(prepared.composition), fn(observe) {
     observe(handle, event)
   })
 }
 
-pub fn compaction_name(session: Session) -> Option(String) {
-  extension.compaction(composition.extensions(session.composition))
+pub fn compaction_name(prepared: Prepared) -> Option(String) {
+  extension.compaction(composition.extensions(prepared.composition))
   |> option.map(fn(strategy) { strategy.name })
 }
 
@@ -1266,7 +1366,7 @@ pub fn compaction_name(session: Session) -> Option(String) {
 /// system instructions, not the request history or durable transcript.
 pub fn prepare_history_with(
   runtime: Runtime,
-  session: Session,
+  prepared: Prepared,
   model: String,
   instructions: String,
   summarize: fn(compaction.SummaryRequest) -> Result(String, String),
@@ -1274,7 +1374,7 @@ pub fn prepare_history_with(
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
     runtime,
-    session,
+    prepared,
     model,
     model,
     None,
@@ -1308,12 +1408,12 @@ fn reads_text_only(
 
 /// Only a catalog answer becomes a capacity; an unknown model stays unknown.
 fn model_info(
-  session: Session,
+  prepared: Prepared,
   model: String,
   endpoint: Option(String),
 ) -> Option(extension.ModelInfo) {
   extension.model_info(
-    composition.extensions(session.composition),
+    composition.extensions(prepared.composition),
     model,
     endpoint,
   )
@@ -1513,7 +1613,7 @@ fn reader(info: Option(extension.ModelInfo)) -> Option(compaction.Reader) {
 /// Run the active strategy now, independent of its automatic threshold.
 pub fn compact_history_scoped(
   runtime: Runtime,
-  session: Session,
+  prepared: Prepared,
   model: String,
   source: String,
   endpoint: Option(String),
@@ -1523,7 +1623,7 @@ pub fn compact_history_scoped(
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
     runtime,
-    session,
+    prepared,
     model,
     source,
     endpoint,
@@ -1542,7 +1642,7 @@ pub fn compact_history_scoped(
 /// Prepare one provider request and its strategy-neutral inspection facts.
 pub fn prepare_view_scoped(
   runtime: Runtime,
-  session: Session,
+  prepared: Prepared,
   model: String,
   source: String,
   endpoint: Option(String),
@@ -1557,7 +1657,7 @@ pub fn prepare_view_scoped(
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
-    session,
+    prepared,
     model,
     source,
     endpoint,
@@ -1578,7 +1678,7 @@ pub fn prepare_view_scoped(
 /// it writes nothing and calls no model.
 pub fn project_view_scoped(
   runtime: Runtime,
-  session: Session,
+  prepared: Prepared,
   model: String,
   source: String,
   endpoint: Option(String),
@@ -1588,7 +1688,7 @@ pub fn project_view_scoped(
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
-    session,
+    prepared,
     model,
     source,
     endpoint,
@@ -1606,7 +1706,7 @@ pub fn project_view_scoped(
 
 fn view_scoped(
   runtime: Runtime,
-  session: Session,
+  prepared: Prepared,
   model: String,
   source: String,
   endpoint: Option(String),
@@ -1621,13 +1721,13 @@ fn view_scoped(
   view: fn(compaction.Strategy, compaction.Context, List(types.Input)) ->
     Result(compaction.Prepared, String),
 ) -> Result(compaction.Prepared, String) {
-  use _ <- result.try(owned_by(runtime, session))
-  let pinned_tokens = compaction.estimate_pinned(instructions, tools(session))
-  let enabled = composition.extensions(session.composition)
-  let info = model_info(session, model, endpoint)
+  use _ <- result.try(owned_by(runtime, prepared.owner))
+  let pinned_tokens = compaction.estimate_pinned(instructions, tools(prepared))
+  let enabled = composition.extensions(prepared.composition)
+  let info = model_info(prepared, model, endpoint)
   use window <- result.try(session_configuration.context_window(
     runtime.ledger,
-    session.id,
+    prepared.id,
   ))
   case extension.compaction(enabled) {
     None if force -> Error("no compaction strategy is enabled")
@@ -1636,8 +1736,7 @@ fn view_scoped(
       let context =
         compaction.Context(
           runtime.ledger,
-          session.id,
-          session.kernel,
+          prepared.id,
           model,
           source,
           pinned_tokens,
@@ -1650,7 +1749,7 @@ fn view_scoped(
               folds.owner != strategy.name
             }),
             runtime.ledger,
-            session.id,
+            prepared.id,
             project,
           ),
           reader(info),
@@ -1725,4 +1824,38 @@ fn observe_window(
         })
     }
   })
+}
+
+/// A last-known spare check, not a reservation. A racing open may drain the pool.
+pub fn spare_available(runtime: Runtime) -> Bool {
+  actor_call.try_call(runtime.subject, 1000, runtime_state.SpareAvailable)
+  |> result.unwrap(False)
+}
+
+/// Whether spare-backed release may run: the pool is enabled and not failing.
+/// Release does not wait for a ready spare; a drained pool costs the next open
+/// a cold boot.
+pub fn pool_healthy(runtime: Runtime) -> Bool {
+  actor_call.try_call(runtime.subject, 1000, runtime_state.PoolHealthy)
+  |> result.unwrap(False)
+}
+
+/// `pool_healthy` answered through `answer` without waiting for the runtime.
+pub fn when_pool_healthy(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
+  process.send(runtime.subject, runtime_state.WhenPoolHealthy(answer))
+}
+
+fn spare_target() -> Int {
+  env("ALBEDO_KERNEL_SPARES")
+  |> int.parse
+  |> result.map(int.clamp(_, 0, 32))
+  |> result.unwrap(2)
+}
+
+@external(erlang, "albedo_daemon", "env")
+fn env(name: String) -> String
+
+/// Published live-cell and job count. Unknown observations retain the kernel.
+pub fn live_work(session: Session) -> Result(Int, Nil) {
+  python.live_work(session.kernel)
 }

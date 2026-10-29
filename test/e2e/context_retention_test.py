@@ -12,6 +12,7 @@ from harness import Albedo, Provider, Reply, ROOT, exclusive
 # exclusive: enables daemon inspection and global rolling settings
 @exclusive
 class ContextRetentionTest(unittest.TestCase):
+    @exclusive
     def test_eviction_releases_replay_while_inspection_survives(self):
         payload = "REPLAY_SENTINEL:" + "x" * (256 * 1024)
         reply = Reply(
@@ -89,9 +90,10 @@ class ContextRetentionTest(unittest.TestCase):
             self.assertTrue(measured["history_unloaded"])
             self.assertFalse(measured["replay_reachable"])
             self.assertLess(measured["actor_binary_bytes"], len(payload))
+            # Text turns never open a kernel, so there is none to release.
+            self.assertFalse(measured["kernel_released"])
             for key in (
                 "history_readable",
-                "kernel_released",
                 "context_cleared",
                 "actor_stopped",
                 "workers_terminated",

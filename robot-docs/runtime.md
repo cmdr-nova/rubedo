@@ -45,6 +45,12 @@ holds the bound intake port (`publish` at boot, `clear` when the intake stops,
 `port` for readers). An integer copies nothing, and the one erase happens only
 when the intake gives up.
 
+Callbacks stored in ETS must capture compact arguments, not their owner's
+state record. `session_namespace.watch_kernel` binds the destination subject
+and message before creating its callback; capturing `state` there copies the
+loaded kernel and session state into the watcher table and into every kernel
+process that reads the callback.
+
 ## mutable provider caches
 
 `albedo_accounts` keeps transient account limits in `albedo_account_limits` ETS,
@@ -146,7 +152,7 @@ Session read messages, including capture, status, summary, stream replay, and id
 Session lifecycle waits also stay off the session actor. Release saves variables on a worker, parks kernel-dependent work, then enqueues Reset from the actor before replaying that work. Reset and the subsequent Open therefore preserve sender order; an expired acknowledgment wait never retries Reset. Workspace teardown parks boot requests and reports `preparing` until its worker confirms deletion, then acknowledges the captured workspace revision and replays them. Run completion settles pending workspace intent before publishing idle; a superseding move stays preparing through its own teardown. Deletion cancels the run before killing its worker, so a worker-down message during asynchronous teardown still records interruption, not failure. Child-work checks for unload and rewind run off-actor and recheck the session's own idleness on completion. Awaited observations are closures finished by their callers; stale kernel notifications without a held kernel are ignored.
 Remote workspace readiness follows the same rule: SSH reachability probes run off the session actor, and a generation-checked reply resumes the queued turn.
 
-Capture and status reads never call the runtime actor from the session actor. The runtime observes composition on boot slots; kernel teardown runs on separate monitored stop slots. The session answers with a closure (`Unobserved`, `session_namespace.kernel_observer`) that the caller finishes: a session without a held kernel learns what the runtime has loaded there, under the same 15 s budget as the composition observation. A read made while the runtime is busy waits for it instead of failing at the session's 5 s call deadline, and the session keeps answering everything else meanwhile.
+Capture and status reads never call the runtime actor from the session actor. The runtime observes composition on boot slots; kernel teardown runs on separate monitored stop slots. The session answers with a closure (`Unobserved`, `session_namespace.kernel_observer`) that the caller finishes: a session without a held kernel learns what the runtime has loaded there, under the same 15 s budget as the composition observation. A read made while the runtime is busy waits for it instead of failing at the session's 5 s call deadline, and the session keeps answering everything else meanwhile. A session's first observation walks its skill and instruction files for the retained-discovery key and once more to confirm they did not change; discovery itself does not walk them a third time (`session_catalog.inspect_with` takes the inputs already read), and one walk or one discovery looks each shared path component up once (`albedo_skills:with_link_memo`), since every lookup waits for the CPU on a loaded machine.
 
 Writer callbacks held for at least one second are logged once with their duration, caller label, and generated callback module/function name. Only function metadata is logged, never closure environments or SQL parameter values.
 
@@ -154,7 +160,50 @@ Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O schedu
 
 Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
 
+## stall monitor
+
+`daemon/albedo_stalls.erl` holds the VM's one `erlang:system_monitor`. It logs
+`long_gc` and `long_schedule` over 250 ms, a heap past 4 Mwords (32 MiB), and a
+busy port, each naming the process by its `proc_lib` label (else registered name
+or initial call). At most ten lines go out per ten-second window, followed by
+how many were left out, and a burst past a hundred queued events is counted and
+dropped, so a storm cannot grow its mailbox. Nothing else may call
+`system_monitor`: a second caller silently replaces this one.
+
+## quiet session actors
+
+Each session coalesces activity into one 100 ms timer. The first quiet tick
+clears the burst's dirty mark; another tick without activity calls OTP 28+'s
+stack-preserving `erlang:hibernate/0`. This compacts the actor's live heap and
+keeps its Gleam OTP receive loop and system-message handling intact. Any message
+wakes it immediately; the timer never delays handling a message. Existing
+`Collect` messages still perform a major collection when a handler drops state.
+
+## turns without a kernel
+
+A turn starts from the session's composition
+(`session_state.composition`: the held kernel's, else the released one's, else
+`runtime.prepare_session_async`) and holds no Python kernel. The worker's
+`acquire` sends `AcquireKernel` before each tool call; the session answers with
+its live kernel or parks the request behind `kernel_or_park`, and refuses it once
+the run is cancelled. The adoption notice (restored or lost namespace) reaches
+the model as a user note after that call's result. A turn whose transcript ends
+in unanswered calls still waits for the kernel, which alone can recover them.
+
+Each model request arms a rest timer: once the wait passes `rest_ms` (3 s) with
+no tool call, the kernel is released through the resting release's guards (no
+live work, no watcher, no transition, pool healthy; see kernel.md), rechecked
+every second while they fail. Releasing at once cost 132 ms per step of a fast
+tool loop; at 3 s a fast loop never releases. A test shortens the wait with
+`ALBEDO_TEST_TIME_SCALE`.
+
 ## finite actor calls
+
+`actor_call.try_call` uses a monitored process alias for its reply subject.
+The native `albedo_actor_call.with_reply` bracket retires the alias and drains
+already-delivered replies when the call returns or raises. A late reply is
+then dropped before entering the caller's mailbox. The request itself is not
+cancelled; domain operations must still handle an unconfirmed result.
 
 `albedo/actor_call.gleam` owns monitored calls that return `TimedOut` or
 `CalleeDown` and remove their monitor on every outcome. Reuse `try_call` for
@@ -179,6 +228,14 @@ where the clock is the thing under test (a `run()` deadline, the warm cache
 window), widening is the fix.
 
 ## registry host lookup
+
+While the registry is open it publishes its runtime host in `albedo_registry_host`
+(a `albedo_registry` table), and `registry.host` reads it without a call; a
+session already running is likewise answered from `albedo_sessions` by
+`registry.lookup`. Shutdown withdraws the host first, so every later read falls
+back to the actor and gets its closed-daemon error. Only a session that must
+start goes through the actor. With 8,000 concurrent clients the host+lookup pair
+took 19.3 ms median through the actor and under 1 µs read directly.
 
 `daemon/registry.host` owns the five-second runtime-host lookup. Callers retain
 `Result(Runtime, String)` and map failures at the HTTP boundary. Reuse this

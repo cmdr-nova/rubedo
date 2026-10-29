@@ -163,6 +163,12 @@ changed nothing wakes nobody. The session then re-observes and publishes a
 `kernel` stream event only when the facts differ
 ([sessions](sessions.md#live-status-without-a-poll)). A dropped kernel handle
 is forgotten with `albedo_python:unwatch/1`.
+The port owner hibernates after 100 ms without a message, compacting its live
+state and dropping garbage from frame decoding and host calls. The next message
+wakes it immediately; cells, jobs, deadlines, and reattach timers stay live.
+The local socket relay uses the same quiet-period hibernation, retaining only
+its owner monitor and socket rather than its last forwarded frame's heap.
+
 The Erlang port owner truncates commands through `text_scalars.take`, which
 scans only the retained prefix and copies it. Do not convert the entire command
 to a codepoint list to take a bounded preview; see [runtime](runtime.md#unicode-scalar-limits).
@@ -351,9 +357,11 @@ completion. A read racing with the completion journal also retires the wake.
 - **relay** (in `albedo_python.erl`): how the port owner reaches a local
   kernel. an erlang process owns a `gen_tcp` connection to `kernel.sock`
   (`{packet, 4}`) and passes frames to the port owner as a bridge port would,
-  so no python process stays beside a local kernel. a fresh boot first runs
-  `albedo_bridge.py launch <run_dir> <modules-json>` (token as its one stdin
-  line), which starts the kernel and exits once the socket answers. the relay
+  so no python process stays beside a local kernel. a fresh boot starts
+  `albedo_kernel.py --run <run_dir> <modules-json>` itself (token as its one
+  stdin line; no bridge interpreter, which cost 36 ms CPU per boot on macOS).
+  the kernel leaves the daemon's session, sends early stderr to `kernel.log`,
+  and closes its stdout once its socket listens, which the relay waits for. the relay
   announces nothing, so the port owner hashes the bundle itself, the same way
   `albedo_bundle.digest()` does. a refused or missing socket reads as exit 3.
   a run directory whose socket path does not fit `sun_path` (104 bytes) keeps
@@ -375,6 +383,85 @@ completion. A read racing with the completion journal also retires the wake.
 a kernel run with plain `albedo_kernel.py <modules>` (no `--run`) keeps the
 old raw stdio protocol and dies with its pipe: the remote plugin's targets use
 that.
+
+## fresh spares
+
+`albedo_spare.py` imports the kernel and packaged default plugins without calling
+plugin setup or starting kernel threads. The custodian's erlang port starts it
+directly (no helper interpreter); it leaves the daemon's session and waits on one
+private stdin adoption frame. Adoption installs the session's cwd, sanitized
+launcher environment (sent by the custodian), module list, run directory, and
+token, then starts the ordinary kernel. The kernel closes its stdout once its
+socket listens; the custodian confirms that socket before reporting adoption.
+Adoption exposes `albedo_cells` as `__main__`, as a cold launch does. Closing
+the adoption channel before sending any bytes retires an unused spare cleanly;
+a partial or malformed adoption frame remains an error.
+
+On Linux (or anywhere with `ALBEDO_KERNEL_ZYGOTE=1`; `0` turns it off) spares
+are forked rather than started. `albedo_zygote.py` imports what a spare imports,
+runs `gc.freeze()` so children share those pages, and forks one child per
+connection to its unix socket; the child speaks the same ready/adoption lines
+over that connection and gets its own event loop. The zygote stays
+single-threaded, is held by a registered `albedo_zygote` process that serves
+the first runtime owner and stops with it, and exits by itself when the bundle
+digest changes at a fork, so the next spare starts a fresh one. A forked child
+remembers the digest its code was imported from, so a bundle edit between fork
+and adoption is refused like any stale spare. Any zygote failure falls back to
+a directly started spare. A cold open with no spare in hand also takes
+a fork from a running zygote (any owner's), adopting it at once, and launches
+only when that fails, so a burst past the spares costs forks, not launches. A spare is consumed once; it never sees
+a second agent. Namespace restore still uses the existing state file.
+
+The native custodian monitors the runtime owner. Stopping an unused spare checks
+its process group is gone; an adopted kernel becomes the ordinary link's owned
+process and survives daemon detachment as before. A source-bundle change rejects
+adoption, cleans the spare, and falls back to a cold launch. `spare_current` only
+checks custodian liveness; the adoption checks the source digest again.
+
+`python.live_work` reads only the last published count of cells and local/remote
+jobs, without messaging a blocked owner. Unknown is an error, not zero. A session
+with a live job or cell must retain its kernel.
+
+Release also requires a positive `quiescent` observation. The kernel compares
+threads, asyncio tasks and timers, and open descriptors with its post-adoption
+baseline; only its own link threads/sockets and sampler are excluded. A failed
+sample keeps the kernel. Open remote connections, owned browsers, and a live CUA
+driver keep it through plugin resource predicates. Closing the resource permits
+a later release; a plain namespace snapshot cannot revive these resources.
+
+Environment additions, changes, or deletions also keep the kernel. Only a hash
+of the post-adoption environment is retained in memory; environment values are
+not written to namespace snapshots. Returning the environment to its original
+values permits release again. Eligibility is published with cell counts before
+results and refreshed once a second while the event loop can run.
+
+Release keeps what the kernel retained. At save, every retained cell and
+job output is described by a spill file under `$ALBEDO_HOME/output` (bytes
+held only in memory are copied there first, and the capture itself is left
+alone, so a save while work runs does not stop its spill), with the tail
+the file lacks kept in the index; the run plugin saves its finished-job book
+(ids, commands, exit codes, durations, start times) through `on_state`. Both
+go into the saved state, and a restore revives them before the namespace, so
+`output.read`, a job handle's `read`/`tail`/`head`, and `jobs` answer as
+before, from disk, holding no output in memory. Retention rules stay the
+kernel's: 16 cells, 64 jobs, 16 MiB spills, 14 days. The restore result's
+`output_lost` names every retained channel that did not come back (output
+the save could not copy, a spill file gone since, plugin state that failed to
+save or restore); empty means nothing was lost, and it is absent for a state
+saved before this existed.
+
+The run plugin also writes `<state>.jobs.json` atomically beside the state:
+the finished jobs as the job book lists them, plus each one's spill path and
+stored tail. While no kernel is attached the run routes (`/jobs/recent`,
+`/jobs/<id>/output`) answer from it, so a viewer polling jobs never boots a
+kernel; with a kernel attached they ask the kernel as before.
+`albedo_job_window.erl` pages it exactly as `read_window` pages a finished
+job (`test/harness/saved_job_window_test.py` pages one file through both).
+The file is deleted with the state.
+
+A lossless namespace restore gives the model a short note that the namespace
+was restored and source definitions re-run. Missed values or ended work retain
+the detailed loss notice.
 
 ## handshake
 
@@ -472,6 +559,16 @@ kernel worker outside `start`. Each worker computes off the actor, then
 it made (`work`). `runtime/state` names the generation lifecycle a request
 belongs to: `admit` opens one, `current_waiters` says whether a result is
 still for it, `generation_over` ends it and replays what waited.
+
+### fresh spare kernels
+
+The runtime keeps a bounded pool of fresh local Python processes. `ALBEDO_KERNEL_SPARES` sets the target from 0 to 32 for the machine's size; the default is 2. A spare imports the kernel core without an agent namespace, workspace, plugin setup, or session environment. A spare is consumed once. Released kernels exit instead of returning to the pool.
+
+`boot_next` admits warmup and cleanup requests through the existing worker budget. Warmups wait behind session work and leave one admission slot free. The runtime holds one ticket per queued or running warmup. Admission removes a spare from the ready list before starting an open worker, so concurrent sessions cannot adopt the same process. An empty pool uses the ordinary cold open. Adoption consumes the spare even when an existing kernel reattaches or a remote workspace uses another launch path.
+
+The Python owner checks the source bundle before adoption. A stale spare stops before a cold replacement starts. Explicit reloads and upgrades retire ready spares and invalidate in-flight warmups. Failed cleanup retains its resource in the bounded pool accounting. Warmup failures retry after one second and mark the pool unhealthy until the retry. Shutdown drains admitted workers, stops all remaining spares, then closes the ledger. A spare also monitors the runtime actor and stops when that owner dies; spares never survive a daemon restart.
+
+A completed turn asks, without waiting on the runtime actor, whether the pool is healthy: enabled, not shutting down or detaching, and not in a warmup-failure retry. If it is healthy and the session has no attached client, the session runs the ordinary release path and saves its namespace. Release does not wait for a ready spare, so a drained pool costs the next open a cold boot (about 147 ms more on macOS) instead of leaving the kernel resident. The release handler rechecks that the session is resting and has no live cell or job. Unknown live-work observations and snapshots that report unsaved names retain the kernel. Maintenance applies the same early-release policy to idle sessions and unowned kernels, using the 30 s detached grace. A pool of 0 spares is never healthy, so with `ALBEDO_KERNEL_SPARES=0` kernels stay resident until the idle and memory-budget limits release them, as they still do with a pool. A test that needs a kernel to stay up holds it the way a person would, with a running cell or a live job.
 
 ## drops
 

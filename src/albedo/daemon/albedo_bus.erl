@@ -1,7 +1,7 @@
 %% Bounded subscriber queues. Publishers admit directly into ETS; subscriber
 %% mailboxes carry only a coalesced wake, never event payloads.
 -module(albedo_bus).
--export([subscribe_filtered/3, unsubscribe/1, set_filter/2, drain/1, rearm/2, publish/1, publish_activity/2, publish_mail/3, has_subscribers/0,
+-export([subscribe_filtered/3, unsubscribe/1, set_filter/2, drain/1, rearm/2, publish/1, publish_invalidate/2, publish_activity/2, publish_mail/3, has_subscribers/0,
          mark_running/2, running/1, forget/2, register_progress/3, progress/2]).
 
 -define(TABLE, albedo_bus).
@@ -55,6 +55,40 @@ publish(Event) ->
                 end,
                 ets:tab2list(?TABLE)),
             nil
+    end.
+
+%% An invalidation names sessions whose next events a subscriber must not miss
+%% while its own refresh is still reading the database: they join every filter
+%% as the invalidation is published, and the refresh later replaces the filter
+%% with the collection's exact members.
+publish_invalidate(Event, Sessions) ->
+    case ets:whereis(?TABLE) of
+        undefined -> nil;
+        _ ->
+            lists:foreach(
+                fun({Ref, {_Owner, Notify, Control, _Filter}}) ->
+                    widen_filter(Ref, Sessions, ?CAS_ATTEMPTS),
+                    admit(Ref, Event, byte_size(Event), true, Notify, Control, ?CAS_ATTEMPTS)
+                end,
+                ets:tab2list(?TABLE)),
+            nil
+    end.
+
+widen_filter(_Ref, [], _Attempts) -> ok;
+widen_filter(_Ref, _Sessions, 0) -> ok;
+widen_filter(Ref, Sessions, Attempts) ->
+    case ets:lookup(?TABLE, Ref) of
+        [{Ref, {Owner, Notify, Control, Filter} = Previous}] ->
+            Wider = lists:foldl(fun(Session, Kept) -> Kept#{Session => true} end, Filter, Sessions),
+            Next = {Owner, Notify, Control, Wider},
+            Replaced = ets:select_replace(?TABLE, [
+                {{Ref, '$1'}, [{'=:=', '$1', {const, Previous}}], [{const, {Ref, Next}}]}
+            ]),
+            case Replaced of
+                1 -> ok;
+                _ -> widen_filter(Ref, Sessions, Attempts - 1)
+            end;
+        [] -> ok
     end.
 
 %% Selection changes cannot recreate a dead or overflowed queue.

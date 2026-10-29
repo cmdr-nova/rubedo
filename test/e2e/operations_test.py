@@ -4,10 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import base64
 import json
-import os
-from pathlib import Path
-import shlex
-import shutil
 import sqlite3
 import threading
 import time
@@ -532,100 +528,5 @@ class BlockedOperationsTests(InputScenario):
         self.assert_user_order(session, inputs)
         with self.assertRaises(urllib.error.HTTPError) as replay:
             self.put_input(session, rejected_id, rejected)
-        self.assertEqual(replay.exception.code, 429)
-        self.assertEqual(json.load(replay.exception), rejection)
-
-
-# exclusive: changes daemon PATH to gate kernel startup; also tests restart
-@exclusive
-class PreparingOperationsTests(InputScenario):
-    opened: Path
-    release: Path
-
-    def setUp(self):
-        provider = Provider(lambda request: text("done"))
-        self.addCleanup(provider.close)
-
-        def prepare(app):
-            self.opened = app.root / "kernel-opening"
-            self.release = app.root / "kernel-release"
-            commands = app.root / "kernel-commands"
-            commands.mkdir()
-            executable = shutil.which("python3")
-            self.assertIsNotNone(executable)
-            wrapper = commands / "python3"
-            wrapper.write_text(
-                "#!/bin/sh\n"
-                # a detached kernel opens through its bridge's start or launch
-                + 'case "$*" in *albedo_kernel.py*|*"albedo_bridge.py start"*|*"albedo_bridge.py launch"*)\n'
-                + "touch "
-                + shlex.quote(str(self.opened))
-                + "\n"
-                + "while [ ! -e "
-                + shlex.quote(str(self.release))
-                + " ]; do sleep 0.05; done\n"
-                + ";; esac\nexec "
-                + shlex.quote(str(executable))
-                + ' "$@"\n'
-            )
-            wrapper.chmod(0o755)
-            app.env["PATH"] = str(commands) + os.pathsep + app.env["PATH"]
-
-        self.app = Albedo(provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-
-    def test_kernel_preparation_admission_survives_restart(self):
-        session = self.app.session()
-        input_id = operation_id()
-        intent = {"kind": "message", "text": "stored while kernel opens"}
-        accepted = self.put_input(session, input_id, intent)
-        deadline = time.monotonic() + 10
-        while not self.opened.exists() and time.monotonic() < deadline:
-            time.sleep(0.03)
-        self.assertTrue(self.opened.exists())
-        self.assertEqual(self.receipt(session, input_id)["delivery"], "pending")
-        self.app.restart(crash=True, prepare=lambda _: self.release.touch())
-        self.assertEqual(
-            self.put_input(session, input_id, intent)["acceptance_order"],
-            accepted["acceptance_order"],
-        )
-        self.committed(session, input_id)
-        self.app.idle(session)
-        self.assertEqual(
-            [entry["input_id"] for entry in self.users(session)], [input_id]
-        )
-
-    def test_full_kernel_opening_queue_delivers_once_and_replays_rejection(self):
-        session = self.app.session()
-        inputs = [
-            (operation_id(), {"kind": "message", "text": f"opening {index}"})
-            for index in range(32)
-        ]
-        results = [
-            self.put_input(session, input_id, intent) for input_id, intent in inputs
-        ]
-        deadline = time.monotonic() + 10
-        while not self.opened.exists() and time.monotonic() < deadline:
-            time.sleep(0.03)
-        self.assertTrue(self.opened.exists())
-        self.assertEqual(
-            self.put_input(session, *inputs[0])["acceptance_order"],
-            results[0]["acceptance_order"],
-        )
-        rejected_id = operation_id()
-        intent = {"kind": "continue"}
-        with self.assertRaises(urllib.error.HTTPError) as failure:
-            self.put_input(session, rejected_id, intent)
-        self.assertEqual(failure.exception.code, 429)
-        rejection = json.load(failure.exception)
-        self.assertEqual(self.receipt(session, rejected_id)["admission"], "rejected")
-        self.release.touch()
-        for input_id, _ in inputs:
-            self.committed(session, input_id)
-        self.app.idle(session)
-        self.assert_user_order(session, inputs)
-        with self.assertRaises(urllib.error.HTTPError) as replay:
-            self.put_input(session, rejected_id, intent)
         self.assertEqual(replay.exception.code, 429)
         self.assertEqual(json.load(replay.exception), rejection)

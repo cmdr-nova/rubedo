@@ -11,7 +11,16 @@ import urllib.error
 import urllib.parse
 import uuid
 
-from harness import ROOT, Albedo, Provider, exclusive, latest_user, python, text
+from harness import (
+    no_spares,
+    ROOT,
+    Albedo,
+    Provider,
+    exclusive,
+    latest_user,
+    python,
+    text,
+)
 from inspect_support import Inspection
 
 # Long enough for the daemon's sidebar pace plus a loaded test host.
@@ -102,6 +111,62 @@ class SessionStatusPushTests(unittest.TestCase):
             self.assertEqual(
                 json.load(changed)["resource"]["value"]["status"], "active"
             )
+
+    @exclusive
+    def test_quiet_session_hibernates_and_handles_the_next_turn(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            session = app.session()
+            app.prompt(session, "first turn").close()
+            app.idle(session)
+            probe = Inspection(app)
+            expression = (
+                "io:put_chars(Call(erlang, apply, [fun() -> "
+                "{some, {subject, Pid, _}} = 'albedo@daemon@session':live("
+                + "<<"
+                + json.dumps(session)
+                + ">>"
+                + "), {current_function, {_, F, _}} = process_info(Pid, current_function), "
+                "json:encode(atom_to_binary(F)) end, []]))"
+            )
+            deadline = time.monotonic() + 10
+            while True:
+                current = json.loads(probe.evaluate(expression))
+                # hibernate/0 keeps the caller's frame, so the actor waits in quiet.
+                if current == "quiet":
+                    break
+                if time.monotonic() >= deadline:
+                    self.fail(f"quiet session did not hibernate: {current}")
+                time.sleep(0.05)
+            app.prompt(session, "second turn").close()
+            app.idle(session)
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertIn(
+                "second turn", latest_user(self.provider.requests[-1]["request"])
+            )
+
+    # no spares: the test inspects notifications from a kernel that stays attached
+    @no_spares
+    def test_kernel_notifications_do_not_retain_session_state(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            session = app.session()
+            # A job's cell opens a kernel, which the daemon then watches.
+            app.prompt(session, "start job").close()
+            app.idle(session)
+            sizes = json.loads(
+                Inspection(app).evaluate(
+                    "io:put_chars(Call(erlang, apply, [fun() -> "
+                    "json:encode([erts_debug:flat_size(F) || {_, F} <- "
+                    "ets:tab2list(albedo_kernel_watch)]) end, []]))"
+                )
+            )
+            self.assertTrue(sizes)
+            self.assertLess(max(sizes), 256)
 
     def test_stream_pushes_job_lifecycle_and_sidebar_changes(self):
         with Albedo(self.provider) as app:

@@ -95,6 +95,8 @@ Track work identity and completion explicitly. Include a run or request ID, and 
 
 Separate three errors: domain rejection, dependency failure, and process/transport failure. A reply type such as `Result(Value, DomainError)` does not make `process.call` return a timeout as `Error`: the inspected API returns the reply directly and can panic on transport failure. Check the installed version before selecting a wrapper. [S12]
 
+Use a reply alias for finite calls when the caller survives a timeout. Gleam Erlang 1.3.0's `process.call` uses an ordinary subject, so removing its monitor does not reject late replies. Albedo's 1,000-timeout probe retained 1,000 mailbox entries and 62.5 MiB of reply binaries before alias retirement, and none afterwards. Retire the alias in a native `after` bracket and flush replies already delivered before retirement; test reply/death ordering too.
+
 A timeout means the caller stopped waiting, not necessarily that the operation stopped. Cancellation also needs a real protocol. Where duplicate external effects matter, use operation IDs and an idempotency or reconciliation strategy at the authority. Do not retry a write merely because decoding its result failed: Pog explicitly performs the query before decoding returned rows. [S19]
 
 Give every queue a policy: bounded admission, rejection, batching, coalescing, pull-based demand, or a justified upper bound. Checking `Busy` only after processing a message does not bound the mailbox of already queued requests. Track active workers, queue growth, work age, and rejected/coalesced work as appropriate. No blanket queue-size threshold is supplied here.
@@ -105,10 +107,32 @@ Do not mistake an effect description for an asynchronous execution primitive. Lu
 
 ## Account for cost and target
 
+Bind the fields a callback needs before building a closure stored in ETS or sent to another process. `fn() { send(state.self, state.changed) }` captures all of `state`, not just two fields. In albedo's 50-session probe, binding the subject and message first removed 10.7 MiB from the watcher table and about 49 MiB of process heaps; each notification had copied the oversized callback out of ETS.
+
 Prefer compact work inputs and results over sending an entire evolving graph on every event. Ordinary BEAM message data is copied, with important exceptions for reference-counted binaries and literals on the same node; ETS object operations also involve copying. Preserve semantics first, then measure fan-out, copying, retained snapshots, and mailbox sizes. [E01-E02]
+
+Compact quiet port owners and forwarding relays after frame bursts, not only on process exit. Albedo's 50-agent probe reclaimed 0.36–0.58 MiB per kernel owner and 0.22–0.41 MiB per socket relay with 100 ms quiet hibernation. The quiet interval determines when to reclaim garbage; a message wakes the process immediately.
+
+Read-mostly facts that every request asks an actor for belong in a table the actor publishes while it is open and withdraws before it closes, with the actor as fallback. Albedo's registry host and live-session lookups went from 19.3 ms median (8,000 concurrent callers queued on one actor) to under 1 µs. Withdraw first on shutdown so readers fall back to the actor's refusal instead of reading a closing owner.
+
+Give long-lived processes a `proc_lib` label so a VM-wide monitor can name them: a stall line that says `{albedo_session, Id}` is actionable, one that says `gleam@otp@actor` is not. A system monitor must be rate-limited and bounded, because the events it reports arrive exactly when the VM is struggling.
 
 Use `persistent_term` only after establishing that updates are rare and accepting its update costs. It is optimized for reads; replacing complex values can induce VM-wide garbage-collection work. It is not a default store for changing sessions or per-token state. [E03]
 
 Put changing rate-limit marks and TTL results in lifetime-owned ETS, not compound persistent terms. In albedo's OTP 29 probe with 8,000 parked processes, 200 account-limit updates took 4.66 ms with persistent-term map replacement and 0.49 ms with ETS. ETS added about 28 ns per lookup. Use a separate entry per independently updated key; replacing a whole shared map also loses concurrent updates. Keep expired-entry cleanup and owner lifetime explicit.
 
 Keep Erlang-specific ownership, ETS, names, and supervision rules out of JavaScript-only code. Stdlib's private JavaScript dictionary transients show another approach: tightly scoped mutation behind an immutable public API [S29]. That is not shared-memory actor coordination and not a general license to expose the transients. Preserve encapsulation and test each supported target.
+
+## Pooled single-use resources
+
+The runtime's spare Python kernels (robot-docs/kernel.md, "fresh spare kernels") show the rules for a pool of resources that a process owns but another process consumes.
+
+Reserve at the point of use. The owner removes the resource from its ready list in the same message handler that starts the worker. Checking availability and taking it in two messages lets two sessions adopt one spare. An availability read stays advisory: a caller that acts on it must tolerate an empty pool, here by a cold boot.
+
+Give every asynchronous warmup or cleanup a ticket. A result that arrives after an invalidation (reload, upgrade, shutdown) is retired through a stop request instead of entering the pool. A cleanup that fails stays counted against the cap, so a failing stop cannot trigger unbounded refills.
+
+Gate an action on pool health, not on a ready item, when the action does not consume the item. Releasing a kernel waited for a ready spare in the first design and converged slowly: at 200 agents 148 kernels were still resident 20 s later. Gating on pool health released all of them at once, at the price of a cold open when the pool is drained.
+
+A native result shape is part of the type contract. A helper that returned the atom `ok` where the typed API required `{ok, nil}` crashed the caller's `case` and hung the open until its deadline. Test the refusal path of a native call (stale bundle) as well as the success path.
+
+Decide release from published facts only. The session actor reads cached observations and treats an unknown count as live work, so it never waits on the kernel owner and never releases a kernel it could not inspect.

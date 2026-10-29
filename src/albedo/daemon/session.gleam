@@ -316,7 +316,8 @@ pub type Message {
   Down(process.Down)
   Idle(Subject(Report))
   Release(Subject(Bool))
-  Released(runtime.Session, Result(python.Saved, String), Subject(Bool))
+  ReleaseResting
+  Released(runtime.Session, Result(python.Saved, String), Option(Subject(Bool)))
   Deleted(Result(Nil, String), Subject(Result(Nil, String)))
   ExpireState(Subject(Bool))
   EvictHistory(Subject(Bool))
@@ -324,6 +325,7 @@ pub type Message {
   /// actor never collects on its own, so without this the dropped history and
   /// the binaries it references stay resident until the next message.
   Collect
+  CollectQuiet
   Close(Subject(Nil))
   /// Stop the actor if nothing runs, waits, watches, or holds a live job or a
   /// running child, whose report will wake it. True when it stopped.
@@ -356,6 +358,17 @@ pub type Message {
   )
   /// The runtime answered this session's kernel request.
   KernelOpened(Result(runtime.Session, python.Error))
+  /// The runtime answered this session's request for a kernel-free composition.
+  PreparedOpened(Result(runtime.Prepared, python.Error))
+  /// The model wait a rest timer measured has passed; see `arm_rest`.
+  RestKernel(String, Int)
+  /// The spare pool can refill what a rest release takes.
+  RestHealthy(String, Int)
+  /// A run's worker asks for the kernel its next tool call runs in.
+  AcquireKernel(
+    String,
+    Subject(Result(#(runtime.Session, Option(String)), String)),
+  )
   WorkspaceReset(session_workspace.Pending, Result(Nil, String))
   /// A workspace probe completed outside the actor; stale generations are ignored.
   WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
@@ -430,6 +443,8 @@ pub fn start(
         host: host,
         kernel: None,
         released: None,
+        prepared: None,
+        rest_token: 0,
         home: home,
         self: self,
         history: None,
@@ -509,7 +524,13 @@ pub fn start(
       ),
     )
   })
-  |> actor.on_message(handle)
+  |> actor.on_message(fn(state, message) {
+    case message {
+      CollectQuiet -> Nil
+      _ -> activity(state.self, CollectQuiet)
+    }
+    handle(state, message)
+  })
   |> actor.start
   |> result.map(fn(p) {
     process.unlink(p.pid)
@@ -1338,7 +1359,10 @@ fn handle(
     CaptureIn(db, reply) -> answer(state, reply, capture_in(state, db))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
     ReadStatus(reply) -> answer(state, reply, status_state(state))
-    KernelJobs -> actor.continue(session_namespace.announce_kernel(state))
+    KernelJobs -> {
+      request_resting_release(state)
+      actor.continue(session_namespace.announce_kernel(state))
+    }
     WorkspaceReset(pending, outcome) ->
       actor.continue(workspace_reset(state, pending, outcome))
     GlancesDue -> actor.continue(glances_due(state))
@@ -1364,7 +1388,7 @@ fn handle(
         False -> answer(state, reply, Error("stale run"))
         True -> {
           let #(state, selection) = session_switch.apply_pending(state)
-          answer(state, reply, Ok(selection))
+          answer(arm_rest(state, id), reply, Ok(selection))
         }
       }
     }
@@ -1384,7 +1408,9 @@ fn handle(
       case busy(state) || state.steering != [] {
         True -> actor.continue(state)
         False ->
-          case kernel_or_park(state, Rewarm) {
+          // Rewarming rebuilds the last request, which needs only the
+          // composition a turn would start from.
+          case turn_or_park(state, Rewarm) {
             Error(state) -> actor.continue(state)
             Ok(state) -> actor.continue(restore_last_call(state))
           }
@@ -1402,6 +1428,34 @@ fn handle(
       }
     }
     KernelOpened(result) -> actor.continue(kernel_opened(state, result))
+    PreparedOpened(result) -> actor.continue(prepared_opened(state, result))
+    AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
+    RestKernel(id, token) -> {
+      let self = state.self
+      case token == state.rest_token && turn.live(state.activity, id) {
+        // A tool call or the next request armed a newer timer.
+        False -> Nil
+        True ->
+          case restable(state, id, token) {
+            True ->
+              runtime.when_pool_healthy(state.host, fn(available) {
+                case available {
+                  True -> process.send(self, RestHealthy(id, token))
+                  False -> rest_later(self, id, token)
+                }
+              })
+            // Work still running, a watcher, or a transition: look again.
+            False -> rest_later(self, id, token)
+          }
+      }
+      actor.continue(state)
+    }
+    RestHealthy(id, token) ->
+      case restable(state, id, token), state.kernel {
+        True, Some(kernel) ->
+          actor.continue(release_kernel(state, kernel, None))
+        _, _ -> actor.continue(state)
+      }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
     StartQueued -> actor.continue(start_queued(state))
@@ -1697,7 +1751,8 @@ fn handle(
       case busy(state) {
         True -> answer(state, reply, Error("session must be idle to compact"))
         False ->
-          case kernel_or_park(state, Compact(strategy, reply)) {
+          // Compaction needs the composition, not a kernel.
+          case turn_or_park(state, Compact(strategy, reply)) {
             Error(state) -> actor.continue(state)
             Ok(state) -> compact(state, strategy, reply)
           }
@@ -1705,8 +1760,8 @@ fn handle(
     StopJob(id, reply) ->
       case state.kernel {
         Some(kernel) -> answer(state, reply, runtime.stop_job(kernel, id))
-        None ->
-          answer(state, reply, Error("no kernel attached to this session"))
+        // A kernel is released only with no live job, so none runs now.
+        None -> answer(state, reply, Error("job not found"))
       }
     Watch(owner, key, notify) -> {
       let watchers = case
@@ -2091,7 +2146,10 @@ fn handle(
         reply,
         Nil,
       )
-    ReadContext(reply) -> answer(state, reply, state.context)
+    ReadContext(reply) -> {
+      let #(state, snapshot) = context_read(state)
+      answer(state, reply, snapshot)
+    }
     RecordUsage(id, metadata, reply) ->
       case turn.owner(state.activity, id) {
         Some(_) -> {
@@ -2192,39 +2250,31 @@ fn handle(
         }
         _, _ -> answer(state, reply, False)
       }
-    Release(reply) ->
-      case
-        state.kernel,
-        turn.running(state.activity),
-        uses_kernel_transition(state) || state.booting != None
-      {
-        Some(kernel), None, False -> {
-          let #(home, id, self) = #(state.home, state.info.id, state.self)
-          let _ =
-            process.spawn_unlinked(fn() {
-              process.send(
-                self,
-                Released(
-                  kernel,
-                  protect.guarded(fn() {
-                    session_namespace.save_state(home, id, kernel)
-                  }),
-                  reply,
-                ),
-              )
-            })
-          actor.continue(session_state.State(..state, releasing: Some([])))
-        }
-        _, _, _ -> answer(state, reply, False)
-      }
-    Released(kernel, saved, reply) -> {
+    Release(reply) -> begin_release(state, Some(reply))
+    ReleaseResting -> begin_release(state, None)
+    Released(_, Error(_), reply) -> {
+      let parked = option.unwrap(state.releasing, [])
+      list.each(parked, process.send(state.self, _))
+      release_answer(
+        session_state.State(..state, releasing: None),
+        reply,
+        False,
+      )
+    }
+    // Automatic release keeps a kernel whose namespace did not fully save.
+    Released(_, Ok(python.Saved(missed: [_, ..], ..)), None) -> {
+      let parked = option.unwrap(state.releasing, [])
+      list.each(parked, process.send(state.self, _))
+      actor.continue(session_state.State(..state, releasing: None))
+    }
+    Released(kernel, Ok(_) as saved, reply) -> {
       let parked = option.unwrap(state.releasing, [])
       session_namespace.forget(kernel)
       // Reset and any subsequent Open are sent by this actor, in that order.
       runtime.reset_session_async(state.host, state.info.id)
       process.send(state.self, Collect)
       list.each(parked, process.send(state.self, _))
-      answer(
+      release_answer(
         session_state.State(
           ..state,
           kernel: None,
@@ -2246,11 +2296,20 @@ fn handle(
         None -> {
           let evicted = state.history != None
           process.send(state.self, Collect)
-          answer(session_state.State(..state, history: None), reply, evicted)
+          answer(
+            session_state.State(..state, history: None)
+              |> forget_recomputed_context,
+            reply,
+            evicted,
+          )
         }
       }
     Collect -> {
       collect()
+      actor.continue(state)
+    }
+    CollectQuiet -> {
+      quiet(state.self, CollectQuiet)
       actor.continue(state)
     }
     ClaimDeletion(request, token, deadline, reply) -> {
@@ -2361,8 +2420,9 @@ fn finish_idle_work(
       case children_busy || occupied(state) {
         True -> answer(state, ack, Error("session must be idle to rewind"))
         False ->
+          // A summary needs the composition, not a kernel.
           case
-            kernel_or_park(
+            turn_or_park(
               state,
               StartSummary(checkpoint, instructions, out, ack),
             )
@@ -2663,6 +2723,12 @@ fn label(kind: String, id: String) -> Nil
 @external(erlang, "albedo_session", "collect")
 fn collect() -> Nil
 
+@external(erlang, "albedo_session", "activity")
+fn activity(subject: Subject(Message), message: Message) -> Nil
+
+@external(erlang, "albedo_session", "quiet")
+fn quiet(subject: Subject(Message), message: Message) -> Nil
+
 @external(erlang, "albedo_wakes", "register")
 fn wakes_register(
   session: String,
@@ -2723,17 +2789,193 @@ fn discard(path: String) -> Nil
 
 fn prepare_submission(
   state: State,
-) -> Result(#(State, runtime.Session, extension.Upstream), SubmissionError) {
+) -> Result(#(State, runtime.Prepared, extension.Upstream), SubmissionError) {
   use state <- result.try(
     session_history.ensure_history(state) |> result.map_error(Rejected),
   )
   use #(state, client) <- result.try(
     session_provider.configured_client(state) |> result.map_error(Rejected),
   )
-  case session_namespace.ready(state) {
-    #(state, Some(kernel)) -> Ok(#(state, kernel, client))
-    #(_, None) -> Error(Rejected("the session python kernel is not ready"))
+  let #(state, _) = session_namespace.ready(state)
+  case session_state.composition(state) {
+    Some(prepared) -> Ok(#(state, prepared, client))
+    None -> Error(Rejected("the session python kernel is not ready"))
   }
+}
+
+/// Whether a turn can start now. It needs only the composition, since it
+/// acquires its kernel at its first tool call, unless it owes results for calls
+/// a crash interrupted, which only the kernel can recover.
+fn turn_ready(state: State) -> #(State, Bool) {
+  let #(state, kernel) = session_namespace.ready(state)
+  let state = session_history.ensure_history(state) |> result.unwrap(state)
+  case session_history.needs_kernel(state.history) {
+    True -> #(state, kernel != None)
+    False -> #(state, session_state.composition(state) != None)
+  }
+}
+
+/// `kernel_or_park` for a turn: the state when it can start now, else `work`
+/// parked until the composition, or the kernel a turn owes results to, is here.
+fn turn_or_park(state: State, work: Message) -> Result(State, State) {
+  case state.closing, uses_kernel_transition(state) {
+    True, _ -> Error(state)
+    _, True -> Error(park(state, work))
+    _, False ->
+      case turn_ready(state) {
+        #(state, True) -> Ok(state)
+        #(state, False) ->
+          case
+            option.is_none(state.booting)
+            && !session_history.needs_kernel(state.history)
+          {
+            True -> Error(request_composition(state, work))
+            False -> Error(park(state, work))
+          }
+      }
+  }
+}
+
+/// Asks the runtime for the session's composition without a kernel, parking
+/// `work` in `booting` until it arrives.
+fn request_composition(state: State, work: Message) -> State {
+  let self = state.self
+  runtime.prepare_session_async(
+    state.host,
+    state.info.id,
+    state.info.cwd,
+    fn(result) { process.send(self, PreparedOpened(result)) },
+  )
+  session_state.State(..state, booting: Some(#(1, [work])))
+  |> session_state.announce
+}
+
+fn prepared_opened(
+  state: State,
+  result: Result(runtime.Prepared, python.Error),
+) -> State {
+  case state.booting, result {
+    None, Ok(prepared) -> session_state.State(..state, prepared: Some(prepared))
+    None, Error(_) -> state
+    Some(_), Error(error) -> kernel_opened(state, Error(error))
+    Some(#(_, parked)), Ok(prepared) ->
+      session_state.State(..state, prepared: Some(prepared), booting: None)
+      |> session_prompt.reconcile_prompt
+      |> warn(runtime.prepared_warnings(prepared))
+      |> run_parked(parked)
+  }
+}
+
+/// Answers a run's worker with the kernel for its next tool call and the
+/// notice the kernel's arrival left, booting or adopting one if none is held.
+fn acquire_kernel(
+  state: State,
+  id: String,
+  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+) -> actor.Next(State, Message) {
+  let state = session_state.State(..state, rest_token: state.rest_token + 1)
+  case turn.live(state.activity, id) && !state.closing {
+    False -> answer(state, reply, Error(acquire_refused))
+    True ->
+      case state.kernel {
+        // A stale bundle is swapped between turns, not under one; a kernel
+        // being released or reset is waited out.
+        Some(kernel) ->
+          case runtime.alive(kernel) && !uses_kernel_transition(state) {
+            True -> hand_kernel(state, kernel, reply)
+            False -> acquire_parked(state, id, reply)
+          }
+        None -> acquire_parked(state, id, reply)
+      }
+  }
+}
+
+fn acquire_parked(
+  state: State,
+  id: String,
+  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+) -> actor.Next(State, Message) {
+  case kernel_or_park(state, AcquireKernel(id, reply)) {
+    Error(state) -> actor.continue(state)
+    Ok(state) ->
+      case state.kernel {
+        Some(kernel) -> hand_kernel(state, kernel, reply)
+        None -> answer(state, reply, Error(acquire_refused))
+      }
+  }
+}
+
+/// Adopting loaded the history the running worker already holds; the actor
+/// drops its copy again.
+fn hand_kernel(
+  state: State,
+  kernel: runtime.Session,
+  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+) -> actor.Next(State, Message) {
+  answer(
+    session_state.State(..state, notice: None, history: None),
+    reply,
+    Ok(#(kernel, state.notice)),
+  )
+}
+
+const acquire_refused = "the turn ended before its python kernel was ready"
+
+/// How long a turn waits on its model before its idle kernel is released.
+/// Releasing at once cost a fast tool loop 132 ms per step; at 3 s a fast loop
+/// never releases.
+const rest_ms = 3000
+
+/// A turn about to wait on its model releases its kernel if the wait outlasts
+/// `rest_ms`; its next tool call reacquires one. A tool call or the next
+/// request makes the timer stale.
+fn arm_rest(state: State, id: String) -> State {
+  case state.kernel {
+    Some(_) -> {
+      let token = state.rest_token + 1
+      let _ = clock.send_after(state.self, rest_ms, RestKernel(id, token))
+      session_state.State(..state, rest_token: token)
+    }
+    None -> state
+  }
+}
+
+/// Checks a turn's kernel again while its model wait lasts.
+fn rest_later(self: Subject(Message), id: String, token: Int) -> Nil {
+  let _ = clock.send_after(self, 1000, RestKernel(id, token))
+  Nil
+}
+
+/// The resting release's guards, for a kernel under a live turn waiting on
+/// its model since the timer `token` was armed.
+fn restable(state: State, id: String, token: Int) -> Bool {
+  token == state.rest_token
+  && turn.live(state.activity, id)
+  && !uses_kernel_transition(state)
+  && state.booting == None
+  && state.watchers == []
+  && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
+}
+
+/// Refuses the kernel requests a cancelled run left parked, so its worker
+/// stops now instead of when the kernel arrives.
+fn refuse_acquires(state: State) -> State {
+  let refuse = fn(parked: List(Message)) {
+    list.filter(parked, fn(work) {
+      case work {
+        AcquireKernel(_, reply) -> {
+          process.send(reply, Error(acquire_refused))
+          False
+        }
+        _ -> True
+      }
+    })
+  }
+  session_state.State(
+    ..state,
+    booting: option.map(state.booting, fn(boot) { #(boot.0, refuse(boot.1)) }),
+    releasing: option.map(state.releasing, refuse),
+  )
 }
 
 /// The state when a live kernel is here; otherwise `work` is parked until one
@@ -2890,6 +3132,13 @@ fn prepared(state: State, head: Int) -> State {
   }
 }
 
+/// Shows what preparing the session's composition warned about.
+fn warn(state: State, warnings: List(String)) -> State {
+  list.fold(warnings, state, fn(state, warning) {
+    session_state.emit(state, view.note("daemon", "Warning: " <> warning))
+  })
+}
+
 fn kernel_opened(
   state: State,
   result: Result(runtime.Session, python.Error),
@@ -2916,24 +3165,9 @@ fn kernel_opened(
       session_state.State(..state, booting: Some(#(attempts + 1, parked)))
     }
     Some(#(_, parked)), Ok(kernel) -> {
-      let state = adopt(session_state.State(..state, booting: None), kernel)
-      let state =
-        list.fold(runtime.warnings(kernel), state, fn(state, warning) {
-          session_state.emit(state, view.note("daemon", "Warning: " <> warning))
-        })
-      // Turns start here and now, so no status read can fall between the
-      // kernel arriving and its turn starting; work that answers a caller is
-      // handled as a message again.
-      list.fold(parked, state, fn(state, work) {
-        case work {
-          StartQueued -> start_queued(state)
-          Resume -> resume(state)
-          other -> {
-            process.send(state.self, other)
-            state
-          }
-        }
-      })
+      adopt(session_state.State(..state, booting: None), kernel)
+      |> warn(runtime.warnings(kernel))
+      |> run_parked(parked)
     }
     Some(#(_, parked)), Error(error) -> {
       let why =
@@ -2956,6 +3190,10 @@ fn kernel_opened(
               process.send(reply, Error(why))
               state
             }
+            AcquireKernel(_, reply) -> {
+              process.send(reply, Error(why))
+              state
+            }
             StartSummary(_, _, _, ack) -> {
               process.send(ack, Error(why))
               state
@@ -2966,6 +3204,22 @@ fn kernel_opened(
       )
     }
   }
+}
+
+/// Turns start here and now, so no status read can fall between the kernel
+/// or composition arriving and its turn starting; work that answers a caller
+/// is handled as a message again.
+fn run_parked(state: State, parked: List(Message)) -> State {
+  list.fold(parked, state, fn(state, work) {
+    case work {
+      StartQueued -> start_queued(state)
+      Resume -> resume(state)
+      other -> {
+        process.send(state.self, other)
+        state
+      }
+    }
+  })
 }
 
 fn failed_queued(state: State, error: String) -> State {
@@ -3125,14 +3379,16 @@ fn park_submission(
   submission: Submission,
   reply: Subject(Result(Bool, SubmissionError)),
 ) -> actor.Next(State, Message) {
+  let state =
+    session_state.State(
+      ..state,
+      steering: list.append(state.steering, [submission]),
+    )
   answer(
-    park(
-      session_state.State(
-        ..state,
-        steering: list.append(state.steering, [submission]),
-      ),
-      StartQueued,
-    ),
+    case turn_or_park(state, StartQueued) {
+      Error(state) -> state
+      Ok(state) -> start_queued(state)
+    },
     reply,
     Ok(False),
   )
@@ -3177,10 +3433,10 @@ fn admit_within_limits(
         Ok(True),
       )
     turn.Start ->
-      case session_namespace.ready(state) {
+      case turn_ready(state) {
         // It starts once the kernel boots, not behind another turn, so to
         // the caller it is not queued; the actor keeps answering meanwhile.
-        #(state, None) ->
+        #(state, False) ->
           case workspace_probe_target(state) {
             Some(_) ->
               case cached_workspace_error(state) {
@@ -3193,7 +3449,7 @@ fn admit_within_limits(
                 Ok(Nil) -> park_submission(state, submission, reply)
               }
           }
-        #(state, Some(_)) -> start_now(state, submission, reply)
+        #(state, True) -> start_now(state, submission, reply)
       }
   }
 }
@@ -3258,10 +3514,14 @@ fn compact(
     True -> #(state, Error("session must be idle to compact"))
     False -> select_strategy(state, strategy)
   }
+  let state = recompose(state)
   let report =
     turn.CompactionReport(
       selection_applied: strategy != None && result.is_ok(selected),
-      effective_strategy: option.then(state.kernel, runtime.compaction_name),
+      effective_strategy: option.then(
+        session_state.composition(state),
+        runtime.compaction_name,
+      ),
       state: "failed",
       observation: None,
       failure: None,
@@ -3319,6 +3579,29 @@ fn compact(
         ),
         run_id,
       ))
+  }
+}
+
+/// The session's composition, prepared again when a selection change dropped
+/// it and no kernel carries one. The change itself already waited on the
+/// runtime, so waiting for the composition it built adds little.
+fn recompose(state: State) -> State {
+  case session_state.composition(state) {
+    Some(_) -> state
+    None -> {
+      let ready = process.new_subject()
+      runtime.prepare_session_async(
+        state.host,
+        state.info.id,
+        state.info.cwd,
+        process.send(ready, _),
+      )
+      case process.receive(ready, 60_000) {
+        Ok(Ok(prepared)) ->
+          session_state.State(..state, prepared: Some(prepared))
+        _ -> state
+      }
+    }
   }
 }
 
@@ -3386,7 +3669,7 @@ fn prepare_turn_pipeline(
   state: State,
   submissions: List(Submission),
 ) -> Result(
-  #(State, runtime.Session, extension.Upstream, List(types.Input), String),
+  #(State, runtime.Prepared, extension.Upstream, List(types.Input), String),
   #(State, SubmissionError),
 ) {
   use state <- result.try(case turn.running(state.activity) {
@@ -3398,13 +3681,17 @@ fn prepare_turn_pipeline(
   use #(state, kernel, client) <- result.try(
     prepare_submission(state) |> result.map_error(fn(err) { #(state, err) }),
   )
-  let recovered =
-    session_history.recover_pending(
-      state.host,
-      state.history,
-      kernel,
-      client.images,
-    )
+  // `turn_ready` holds the turn for a kernel when calls need recovering.
+  let recovered = case state.kernel {
+    Some(held) ->
+      session_history.recover_pending(
+        state.host,
+        state.history,
+        held,
+        client.images,
+      )
+    None -> []
+  }
   let accepted =
     list.append(recovered, session_submission.inputs(submissions))
     |> with_notice(state.notice)
@@ -3610,7 +3897,35 @@ fn finish_turn(
     |> session_state.announce
   report_end(state, run)
   process.send(state.self, Collect)
-  actor.continue(start_queued(state))
+  let state = start_queued(state)
+  request_resting_release(state)
+  actor.continue(state)
+}
+
+/// Asks the runtime whether the pool allows releasing this resting session's
+/// kernel, and sends `ReleaseResting` when it does. Runs when a turn ends and
+/// when the kernel reports changed facts (a thread that was still unwinding at
+/// turn end has stopped), so release never waits for the maintenance sweep.
+/// `begin_release` rechecks every condition.
+fn request_resting_release(state: State) -> Nil {
+  case
+    state.kernel,
+    turn.running(state.activity),
+    state.watchers == []
+    && state.releasing == None
+    && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
+  {
+    Some(_), None, True -> {
+      let self = state.self
+      runtime.when_pool_healthy(state.host, fn(available) {
+        case available {
+          True -> process.send(self, ReleaseResting)
+          False -> Nil
+        }
+      })
+    }
+    _, _, _ -> Nil
+  }
 }
 
 /// Commits what a stopped or failed turn left unfinished.
@@ -3835,7 +4150,7 @@ fn stirred(state: State) -> State {
 /// Tells the extensions this session composed about one of its events, those
 /// of a released kernel too: its composition outlives it.
 fn observe(state: State, event: extension.SessionEvent) -> Nil {
-  case option.or(state.kernel, state.released) {
+  case session_state.composition(state) {
     Some(kernel) ->
       runtime.observe(
         kernel,
@@ -4009,7 +4324,7 @@ fn finish_workspace_probe(
     Error(error), ResumeStart ->
       failed_queued(session_state.State(..state, activity: turn.Resting), error)
     Ok(Nil), ResumeStart ->
-      case kernel_or_park(state, Resume) {
+      case turn_or_park(state, Resume) {
         Error(state) -> state
         Ok(state) -> resume(state)
       }
@@ -4030,7 +4345,7 @@ fn workspace_ready(
 }
 
 fn start_in_workspace(state: State) -> State {
-  case kernel_or_park(state, StartQueued) {
+  case turn_or_park(state, StartQueued) {
     Error(state) -> state
     Ok(state) ->
       case prepare_turn_pipeline(state, state.steering) {
@@ -4069,7 +4384,7 @@ fn wake(session: Session, submission: Submission) -> run.Wake {
 
 fn start_worker(
   state: State,
-  kernel: runtime.Session,
+  kernel: runtime.Prepared,
   client: extension.Upstream,
   model_history: List(types.Input),
   work: turn.Work,
@@ -4108,6 +4423,7 @@ fn run_messages() -> session_run.Messages(Message) {
     ReportCompacting,
     Finished,
     Collect,
+    AcquireKernel,
     RequestBoundary,
   )
 }
@@ -4210,6 +4526,7 @@ fn workspace_reset(
           ..state,
           kernel: None,
           released: None,
+          prepared: None,
           notice: Some(session_namespace.lost_notice),
           context: session_state.unprepared(),
         ),
@@ -4290,7 +4607,8 @@ fn finish_workspace(
 /// Whether a message only observes session state and must not settle a move.
 fn read_only(message: Message) -> Bool {
   case message {
-    ReadCapture(_)
+    CollectQuiet
+    | ReadCapture(_)
     | CaptureIn(_, _)
     | Released(_, _, _)
     | Deleted(_, _)
@@ -4466,7 +4784,7 @@ fn interrupt_waiting(
       let _ = clock.send_after(state.self, 2500, Abort(run.id))
       answer(
         session_state.State(
-          ..clear_tool_progress(state),
+          ..clear_tool_progress(refuse_acquires(state)),
           steering: [],
           blocked_until: 0,
           activity: cancel_turn(state),
@@ -4504,3 +4822,101 @@ fn clear_tool_progress(state: State) -> State {
 
 @external(erlang, "albedo_session", "new_generation")
 fn new_generation() -> String
+
+fn release_answer(
+  state: State,
+  reply: Option(Subject(Bool)),
+  released: Bool,
+) -> actor.Next(State, Message) {
+  case reply {
+    Some(reply) -> answer(state, reply, released)
+    None -> actor.continue(state)
+  }
+}
+
+fn begin_release(
+  state: State,
+  reply: Option(Subject(Bool)),
+) -> actor.Next(State, Message) {
+  let settled = !uses_kernel_transition(state) && state.booting == None
+  case state.kernel, turn.running(state.activity) {
+    // Only published facts: unknown work retains the kernel without calling its owner.
+    Some(kernel), None ->
+      case settled && runtime.live_work(kernel) == Ok(0) {
+        True -> actor.continue(release_kernel(state, kernel, reply))
+        False -> release_answer(state, reply, False)
+      }
+    // A resting session that never opened a kernel still drops the request
+    // it prepared, as a release would.
+    None, None if settled ->
+      session_state.State(..state, context: session_state.unprepared())
+      |> release_answer(reply, False)
+    _, _ -> release_answer(state, reply, False)
+  }
+}
+
+/// Saves the namespace outside the actor and answers `Released`; work that
+/// needs the kernel meanwhile parks behind `releasing`.
+fn release_kernel(
+  state: State,
+  kernel: runtime.Session,
+  reply: Option(Subject(Bool)),
+) -> State {
+  let #(home, id, self) = #(state.home, state.info.id, state.self)
+  let _ =
+    process.spawn_unlinked(fn() {
+      process.send(
+        self,
+        Released(
+          kernel,
+          protect.guarded(fn() {
+            session_namespace.save_state(home, id, kernel)
+          }),
+          reply,
+        ),
+      )
+    })
+  session_state.State(..state, releasing: Some([]))
+}
+
+/// The prepared request a client reads at rest. A released session holds none
+/// (its actor keeps no request sections), so the last turn call is rebuilt from
+/// the transcript, as the cache warmer does after a restart, and kept until the
+/// next release or history eviction so a polling client does not rebuild it.
+fn context_read(state: State) -> #(State, context_snapshot.Snapshot) {
+  case
+    context_snapshot.identity(state.context),
+    turn.running(state.activity),
+    state.kernel
+  {
+    None, None, None ->
+      case session_last_call.restore_context(state) {
+        #(state, Some(#(request, observation, protocol))) -> {
+          let rebuilt =
+            context_snapshot.from_request(
+              Some(usage.now()),
+              state.info.provider,
+              conversation.protocol(protocol),
+              protocol,
+              request,
+              observation,
+            )
+          let snapshot = case state.latest_usage {
+            Some(metadata) -> context_snapshot.with_usage(rebuilt, metadata)
+            None -> rebuilt
+          }
+          #(session_state.State(..state, context: snapshot), snapshot)
+        }
+        #(state, None) -> #(state, state.context)
+      }
+    _, _, _ -> #(state, state.context)
+  }
+}
+
+/// A snapshot rebuilt for a session without a kernel goes with its history.
+fn forget_recomputed_context(state: State) -> State {
+  case state.kernel {
+    None -> session_state.State(..state, context: session_state.unprepared())
+    Some(_) -> state
+  }
+}

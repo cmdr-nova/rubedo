@@ -117,7 +117,8 @@ A function-valued field can still do IO.
 ## 5. Design the process protocol, not just its messages
 
 Keep private runtime state separate from the handle or startup data returned to
-callers. Hide message constructors behind ordinary functions unless callers
+callers. Bind individual fields before constructing a callback that crosses a
+process or ETS boundary; referencing `state.field` inside it captures `state`. Hide message constructors behind ordinary functions unless callers
 legitimately need the protocol for integration.
 
 Send operations that protect whole invariants. Prefer `Reserve(amount, reply)`
@@ -184,6 +185,8 @@ supervision strategy from dependencies, not habit.
 Allocate a finite set of process names at application composition time, not per
 request or inside repeatedly restarted initialization. Avoid unbounded atom
 creation. Use direct subjects or a suitable dynamic registry where required.
+
+For a pool of single-use resources (spares, tickets, waiter callbacks), read the "Pooled single-use resources" section of [state and concurrency](references/state-and-concurrency.md).
 
 Keep these BEAM-specific rules out of JavaScript-only designs. Encapsulated local
 mutation in a foreign implementation can preserve an immutable API; it does not

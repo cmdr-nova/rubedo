@@ -53,7 +53,7 @@ pub fn main() -> Nil {
         types.Request(
           ..openai.request(env("ALBEDO_BENCH_MODEL"), [types.User(task)]),
           instructions: Some(instructions),
-          tools: runtime.tools(session),
+          tools: runtime.tools(runtime.prepared(session)),
           max_output_tokens: Some(4096),
         )
       let start = now()

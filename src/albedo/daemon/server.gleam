@@ -724,6 +724,7 @@ pub fn main() -> Nil {
   }
   // Before readiness, so a client that sees the daemon can already inspect it.
   inspect(home)
+  watch_stalls()
   let assert Ok(_) = ready(home, port, webhook_port, token)
   // After readiness, so loading every reachable module never delays a client.
   preload_code()
@@ -792,6 +793,9 @@ fn ready(
 
 @external(erlang, "albedo_inspect", "start")
 fn inspect(home: String) -> Nil
+
+@external(erlang, "albedo_stalls", "start")
+fn watch_stalls() -> process.Pid
 
 @external(erlang, "albedo_code", "start")
 fn preload_code() -> Nil

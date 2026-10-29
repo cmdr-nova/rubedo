@@ -195,12 +195,7 @@ pub fn finish_commands(
   dict.get(state.commands, id)
   |> result.unwrap([])
   |> list.reverse
-  |> list.each(fn(waiter) {
-    process.send(
-      waiter.reply,
-      outcome |> result.try(command_value(id, waiter.cwd, _)),
-    )
-  })
+  |> list.each(fn(waiter) { waiter.answer(outcome) })
   runtime_state.State(..state, commands: dict.delete(state.commands, id))
 }
 
@@ -232,9 +227,49 @@ pub fn peek(
   cwd: String,
   reply: Subject(Result(#(List(command.Command), command.Context), String)),
 ) -> runtime_state.State {
+  await_composition(state, id, cwd, fn(outcome) {
+    process.send(reply, outcome |> result.try(command_value(id, cwd, _)))
+  })
+}
+
+/// The session's composition for `cwd` without a kernel. A prepared
+/// composition of another workspace is an error; the caller resets first.
+pub fn prepare_only(
+  state: runtime_state.State,
+  id: String,
+  cwd: String,
+  answer: fn(Result(runtime_state.Prepared, python.Error)) -> Nil,
+) -> runtime_state.State {
+  let owner = state.ledger
+  await_composition(state, id, cwd, fn(outcome) {
+    answer(case outcome {
+      Ok(cached) if cached.cwd == cwd ->
+        Ok(runtime_state.Prepared(
+          id,
+          cached.cwd,
+          owner,
+          cached.composition,
+          cached.instructions,
+          cached.context,
+        ))
+      Ok(_) ->
+        Error(python.Invalid(
+          "prepared composition belongs to another workspace",
+        ))
+      Error(reason) -> Error(python.Invalid(reason))
+    })
+  })
+}
+
+fn await_composition(
+  state: runtime_state.State,
+  id: String,
+  cwd: String,
+  answer: fn(Result(runtime_state.Cached, String)) -> Nil,
+) -> runtime_state.State {
   case dict.get(state.compositions, id) {
     Ok(cached) if cached.cwd == cwd -> {
-      process.send(reply, command_value(id, cwd, cached))
+      answer(Ok(cached))
       state
     }
     _ -> {
@@ -243,7 +278,7 @@ pub fn peek(
         runtime_state.State(
           ..state,
           commands: dict.insert(state.commands, id, [
-            runtime_state.CommandWaiter(cwd, reply),
+            runtime_state.CommandWaiter(answer),
             ..waiters
           ]),
         )

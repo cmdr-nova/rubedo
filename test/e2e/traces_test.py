@@ -4,7 +4,7 @@ import json
 import unittest
 import urllib.parse
 
-from harness import Albedo, Provider, python, text
+from harness import no_spares, Albedo, Provider, python, text
 
 
 class TracesTests(unittest.TestCase):
@@ -128,6 +128,8 @@ open('binary.dat', 'wb').write(b'\\0binary')
             )
         )
 
+    # no spares: the last cell reads the kernel's archive of the earlier cells
+    @no_spares
     def test_many_edit_heavy_cells_release_buffers_and_keep_old_traces(self):
         oldest = None
         oldest_trace = None
@@ -150,6 +152,8 @@ print('released')
         self.assertIn("released", result["output"])
         self.assertEqual(self.read_trace(oldest), oldest_trace)
 
+    # no spares: the second cell reads the kernel's archive of the first
+    @no_spares
     def test_late_background_edits_execute_without_changing_finalized_trace(self):
         result, trace = self.run_cell("""
 import asyncio

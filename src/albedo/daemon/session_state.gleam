@@ -49,6 +49,12 @@ pub type State(message) {
     /// The kernel the idle sweep released, whose composition stays prepared
     /// for the next open: its extensions keep hearing the session meanwhile.
     released: Option(runtime.Session),
+    /// The composition the runtime prepared without a kernel, for a turn
+    /// that starts while the session holds none.
+    prepared: Option(runtime.Prepared),
+    /// Bumped at each model request and tool call; a rest timer armed under
+    /// an older value is stale.
+    rest_token: Int,
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),
@@ -473,4 +479,19 @@ pub fn unprepared() -> context_snapshot.Snapshot {
   context_snapshot.pending(
     "runtime session has not prepared a provider request",
   )
+}
+
+/// What a turn composes from: the held kernel's, else the released one's,
+/// else one prepared without a kernel, each only for the current workspace.
+pub fn composition(state: State(message)) -> Option(runtime.Prepared) {
+  let current = fn(prepared: runtime.Prepared) {
+    case prepared.cwd == state.info.cwd {
+      True -> Some(prepared)
+      False -> None
+    }
+  }
+  case state.kernel, state.released {
+    Some(kernel), _ | None, Some(kernel) -> current(runtime.prepared(kernel))
+    None, None -> option.then(state.prepared, current)
+  }
 }

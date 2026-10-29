@@ -208,8 +208,13 @@ class ContextTest(unittest.TestCase):
             json.load(response)
         with self.app.api(configuration) as response:
             self.assertIsNone(json.load(response)["context_window"])
-        # Clearing the session window invalidates the prepared context snapshot.
-        self.assertEqual(self.read(f"/sessions/{session}/context")["state"], "pending")
+        # Clearing the session window invalidates the prepared context snapshot;
+        # a session without a kernel rebuilds it on demand under the new window.
+        snapshot = self.read(f"/sessions/{session}/context")
+        if snapshot["state"] == "ready":
+            self.assertEqual(snapshot["context_window_tokens"], 200000)
+        else:
+            self.assertEqual(snapshot["state"], "pending")
         # The window answers without a prepared request.
         window = self.read(f"/sessions/{session}/context-window")
         self.assertIsNone(window["context_window"])

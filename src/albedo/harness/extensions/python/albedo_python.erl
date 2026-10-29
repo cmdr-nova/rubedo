@@ -22,6 +22,10 @@
 -export([stale/1, mark_stale/2]).
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
+-export([loop/1, relay_loop/3]). %% hibernate continuations
+-export([start_spare/1, stop_spare/1, spare_current/1, live_work/1]).
+
+
 
 -define(PROTOCOL, 1).
 %% Bridge, kernel and plugins, end to end. A kernel that exits fails at once
@@ -49,8 +53,298 @@
 -define(REMOTE_REATTACH_MAX_MS, 30000).
 -define(GRACE_MARGIN_S, 60).     %% past a remote kernel's grace before it is given up
 
+%% A custodian owns the launcher until a detached spare is adopted or stopped.
+start_spare(Owner) ->
+    Parent = self(), Ref = make_ref(),
+    {Pid, Mon} = spawn_monitor(fun() -> spare_start(Owner, Parent, Ref) end),
+    receive
+        {Ref, Result} -> demonitor(Mon, [flush]), Result;
+        {'DOWN', Mon, process, Pid, Reason} -> {error, {unavailable, detail(Reason)}}
+    after ?STARTUP_TIMEOUT ->
+        Pid ! stop,
+        demonitor(Mon, [flush]),
+        {error, {unavailable, <<"spare startup timed out">>}}
+    end.
+
+spare_current({spare, Pid}) -> is_process_alive(Pid).
+
+stop_spare({spare, Pid}) ->
+    case spare_request(Pid, stop) of
+        {error, lost} -> {ok, nil};
+        Result -> Result
+    end.
+
+spare_request(Pid, Request) ->
+    Alias = alias(), Mon = monitor(process, Pid),
+    Pid ! {spare_call, Alias, Mon, Request},
+    Result = receive
+        {Mon, Reply} -> Reply;
+        {'DOWN', Mon, process, Pid, _} -> {error, lost}
+    after ?STARTUP_TIMEOUT + ?HELPER_WAIT -> {error, <<"spare did not answer">>}
+    end,
+    unalias(Alias), demonitor(Mon, [flush]), Result.
+
+spare_start(Owner, Parent, Ref) ->
+    process_flag(trap_exit, true),
+    Watch = monitor(process, Owner),
+    Ready = case zygote_path(Owner) of
+        {ok, Path} ->
+            case spare_ready(spare_connect(Path), Watch, Owner) of
+                {error, _} -> spare_ready(spare_port(), Watch, Owner);
+                Forked -> Forked
+            end;
+        none -> spare_ready(spare_port(), Watch, Owner)
+    end,
+    case Ready of
+        {ok, Chan, Fields = #{<<"pid">> := Pid}} ->
+            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
+            Parent ! {Ref, {ok, {spare, self()}}},
+            spare_wait(Chan, Watch, target_of(Fields));
+        {error, Reason} -> Parent ! {Ref, {error, Reason}};
+        owner_down -> ok
+    end.
+
+%% A spare's stdio is a port to a fresh interpreter, or a connection to a
+%% child the zygote forked for it; both carry the same lines.
+spare_port() ->
+    case paths() of
+        {error, Reason} -> {error, Reason};
+        {ok, {Python, Bridge}} ->
+            Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
+            %% No exit_status: with it, erts holds the eof until the process exits.
+            {ok, open_port({spawn_executable, binary_to_list(Python)},
+                [binary, {line, 1048576}, use_stdio, eof, hide,
+                 {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]},
+                 {env, clean_environment()}])}
+    end.
+
+spare_connect(Path) ->
+    case gen_tcp:connect({local, Path}, 0, [local, binary, {packet, line}, {buffer, 1048576}, {active, true}], 1000) of
+        {ok, Socket} -> {ok, Socket};
+        {error, Reason} -> {error, {unavailable, detail(Reason)}}
+    end.
+
+spare_ready({error, Reason}, _, _) -> {error, Reason};
+spare_ready({ok, Chan}, Watch, Owner) ->
+    Line = receive
+        {Chan, {data, {eol, Data}}} -> {line, Data};
+        {tcp, Chan, Data} -> {line, string:trim(Data, trailing, "\n")};
+        {Chan, eof} -> closed;
+        {tcp_closed, Chan} -> closed;
+        {'DOWN', Watch, process, Owner, _} -> owner_down
+    after ?STARTUP_TIMEOUT -> timeout
+    end,
+    case Line of
+        {line, Text} ->
+            case try json:decode(Text) catch _:_ -> #{} end of
+                Ready = #{<<"ready">> := Bundle, <<"pid">> := Pid} when is_binary(Bundle), is_integer(Pid), Pid > 1 ->
+                    {ok, Chan, Ready};
+                _ -> chan_close(Chan), {error, {unavailable, <<"invalid spare readiness">>}}
+            end;
+        closed -> chan_close(Chan), {error, {unavailable, <<"spare exited before imports completed">>}};
+        timeout -> chan_close(Chan), {error, {unavailable, <<"spare imports timed out">>}};
+        owner_down -> chan_close(Chan), owner_down
+    end.
+
+%% A gen_tcp socket is a port too, so only the driver tells them apart.
+chan_send(Chan, Data) ->
+    case socket_chan(Chan) of
+        true -> gen_tcp:send(Chan, Data);
+        false -> port_command(Chan, Data)
+    end.
+
+chan_close(Chan) ->
+    case socket_chan(Chan) of
+        true -> gen_tcp:close(Chan);
+        false -> catch port_close(Chan)
+    end.
+
+socket_chan(Chan) -> erlang:port_info(Chan, name) =:= {name, "tcp_inet"}.
+
+spare_wait(Chan, Watch, Target) ->
+    receive
+        {spare_call, From, Ref, stop} ->
+            case spare_cleanup(Chan, Target) of
+                {ok, nil} -> From ! {Ref, {ok, nil}};
+                Error -> From ! {Ref, Error}, spare_wait(Chan, Watch, Target)
+            end;
+        {spare_call, From, Ref, {adopt, Spec}} ->
+            chan_send(Chan, adoption(Spec)),
+            spare_adopting(Chan, Watch, Target, From, Ref, maps:get(run_dir, Spec));
+        stop -> spare_cleanup(Chan, Target);
+        {'DOWN', Watch, process, _, _} -> spare_cleanup(Chan, Target);
+        {Chan, eof} -> spare_cleanup(Chan, Target);
+        {tcp_closed, Chan} -> spare_cleanup(Chan, Target);
+        {'EXIT', Chan, _} -> spare_cleanup(Chan, Target)
+    end.
+
+%% The adopted kernel closes its stdout once its socket listens; a spare that
+%% died closes it too, so the socket decides.
+spare_adopting(Chan, Watch, Target, From, Ref, RunDir) ->
+    receive
+        {Chan, {data, _}} -> spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
+        {tcp, Chan, _} -> spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
+        Closed when Closed =:= {Chan, eof}; Closed =:= {tcp_closed, Chan} ->
+            Socket = <<RunDir/binary, "/", ?SOCKET>>,
+            case gen_tcp:connect({local, Socket}, 0, [local], 1000) of
+                {ok, Connection} ->
+                    gen_tcp:close(Connection), chan_close(Chan), From ! {Ref, {ok, nil}};
+                {error, _} ->
+                    case spare_cleanup(Chan, Target) of
+                        {ok, nil} -> From ! {Ref, {error, lost}};
+                        Error -> From ! {Ref, Error}
+                    end
+            end;
+        {'DOWN', Watch, process, _, _} ->
+            spare_cleanup(Chan, Target), From ! {Ref, {error, <<"spare owner stopped">>}}
+    after ?STARTUP_TIMEOUT ->
+        spare_cleanup(Chan, Target), From ! {Ref, {error, <<"spare adoption timed out">>}}
+    end.
+
+spare_cleanup(Chan, Target) ->
+    chan_close(Chan),
+    case verdict(supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)) of
+        ok -> {ok, nil};
+        Error -> Error
+    end.
+
+%% The one line a spare adopts: the session's identity and the daemon's
+%% environment without its secrets.
+adoption(Spec) ->
+    Blocked = [Name || {Name, false} <- clean_environment()],
+    Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
+        || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
+           not lists:member(Name, Blocked)]),
+    [json:encode(Spec#{environment => Environment}), $\n].
+
+%% A cold open with no spare in hand forks one from a zygote that is already
+%% running (a fork costs ~5 ms of CPU where a launch costs ~100), adopting it
+%% at once; without a zygote, or when the fork fails, the caller launches.
+forked_launch(S) ->
+    case whereis(albedo_zygote) of
+        undefined -> error;
+        Holder ->
+            Alias = alias(), Mon = monitor(process, Holder),
+            Holder ! {zygote_path, Alias, Mon, any},
+            Path = receive
+                {Mon, {ok, P}} -> P;
+                {Mon, _} -> none;
+                {'DOWN', Mon, process, Holder, _} -> none
+            after ?STARTUP_TIMEOUT -> none
+            end,
+            unalias(Alias), demonitor(Mon, [flush]),
+            case Path of
+                none -> error;
+                _ -> forked_adopt(Path, S)
+            end
+    end.
+
+forked_adopt(Path, S) ->
+    Watch = make_ref(),  %% no owner to watch: the relay waits itself
+    case spare_ready(spare_connect(Path), Watch, self()) of
+        {ok, Chan, Ready} ->
+            Ref = make_ref(),
+            Spec = #{cwd => maps:get(cwd, S), run_dir => maps:get(run_dir, S),
+                     modules => maps:get(modules, S), token => maps:get(token, S)},
+            chan_send(Chan, adoption(Spec)),
+            spare_adopting(Chan, Watch, target_of(Ready), self(), Ref, maps:get(run_dir, Spec)),
+            receive {Ref, {ok, nil}} -> ok; {Ref, _} -> error end;
+        _ -> error
+    end.
+
+%% The zygote: one interpreter per daemon that imported what a spare imports
+%% and forks a child per spare (albedo_zygote.py). Linux only unless
+%% ALBEDO_KERNEL_ZYGOTE=1; 0 turns it off. It serves the first runtime owner
+%% that asks, stops with that owner, and exits on its own once the bundle
+%% changes, so the next spare starts a fresh one. None means "use a port".
+zygote_path(Owner) ->
+    Enabled = case os:getenv("ALBEDO_KERNEL_ZYGOTE") of
+        "0" -> false;
+        "1" -> true;
+        _ -> os:type() =:= {unix, linux}
+    end,
+    case Enabled of
+        false -> none;
+        true ->
+            Holder = case whereis(albedo_zygote) of
+                undefined -> spawn(fun() -> zygote_start(Owner) end);
+                Pid -> Pid
+            end,
+            Alias = alias(), Mon = monitor(process, Holder),
+            Holder ! {zygote_path, Alias, Mon, Owner},
+            Result = receive
+                {Mon, Reply} -> Reply;
+                {'DOWN', Mon, process, Holder, _} -> none
+            after ?STARTUP_TIMEOUT -> none
+            end,
+            unalias(Alias), demonitor(Mon, [flush]), Result
+    end.
+
+zygote_start(Owner) ->
+    try register(albedo_zygote, self()) of
+        true ->
+            albedo_inspect:label(<<"albedo_zygote">>, <<>>),
+            Watch = monitor(process, Owner),
+            Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
+                                "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))),
+            Path = filename:join(Dir, "s"),
+            case {file:make_dir(Dir), paths()} of
+                {ok, {ok, {Python, Bridge}}} ->
+                    ok = file:change_mode(Dir, 8#700),
+                    Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
+                    Port = open_port({spawn_executable, binary_to_list(Python)},
+                        [binary, {line, 1048576}, use_stdio, eof, hide,
+                         {args, ["-u", binary_to_list(Script), Path]}, {env, clean_environment()}]),
+                    Ready = receive
+                        {Port, {data, {eol, _}}} -> ok;
+                        {Port, eof} -> closed
+                    after ?STARTUP_TIMEOUT -> timeout
+                    end,
+                    case Ready of
+                        ok -> zygote_loop(Owner, Watch, Port, list_to_binary(Path));
+                        _ -> ok
+                    end,
+                    catch port_close(Port);
+                _ -> ok
+            end,
+            file:del_dir_r(Dir)
+    catch error:badarg -> ok  %% another holder registered first; callers see DOWN
+    end.
+
+zygote_loop(Owner, Watch, Port, Path) ->
+    receive
+        {zygote_path, From, Ref, Asker} ->
+            From ! {Ref, case Asker of Owner -> {ok, Path}; any -> {ok, Path}; _ -> none end},
+            zygote_loop(Owner, Watch, Port, Path);
+        {'DOWN', Watch, process, Owner, _} -> ok;
+        {Port, eof} -> ok;
+        {Port, {data, _}} -> zygote_loop(Owner, Watch, Port, Path)
+    end.
+
+warm_launch(S, Launch) ->
+    case maps:get(spare, S, none) of
+        none ->
+            case forked_launch(S) of
+                ok -> 0;
+                error -> launch(Launch)
+            end;
+        {some, {spare, Pid}} ->
+            Spec = #{cwd => maps:get(cwd, S), run_dir => maps:get(run_dir, S),
+                     modules => maps:get(modules, S), token => maps:get(token, S)},
+            case spare_request(Pid, {adopt, Spec}) of
+                {ok, nil} -> 0;
+                {error, lost} -> launch(Launch);
+                {error, _} -> ?GONE
+            end
+    end.
+
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
-start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote}) ->
+start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote, Spare}) ->
+    %% A remote kernel is ended over ssh; only local ones need the helper.
+    case Remote of
+        none -> albedo_signals:warm();
+        _ -> ok
+    end,
     Parent = self(), Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
         albedo_inspect:label(<<"albedo_kernel">>, Kernel),
@@ -63,7 +357,7 @@ start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, To
         put(albedo_kernel_observation_table, ObservationTable),
         S = #{port => none, host => Host, link => Link, owner => Owner, active => none, events => [],
               groups => Groups, external => 0, awaited_external => 0, external_jobs => [], cells => 0, target => Target,
-              python => Python, bridge => Bridge, cwd => Cwd, remote => Remote,
+              python => Python, bridge => Bridge, cwd => Cwd, remote => Remote, spare => Spare,
               modules => Modules, run_dir => RunDir, kernel => Kernel, token => Token,
               observation_table => ObservationTable,
               grace => Grace, in => 0, acked => 0, kack => 0, out => OutSeq,
@@ -120,17 +414,28 @@ open_bridge(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) 
 open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) ->
     Owner = self(),
     Launch = case Mode of
-        start -> {Python, [<<"-u">>, Bridge, <<"launch">>, RunDir, maps:get(modules, S)],
+        start -> ok = ensure_run_dir(RunDir),
+                 {Python, [<<"-u">>, filename:join(filename:dirname(Bridge), <<"albedo_kernel.py">>),
+                           <<"--run">>, RunDir, maps:get(modules, S)],
                   maps:get(cwd, S), maps:get(token, S)};
         attach -> none
     end,
     Socket = <<RunDir/binary, "/", ?SOCKET>>,
     Kernel = maps:get(kernel, S),
+    Warm = maps:with([spare, cwd, run_dir, modules, token], S),
     Relay = spawn(fun() ->
         albedo_inspect:label(<<"albedo_relay">>, Kernel),
-        relay(Owner, Launch, Socket)
+        relay(Owner, Launch, Socket, Warm)
     end),
     {ok, handshake(S#{bundle => bundle_digest(filename:dirname(Bridge))}, Relay, [])}.
+
+%% The kernel chdirs into its run directory before anything else, so the daemon
+%% makes it rather than trusting the entry script to: a replaced or older
+%% entry script (a test gate, a bundle from before `--run`) skips that step.
+ensure_run_dir(RunDir) ->
+    ok = filelib:ensure_dir(filename:join(RunDir, <<"x">>)),
+    _ = file:change_mode(RunDir, 8#700),
+    ok.
 
 handshake(S, Port, First) ->
     Attach = #{attach => #{kernel => maps:get(kernel, S), token => maps:get(token, S),
@@ -141,10 +446,10 @@ handshake(S, Port, First) ->
 %% Owns a local kernel's socket for Owner and speaks as a bridge port would:
 %% {self(), {data, Frame}} and {self(), {exit_status, Status}} go out,
 %% {Owner, {command, Frame}} and {Owner, close} come in. Starting a kernel
-%% runs the bridge script's launch mode first, which exits once it listens.
-relay(Owner, Launch, Socket) ->
+%% waits until it listens, without a bridge process.
+relay(Owner, Launch, Socket, Warm) ->
     Watch = monitor(process, Owner),
-    Status = case Launch of none -> 0; _ -> launch(Launch) end,
+    Status = case Launch of none -> 0; _ -> warm_launch(Warm, Launch) end,
     Connected = Status =:= 0 andalso
         gen_tcp:connect({local, Socket}, 0, [local, binary, {packet, 4}, {active, true}]),
     case Connected of
@@ -167,12 +472,16 @@ relay_loop(Owner, Watch, Connection) ->
         {tcp_error, Connection, _} -> Owner ! {self(), {exit_status, 0}};
         {Owner, close} -> gen_tcp:close(Connection);
         {'DOWN', Watch, process, Owner, _} -> gen_tcp:close(Connection)
+    after albedo_clock:delay(100) ->
+        erlang:hibernate(?MODULE, relay_loop, [Owner, Watch, Connection])
     end.
 
-%% The launcher's exit status; it gets the token as its one line of stdin.
+%% Starts the kernel itself, the token as its one line of stdin. The kernel
+%% closes its stdout once it listens (or exits); 0 then means "try the socket".
+%% No exit_status: with it, erts holds the eof until the kernel exits.
 launch({Python, Args, Cwd, Token}) ->
     try open_port({spawn_executable, binary_to_list(Python)},
-                  [binary, exit_status, use_stdio, hide,
+                  [binary, eof, use_stdio, hide,
                    {args, [binary_to_list(A) || A <- Args]},
                    {cd, binary_to_list(Cwd)},
                    {env, clean_environment()}]) of
@@ -184,7 +493,7 @@ launch({Python, Args, Cwd, Token}) ->
 
 launched(Port) ->
     receive
-        {Port, {exit_status, Status}} -> Status;
+        {Port, eof} -> catch port_close(Port), 0;
         {Port, {data, _}} -> launched(Port)
     end.
 
@@ -283,7 +592,11 @@ publish_observation(S) ->
         maps:get(observation_table, S),
         [{observation, {ok, observation_value(S)}},
          {os_pid, os_pid_value(S)},
-         {job_count, {ok, job_count_value(S)}}]),
+         {job_count, {ok, job_count_value(S)}},
+         {live_work, case maps:get(quiescent, S, false) of
+             true -> {ok, job_count_value(S)};
+             false -> {error, nil}
+         end}]),
     S.
 
 os_pid_value(#{target := #{pid := KernelPid}, remote := none}) -> {ok, KernelPid};
@@ -320,6 +633,9 @@ execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 %% Background jobs whose groups are still owned: local job groups plus the
 %% remote jobs the remote plugin reported through "jobs" frames, plus running
 %% cells. A released kernel would end them, so the idle sweep keeps it alive.
+live_work(Pid) ->
+    cached_call(Pid, live_work, fun() -> {error, nil} end).
+
 job_count(Pid) ->
     case cached_call(Pid, job_count, fun() -> call(Pid, job_count) end) of
         {ok, Count} when is_integer(Count), Count >= 0 -> Count;
@@ -618,6 +934,9 @@ loop(S = #{port := Port, active := Active}) ->
                     end
             end;
         _ -> loop(S)
+    after albedo_clock:delay(100) ->
+        %% Drop frame decoding and host-call garbage after a quiet burst.
+        erlang:hibernate(?MODULE, loop, [S])
     end.
 
 %% The bridge went away. Status 3 says the kernel is gone too; anything else
@@ -717,7 +1036,7 @@ hello(Hello, S0) ->
     link_record(S, #{<<"pid">> => maps:get(pid, Target), <<"pgid">> => maps:get(pgid, Target),
                      <<"leader">> => maps:get(leader, Target), <<"epoch">> => maps:get(<<"epoch">>, Hello, 0)}),
     Jobs = [Job || Job <- maps:get(<<"jobs">>, Hello, []), is_map(Job)],
-    S1 = lists:foldl(fun track/2, S#{target => Target}, Jobs),
+    S1 = lists:foldl(fun track/2, S#{target => Target, quiescent => maps:get(<<"quiescent">>, Hello, false) =:= true}, Jobs),
     Cells = case maps:get(<<"cells">>, Hello, 0) of
         N when is_integer(N), N >= 0 -> N;
         _ -> 0
@@ -812,9 +1131,9 @@ handle_frame(#{<<"type">> := <<"call">>, <<"id">> := Id} = Message, S = #{host :
     end;
 handle_frame(#{<<"type">> := <<"job">>} = Message, S) ->
     journal(Message, track(Message, S));
-handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live}, S)
+handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
-    S#{cells => Live};
+    S#{cells => Live, quiescent => maps:get(<<"quiescent">>, Message, false) =:= true};
 handle_frame(#{<<"type">> := <<"jobs">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
     case maps:get(<<"awaited">>, Message, 0) of
@@ -849,6 +1168,7 @@ facts(S) ->
      maps:get(awaited_external, S, 0),
      maps:get(external_jobs, S, []),
      maps:get(cells, S, 0),
+     maps:get(quiescent, S, false),
      maps:get(target, S, none)}.
 
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
@@ -1059,8 +1379,13 @@ supervise(S, Targets, TermMs, KillMs) ->
         _ ->
             case local_paths() of
                 {ok, {Python, Script}} ->
-                    Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
-                    run_helper(Python, [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
+                    case albedo_signals:request(Request, ?HELPER_WAIT) of
+                        unavailable ->
+                            Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
+                            run_helper(Python, [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
+                        {error, _} = Failed -> Failed;
+                        Answer -> decode_answer(Answer)
+                    end;
                 {error, Reason} -> {error, detail(Reason)}
             end
     end.
@@ -1121,11 +1446,13 @@ collect(Port, Buffer, Deadline) ->
 
 decode_verdict(Buffer) ->
     try json:decode(Buffer) of
-        #{<<"ok">> := true, <<"targets">> := Targets} when is_list(Targets) -> {ok, Targets};
-        #{<<"ok">> := false, <<"error">> := Error} -> {error, Error};
-        _ -> {error, <<"termination helper returned no verdict">>}
+        Answer -> decode_answer(Answer)
     catch _:Reason -> {error, detail({bad_verdict, Reason, Buffer})}
     end.
+
+decode_answer(#{<<"ok">> := true, <<"targets">> := Targets}) when is_list(Targets) -> {ok, Targets};
+decode_answer(#{<<"ok">> := false, <<"error">> := Error}) -> {error, Error};
+decode_answer(_) -> {error, <<"termination helper returned no verdict">>}.
 
 verdict({ok, Verdicts}) -> verdict(Verdicts);
 verdict({error, Reason}) when is_binary(Reason) -> {error, Reason};

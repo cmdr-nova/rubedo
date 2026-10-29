@@ -8,6 +8,7 @@ import pickle
 import sys
 import tempfile
 import types
+from collections.abc import Callable
 from typing import Any, cast
 
 # Saved state is the session's own namespace, written by this kernel into the
@@ -68,8 +69,11 @@ def save_state(
     namespace: dict[str, object],
     definitions: dict[str, str],
     injected: set[str],
+    kernel: object = None,
 ) -> dict[str, object]:
-    """Serialise values and readable top-level definitions within fixed caps."""
+    """Serialise values and readable top-level definitions within fixed caps.
+    `kernel` is the kernel's own state (retained output, the job book), saved
+    as it is and handed back to load_state's `restore_kernel`."""
     serialiser, kind = cast("Any", engine())
     payload: dict[str, bytes] = {}
     modules: dict[str, str] = {}
@@ -143,6 +147,8 @@ def save_state(
                         "modules": modules,
                         "names": payload,
                         "definitions": saved_definitions,
+                        "kernel": kernel,
+                        "skipped": skipped,
                     },
                     file,
                 )
@@ -166,10 +172,14 @@ def save_state(
 
 
 def load_state(
-    path: str, namespace: dict[str, object], definitions: dict[str, str]
+    path: str,
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    restore_kernel: Callable[[object], list[str]] | None = None,
 ) -> dict[str, object]:
-    """Restore the added sys.path entries and modules, then pickled values, then
-    replay definitions in their saved order."""
+    """Restore the added sys.path entries and modules, the kernel's own state,
+    then pickled values (which may refer to it), then replay definitions in
+    their saved order."""
     try:
         with open(path, "rb") as file:
             saved = cast(dict[str, object], pickle.load(file))
@@ -197,6 +207,14 @@ def load_state(
             )
         else:
             restored.append(name)
+    # Retained output and job book channels that did not come back; absent
+    # when the state predates saving them.
+    output_lost: list[str] | None = None
+    if restore_kernel is not None and saved.get("kernel") is not None:
+        try:
+            output_lost = restore_kernel(saved["kernel"])
+        except BaseException as error:
+            output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
     for name, blob in cast(dict[str, bytes], saved.get("names", {})).items():
         try:
             namespace[name] = cast(object, serialiser.loads(blob))
@@ -233,9 +251,14 @@ def load_state(
     directory = saved.get("cwd")
     if isinstance(directory, str) and os.path.isdir(directory):
         os.chdir(directory)
-    return {
+    result: dict[str, object] = {
         "restored": sorted(set(restored)),
         "defs": defs,
         "failed": failed,
+        # What the save could not keep is as lost as what fails to load.
+        "skipped": saved.get("skipped", []),
         "engine": kind,
     }
+    if output_lost is not None:
+        result["output_lost"] = output_lost
+    return result

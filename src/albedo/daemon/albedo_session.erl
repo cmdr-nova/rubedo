@@ -1,8 +1,9 @@
 -module(albedo_session).
--export([kill/1, discard/1, collect/0, collect_over/1, decode_submission/1, new_generation/0]).
+-export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0, wake_run/1]).
 kill(Pid) -> exit(Pid,kill), nil.
 %% Monotonic: idle time must not move when the wall clock does.
-discard(Path) -> file:delete(Path), nil.
+%% The saved job book (`.jobs.json`, robot-docs/kernel.md) goes with its state.
+discard(Path) -> file:delete(Path), file:delete(<<Path/binary, ".jobs.json">>), nil.
 collect() -> erlang:garbage_collect(), nil.
 %% Collects only when the heap has grown past Words, so a steady stream of small
 %% messages never pays for a collection.
@@ -12,7 +13,36 @@ collect_over(Words) ->
         _ -> nil
     end.
 
+%% One timer follows a burst; messages only mark it dirty, never add timers.
+activity(Subject, Message) ->
+    put(albedo_session_dirty, true),
+    case get(albedo_session_collecting) of
+        true -> nil;
+        _ ->
+            put(albedo_session_collecting, true),
+            later(Subject, Message)
+    end.
+
+quiet(Subject, Message) ->
+    case erase(albedo_session_dirty) of
+        true -> later(Subject, Message);
+        _ ->
+            erase(albedo_session_collecting),
+            erlang:hibernate(),
+            nil
+    end.
+
+later({subject, Pid, Tag}, Message) ->
+    albedo_clock:send_after(100, Pid, {Tag, Message}),
+    nil.
+
 decode_submission(Payload) -> binary_to_term(Payload, [safe]).
 
 new_generation() ->
     base64:encode(crypto:strong_rand_bytes(16), #{mode => urlsafe, padding => false}).
+
+%% Tells a run's worker its cancel latch went up, so a worker waiting on its
+%% provider wakes for it instead of polling the latch.
+wake_run(Pid) ->
+    Pid ! {albedo_run_stop},
+    nil.
