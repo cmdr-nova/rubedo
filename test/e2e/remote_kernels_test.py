@@ -815,6 +815,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(host["state"], "needs_auth", host)
         self.assertTrue(host["authentication"]["control_path"].endswith("/%C"), host)
 
+    @resident_kernel
     def test_a_remote_kernel_is_ended_on_its_host_never_here(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         started = self.cell(
