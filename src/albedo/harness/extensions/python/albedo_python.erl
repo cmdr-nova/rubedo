@@ -235,7 +235,8 @@ open_bridge(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) 
 open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) ->
     Owner = self(),
     Launch = case Mode of
-        start -> {Python, [<<"-u">>, Bridge, <<"launch">>, RunDir, maps:get(modules, S)],
+        start -> {Python, [<<"-u">>, filename:join(filename:dirname(Bridge), <<"albedo_kernel.py">>),
+                           <<"--run">>, RunDir, maps:get(modules, S)],
                   maps:get(cwd, S), maps:get(token, S)};
         attach -> none
     end,
@@ -257,7 +258,7 @@ handshake(S, Port, First) ->
 %% Owns a local kernel's socket for Owner and speaks as a bridge port would:
 %% {self(), {data, Frame}} and {self(), {exit_status, Status}} go out,
 %% {Owner, {command, Frame}} and {Owner, close} come in. Starting a kernel
-%% runs the bridge script's launch mode first, which exits once it listens.
+%% waits until it listens, without a bridge process.
 relay(Owner, Launch, Socket, Warm) ->
     Watch = monitor(process, Owner),
     Status = case Launch of none -> 0; _ -> warm_launch(Warm, Launch) end,
@@ -287,10 +288,12 @@ relay_loop(Owner, Watch, Connection) ->
         erlang:hibernate(?MODULE, relay_loop, [Owner, Watch, Connection])
     end.
 
-%% The launcher's exit status; it gets the token as its one line of stdin.
+%% Starts the kernel itself, the token as its one line of stdin. The kernel
+%% closes its stdout once it listens (or exits); 0 then means "try the socket".
+%% No exit_status: with it, erts holds the eof until the kernel exits.
 launch({Python, Args, Cwd, Token}) ->
     try open_port({spawn_executable, binary_to_list(Python)},
-                  [binary, exit_status, use_stdio, hide,
+                  [binary, eof, use_stdio, hide,
                    {args, [binary_to_list(A) || A <- Args]},
                    {cd, binary_to_list(Cwd)},
                    {env, clean_environment()}]) of
@@ -302,7 +305,7 @@ launch({Python, Args, Cwd, Token}) ->
 
 launched(Port) ->
     receive
-        {Port, {exit_status, Status}} -> Status;
+        {Port, eof} -> catch port_close(Port), 0;
         {Port, {data, _}} -> launched(Port)
     end.
 

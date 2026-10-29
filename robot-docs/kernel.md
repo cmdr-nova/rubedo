@@ -357,9 +357,11 @@ completion. A read racing with the completion journal also retires the wake.
 - **relay** (in `albedo_python.erl`): how the port owner reaches a local
   kernel. an erlang process owns a `gen_tcp` connection to `kernel.sock`
   (`{packet, 4}`) and passes frames to the port owner as a bridge port would,
-  so no python process stays beside a local kernel. a fresh boot first runs
-  `albedo_bridge.py launch <run_dir> <modules-json>` (token as its one stdin
-  line), which starts the kernel and exits once the socket answers. the relay
+  so no python process stays beside a local kernel. a fresh boot starts
+  `albedo_kernel.py --run <run_dir> <modules-json>` itself (token as its one
+  stdin line; no bridge interpreter, which cost ~45 ms CPU per boot on macOS).
+  the kernel leaves the daemon's session, sends early stderr to `kernel.log`,
+  and closes its stdout once its socket listens, which the relay waits for. the relay
   announces nothing, so the port owner hashes the bundle itself, the same way
   `albedo_bundle.digest()` does. a refused or missing socket reads as exit 3.
   a run directory whose socket path does not fit `sun_path` (104 bytes) keeps

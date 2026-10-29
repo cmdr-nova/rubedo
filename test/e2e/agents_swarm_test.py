@@ -125,7 +125,7 @@ class AgentsSwarmTests(unittest.TestCase):
                 "import os, sys\n"
                 "from pathlib import Path\n"
                 f"gate = Path({str(gate)!r})\n"
-                "if ('launch' in sys.argv or 'start' in sys.argv) and gate.exists():\n"
+                "if ('--run' in sys.argv or 'start' in sys.argv) and gate.exists():\n"
                 f"    Path({str(app.workspace / 'boot-ready')!r}).touch()\n"
                 "    with gate.open('rb') as reader: reader.read(1)\n"
                 f"os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])\n"
