@@ -20,7 +20,7 @@ pub fn invalidate(
     False -> Nil
     True -> {
       let truncated = list.length(urls) > 200 || list.length(session_ids) > 200
-      publish(
+      publish_invalidate(
         json.object([
           #("type", json.string("invalidate")),
           #(
@@ -35,7 +35,8 @@ pub fn invalidate(
             ]),
           ),
         ])
-        |> json.to_string,
+          |> json.to_string,
+        list.take(session_ids, 200),
       )
     }
   }
@@ -160,8 +161,8 @@ pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil
 @external(erlang, "albedo_bus", "publish_activity")
 fn publish_activity(session: String, event: String) -> Nil
 
-@external(erlang, "albedo_bus", "publish")
-fn publish(event: String) -> Nil
+@external(erlang, "albedo_bus", "publish_invalidate")
+fn publish_invalidate(event: String, session_ids: List(String)) -> Nil
 
 @external(erlang, "albedo_bus", "has_subscribers")
 fn has_subscribers() -> Bool
