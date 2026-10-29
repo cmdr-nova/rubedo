@@ -166,7 +166,9 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 		http.Error(w, "this launch link is from another albedo web; open the link it printed", http.StatusForbidden)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// The key outlives restarts, so the cookie outlives the browser session:
+	// 400 days is the longest a browser keeps one. --new-link revokes it.
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

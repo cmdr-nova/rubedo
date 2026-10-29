@@ -85,11 +85,13 @@ class WebTest(unittest.TestCase):
         return err.decode()
 
     def browser(self, link):
-        client = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        )
+        jar = http.cookiejar.CookieJar()
+        client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
         with client.open(link, timeout=3) as response:
             self.assertIn(b"web fixture", response.read())
+        # A browser closing must not sign it out: the cookie has an expiry.
+        (cookie,) = list(jar)
+        self.assertIsNotNone(cookie.expires)
         return client
 
     def test_background_lifecycle_and_sign_in(self):
