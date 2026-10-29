@@ -174,7 +174,7 @@ def load_state(
     path: str,
     namespace: dict[str, object],
     definitions: dict[str, str],
-    restore_kernel: Callable[[object], None] | None = None,
+    restore_kernel: Callable[[object], list[str]] | None = None,
 ) -> dict[str, object]:
     """Restore the added sys.path entries and modules, the kernel's own state,
     then pickled values (which may refer to it), then replay definitions in
@@ -206,13 +206,14 @@ def load_state(
             )
         else:
             restored.append(name)
+    # Retained output and job book channels that did not come back; absent
+    # when the state predates saving them.
+    output_lost: list[str] | None = None
     if restore_kernel is not None and saved.get("kernel") is not None:
         try:
-            restore_kernel(saved["kernel"])
+            output_lost = restore_kernel(saved["kernel"])
         except BaseException as error:
-            failed.append(
-                {"name": "<kernel>", "reason": f"{type(error).__name__}: {error}"[:200]}
-            )
+            output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
     for name, blob in cast(dict[str, bytes], saved.get("names", {})).items():
         try:
             namespace[name] = cast(object, serialiser.loads(blob))
@@ -249,9 +250,12 @@ def load_state(
     directory = saved.get("cwd")
     if isinstance(directory, str) and os.path.isdir(directory):
         os.chdir(directory)
-    return {
+    result: dict[str, object] = {
         "restored": sorted(set(restored)),
         "defs": defs,
         "failed": failed,
         "engine": kind,
     }
+    if output_lost is not None:
+        result["output_lost"] = output_lost
+    return result

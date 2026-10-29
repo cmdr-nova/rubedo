@@ -441,7 +441,11 @@ the file lacks kept in the index; the run plugin saves its finished-job book
 go into the saved state, and a restore revives them before the namespace, so
 `output.read`, a job handle's `read`/`tail`/`head`, and `jobs` answer as
 before, from disk, holding no output in memory. Retention rules stay the
-kernel's: 16 cells, 64 jobs, 16 MiB spills, 14 days.
+kernel's: 16 cells, 64 jobs, 16 MiB spills, 14 days. The restore result's
+`output_lost` names every retained channel that did not come back (output
+the save could not copy, a spill file gone since, plugin state that failed to
+save or restore); empty means nothing was lost, and it is absent for a state
+saved before this existed.
 
 The run plugin also writes `<state>.jobs.json` atomically beside the state:
 the finished jobs as the job book lists them, plus each one's spill path and

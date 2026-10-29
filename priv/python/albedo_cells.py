@@ -971,37 +971,51 @@ def remember(capture: Capture) -> None:
 
 
 def save_kernel(path: str) -> dict[str, object]:
-    """Retained cell and job output, moved to spill files, and the plugins'
-    own state, so a kernel restored from `path` reads them as this one did."""
-    archives = [
-        saved
-        for capture in ARCHIVES.values()
-        if capture.kind in ("cell", "job")
-        for saved in [capture.persist()]
-        if saved is not None
-    ]
+    """Retained cell and job output, described by spill files, and the plugins'
+    own state, so a kernel restored from `path` reads them as this one did.
+    What could not be kept is named in "lost" for the restore to report."""
+    archives: list[dict[str, object]] = []
+    lost: list[str] = []
+    for capture in ARCHIVES.values():
+        if capture.kind in ("cell", "job"):
+            saved = capture.persist()
+            if saved is None:
+                lost.append(capture.id)
+            else:
+                archives.append(saved)
     plugins: dict[str, object] = {}
     for name, (save, _) in STATE_HOOKS.items():
         try:
             plugins[name] = save(path)
         except Exception:
-            pass  # that plugin's state is lost, as before it could be saved
-    return {"archives": archives, "plugins": plugins}
+            lost.append(name)  # that plugin's state, as before it could be saved
+    return {"archives": archives, "plugins": plugins, "lost": lost}
 
 
-def restore_kernel(saved: object) -> None:
+def restore_kernel(saved: object) -> list[str]:
+    """Revive retained output and the plugins' state; returns what was lost:
+    output the save could not keep or whose file is gone, and plugin state
+    that would not save or restore."""
     if not isinstance(saved, dict):
-        return
+        return []
+    lost = list(cast(list[str], saved.get("lost", [])))
     captures: dict[str, Capture] = {}
     for entry in cast(list[dict[str, object]], saved.get("archives", [])):
         capture = Capture.revive(entry)
+        if capture.spill is not None and not os.path.exists(capture.spill):
+            lost.append(capture.id)
+            continue
         captures[capture.id] = capture
         if capture.id not in ARCHIVES:
             remember(capture)
     plugins = cast(dict[str, object], saved.get("plugins", {}))
     for name, (_, restore) in STATE_HOOKS.items():
         if name in plugins:
-            restore(plugins[name], captures)
+            try:
+                restore(plugins[name], captures)
+            except Exception:
+                lost.append(name)
+    return lost
 
 
 def state_reply(
