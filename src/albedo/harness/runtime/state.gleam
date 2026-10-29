@@ -153,6 +153,8 @@ pub type ObservationResult {
 }
 
 pub type BootRequest {
+  WarmSpare(ticket: Reference)
+  StopSpare(ticket: Reference, spare: python.Spare)
   StopKernel(
     id: String,
     generation: Reference,
@@ -238,6 +240,13 @@ pub type State {
     waiting: List(BootRequest),
     /// Observation workers share the same admission budget as preparation.
     observing: Int,
+    spares: List(python.Spare),
+    spare_target: Int,
+    /// False admits a warmup result; True retires it or tracks cleanup.
+    warming: Dict(Reference, Bool),
+    retired_spares: List(python.Spare),
+    spare_retry: Bool,
+    spare_waiters: Dict(String, fn(Bool) -> Nil),
     /// Reserved until stop confirmation; separate from boot admission.
     stopping: Dict(String, Stopping),
     failed_stops: Dict(String, String),
@@ -261,6 +270,11 @@ pub type State {
 pub const boot_slots = 4
 
 pub type Message {
+  FillSpares
+  SpareReady(Reference, Result(python.Spare, python.Error))
+  SpareStopped(Reference, python.Spare, Result(Nil, String))
+  SpareAvailable(Subject(Bool))
+  WhenSpareAvailable(String, fn(Bool) -> Nil)
   /// Answered through the callback, never by blocking the caller: a session
   /// actor asks and keeps serving while its kernel boots.
   Open(String, String, fn(Result(Session, python.Error)) -> Nil)
@@ -358,11 +372,22 @@ pub fn active(state: State) -> Int {
   let queued_preparations =
     list.count(state.waiting, fn(request) {
       case request {
-        Observe(..) | StopKernel(..) -> False
+        Observe(..) | StopKernel(..) | WarmSpare(..) | StopSpare(..) -> False
         _ -> True
       }
     })
-  dict.size(state.booting) - queued_preparations + state.observing
+  let queued_spares =
+    list.count(state.waiting, fn(request) {
+      case request {
+        WarmSpare(..) | StopSpare(..) -> True
+        _ -> False
+      }
+    })
+  dict.size(state.booting)
+  - queued_preparations
+  + state.observing
+  + dict.size(state.warming)
+  - queued_spares
 }
 
 /// Opens a generation for the session: its kernel work is on the way, and

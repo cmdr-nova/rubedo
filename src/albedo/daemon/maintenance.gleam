@@ -90,9 +90,15 @@ fn release_idle(
       )
     })
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
+  let idle_ms = case
+    runtime.release_with_spare() && runtime.spare_available(sweep.host)
+  {
+    True -> 0
+    False -> sweep.idle_ms
+  }
   reaper.victims(
     candidates,
-    reaper.Limits(sweep.idle_ms, sweep.budget_kb, sweep.detached_ms),
+    reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms),
   )
   |> list.each(fn(victim) {
     case list.key_find(workers, victim.pid) {
@@ -157,18 +163,26 @@ fn unload_quiet(
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
+  let idle_ms = case
+    runtime.release_with_spare() && runtime.spare_available(sweep.host)
+  {
+    True -> 0
+    False -> sweep.idle_ms
+  }
   runtime.held_kernels(sweep.host)
   |> list.each(fn(entry) {
     let #(id, kernel) = entry
     let last = list.key_find(activity, id) |> result.unwrap(0)
     case
       session.live(id) == None
-      && runtime.job_count(kernel) == 0
-      && sweep.now_seconds * 1000 - last >= sweep.idle_ms
+      && runtime.live_work(kernel) == Ok(0)
+      && sweep.now_seconds * 1000 - last >= idle_ms
     {
       True -> {
-        let _ = session_namespace.save_state(sweep.home, id, kernel)
-        runtime.forget_session(sweep.host, id)
+        case session_namespace.save_state(sweep.home, id, kernel) {
+          Ok(_) -> runtime.forget_session(sweep.host, id)
+          Error(_) -> Nil
+        }
       }
       False -> Nil
     }

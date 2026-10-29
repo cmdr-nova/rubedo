@@ -498,6 +498,16 @@ it made (`work`). `runtime/state` names the generation lifecycle a request
 belongs to: `admit` opens one, `current_waiters` says whether a result is
 still for it, `generation_over` ends it and replays what waited.
 
+### fresh spare kernels
+
+The runtime keeps a bounded pool of fresh local Python processes. `ALBEDO_KERNEL_SPARES` sets the target from 0 to 32; the default 0 disables the pool until the density measurements justify a default. A spare imports the kernel core without an agent namespace, workspace, plugin setup, or session environment. A spare is consumed once. Released kernels exit instead of returning to the pool.
+
+`boot_next` admits warmup and cleanup requests through the existing worker budget. Warmups wait behind session work and leave one admission slot free. The runtime holds one ticket per queued or running warmup. Admission removes a spare from the ready list before starting an open worker, so concurrent sessions cannot adopt the same process. An empty pool uses the ordinary cold open. Adoption consumes the spare even when an existing kernel reattaches or a remote workspace uses another launch path.
+
+The Python owner checks the source bundle before adoption. A stale spare stops before a cold replacement starts. Explicit reloads and upgrades retire ready spares and invalidate in-flight warmups. Failed cleanup retains its resource in the bounded pool accounting. Warmup failures retry after one second. Shutdown drains admitted workers, stops all remaining spares, then closes the ledger. A spare also monitors the runtime actor and stops when that owner dies; spares never survive a daemon restart.
+
+A completed turn requests a spare-availability check without waiting on the runtime actor. An empty enabled pool retains at most one callback per session; a completed warmup notifies all callbacks because release does not consume a spare. Forget, delete, and shutdown discard these callbacks. If a spare exists, the session runs the ordinary release path and saves its namespace. The release handler rechecks that the session is resting and has no live cell or job. Unknown live-work observations retain the kernel. Maintenance applies the same early-release policy to idle sessions and unowned kernels. `ALBEDO_KERNEL_RELEASE_WITH_SPARE=1` enables this early release (off by default, which keeps kernels resident); the existing idle and memory-budget limits still apply. Availability is not a reservation: a concurrent open can drain the pool before a released session resumes, in which case that session cold-boots.
+
 ## drops
 
 - the connection drops (the relay's socket closes, or the bridge dies): the port owner reattaches with backoff (50 ms doubling to

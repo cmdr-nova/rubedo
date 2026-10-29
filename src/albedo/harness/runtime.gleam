@@ -221,6 +221,7 @@ pub fn start_with_config(
         default_enabled,
         quarantined,
       ))
+    process.send(subject, runtime_state.FillSpares)
     Ok(
       actor.initialised(runtime_state.State(
         ledger: ledger,
@@ -232,6 +233,12 @@ pub fn start_with_config(
         booting: dict.new(),
         waiting: [],
         observing: 0,
+        spares: [],
+        spare_target: spare_target(),
+        warming: dict.new(),
+        retired_spares: [],
+        spare_retry: False,
+        spare_waiters: dict.new(),
         stopping: dict.new(),
         failed_stops: dict.new(),
         shutdown: None,
@@ -586,6 +593,7 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
         dict.size(state.booting) == 0
         && dict.size(state.stopping) == 0
         && state.observing == 0
+        && dict.size(state.warming) == 0
       {
         True -> {
           boot.shutdown(state, reply)
@@ -661,6 +669,10 @@ fn refuse(
     }
     runtime_state.Delete(_, reply) -> {
       process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.WhenSpareAvailable(_, answer) -> {
+      answer(False)
       True
     }
     runtime_state.Peek(_, _, reply) -> {
@@ -741,6 +753,33 @@ fn serve(
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
   case message {
+    runtime_state.FillSpares ->
+      continue(boot.boot_next(runtime_state.State(..state, spare_retry: False)))
+    runtime_state.SpareReady(ticket, result) ->
+      continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
+    runtime_state.SpareStopped(ticket, spare, outcome) -> {
+      case outcome {
+        Error(reason) -> io.println_error("spare stop: " <> reason)
+        Ok(_) -> Nil
+      }
+      continue(
+        runtime_state.State(
+          ..state,
+          warming: dict.delete(state.warming, ticket),
+          retired_spares: case outcome {
+            Error(_) -> [spare, ..state.retired_spares]
+            Ok(_) -> state.retired_spares
+          },
+        )
+        |> boot.boot_next,
+      )
+    }
+    runtime_state.SpareAvailable(reply) -> {
+      process.send(reply, list.any(state.spares, python.spare_current))
+      continue(boot.boot_next(state))
+    }
+    runtime_state.WhenSpareAvailable(id, answer) ->
+      continue(boot.when_spare_available(state, id, answer) |> boot.boot_next)
     runtime_state.Open(id, cwd, answer) ->
       case dict.get(state.sessions, id), dict.get(state.booting, id) {
         Ok(session), _ ->
@@ -819,7 +858,8 @@ fn serve(
       )
     runtime_state.Upgrade(id, answer) ->
       continue(
-        upgrade.start_kernel_upgrade(state, id, answer) |> boot.boot_next,
+        upgrade.start_kernel_upgrade(boot.invalidate_spares(state), id, answer)
+        |> boot.boot_next,
       )
     runtime_state.UpgradedKernel(id, generation, previous, outcome, answer) ->
       continue(
@@ -834,10 +874,19 @@ fn serve(
         |> boot.boot_next,
       )
     runtime_state.Reload(id, cwd, change, reply) ->
-      continue(reload.reload(state, id, cwd, change, reply) |> boot.boot_next)
+      continue(
+        reload.reload(boot.invalidate_spares(state), id, cwd, change, reply)
+        |> boot.boot_next,
+      )
     runtime_state.ReloadDesired(id, cwd, reply) ->
       continue(
-        reload.start_desired_reload(state, id, cwd, reply) |> boot.boot_next,
+        reload.start_desired_reload(
+          boot.invalidate_spares(state),
+          id,
+          cwd,
+          reply,
+        )
+        |> boot.boot_next,
       )
     runtime_state.Reloaded(id, generation, previous, outcome, reply) ->
       continue(
@@ -1078,7 +1127,13 @@ fn serve(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
       )
     runtime_state.Stop(reply) ->
-      continue(runtime_state.State(..state, shutdown: Some(reply)))
+      continue(
+        boot.notify_spare_waiters(
+          runtime_state.State(..state, shutdown: Some(reply)),
+          False,
+        )
+        |> boot.boot_next,
+      )
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
         Error(reason) -> io.println_error("runtime stop: " <> reason)
@@ -1089,7 +1144,13 @@ fn serve(
     }
     runtime_state.Detach(reply) -> {
       process.send(reply, Nil)
-      continue(runtime_state.State(..state, detaching: True))
+      continue(
+        boot.notify_spare_waiters(
+          runtime_state.State(..state, detaching: True),
+          False,
+        )
+        |> boot.boot_next,
+      )
     }
     runtime_state.Reattach(id, cwd, reply) ->
       continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
@@ -1725,4 +1786,37 @@ fn observe_window(
         })
     }
   })
+}
+
+/// A last-known spare check, not a reservation. A racing open may drain the pool.
+pub fn spare_available(runtime: Runtime) -> Bool {
+  actor_call.try_call(runtime.subject, 1000, runtime_state.SpareAvailable)
+  |> result.unwrap(False)
+}
+
+pub fn when_spare_available(
+  runtime: Runtime,
+  id: String,
+  answer: fn(Bool) -> Nil,
+) -> Nil {
+  process.send(runtime.subject, runtime_state.WhenSpareAvailable(id, answer))
+}
+
+pub fn release_with_spare() -> Bool {
+  env("ALBEDO_KERNEL_RELEASE_WITH_SPARE") == "1"
+}
+
+fn spare_target() -> Int {
+  env("ALBEDO_KERNEL_SPARES")
+  |> int.parse
+  |> result.map(int.clamp(_, 0, 32))
+  |> result.unwrap(0)
+}
+
+@external(erlang, "albedo_daemon", "env")
+fn env(name: String) -> String
+
+/// Published live-cell and job count. Unknown observations retain the kernel.
+pub fn live_work(session: Session) -> Result(Int, Nil) {
+  python.live_work(session.kernel)
 }

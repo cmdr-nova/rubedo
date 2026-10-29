@@ -316,7 +316,8 @@ pub type Message {
   Down(process.Down)
   Idle(Subject(Report))
   Release(Subject(Bool))
-  Released(runtime.Session, Result(python.Saved, String), Subject(Bool))
+  ReleaseResting
+  Released(runtime.Session, Result(python.Saved, String), Option(Subject(Bool)))
   Deleted(Result(Nil, String), Subject(Result(Nil, String)))
   ExpireState(Subject(Bool))
   EvictHistory(Subject(Bool))
@@ -2199,39 +2200,25 @@ fn handle(
         }
         _, _ -> answer(state, reply, False)
       }
-    Release(reply) ->
-      case
-        state.kernel,
-        turn.running(state.activity),
-        uses_kernel_transition(state) || state.booting != None
-      {
-        Some(kernel), None, False -> {
-          let #(home, id, self) = #(state.home, state.info.id, state.self)
-          let _ =
-            process.spawn_unlinked(fn() {
-              process.send(
-                self,
-                Released(
-                  kernel,
-                  protect.guarded(fn() {
-                    session_namespace.save_state(home, id, kernel)
-                  }),
-                  reply,
-                ),
-              )
-            })
-          actor.continue(session_state.State(..state, releasing: Some([])))
-        }
-        _, _, _ -> answer(state, reply, False)
-      }
-    Released(kernel, saved, reply) -> {
+    Release(reply) -> begin_release(state, Some(reply))
+    ReleaseResting -> begin_release(state, None)
+    Released(_, Error(_), reply) -> {
+      let parked = option.unwrap(state.releasing, [])
+      list.each(parked, process.send(state.self, _))
+      release_answer(
+        session_state.State(..state, releasing: None),
+        reply,
+        False,
+      )
+    }
+    Released(kernel, Ok(_) as saved, reply) -> {
       let parked = option.unwrap(state.releasing, [])
       session_namespace.forget(kernel)
       // Reset and any subsequent Open are sent by this actor, in that order.
       runtime.reset_session_async(state.host, state.info.id)
       process.send(state.self, Collect)
       list.each(parked, process.send(state.self, _))
-      answer(
+      release_answer(
         session_state.State(
           ..state,
           kernel: None,
@@ -3627,7 +3614,25 @@ fn finish_turn(
     |> session_state.announce
   report_end(state, run)
   process.send(state.self, Collect)
-  actor.continue(start_queued(state))
+  let state = start_queued(state)
+  case
+    state.kernel,
+    turn.running(state.activity),
+    runtime.release_with_spare()
+    && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
+  {
+    Some(_), None, True -> {
+      let self = state.self
+      runtime.when_spare_available(state.host, state.info.id, fn(available) {
+        case available {
+          True -> process.send(self, ReleaseResting)
+          False -> Nil
+        }
+      })
+    }
+    _, _, _ -> Nil
+  }
+  actor.continue(state)
 }
 
 /// Commits what a stopped or failed turn left unfinished.
@@ -4522,3 +4527,47 @@ fn clear_tool_progress(state: State) -> State {
 
 @external(erlang, "albedo_session", "new_generation")
 fn new_generation() -> String
+
+fn release_answer(
+  state: State,
+  reply: Option(Subject(Bool)),
+  released: Bool,
+) -> actor.Next(State, Message) {
+  case reply {
+    Some(reply) -> answer(state, reply, released)
+    None -> actor.continue(state)
+  }
+}
+
+fn begin_release(
+  state: State,
+  reply: Option(Subject(Bool)),
+) -> actor.Next(State, Message) {
+  case
+    state.kernel,
+    turn.running(state.activity),
+    // Only published facts: unknown work retains the kernel without calling its owner.
+    uses_kernel_transition(state)
+    || state.booting != None
+    || option.map(state.kernel, runtime.live_work) != Some(Ok(0))
+  {
+    Some(kernel), None, False -> {
+      let #(home, id, self) = #(state.home, state.info.id, state.self)
+      let _ =
+        process.spawn_unlinked(fn() {
+          process.send(
+            self,
+            Released(
+              kernel,
+              protect.guarded(fn() {
+                session_namespace.save_state(home, id, kernel)
+              }),
+              reply,
+            ),
+          )
+        })
+      actor.continue(session_state.State(..state, releasing: Some([])))
+    }
+    _, _, _ -> release_answer(state, reply, False)
+  }
+}
