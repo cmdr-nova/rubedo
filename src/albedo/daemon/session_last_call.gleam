@@ -43,9 +43,12 @@ pub fn restore(
   }
 }
 
-/// The last turn call's request with what the strategy observed building it,
-/// for a read of the prepared context after the kernel and snapshot went, or
-/// `None` on the same conditions as `restore`.
+/// The request the last turn call would send now, with what the strategy
+/// observed building it, for a read of the prepared context after the kernel
+/// and snapshot went. Unlike `restore` it does not require the prefix identity
+/// the turn recorded: an inspector shows the rebuilt request, which a changed
+/// instruction or saved strategy state may have moved. `None` when there is no
+/// such turn or it was another model or provider.
 pub fn restore_context(
   state: session_state.State(message),
 ) -> #(
@@ -53,18 +56,10 @@ pub fn restore_context(
   Option(#(types.Request, Option(compaction.Observation), types.Protocol)),
 ) {
   case rebuild(state) {
-    Ok(#(state, Some(rebuilt))) ->
-      case rebuilt.prefix == requests.row_prefix(rebuilt.turn) {
-        True -> #(
-          state,
-          Some(#(
-            rebuilt.request,
-            rebuilt.observation,
-            rebuilt.upstream.protocol,
-          )),
-        )
-        False -> #(state, None)
-      }
+    Ok(#(state, Some(rebuilt))) -> #(
+      state,
+      Some(#(rebuilt.request, rebuilt.observation, rebuilt.upstream.protocol)),
+    )
     Ok(#(state, None)) -> #(state, None)
     Error(_) -> #(state, None)
   }
