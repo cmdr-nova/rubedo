@@ -698,8 +698,10 @@ fn revive_saved(
     Some(path) -> runtime.load_state(kernel, path, state_timeout)
     None -> Error(python.Invalid("session has no state file"))
   }
+  // A namespace saved with no variables came back whole too: only a state
+  // that could not be read means the variables are lost.
   case revived {
-    Ok(python.Saved([_, ..], _, _, _, _, _) as saved) ->
+    Ok(saved) ->
       adopted(
         state,
         kernel,
