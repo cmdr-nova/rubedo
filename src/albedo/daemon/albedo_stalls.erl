@@ -12,23 +12,26 @@
 start() -> start(#{}).
 
 %% Options: long_gc and long_schedule in ms, large_heap in words, report/1 for
-%% each line, and name (the registered name, `undefined` for none).
+%% each line, and name (the registered name, `undefined` for none). Returns
+%% once the monitor is installed, so nothing after it goes unwatched.
 start(Options) ->
     Name = maps:get(name, Options, ?MODULE),
     case Name =/= undefined andalso whereis(Name) of
         Pid when is_pid(Pid) -> Pid;
         _ ->
-            Pid = spawn(fun() -> init(Options) end),
+            Parent = self(),
+            Pid = spawn(fun() -> init(Parent, Options) end),
             Name =:= undefined orelse register(Name, Pid),
-            Pid
+            receive {Pid, watching} -> Pid end
     end.
 
-init(Options) ->
+init(Parent, Options) ->
     erlang:system_monitor(self(), [
         {long_gc, maps:get(long_gc, Options, 250)},
         {long_schedule, maps:get(long_schedule, Options, 250)},
         {large_heap, maps:get(large_heap, Options, 4 * 1024 * 1024)},
         busy_port]),
+    Parent ! {self(), watching},
     Report = maps:get(report, Options, fun log/1),
     loop(Report, erlang:monotonic_time(millisecond), 0, 0).
 

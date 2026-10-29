@@ -6,7 +6,11 @@
 names_the_process_with_a_large_heap_test() ->
     Previous = erlang:system_monitor(),
     Parent = self(),
-    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 100000,
+    %% Only the fixture's heap passes this bound, and long schedules and
+    %% collections are off: other tests' events would spend the window's
+    %% line budget before the fixture's arrives.
+    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 3000000,
+        long_gc => 3600000, long_schedule => 3600000,
         report => fun(Line) -> Parent ! {stall, lists:flatten(Line)} end}),
     try
         spawn(fun() ->
