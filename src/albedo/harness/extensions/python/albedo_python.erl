@@ -414,7 +414,8 @@ open_bridge(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) 
 open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) ->
     Owner = self(),
     Launch = case Mode of
-        start -> {Python, [<<"-u">>, filename:join(filename:dirname(Bridge), <<"albedo_kernel.py">>),
+        start -> ok = ensure_run_dir(RunDir),
+                 {Python, [<<"-u">>, filename:join(filename:dirname(Bridge), <<"albedo_kernel.py">>),
                            <<"--run">>, RunDir, maps:get(modules, S)],
                   maps:get(cwd, S), maps:get(token, S)};
         attach -> none
@@ -427,6 +428,14 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
         relay(Owner, Launch, Socket, Warm)
     end),
     {ok, handshake(S#{bundle => bundle_digest(filename:dirname(Bridge))}, Relay, [])}.
+
+%% The kernel chdirs into its run directory before anything else, so the daemon
+%% makes it rather than trusting the entry script to: a replaced or older
+%% entry script (a test gate, a bundle from before `--run`) skips that step.
+ensure_run_dir(RunDir) ->
+    ok = filelib:ensure_dir(filename:join(RunDir, <<"x">>)),
+    _ = file:change_mode(RunDir, 8#700),
+    ok.
 
 handshake(S, Port, First) ->
     Attach = #{attach => #{kernel => maps:get(kernel, S), token => maps:get(token, S),
