@@ -171,7 +171,7 @@ def main():
             Albedo(provider, protocol="responses", prepare=prepare) as app,
         ):
             recipient = app.session()
-            turn_prompt = "recipient warmup"
+            turn_prompt = "cell:recipient"
             app.prompt(recipient, turn_prompt).close()
             app.idle(recipient)
             baseline = sum(process_bytes(item["pid"]) for item in processes(app))
