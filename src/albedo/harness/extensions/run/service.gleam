@@ -71,6 +71,23 @@ fn refusal(failure: job_book.Failure) -> String {
   }
 }
 
+/// `live`, or the saved book once the kernel it asked stopped under it: a
+/// release saves the book before it stops the kernel.
+fn from_book(
+  attached: kernel.Kernel,
+  live: fn() -> Result(a, job_book.Failure),
+  saved: fn() -> Result(a, job_book.Failure),
+) -> Result(a, job_book.Failure) {
+  case live() {
+    Error(job_book.Unavailable(_)) as failed ->
+      case kernel.alive(attached) {
+        True -> failed
+        False -> saved()
+      }
+    answered -> answered
+  }
+}
+
 fn dispatch(
   home: String,
   path: List(String),
@@ -122,19 +139,14 @@ fn dispatch(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->
-                job_book.list(kernel)
-                |> result.map(fn(jobs) {
-                  json.array(jobs, job_book.record_json)
+                from_book(kernel, fn() { job_book.list(kernel) }, fn() {
+                  job_book.saved_list(home, id)
                 })
-                |> result.map_error(refusal)
               // A released kernel's book, read from disk: viewing never boots one.
-              None ->
-                job_book.saved_list(home, id)
-                |> result.map(fn(jobs) {
-                  json.array(jobs, job_book.record_json)
-                })
-                |> result.map_error(refusal)
+              None -> job_book.saved_list(home, id)
             }
+            |> result.map(fn(jobs) { json.array(jobs, job_book.record_json) })
+            |> result.map_error(refusal)
           }),
         )
         |> result.map_error(failure),
@@ -163,14 +175,15 @@ fn dispatch(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->
-                job_book.read(kernel, job, offset, limit)
-                |> result.map(job_book.page_json)
-                |> result.map_error(refusal)
-              None ->
-                job_book.saved_read(home, id, job, offset, limit)
-                |> result.map(job_book.page_json)
-                |> result.map_error(refusal)
+                from_book(
+                  kernel,
+                  fn() { job_book.read(kernel, job, offset, limit) },
+                  fn() { job_book.saved_read(home, id, job, offset, limit) },
+                )
+              None -> job_book.saved_read(home, id, job, offset, limit)
             }
+            |> result.map(job_book.page_json)
+            |> result.map_error(refusal)
           }),
         )
         |> result.map_error(failure),
