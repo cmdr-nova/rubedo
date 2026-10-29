@@ -113,7 +113,9 @@ class IdleReapTests(unittest.TestCase):
         self.turn(session, "recall them")
         prompt = latest_user(self.provider.requests[-1]["request"])
         self.assertTrue(prompt.startswith("recall them<system-note>"), prompt)
-        self.assertIn("restored from disk: answer, rows", prompt)
+        self.assertIn("namespace was restored from disk", prompt)
+        self.assertNotIn("variables are gone", prompt)
+        self.assertNotIn("earlier cells are gone", prompt)
         self.assertTrue(
             any(
                 "recalled 7 [1, 2, 3]" in item.get("output", "")

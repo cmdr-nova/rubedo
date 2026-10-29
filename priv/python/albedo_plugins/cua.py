@@ -2084,4 +2084,6 @@ def setup(api: PythonApi) -> dict[str, object]:
     global attach_image
     attach_image = api.attach_image
     api.on_shutdown(_cleanup)
+    if api.owns_resources is not None:
+        api.owns_resources(_CLIENT._running)
     return {"cua": cua, "CuaError": CuaError}

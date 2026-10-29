@@ -400,7 +400,11 @@ publish_observation(S) ->
         maps:get(observation_table, S),
         [{observation, {ok, observation_value(S)}},
          {os_pid, os_pid_value(S)},
-         {job_count, {ok, job_count_value(S)}}]),
+         {job_count, {ok, job_count_value(S)}},
+         {live_work, case maps:get(quiescent, S, false) of
+             true -> {ok, job_count_value(S)};
+             false -> {error, nil}
+         end}]),
     S.
 
 os_pid_value(#{target := #{pid := KernelPid}, remote := none}) -> {ok, KernelPid};
@@ -438,7 +442,7 @@ execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 %% remote jobs the remote plugin reported through "jobs" frames, plus running
 %% cells. A released kernel would end them, so the idle sweep keeps it alive.
 live_work(Pid) ->
-    cached_call(Pid, job_count, fun() -> {error, nil} end).
+    cached_call(Pid, live_work, fun() -> {error, nil} end).
 
 job_count(Pid) ->
     case cached_call(Pid, job_count, fun() -> call(Pid, job_count) end) of
@@ -840,7 +844,7 @@ hello(Hello, S0) ->
     link_record(S, #{<<"pid">> => maps:get(pid, Target), <<"pgid">> => maps:get(pgid, Target),
                      <<"leader">> => maps:get(leader, Target), <<"epoch">> => maps:get(<<"epoch">>, Hello, 0)}),
     Jobs = [Job || Job <- maps:get(<<"jobs">>, Hello, []), is_map(Job)],
-    S1 = lists:foldl(fun track/2, S#{target => Target}, Jobs),
+    S1 = lists:foldl(fun track/2, S#{target => Target, quiescent => maps:get(<<"quiescent">>, Hello, false) =:= true}, Jobs),
     Cells = case maps:get(<<"cells">>, Hello, 0) of
         N when is_integer(N), N >= 0 -> N;
         _ -> 0
@@ -935,9 +939,9 @@ handle_frame(#{<<"type">> := <<"call">>, <<"id">> := Id} = Message, S = #{host :
     end;
 handle_frame(#{<<"type">> := <<"job">>} = Message, S) ->
     journal(Message, track(Message, S));
-handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live}, S)
+handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
-    S#{cells => Live};
+    S#{cells => Live, quiescent => maps:get(<<"quiescent">>, Message, false) =:= true};
 handle_frame(#{<<"type">> := <<"jobs">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
     case maps:get(<<"awaited">>, Message, 0) of
@@ -972,6 +976,7 @@ facts(S) ->
      maps:get(awaited_external, S, 0),
      maps:get(external_jobs, S, []),
      maps:get(cells, S, 0),
+     maps:get(quiescent, S, false),
      maps:get(target, S, none)}.
 
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->

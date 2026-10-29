@@ -31,7 +31,13 @@ run_json(Id, Cwd, ChangedBundle) ->
         try
             {ok, _} = 'albedo@harness@extensions@python@kernel':restore(Restored, Path, 5000),
             Recalled = execute(Restored, <<"recall">>, <<"assert helper(21)==3 and rows==[1,2,3]\nprint('SPARE_OK')">>),
-            {ok, Idle} = albedo_python:live_work(Restored),
+            WaitIdle = fun Again(0) -> error(kernel_not_quiet);
+                           Again(N) -> case albedo_python:live_work(Restored) of
+                               {ok, Count} -> Count;
+                               _ -> receive after 10 -> Again(N - 1) end
+                           end
+                       end,
+            Idle = WaitIdle(500),
             json:encode(#{defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs})
         after albedo_python:stop(Restored) end
     after albedo_python:stop(Kernel) end.

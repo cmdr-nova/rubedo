@@ -401,6 +401,23 @@ checks custodian liveness; the adoption checks the source digest again.
 jobs, without messaging a blocked owner. Unknown is an error, not zero. A session
 with a live job or cell must retain its kernel.
 
+Release also requires a positive `quiescent` observation. The kernel compares
+threads, asyncio tasks and timers, and open descriptors with its post-adoption
+baseline; only its own link threads/sockets and sampler are excluded. A failed
+sample keeps the kernel. Open remote connections, owned browsers, and a live CUA
+driver keep it through plugin resource predicates. Closing the resource permits
+a later release; a plain namespace snapshot cannot revive these resources.
+
+Environment additions, changes, or deletions also keep the kernel. Only a hash
+of the post-adoption environment is retained in memory; environment values are
+not written to namespace snapshots. Returning the environment to its original
+values permits release again. Eligibility is published with cell counts before
+results and refreshed once a second while the event loop can run.
+
+A lossless namespace restore gives the model a short note that the namespace
+was restored and source definitions re-run. Missed values or ended work retain
+the detailed loss notice.
+
 ## handshake
 
 the daemon writes `{"attach": {"kernel", "token", "ack", "grace"}}` first. the

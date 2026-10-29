@@ -95,4 +95,5 @@ class KernelStateTests(unittest.TestCase):
         self.assertIn("RESULT 42 3 [1] 7 5 alive b xml.dom False False False", output)
         notice = latest_user(self.provider.requests[-2]["request"])
         self.assertIn("re-run from source", notice)
-        self.assertIn("helper", notice)
+        self.assertIn("namespace was restored from disk", notice)
+        self.assertNotIn("earlier cells are gone", notice)

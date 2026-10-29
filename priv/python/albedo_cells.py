@@ -12,6 +12,7 @@ import albedo_link
 import albedo_memory
 from albedo_protocol import parse_incoming
 import albedo_proc
+import albedo_quiescence
 import albedo_shell
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import cast
@@ -94,6 +95,9 @@ FINISHED_IMAGE_BYTES = 8 * 1024 * 1024
 EXECUTING: set[str] = set()
 # Interrupts that arrived while their cell was still queued, by cell id.
 INTERRUPTS: dict[str, str] = {}
+QUIESCENCE: albedo_quiescence.Quiescence | None = None
+RESOURCE_OWNERS: list[Callable[[], bool]] = []
+LAST_WORK: tuple[int, bool] | None = None
 READY = threading.Event()
 NAMESPACE: dict[str, object] = {"__name__": "__main__"}
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
@@ -252,6 +256,7 @@ def hello() -> dict[str, object]:
         "leader": albedo_proc.leader_token(os.getpid()),
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
+        "quiescent": LAST_WORK[1] if LAST_WORK is not None else False,
     }
 
 
@@ -1494,6 +1499,26 @@ async def finish_background(
         CELL_ANNOUNCER = LOOP.create_task(announce_cells())
 
 
+def link_resources() -> tuple[set[threading.Thread], set[int]]:
+    if isinstance(LINK, albedo_link.SocketLink):
+        return LINK.resources()
+    return set(), set()
+
+
+def publish_work() -> None:
+    global LAST_WORK
+    quiet = QUIESCENCE is not None and QUIESCENCE.ready()
+    observation = (len(CELL_TASKS), quiet)
+    if observation != LAST_WORK:
+        LAST_WORK = observation
+        send({"type": "cells", "live": observation[0], "quiescent": quiet})
+
+
+def refresh_work() -> None:
+    publish_work()
+    LOOP.call_later(1.0, refresh_work)
+
+
 def retain_cell_result(id: str, done: dict[str, object]) -> None:
     FINISHED[id] = done
     while len(FINISHED) > FINISHED_LIMIT:
@@ -1518,7 +1543,7 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         capture.end_spill()
         capture.images.clear()
         remember(capture)
-    send({"type": "cells", "live": len(CELL_TASKS)})
+    publish_work()
 
 
 def cell_timers(
@@ -1604,7 +1629,7 @@ async def serve():
         CELL_TASKS[capture.id] = task
         CELL_CAPTURES[capture.id] = capture
         CELL_STARTS[capture.id] = albedo_memory.footprint() or 0
-        send({"type": "cells", "live": len(CELL_TASKS)})
+        publish_work()
         interrupted = INTERRUPTS.pop(capture.id, None)
         if interrupted is not None:
             capture.interruption = interrupted
@@ -1714,7 +1739,7 @@ class Bindings(ModuleType):
 
 
 def main():
-    global NATIVE_FD
+    global NATIVE_FD, QUIESCENCE
     if os.getpgrp() != os.getpid():
         os.setsid()
     modules = open_link(sys.argv)
@@ -1759,6 +1784,7 @@ def main():
         attach_image=attach_image,
         on_stop_job=STOP_HANDLERS.append,
         on_job_view=JOB_VIEWS.append,
+        owns_resources=RESOURCE_OWNERS.append,
     )
     NAMESPACE.update(
         cells=Cells(),
@@ -1796,6 +1822,10 @@ def main():
     )
     READY.set()
     task = LOOP.create_task(serve())
+    QUIESCENCE = albedo_quiescence.Quiescence(
+        LOOP, RESOURCE_OWNERS, link_resources, refresh_work
+    )
+    LOOP.call_soon(refresh_work)
     while not task.done():
         try:
             LOOP.run_until_complete(task)

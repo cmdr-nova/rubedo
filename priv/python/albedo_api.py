@@ -191,6 +191,8 @@ class PythonApi:
         ]
         | None
     ) = None
+    # A resource that cannot survive a namespace save keeps this kernel alive.
+    owns_resources: Callable[[Callable[[], bool]], None] | None = None
 
 
 class PythonPlugin(Protocol):

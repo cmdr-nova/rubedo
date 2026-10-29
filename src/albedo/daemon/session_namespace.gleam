@@ -266,6 +266,23 @@ fn restored_notice(
   jobs: List(String),
   cells: List(#(String, String)),
 ) -> String {
+  case saved.missed, jobs, cells {
+    [], [], [] ->
+      "<system-note>The python namespace was restored from disk."
+      <> case saved.defs {
+        [] -> ""
+        _ -> " Functions, classes, and imports were re-run from source."
+      }
+      <> "</system-note>"
+    _, _, _ -> detailed_restored_notice(saved, jobs, cells)
+  }
+}
+
+fn detailed_restored_notice(
+  saved: python.Saved,
+  jobs: List(String),
+  cells: List(#(String, String)),
+) -> String {
   "<system-note>The python kernel restarted. These variables were restored from disk: "
   <> names(saved.names)
   <> case saved.defs {
