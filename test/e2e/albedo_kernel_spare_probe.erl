@@ -1,6 +1,6 @@
 %% Exercise fresh-spare adoption through the real kernel/link stack.
 -module(albedo_kernel_spare_probe).
--export([run_json/3, stop_json/0]).
+-export([run_json/3, stop_json/0, replace_json/1]).
 
 run_json(Id, Cwd, ChangedBundle) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
@@ -41,6 +41,15 @@ run_json(Id, Cwd, ChangedBundle) ->
             json:encode(#{defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs})
         after albedo_python:stop(Restored) end
     after albedo_python:stop(Kernel) end.
+
+replace_json(Id) ->
+    [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
+    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    Ledger = 'albedo@harness@runtime':ledger(Runtime),
+    {some, Record} = 'albedo@harness@extensions@python@link':find(Ledger, Id),
+    Replacement = setelement(3, Record, <<"replacement">>),
+    {ok, nil} = 'albedo@harness@extensions@python@link':create(Ledger, Replacement),
+    json:encode(#{replaced => true}).
 
 stop_json() ->
     Owner = spawn(fun() -> receive stop -> ok end end),

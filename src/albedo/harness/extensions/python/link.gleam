@@ -158,6 +158,7 @@ pub fn create(storage: store.Store, record: Record) -> Result(Nil, String) {
       // Embedded runtimes may boot kernels without installing the python
       // extension that owns these tables.
       use _ <- result.try(ensure(db))
+      use _ <- result.try(orphan_replaced(db, record.session))
       use _ <- result.try(forget_session(db, record.session))
       store.run(
         db,
@@ -523,22 +524,41 @@ pub fn orphan(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(ensure(db))
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT OR REPLACE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at)
-          SELECT kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,? FROM kernel_links
-          WHERE session=? AND kernel=?",
-          [
-            sqlight.int(clock.system_ms()),
-            sqlight.text(record.session),
-            sqlight.text(record.kernel),
-          ],
-        ),
-      )
+      use _ <- result.try(record_orphan(db, record.session, record.kernel))
       forget_kernel(db, record.session, record.kernel)
     })
   })
+}
+
+fn orphan_replaced(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use kernels <- result.try(store.rows(
+    db,
+    "SELECT kernel FROM kernel_links WHERE session=?",
+    [sqlight.text(session)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  list.try_each(kernels, record_orphan(db, session, _))
+}
+
+fn record_orphan(
+  db: sqlight.Connection,
+  session: String,
+  kernel: String,
+) -> Result(Nil, String) {
+  store.run(
+    db,
+    "INSERT OR IGNORE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at)
+    SELECT kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,? FROM kernel_links
+    WHERE session=? AND kernel=?",
+    [
+      sqlight.int(clock.system_ms()),
+      sqlight.text(session),
+      sqlight.text(kernel),
+    ],
+  )
 }
 
 const orphan_columns =

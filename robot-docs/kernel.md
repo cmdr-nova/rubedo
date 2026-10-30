@@ -23,6 +23,7 @@ Aliases are atomically refreshed when Python changes. If they cannot be written,
 launch uses the original interpreter. Arguments and script paths are unchanged.
 Linux forks rename themselves to `albedo-spare`, then `albedo-kernel` on adoption.
 macOS spares start as `albedo-kernel`: they are kernels waiting for a session.
+An `albedo_spare.py`/`albedo-kernel` process with ppid 1 is usually an adopted detached kernel awaiting reattach, not an unused spare.
 If the Linux zygote path is explicitly enabled on macOS, its children retain
 `albedo-zygote`; macOS cannot rename an existing process this way.
 
@@ -478,6 +479,9 @@ a directly started spare. A cold open with no spare in hand also takes
 a fork from a running zygote (any owner's), adopting it at once, and launches
 only when that fails, so a burst past the spares costs forks, not launches. A spare is consumed once; it never sees
 a second agent. Namespace restore still uses the existing state file.
+
+Replacing a published kernel after an attach failure first moves its record into
+`kernel_orphans` in the same transaction, so the maintenance sweep still owns its cleanup.
 
 The native custodian monitors the runtime owner. Stopping an unused spare checks
 its process group is gone; an adopted kernel becomes the ordinary link's owned

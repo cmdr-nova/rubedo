@@ -3,6 +3,8 @@
 import ast
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import socket
 import subprocess
@@ -423,6 +425,38 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             15,
             "the stale spare survived its rejected adoption",
         )
+
+    def test_replacing_a_record_keeps_the_old_kernel_owned_until_reaped(self):
+        self.boot(zygote="0")
+        self.ready()
+        adopted = self.value("hold = run('sleep', '120')\nos.getpid()")
+        self.app.restart(
+            prepare=lambda app: app.env.update(
+                ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400"
+            )
+        )
+        probe = Inspection(
+            self.app, Path(__file__).with_name("albedo_kernel_spare_probe.erl")
+        )
+        probe.call_json("replace_json", f"[<<{json.dumps(self.session)}>>]")
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            orphans = db.execute("SELECT pid FROM kernel_orphans").fetchall()
+        self.assertIn((adopted,), orphans, "replacement lost the old process record")
+        self.assertTrue(alive(adopted), "the orphan ended before the idle limit")
+        wait_until(
+            lambda: not alive(adopted), 20, "the replaced kernel was never reaped"
+        )
+
+    def test_killed_daemon_stops_unadopted_spares(self):
+        self.boot(zygote="0")
+        ready = self.ready()
+        self.app.daemon.kill()
+        wait_until(
+            lambda: all(not alive(pid) for pid in ready),
+            5,
+            "an unused spare survived SIGKILL of its daemon",
+        )
+        self.app.restart()
 
     def test_shutdown_stops_spares_but_detaches_an_adopted_kernel(self):
         self.boot()
