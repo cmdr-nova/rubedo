@@ -232,7 +232,9 @@
   }
   iframe.resting,
   :global(.canvas:is(.hand, .panning, .carrying, .alt)) iframe,
-  :global(.svelte-flow:has(.svelte-flow__node.dragging)) iframe {
+  :global(.svelte-flow:has(.svelte-flow__node.dragging, .window.resizing)) iframe {
+    /* D3 listens in the parent window: an iframe must not swallow a resize's
+       mousemove or mouseup, even when it belongs to a different window. */
     pointer-events: none;
   }
   .state {

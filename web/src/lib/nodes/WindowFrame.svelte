@@ -28,16 +28,25 @@
     children: Snippet;
   } = $props();
 
+  let resizing = $state(false);
+
   const zoom = $derived(boards.board?.windowZoom(id) ?? 1);
   const percent = $derived(Math.round(zoom * 100));
 </script>
 
-<NodeResizer {minWidth} {minHeight} lineClass="window-edge" handleClass="window-corner" />
+<NodeResizer
+  {minWidth}
+  {minHeight}
+  lineClass="window-edge"
+  handleClass="window-corner"
+  onResizeStart={() => (resizing = true)}
+  onResizeEnd={() => (resizing = false)}
+/>
 <!-- Where the lines between a window and the views it opened meet it; nothing to grab. -->
 <Handle type="target" position={Position.Left} isConnectable={false} class="tether-end" />
 <Handle type="source" position={Position.Right} isConnectable={false} class="tether-end" />
 
-<article class="window" class:selected class:auto-height={autoHeight}>
+<article class="window" class:selected class:resizing class:auto-height={autoHeight}>
   <header class="window-handle">
     <h2 {title}>{title}</h2>
     {#if meta}<span class="meta">{@render meta()}</span>{/if}
