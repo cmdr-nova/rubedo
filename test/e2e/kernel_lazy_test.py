@@ -313,6 +313,29 @@ class KernelLazyTests(unittest.TestCase):
             )
         )
 
+    def test_a_kernel_lost_mid_turn_is_replaced_at_the_next_call(self):
+        app = self.start()
+        session = app.session()
+        self.cells["die"] = "import os; os._exit(1)"
+        self.follow["die"] = [(False, "print('again', 6 * 7)")]
+        self.turn(app, session, "die")
+        request = inputs(self.provider.requests[-1])
+        outputs = [
+            item.get("output", "")
+            for item in request
+            if item.get("type") == "function_call_output"
+        ]
+        self.assertEqual(len(outputs), 2, outputs)
+        self.assertIn("kernel lost", outputs[0])
+        self.assertIn("again 42", outputs[1])
+        self.assertTrue(
+            any(
+                "python kernel got reset" in str(item.get("content"))
+                for item in request
+            ),
+            request,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
