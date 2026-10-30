@@ -15,7 +15,7 @@ import json
 import unittest
 import urllib.parse
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, exclusive, operation_id, text, wait_until
 
 MODELS_CATALOG = {
     "fixture": {
@@ -228,6 +228,26 @@ class ModelCatalogReloadTests(unittest.TestCase):
         )
         # No effort listed means the model takes none, not a guessed default.
         self.assertEqual(small["efforts"], [])
+
+
+# exclusive: boots a fresh home whose settings name a loopback catalog
+@exclusive
+class ModelCatalogWarmTests(unittest.TestCase):
+    def test_a_fresh_home_fetches_the_catalog_on_its_first_boot(self):
+        catalog = Provider(lambda _request: text("ok"), catalog=MODELS_CATALOG)
+        self.addCleanup(catalog.close)
+
+        def prepare(app):
+            app.write_extensions(
+                {"models": {"url": catalog.url + "/models.json", "refreshHours": 24}}
+            )
+
+        with Albedo(prepare=prepare) as app:
+            cached = app.home / "models.json"
+            wait_until(cached.exists, 20, "the first boot never fetched the catalog")
+            self.assertIn(
+                "fixture-model", json.loads(cached.read_text())["fixture"]["models"]
+            )
 
 
 # exclusive: seeds global models catalog; several tests restart the daemon
