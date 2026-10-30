@@ -23,7 +23,7 @@
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
 -export([loop/1, relay_loop/3]). %% hibernate continuations
--export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1]).
+-export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1, discover/2]).
 
 
 
@@ -1512,6 +1512,16 @@ supervise(S, Targets, TermMs, KillMs) ->
             end
     end.
 
+discover(Home, Known) ->
+    case local_paths() of
+        {ok, {Python, Script}} ->
+            Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
+            Request = json:encode(#{discover => Home, known => Known}),
+            run_helper(albedo_process_name:python(Python, "signal"), [<<"-u">>, Helper, <<"-">>],
+                       clean_environment(), ?HELPER_WAIT, [Request, $\n]);
+        {error, Reason} -> {error, detail(Reason)}
+    end.
+
 %% Input, when there is any, is the helper's one line of stdin.
 run_helper(Exe, Args, Env, Wait, Input) ->
     try open_port({spawn_executable, binary_to_list(Exe)},
@@ -1572,6 +1582,7 @@ decode_verdict(Buffer) ->
     catch _:Reason -> {error, detail({bad_verdict, Reason, Buffer})}
     end.
 
+decode_answer(#{<<"ok">> := true, <<"kernels">> := Kernels}) when is_list(Kernels) -> {ok, Kernels};
 decode_answer(#{<<"ok">> := true, <<"targets">> := Targets}) when is_list(Targets) -> {ok, Targets};
 decode_answer(#{<<"ok">> := false, <<"error">> := Error}) -> {error, Error};
 decode_answer(_) -> {error, <<"termination helper returned no verdict">>}.

@@ -14,6 +14,7 @@ keeps the raw frames and ends with its pipe.
 from __future__ import annotations
 
 import collections
+import albedo_identity
 import hmac
 import json
 import os
@@ -261,10 +262,13 @@ class SocketLink:
         finally:
             os.chdir(previous)
         self.listener.listen(4)
+        albedo_identity.write(run_dir)
 
     def send(self, frame: dict[str, object]) -> None:
         with self.lock:
             self.jobs.observe(frame)
+            if frame.get("type") in ("job_start", "job"):
+                albedo_identity.write(self.run_dir, self.jobs.started)
             seq, data = self.outbox.add(frame)
             self._write(envelope(seq, self.inbound.last, data))
 

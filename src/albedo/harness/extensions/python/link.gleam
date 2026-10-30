@@ -439,6 +439,69 @@ pub fn forget_session(
   store.run(db, "DELETE FROM kernel_links WHERE session=?", id)
 }
 
+@external(erlang, "albedo_python", "discover")
+fn discover(home: String, known: List(String)) -> Result(List(Dynamic), String)
+
+/// Recover live local kernels whose ownership record was lost.
+pub fn reconcile(storage: store.Store) -> Result(Nil, String) {
+  use known <- result.try(store.read(
+    storage,
+    "SELECT run_dir FROM kernel_links UNION SELECT run_dir FROM kernel_stages
+    UNION SELECT run_dir FROM kernel_orphans",
+    [],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case discover(settings.home(), known) {
+    Error(reason) -> {
+      io.println_error("kernel identity reconciliation: " <> reason)
+      Ok(Nil)
+    }
+    Ok(identities) ->
+      identities
+      |> list.filter_map(fn(identity) {
+        decode.run(identity, identity_decoder())
+      })
+      |> list.try_each(fn(record) { recover(storage, record) })
+  }
+}
+
+fn identity_decoder() -> decode.Decoder(Record) {
+  use run_dir <- decode.field("run_dir", decode.string)
+  use cwd <- decode.field("cwd", decode.string)
+  use owned <- decode.field("owned", decode.string)
+  let kernel = string.split(run_dir, "/") |> list.last |> result.unwrap("")
+  decode.success(Record(
+    "recovered-" <> kernel,
+    kernel,
+    "",
+    run_dir,
+    cwd,
+    "",
+    0,
+    owned,
+  ))
+}
+
+fn recover(storage: store.Store, record: Record) -> Result(Nil, String) {
+  store.write(
+    storage,
+    "INSERT OR IGNORE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at,announced)
+    SELECT ?1,?2,?3,?4,json_extract(?5,'$.pid'),json_extract(?5,'$.pgid'),json_extract(?5,'$.leader'),json_extract(?5,'$.groups'),?6,?7,1
+    WHERE NOT EXISTS(SELECT 1 FROM kernel_links WHERE run_dir=?3)
+      AND NOT EXISTS(SELECT 1 FROM kernel_stages WHERE run_dir=?3)
+      AND NOT EXISTS(SELECT 1 FROM kernel_orphans WHERE run_dir=?3)",
+    [
+      sqlight.text(record.kernel),
+      sqlight.text(record.session),
+      sqlight.text(record.run_dir),
+      sqlight.text(record.cwd),
+      sqlight.text(record.owned),
+      sqlight.text(settings.home()),
+      sqlight.int(clock.system_ms()),
+    ],
+  )
+}
+
 /// Forget, without touching them, the kernels another daemon booted: rows
 /// naming another home, and older rows without one whose run directory is
 /// local but not under this home. A daemon booted on a copy of the database

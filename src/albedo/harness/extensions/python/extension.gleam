@@ -140,6 +140,7 @@ pub fn extension() -> extension.Extension {
       )),
       extension.MigrationPlugin(extension.SchemaMigration(kernel_links.apply)),
       extension.CleanPlugin(link.forget_session),
+      extension.StartupPlugin(link.reconcile),
       extension.CommandPlugin([kernel_command()]),
       extension.ClientPlugin([
         client_api.Command(

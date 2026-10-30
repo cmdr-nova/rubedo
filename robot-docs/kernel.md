@@ -480,6 +480,15 @@ a fork from a running zygote (any owner's), adopting it at once, and launches
 only when that fails, so a burst past the spares costs forks, not launches. A spare is consumed once; it never sees
 a second agent. Namespace restore still uses the existing state file.
 
+Each detached kernel writes a private `identity.json` beside its socket, with its
+home, run directory, cwd, pid, process group and leader start time, never its token.
+The link atomically refreshes it under its lock when a job group starts or ends,
+so recovery retains the kernel's job groups too.
+At startup the python extension scans this home's run directories, skipping every
+linked, staged or orphaned kernel. A matching live process identity with no record
+is recorded in `kernel_orphans` for the ordinary idle-limit reaper. Old kernels
+without an identity file, stale identities and other homes are left alone.
+
 Replacing a published kernel after an attach failure first moves its record into
 `kernel_orphans` in the same transaction, so the maintenance sweep still owns its cleanup.
 

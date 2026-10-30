@@ -447,6 +447,58 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(adopted), 20, "the replaced kernel was never reaped"
         )
 
+    def test_startup_recovers_only_unrecorded_matching_kernel_identities(self):
+        self.boot(spares=0)
+        orphaned_session = self.session
+        orphaned, orphaned_dir = self.value(
+            "import __main__\nhold = run('sleep', '120')\n"
+            "(os.getpid(), __main__.RUN_DIR)"
+        )
+        identity_path = Path(orphaned_dir) / "identity.json"
+        self.assertEqual(identity_path.stat().st_mode & 0o777, 0o600)
+        [job] = json.loads(identity_path.read_text())["groups"].values()
+        orphaned_job = job["pid"]
+        self.session = self.app.session()
+        stale_session = self.session
+        stale, stale_dir = self.value(
+            "import __main__\nhold = run('sleep', '120')\n"
+            "(os.getpid(), __main__.RUN_DIR)"
+        )
+        self.session = self.app.session()
+        linked = self.value("sentinel = 41\nhold = run('sleep', '120')\nos.getpid()")
+
+        def prepare(app):
+            with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
+                db.execute(
+                    "DELETE FROM kernel_links WHERE session IN (?,?)",
+                    (orphaned_session, stale_session),
+                )
+                db.commit()
+            stale_path = Path(stale_dir) / "identity.json"
+            identity = json.loads(stale_path.read_text())
+            identity["leader"] = "not this process incarnation"
+            stale_path.write_text(json.dumps(identity))
+            app.env.update(ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400")
+
+        self.app.restart(prepare=prepare)
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            recovered = db.execute("SELECT pid FROM kernel_orphans").fetchall()
+        self.assertIn((orphaned,), recovered)
+        self.assertNotIn((stale,), recovered, "a mismatched leader token was accepted")
+        self.assertNotIn((linked,), recovered, "a linked kernel became an orphan")
+        self.assertTrue(alive(orphaned), "recovery skipped the orphan idle limit")
+        wait_until(
+            lambda: not alive(orphaned), 20, "the recovered kernel was not reaped"
+        )
+        wait_until(
+            lambda: not alive(orphaned_job), 5, "the recovered kernel's job survived"
+        )
+        wait_until(
+            lambda: not Path(orphaned_dir).exists(), 5, "the recovered run dir survived"
+        )
+        self.assertTrue(alive(stale), "a stale identity killed a live process")
+        self.assertEqual(self.value("(os.getpid(), sentinel)"), (linked, 41))
+
     def test_killed_daemon_stops_unadopted_spares(self):
         self.boot(zygote="0")
         ready = self.ready()

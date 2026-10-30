@@ -19,6 +19,7 @@ import os
 import sys
 
 import albedo_proc
+import albedo_identity
 
 TERM_MS = 250
 KILL_MS = 1000  # the supervisor's remaining budget is short: this is the last resort
@@ -57,6 +58,15 @@ def target(spec: object) -> albedo_proc.Group:
 async def supervise_async(request: object) -> dict[str, object]:
     if not isinstance(request, dict):
         raise ValueError("request must be an object")
+    if "discover" in request:
+        home, known = request["discover"], request.get("known", [])
+        if (
+            not isinstance(home, str)
+            or not isinstance(known, list)
+            or not all(isinstance(path, str) for path in known)
+        ):
+            raise ValueError("discovery needs a home and known run directories")
+        return {"kernels": albedo_identity.discover(home, known)}
     specs = request.get("targets")
     if not isinstance(specs, list):
         raise ValueError("request needs a target list")
