@@ -7,6 +7,22 @@ restart, keeping its namespace and its background jobs. the daemon connects
 to it directly, or through a bridge when it runs on another host, and every message between the two travels through a small
 session layer that neither loses nor repeats a message across a reconnect.
 
+## process names
+
+Local Python helpers launch through role aliases in `$ALBEDO_HOME/bin`: `albedo-kernel`
+(session cells), `albedo-bridge` (socket transport), `albedo-spare` (unused Linux
+kernel), `albedo-zygote` (fork parent), `albedo-signal` (process-group stops),
+`albedo-discord` (bot), `albedo-pty` (terminal), `albedo-ssh` (host probes),
+`albedo-verifier` (agent gate), `albedo-hook` (hook commands), `albedo-watchdog`
+(browser cleanup), and `albedo-colab` (websocket proxy).
+
+Aliases are atomically refreshed when Python changes. If they cannot be written,
+launch uses the original interpreter. Arguments and script paths are unchanged.
+Linux forks rename themselves to `albedo-spare`, then `albedo-kernel` on adoption.
+macOS spares start as `albedo-kernel`: they are kernels waiting for a session.
+If the Linux zygote path is explicitly enabled on macOS, its children retain
+`albedo-zygote`; macOS cannot rename an existing process this way.
+
 ## frame vocabulary
 
 The daemon sends `execute`, `reply`, `interrupt`, `shutdown`, `snapshot`, `restore`, `job_stop`, `job_list` and `job_read`. The kernel sends `ready`, `startup_error`, `call`, `done`, `job_start`, `job`, `trace`, `cleanup`, `cells` and `jobs`; job stop and job view replies repeat the request type. The remote plugin also sends `invoke`, `introspect` and `release`, and consumes `invoked`, `introspected` and `mirror`.

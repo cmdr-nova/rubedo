@@ -277,7 +277,7 @@ class OwnedChrome:
         try:
             self._watchdog = subprocess.Popen(
                 [
-                    sys.executable,
+                    albedo_proc.named_python("watchdog"),
                     str(Path(__file__).with_name("watchdog.py")),
                     str(self.process.pid),
                     albedo_proc.leader_token(self.process.pid) or "",

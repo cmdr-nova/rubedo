@@ -171,7 +171,8 @@ helper(Args, Wait, OnLine) ->
     case albedo_python:local_paths() of
         {ok, {Python, Kernel}} ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_ssh.py">>),
-            try open_port({spawn_executable, binary_to_list(Python)},
+            Executable = albedo_process_name:python(Python, "ssh"),
+            try open_port({spawn_executable, binary_to_list(Executable)},
                           [binary, exit_status, use_stdio, hide,
                            {args, ["-u", binary_to_list(Helper) | [binary_to_list(A) || A <- Args]]},
                            {env, albedo_python:clean_environment()}]) of

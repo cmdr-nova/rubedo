@@ -111,8 +111,9 @@ spare_port() ->
         {error, Reason} -> {error, Reason};
         {ok, {Python, Bridge}} ->
             Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
+            Executable = albedo_process_name:python(Python, "spare"),
             %% No exit_status: with it, erts holds the eof until the process exits.
-            {ok, open_port({spawn_executable, binary_to_list(Python)},
+            {ok, open_port({spawn_executable, binary_to_list(Executable)},
                 [binary, {line, 1048576}, use_stdio, eof, hide,
                  {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]},
                  {env, clean_environment()}])}
@@ -293,7 +294,8 @@ zygote_start(Owner) ->
                 {ok, {ok, {Python, Bridge}}} ->
                     ok = file:change_mode(Dir, 8#700),
                     Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
-                    Port = open_port({spawn_executable, binary_to_list(Python)},
+                    Executable = albedo_process_name:python(Python, "zygote"),
+                    Port = open_port({spawn_executable, binary_to_list(Executable)},
                         [binary, {line, 1048576}, use_stdio, eof, hide,
                          {args, ["-u", binary_to_list(Script), Path]}, {env, clean_environment()}]),
                     Ready = receive
@@ -391,7 +393,7 @@ open_bridge(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) 
     %% quotes it); its arguments and folder go as the first frame instead.
     {Exe, Argv, Dir, Env, First} = case maps:get(remote, S) of
         none ->
-            {Python, [<<"-u">>, Bridge | Args], Cd,
+            {albedo_process_name:python(Python, "bridge"), [<<"-u">>, Bridge | Args], Cd,
              clean_environment(), []};
         {some, {remote, {commands, _, Command, _, _, _, _}, _}} ->
             Spec = case Mode of
@@ -481,7 +483,8 @@ relay_loop(Owner, Watch, Connection) ->
 %% closes its stdout once it listens (or exits); 0 then means "try the socket".
 %% No exit_status: with it, erts holds the eof until the kernel exits.
 launch({Python, Args, Cwd, Token}) ->
-    try open_port({spawn_executable, binary_to_list(Python)},
+    Executable = albedo_process_name:python(Python, "kernel"),
+    try open_port({spawn_executable, binary_to_list(Executable)},
                   [binary, eof, use_stdio, hide,
                    {args, [binary_to_list(A) || A <- Args]},
                    {cd, binary_to_list(Cwd)},
@@ -1383,7 +1386,7 @@ supervise(S, Targets, TermMs, KillMs) ->
                     case albedo_signals:request(Request, ?HELPER_WAIT) of
                         unavailable ->
                             Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
-                            run_helper(Python, [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
+                            run_helper(albedo_process_name:python(Python, "signal"), [<<"-u">>, Helper, Request], clean_environment(), ?HELPER_WAIT, []);
                         {error, _} = Failed -> Failed;
                         Answer -> decode_answer(Answer)
                     end;

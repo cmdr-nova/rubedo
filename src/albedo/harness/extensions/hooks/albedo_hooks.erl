@@ -31,7 +31,8 @@ run(Request) ->
         {error, Reason} -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))};
         {ok, {Python, Kernel}} ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_hook_command.py">>),
-            try open_port({spawn_executable, binary_to_list(Python)},
+            Executable = albedo_process_name:python(Python, "hook"),
+            try open_port({spawn_executable, binary_to_list(Executable)},
                           [binary, exit_status, use_stdio, hide,
                            {args, ["-u", binary_to_list(Helper)]},
                            {env, albedo_python:clean_environment()}]) of

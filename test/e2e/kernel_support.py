@@ -3,12 +3,22 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 import harness
 from harness import Albedo, Provider, prompt_text, turn_notes
 
 MARKER = '\nMARKER = "new bundle"\n'
+
+
+def process_name(pid):
+    """The OS name shown by process viewers, without the executable directory."""
+    return Path(
+        subprocess.check_output(
+            ["ps", "-p", str(pid), "-o", "comm="], text=True
+        ).strip()
+    ).name
 
 
 def editable_daemon(root):

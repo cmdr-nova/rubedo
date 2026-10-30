@@ -288,7 +288,8 @@ open_pty_port(Cwd, Shell, Cols, Rows) ->
         {ok, {Python, KernelScript}} ->
             PtyScript = filename:join(filename:dirname(KernelScript), <<"albedo_pty.py">>),
             Env = albedo_python:clean_environment(),
-            try open_port({spawn_executable, binary_to_list(Python)}, [
+            Executable = albedo_process_name:python(Python, "pty"),
+            try open_port({spawn_executable, binary_to_list(Executable)}, [
                 binary,
                 {packet, 4},
                 use_stdio,

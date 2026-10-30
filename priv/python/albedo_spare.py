@@ -72,6 +72,7 @@ def main(bundle: str | None = None) -> None:
     sys.argv = [sys.argv[0], "--run", spec["run_dir"], spec["modules"]]
     # Match cold kernels for imports of __main__ and pickled cell definitions.
     sys.modules["__main__"] = albedo_cells
+    albedo_proc.set_name("kernel")
     albedo_cells.main()
 
 

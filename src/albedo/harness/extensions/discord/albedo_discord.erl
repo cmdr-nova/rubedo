@@ -26,7 +26,8 @@ start(Parent, Env, OnLine) ->
     Owner = erlang:monitor(process, Parent),
     case paths() of
         {ok, Python, Script} ->
-            try open_port({spawn_executable, Python},
+            Executable = albedo_process_name:python(Python, "discord"),
+            try open_port({spawn_executable, binary_to_list(Executable)},
                           [binary, exit_status, use_stdio, hide, {line, ?MAX_LINE},
                            {args, ["-u", Script]},
                            {cd, filename:dirname(Script)},

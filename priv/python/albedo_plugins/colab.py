@@ -15,7 +15,6 @@ import json
 import re
 import secrets
 import shlex
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import albedo_proc
 import albedo_ssh
 from albedo_api import PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
@@ -381,7 +381,9 @@ async def connect(
             "",
         )
     )
-    proxy = f"{shlex.quote(sys.executable)} -m albedo_plugins.ws".replace("%", "%%")
+    proxy = f"{shlex.quote(albedo_proc.named_python('colab'))} -m albedo_plugins.ws".replace(
+        "%", "%%"
+    )
     host = _host(live.id)
     albedo_ssh.alias(
         host,

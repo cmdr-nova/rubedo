@@ -30,6 +30,7 @@ import albedo_spare
 
 
 def child(connection: socket.socket, bundle: str) -> None:
+    albedo_proc.set_name("spare")
     os.dup2(connection.fileno(), 0)
     os.dup2(connection.fileno(), 1)
     connection.close()

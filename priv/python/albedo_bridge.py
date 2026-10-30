@@ -38,6 +38,7 @@ from collections.abc import Callable
 
 import albedo_bundle
 import albedo_link
+import albedo_proc
 
 GONE = 3
 NO_FOLDER = 4
@@ -68,7 +69,14 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
     os.makedirs(run_dir, mode=0o700, exist_ok=True)
     with open(os.path.join(run_dir, "kernel.log"), "ab") as log:
         kernel = subprocess.Popen(
-            [sys.executable, "-u", KERNEL, "--run", run_dir, modules],
+            [
+                albedo_proc.named_python("kernel"),
+                "-u",
+                KERNEL,
+                "--run",
+                run_dir,
+                modules,
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=log,

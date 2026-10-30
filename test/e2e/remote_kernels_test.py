@@ -122,7 +122,9 @@ def processes(*needles, script=None):
             script is None
             or (
                 # macOS framework builds run as .../MacOS/Python.
-                Path(line.split(None, 2)[1]).name.lower().startswith("python")
+                Path(line.split(None, 2)[1])
+                .name.lower()
+                .startswith(("python", "albedo-"))
                 and any(
                     Path(arg).name == script
                     for arg in shlex.split(line.split(None, 1)[1])[1:]

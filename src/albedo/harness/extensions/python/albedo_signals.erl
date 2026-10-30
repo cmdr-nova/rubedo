@@ -52,7 +52,8 @@ open(Parent, Ref) ->
     case albedo_python:local_paths() of
         {ok, {Python, Script}} ->
             Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
-            try open_port({spawn_executable, binary_to_list(Python)},
+            Executable = albedo_process_name:python(Python, "signal"),
+            try open_port({spawn_executable, binary_to_list(Executable)},
                           [binary, exit_status, use_stdio, {line, 1048576},
                            {args, ["-u", binary_to_list(Helper), "--serve"]},
                            {env, albedo_python:clean_environment()}]) of

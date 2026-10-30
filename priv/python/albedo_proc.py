@@ -18,11 +18,49 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 
 TERM_GRACE = 0.25  # seconds a group gets to honour TERM
 KILL_GRACE = 2.0  # seconds a group gets to die after KILL
 PROBE_INTERVAL = 0.02
 LIBC = ctypes.CDLL(None)
+
+
+def named_python(role: str) -> str:
+    """Return a role alias for this interpreter, or its path if linking fails."""
+    executable = sys.executable
+    if os.path.basename(executable).startswith("albedo-"):
+        try:
+            executable = os.readlink(executable)
+        except OSError:
+            pass
+    home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
+    path = os.path.abspath(os.path.join(home, "bin", "albedo-" + role))
+    temporary = None
+    try:
+        if os.path.islink(path) and os.readlink(path) == executable:
+            return path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=os.path.dirname(path))
+        os.close(fd)
+        os.unlink(temporary)
+        os.symlink(executable, temporary)
+        os.replace(temporary, path)
+        return path
+    except OSError:
+        return sys.executable
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+def set_name(role: str) -> None:
+    """Rename a Linux fork's main thread without changing its command line."""
+    if sys.platform == "linux":
+        LIBC.prctl(15, ctypes.c_char_p(("albedo-" + role).encode()), 0, 0, 0)
 
 
 def reap_stopped_safely(loop: asyncio.AbstractEventLoop) -> None:

@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import time
 import unittest
 import urllib.parse
 
 from harness import Albedo, Provider, alive, exclusive, python, text, wait_until
 from inspect_support import Inspection
-from kernel_support import MARKER, ModelCells, editable_daemon
+from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 
 # An ssh that runs its command here with no environment of its own. Host
 # `oldhost` reaches a python too old for a kernel, so remote.connect degrades
@@ -116,6 +117,23 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         result, _ = self.cell(code)
         self.assertEqual(result["status"], "ok", result)
         return ast.literal_eval(result["value"])
+
+    def test_spare_process_name_changes_on_adoption(self):
+        self.assert_adopted_name("0")
+
+    @unittest.skipUnless(sys.platform == "linux", "fork names use Linux prctl")
+    def test_forked_process_name_changes_on_adoption(self):
+        self.assert_adopted_name("1")
+
+    def assert_adopted_name(self, zygote):
+        self.boot(zygote=zygote)
+        spares = self.ready()
+        expected = "albedo-spare" if sys.platform == "linux" else "albedo-kernel"
+        for pid in spares:
+            self.assertEqual(process_name(pid), expected)
+        pid = self.value("hold = run('sleep', '120')\nos.getpid()")
+        self.assertIn(pid, spares)
+        self.assertEqual(process_name(pid), "albedo-kernel")
 
     def test_changed_environment_keeps_its_kernel_without_saving_secrets(self):
         self.boot()

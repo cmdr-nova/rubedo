@@ -12,7 +12,8 @@ check(Cwd, Command) ->
         {ok, {Python, Kernel}} ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_verifier.py">>),
             Request = iolist_to_binary(json:encode(#{cwd => Cwd, command => Command})),
-            try open_port({spawn_executable, binary_to_list(Python)},
+            Executable = albedo_process_name:python(Python, "verifier"),
+            try open_port({spawn_executable, binary_to_list(Executable)},
                           [binary, exit_status, use_stdio, hide,
                            {args, ["-u", binary_to_list(Helper)]},
                            {env, albedo_python:clean_environment()}]) of
