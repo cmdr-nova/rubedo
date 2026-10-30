@@ -1,0 +1,216 @@
+//// Mistral's own API as a model provider, with an API key or the browser
+//// sign-in Mistral Vibe uses, which mints one for a Le Chat Pro account.
+////
+//// Requests go to Chat Completions through the shared client under Mistral's
+//// policy; `wire.gleam` reads thinking chunks and rewrites replayed history.
+//// models.dev's `mistral` namespace answers what is known about each model,
+//// its reasoning efforts included, and the picker lists the chat models the
+//// API itself publishes.
+
+import albedo/harness/extension
+import albedo/harness/extensions/mistral/wire
+import albedo/harness/extensions/models/extension as models
+import albedo/harness/oauth
+import albedo/harness/rotation
+import albedo/harness/settings
+import albedo/openai_api
+import albedo/openai_api/types
+import gleam/bool
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+const provider_name = "mistral"
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    provider_name,
+    "Mistral models through Mistral's own API, with an API key or a browser sign-in to a Mistral account",
+    ["models"],
+    [
+      extension.LoginPlugin(login()),
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        provider_name,
+        resolve,
+      )),
+    ],
+    extension.no_initialise,
+  )
+}
+
+pub fn login() -> oauth.Login {
+  oauth.Login(
+    provider_name,
+    "sign in to mistral",
+    "browser · mints an api key for your mistral account",
+    oauth.Model,
+    provider_name,
+    oauth.Device(native_device_start),
+    fn(_) { "" },
+    fn(_, _, _) { Error("Mistral uses browser sign-in") },
+    native_account,
+  )
+}
+
+fn resolve(
+  context: extension.ModelContext,
+) -> Option(Result(extension.Upstream, String)) {
+  use <- rotation.require_provider(
+    context,
+    provider_name,
+    "Mistral",
+    types.ChatCompletions,
+  )
+  let pool = pool(context.home, context.profile, context.session)
+  use client <- result.map(pool.current())
+  rotation.client_upstream(
+    pool,
+    client,
+    fn(_, error) { explain(error) },
+    fn(client) { native_label(context.home, context.profile, client.api_key) },
+  )
+}
+
+/// The profile's own key, pinned account or rotation, else the saved or
+/// environment key.
+pub fn pool(
+  home: String,
+  profile: String,
+  session: String,
+) -> rotation.Pool(types.Client) {
+  let session = case string.trim(session) {
+    "" -> "albedo"
+    id -> id
+  }
+  rotation.Pool(
+    current: fn() {
+      use #(endpoint, key) <- result.map(native_access(home, profile, session))
+      openai_api.mistral_client(endpoint, key, session)
+    },
+    mark: fn(client, body) {
+      native_limited(home, profile, client.api_key, rotation.key_lasting(body))
+      |> rotation.mark_limit
+    },
+    same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
+    stream: wire.stream,
+    reject: fn(_) { Nil },
+  )
+}
+
+fn explain(error: types.Error) -> Option(String) {
+  case error {
+    types.HttpError(401, _) | types.HttpError(403, _) ->
+      Some(
+        "Mistral rejected the credential; run /login to sign in again or save a Mistral API key",
+      )
+    types.HttpError(429, body) ->
+      Some("Mistral rate limited this request: " <> detail(body))
+    types.HttpError(404, _) -> unsupported_model()
+    types.HttpError(400, body) ->
+      case string.contains(string.lowercase(body), "invalid model") {
+        True -> unsupported_model()
+        False -> Some("Mistral refused this request: " <> detail(body))
+      }
+    types.HttpError(status, body) ->
+      Some("Mistral error (" <> int.to_string(status) <> "): " <> detail(body))
+    _ -> None
+  }
+}
+
+fn unsupported_model() -> Option(String) {
+  Some(
+    "Mistral does not serve this model to this key; choose another in /model",
+  )
+}
+
+/// Mistral's errors carry `message` at the top level: a string, or for a
+/// refused field the validation detail, which is passed on as JSON.
+fn detail(body: String) -> String {
+  let message =
+    decode.one_of(decode.at(["message"], decode.string), [
+      decode.at(["message"], decode.dynamic)
+        |> decode.map(fn(value) { json.to_string(types.encode_value(value)) }),
+      decode.at(["error", "message"], decode.string),
+    ])
+  json.parse(body, message)
+  |> result.unwrap(body)
+  |> string.trim
+}
+
+/// Facts for a model at Mistral's endpoint, or at the endpoint a Mistral
+/// profile names, from models.dev's `mistral` namespace. Elsewhere the same
+/// id is another catalog's to describe.
+fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
+  use url <- option.then(at)
+  use <- bool.guard(!native_serves(settings.home(), url), None)
+  use found <- option.map(models.lookup_provider(provider_name, id))
+  extension.ModelInfo(
+    ..found,
+    provider: provider_name,
+    endpoint: Some(url),
+    environment: ["MISTRAL_API_KEY"],
+  )
+}
+
+/// The chat models the API lists, or models.dev's list without the
+/// embedding, OCR, moderation and audio models when the API cannot be asked.
+fn list_models(provider: String, endpoint: Option(String)) -> List(String) {
+  case provider {
+    "mistral" ->
+      case native_models(settings.home(), option.unwrap(endpoint, "")) {
+        Ok(ids) -> ids
+        Error(_) ->
+          models.list(provider_name, None)
+          |> list.filter(fn(id) {
+            !list.any(["embed", "ocr", "moderation", "voxtral"], fn(kind) {
+              string.contains(id, kind)
+            })
+          })
+      }
+    _ -> []
+  }
+}
+
+@external(erlang, "albedo_mistral", "device_start")
+fn native_device_start() -> Result(
+  #(
+    String,
+    String,
+    fn(fn(String) -> Nil) -> Result(Dict(String, Dynamic), String),
+  ),
+  String,
+)
+
+@external(erlang, "albedo_mistral", "account")
+fn native_account(credential: Dynamic) -> oauth.Account
+
+@external(erlang, "albedo_mistral", "access")
+fn native_access(
+  home: String,
+  profile: String,
+  session: String,
+) -> Result(#(String, String), String)
+
+@external(erlang, "albedo_mistral", "limited")
+fn native_limited(
+  home: String,
+  profile: String,
+  key: String,
+  lasting: Bool,
+) -> Result(rotation.Limited, String)
+
+@external(erlang, "albedo_mistral", "label")
+fn native_label(home: String, profile: String, key: String) -> String
+
+@external(erlang, "albedo_mistral", "models")
+fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+
+@external(erlang, "albedo_mistral", "serves")
+fn native_serves(home: String, endpoint: String) -> Bool

@@ -35,8 +35,10 @@ pub fn encode_with_policy(
   let fields = case protocol {
     Responses -> {
       let max_tokens = case policy {
-        OpenAI | types.OpenCodeGo(_, _) | types.OpenCodeZen(_, _, _) ->
-          request.max_output_tokens
+        OpenAI
+        | types.OpenCodeGo(_, _)
+        | types.OpenCodeZen(_, _, _)
+        | types.Mistral(_) -> request.max_output_tokens
         Codex(_, _) -> None
       }
       [
@@ -53,13 +55,33 @@ pub fn encode_with_policy(
         None -> input
         Some(text) -> [message("system", text), ..input]
       }
-      [
-        #("messages", json.preprocessed_array(messages)),
-        #("n", json.int(1)),
-        #("stream_options", json.object([#("include_usage", json.bool(True))])),
-        ..fields
-      ]
-      |> optional("max_completion_tokens", request.max_output_tokens, json.int)
+      let messages = #("messages", json.preprocessed_array(messages))
+      case policy {
+        // Mistral sends usage in its last chunk unasked.
+        types.Mistral(session_id) ->
+          [messages, #("n", json.int(1)), ..fields]
+          |> optional("max_tokens", request.max_output_tokens, json.int)
+          |> optional(
+            "prompt_cache_key",
+            when(request.options.cache, session_id),
+            json.string,
+          )
+        _ ->
+          [
+            messages,
+            #("n", json.int(1)),
+            #(
+              "stream_options",
+              json.object([#("include_usage", json.bool(True))]),
+            ),
+            ..fields
+          ]
+          |> optional(
+            "max_completion_tokens",
+            request.max_output_tokens,
+            json.int,
+          )
+      }
     }
   }
   let fields = case request.tools {
@@ -362,8 +384,10 @@ fn encode_tool(protocol: Protocol, policy: ProviderPolicy, tool: Tool) -> Json {
     #("parameters", tool.parameters),
     #("strict", case policy {
       Codex(_, _) -> json.null()
-      OpenAI | types.OpenCodeGo(_, _) | types.OpenCodeZen(_, _, _) ->
-        json.bool(tool.strict)
+      OpenAI
+      | types.OpenCodeGo(_, _)
+      | types.OpenCodeZen(_, _, _)
+      | types.Mistral(_) -> json.bool(tool.strict)
     }),
   ]
   json.object(case protocol {
@@ -373,6 +397,13 @@ fn encode_tool(protocol: Protocol, policy: ProviderPolicy, tool: Tool) -> Json {
       #("function", json.object(fields)),
     ]
   })
+}
+
+fn when(condition: Bool, value: a) -> Option(a) {
+  case condition {
+    True -> Some(value)
+    False -> None
+  }
 }
 
 /// OpenAI rejects `parallel_tool_calls` on a request without tools.

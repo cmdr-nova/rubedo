@@ -85,6 +85,22 @@ pub fn opencode_go_client(
   )
 }
 
+/// Mistral's own Chat Completions, keyed to `session_id` for cache affinity.
+pub fn mistral_client(
+  base_url: String,
+  api_key: String,
+  session_id: String,
+) -> Client {
+  types.Client(
+    ChatCompletions,
+    base_url,
+    api_key,
+    timeout_ms: 60_000,
+    max_event_bytes: 8 * 1024 * 1024,
+    policy: types.Mistral(session_id),
+  )
+}
+
 /// OpenCode Zen transport carrying OpenCode's own client identity: the user
 /// agent its binary launches with, the session and project headers its model
 /// requests send, and `session_id` — which the gateway only accepts in the
@@ -120,6 +136,17 @@ pub fn stream(
   request: Request,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
+  stream_with(client, request, reducer.reducer(client.protocol), on_event)
+}
+
+/// `stream` with the reducer a provider whose chunks need reading first
+/// supplies; the request, route and headers stay the client's.
+pub fn stream_with(
+  client: Client,
+  request: Request,
+  reducer: reducer.Reducer,
+  on_event: fn(Event) -> Control,
+) -> Result(Turn, Error) {
   use _ <- result.try(validate_client(client))
   use _ <- result.try(validate_policy(client.policy, request.model))
   use body <- result.try(request.encode_with_policy(
@@ -144,11 +171,13 @@ pub fn stream(
       // content type. Its framing, not that header, is authoritative.
       require_event_stream: case client.policy {
         types.Codex(_, _) -> False
-        types.OpenAI | types.OpenCodeGo(_, _) | types.OpenCodeZen(_, _, _) ->
-          True
+        types.OpenAI
+        | types.OpenCodeGo(_, _)
+        | types.OpenCodeZen(_, _, _)
+        | types.Mistral(_) -> True
       },
     ),
-    reducer.reducer(client.protocol),
+    reducer,
     on_event,
   )
 }
@@ -160,7 +189,7 @@ pub fn headers(client: Client, model: String) -> List(#(String, String)) {
     #("accept", "text/event-stream"),
   ]
   let headers = case client.policy {
-    types.OpenAI -> headers
+    types.OpenAI | types.Mistral(_) -> headers
     types.OpenCodeZen(session_id, project_id, user_agent) -> [
       #("user-agent", user_agent),
       #("x-opencode-client", "cli"),
@@ -241,6 +270,11 @@ fn validate_policy(
 ) -> Result(Nil, Error) {
   case policy {
     types.OpenAI -> Ok(Nil)
+    types.Mistral(session_id) ->
+      case string.trim(session_id) == "" || unsafe_header(session_id) {
+        True -> Error(types.InvalidRequest("invalid Mistral session identity"))
+        False -> Ok(Nil)
+      }
     types.OpenCodeZen(session_id, project_id, user_agent) ->
       case
         string.trim(session_id) == ""

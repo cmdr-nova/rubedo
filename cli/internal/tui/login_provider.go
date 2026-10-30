@@ -72,6 +72,15 @@ var customProviders = []customProvider{
 		FixedProtocol: "responses",
 	},
 	{
+		ID:            "add-mistral",
+		Label:         "Mistral",
+		Detail:        "api key · Mistral, Devstral, Magistral models",
+		Extension:     "mistral",
+		DefaultName:   "mistral",
+		DefaultURL:    "https://api.mistral.ai/v1",
+		FixedProtocol: "chat_completions",
+	},
+	{
 		ID:            "add-anthropic",
 		Label:         "Anthropic",
 		Detail:        "api key · console billing · Claude models",

@@ -100,6 +100,7 @@ var keyAccountExtensions = map[string]bool{
 	"openai":      true,
 	"opencode-go": true,
 	"perplexity":  true,
+	"mistral":     true,
 }
 
 // keyAccounts reports whether the draft's extension stores its API keys as

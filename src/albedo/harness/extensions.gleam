@@ -20,6 +20,7 @@ import albedo/harness/extensions/links/extension as links
 import albedo/harness/extensions/mail/extension as mail
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/extensions/memory/extension as memory
+import albedo/harness/extensions/mistral/extension as mistral
 import albedo/harness/extensions/models/extension as models
 import albedo/harness/extensions/notes/extension as notes
 import albedo/harness/extensions/openai/extension as openai
@@ -79,6 +80,9 @@ fn installed() -> Config {
       // catalog than the Agent API's own /models, and a catalog that answers
       // first is the one the picker shows.
       perplexity.extension(),
+      // Ahead of models.dev: models.dev names no endpoint for Mistral, so this
+      // catalog is what answers at api.mistral.ai.
+      mistral.extension(),
       // Before models.dev so Codex's picker keeps its own series filter, and a
       // generic openai endpoint lists its own /models; api.openai.com still
       // gets models.dev's full catalog.
@@ -112,7 +116,7 @@ fn installed() -> Config {
       "models", "openai", "codex", "antigravity", "opencode-go", "opencode-zen",
       "bedrock", "claude", "vertex", "rolling", "snapcompact-memory",
       "lcm-memory", "notes", "remote", "browser", "warm", "exa", "perplexity",
-      "web-search",
+      "mistral", "web-search",
     ],
   )
 }

@@ -4,13 +4,13 @@ model authentication is supplied by model-provider extensions rather than the da
 
 ## credentials
 
-Every secret albedo keeps lives in `$ALBEDO_HOME/creds.json`, mode `0600`, and only the daemon reads or writes it. `accounts` holds OAuth and key accounts by store key, as one object or an array. Key accounts contain `type: "key"`, `apiKey`, `endpoint`, `label`, and `_albedo_account_id`; generic compatible keys use `accounts.openai`, OpenCode Go uses `accounts.opencode-go`, and Perplexity uses `accounts.perplexity`. `providers` holds legacy profile keys for other extensions; `mcp` holds each MCP server's `bearerToken`, `headers` and `env`. All credential and settings mutations share one per-home daemon lock. OAuth refreshes re-read under that lock and preserve unrelated sections. A hand-written config `apiKey` wins at runtime: the next start moves it into a key account and pins the profile for `openai` and `opencode-go`, and leaves it in the profile for a provider that reads its own (`bedrock`, `vertex`, `perplexity`).
+Every secret albedo keeps lives in `$ALBEDO_HOME/creds.json`, mode `0600`, and only the daemon reads or writes it. `accounts` holds OAuth and key accounts by store key, as one object or an array. Key accounts contain `type: "key"`, `apiKey`, `endpoint`, `label`, and `_albedo_account_id`; generic compatible keys use `accounts.openai`, OpenCode Go uses `accounts.opencode-go`, Perplexity uses `accounts.perplexity`, and Mistral uses `accounts.mistral`. `providers` holds legacy profile keys for other extensions; `mcp` holds each MCP server's `bearerToken`, `headers` and `env`. All credential and settings mutations share one per-home daemon lock. OAuth refreshes re-read under that lock and preserve unrelated sections. A hand-written config `apiKey` wins at runtime: the next start moves it into a key account and pins the profile for `openai`, `opencode-go` and `mistral`, and leaves it in the profile for a provider that reads its own (`bedrock`, `vertex`, `perplexity`).
 
 Account limit marks under `accounts` are recorded per model-family meter for Google Antigravity (`limitedMeters: {"claude": <epoch ms>, ...}` with meter keys `gemini`, `claude`, `gpt-oss`, falling back conservatively to legacy `limitedUntil` when `limitedMeters` is absent). Codex and saved API keys use account-wide `limitedUntil`. Environment keys keep transient marks for the daemon's lifetime.
 
-At start the daemon moves secrets still kept elsewhere into `creds.json`: `auth.json`'s accounts, `mcp-credentials.json`'s servers, and the `apiKey` of a `config.json` profile whose provider keeps its keys as accounts (`openai`, Alibaba profiles included as they convert to it, and `opencode-go`). A provider that reads its own profile key (`bedrock`, `vertex`, `perplexity`) keeps it there, so a `config.json` may still hold one after a start. It writes `creds.json` first, then moves the old files into `backups/` as `<name>-before-creds-<ms>` with every mode bit cleared, so an interrupted start loses nothing and the next one finishes. Not even their owner can read the backups without `chmod 600` first, so tools and agents running as the user never read them by accident; `rm -f` deletes them.
+At start the daemon moves secrets still kept elsewhere into `creds.json`: `auth.json`'s accounts, `mcp-credentials.json`'s servers, and the `apiKey` of a `config.json` profile whose provider keeps its keys as accounts (`openai`, Alibaba profiles included as they convert to it, `opencode-go`, and `mistral`). A provider that reads its own profile key (`bedrock`, `vertex`, `perplexity`) keeps it there, so a `config.json` may still hold one after a start. It writes `creds.json` first, then moves the old files into `backups/` as `<name>-before-creds-<ms>` with every mode bit cleared, so an interrupted start loses nothing and the next one finishes. Not even their owner can read the backups without `chmod 600` first, so tools and agents running as the user never read them by accident; `rm -f` deletes them.
 
-Clients save provider profiles and MCP configuration through the [settings API](settings.md). Reads disclose credential presence, never secret values. The model gets the same view from `commands.accounts()` (the `/accounts` command, see [commands](commands.md)), which adds each account's Google project and per-meter limits; the kernel's `files.read` and `files.find` refuse `creds.json` itself (see [files](files.md)). `PUT /auth/keys/<id>` saves key accounts; profile patches select them through `account_id` or `account_ids`. The write-only profile `api_key` remains a compatibility path: for a provider whose keys are accounts (`openai`, `opencode-go`, `perplexity`), it saves or reuses a key account and pins the profile. MCP secrets belong to `PATCH /settings?group=mcp`. Public and private settings changes share one journalled commit.
+Clients save provider profiles and MCP configuration through the [settings API](settings.md). Reads disclose credential presence, never secret values. The model gets the same view from `commands.accounts()` (the `/accounts` command, see [commands](commands.md)), which adds each account's Google project and per-meter limits; the kernel's `files.read` and `files.find` refuse `creds.json` itself (see [files](files.md)). `PUT /auth/keys/<id>` saves key accounts; profile patches select them through `account_id` or `account_ids`. The write-only profile `api_key` remains a compatibility path: for a provider whose keys are accounts (`openai`, `opencode-go`, `perplexity`, `mistral`), it saves or reuses a key account and pins the profile. MCP secrets belong to `PATCH /settings?group=mcp`. Public and private settings changes share one journalled commit.
 
 `GET /server` includes credential migration notices for files moved during this daemon's start. Reading a notice does not consume it. Clients dismiss notices through `ui.dismissed_notices`. Original files remain sealed in `backups/`.
 
@@ -293,6 +293,58 @@ a plain profile with no key reads `PERPLEXITY_API_KEY`, and a hand-written profi
 answers `run /login and save a Perplexity API key`, a `429` records a limit
 against that key, and an unknown model id names `/model` rather than passing on
 the provider's `400`.
+
+## mistral
+
+The enabled-by-default `mistral` extension serves Mistral's own API
+(`https://api.mistral.ai/v1`). `/login` offers two ways in: **sign in to
+mistral**, the browser sign-in Mistral Vibe uses, and **add or update a
+Mistral provider** with a pasted API key. The sign-in starts a process on
+`console.mistral.ai/api/vibe/sign-in` with a PKCE challenge, polls it while
+the person signs in, and trades the exchange token and verifier for an API
+key; the key does not expire, so it is saved as a key account in
+`accounts.mistral` exactly like a pasted one, with no endpoint of its own. A
+status check may fail three times in a row before the sign-in gives up, and
+the console's URLs must stay on its origin. Key accounts can be pinned,
+rotated through an explicit list, or shared by several profiles. A profile
+that pins none uses the selected saved account, then the first, then
+`MISTRAL_API_KEY`, skipping one still limited by a `429`; `MISTRAL_BASE_URL` stands in for a profile that names no
+base url. Profiles use `extension: "mistral"` and
+`protocol: "chat_completions"`.
+
+Requests go to `{baseUrl}/chat/completions` through the shared client under
+the `Mistral` policy. Mistral refuses any field it does not document, so the
+body sends `max_tokens` rather than `max_completion_tokens` and no
+`stream_options` (usage comes in the last chunk unasked), and it carries the
+session id as `prompt_cache_key`. `reasoning_effort` is the session's effort
+as models.dev lists it for the model (`none`/`high` for most, `max` or `low`
+for a few hosted models), so a model without efforts sends none.
+
+A thinking model streams `delta.content` as a list of `thinking` and `text`
+chunks; `albedo_mistral:chunk` reads them into `reasoning_content` and
+`content` before the shared reducer sees them. Replayed history is rewritten
+per request (`wire.prepare`): an assistant message keeps only `role`,
+`content` and `tool_calls`, its reasoning goes back as a `thinking` chunk
+ahead of its text when the request reasons and is dropped at effort `none`,
+and every tool call id, in the assistant message and in its tool result,
+becomes nine letters and digits (Mistral's own ids pass through; another
+provider's id maps to the same nine every time). A message left with neither
+content nor tool calls is dropped, since Mistral refuses one. Mistral takes no
+user message straight after tool results, so an assistant bridge (`I have
+processed the tool results.`) stands between them, and a tool result's images,
+which Chat Completions carries in a user message, follow that bridge. This is
+the shape Mistral Vibe, pi's `mistral-conversations` provider and oh-my-pi's
+Mistral rules send.
+
+The picker lists the models `{baseUrl}/models` marks with both
+`completion_chat` and `function_calling`, remembered for five minutes per
+endpoint and key; without a key it falls back to models.dev's `mistral`
+namespace minus its embedding, OCR, moderation and audio models. models.dev
+names no endpoint for Mistral, so the extension's catalog answers lookups at
+`api.mistral.ai` and at any base url a Mistral profile names, with
+models.dev's `mistral` facts. A rejected credential answers `run /login to
+sign in again or save a Mistral API key`, a `429` records a limit against that
+key, and a `404` or an invalid-model `400` names `/model`.
 
 ## Account ordering
 

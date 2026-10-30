@@ -41,6 +41,11 @@ pub type ProviderPolicy {
   /// answers the free tier (`-free` models) only for a client that looks like
   /// that one, so a request on a free model is dressed as OpenCode's.
   OpenCodeZen(session_id: String, project_id: String, user_agent: String)
+  /// Mistral's Chat Completions, which refuses any field it does not document:
+  /// `max_tokens` instead of `max_completion_tokens`, no `stream_options`, and
+  /// the session as `prompt_cache_key` so its requests are likelier to hit a
+  /// cache.
+  Mistral(session_id: String)
 }
 
 pub type Client {

@@ -8,7 +8,7 @@
 %% added here must be added there too, or /login writes its key into the
 %% profile instead.
 providers() ->
-    [<<"openai">>, <<"opencode-go">>, <<"perplexity">>].
+    [<<"openai">>, <<"opencode-go">>, <<"perplexity">>, <<"mistral">>].
 
 label(Key) -> 'albedo@harness@rotation':key_label(Key).
 
@@ -22,6 +22,9 @@ env(Home, Store, Endpoint0) ->
     end,
     CatalogVars = case Store of
         <<"opencode-go">> -> [<<"OPENCODE_GO_API_KEY">>, <<"OPENCODE_API_KEY">>];
+        %% models.dev names no endpoint for Mistral, so its variable is not
+        %% found by endpoint.
+        <<"mistral">> -> [<<"MISTRAL_API_KEY">>];
         _ -> albedo_models:env_names(filename:join(unicode:characters_to_list(Home), "models.json"), Endpoint)
     end,
     Vars = lists:usort(CatalogVars ++ referenced_env(Home, Store, Endpoint0)),
