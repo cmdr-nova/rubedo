@@ -228,7 +228,7 @@ fn input_identity(input: types.Input) -> String {
     types.Assistant(text) -> "assistant\n" <> text
     types.UserImage(text, images) ->
       "user_image\n"
-      <> string.join(list.map(images, image_identity), "\n")
+      <> string.join(list.map(images, types.image_identity), "\n")
       <> "\n"
       <> text
     types.ToolOutput(id, output, images) ->
@@ -237,17 +237,9 @@ fn input_identity(input: types.Input) -> String {
       <> "\n"
       <> output
       <> string.concat(
-        list.map(images, fn(image) { "\n" <> image_identity(image) }),
+        list.map(images, fn(image) { "\n" <> types.image_identity(image) }),
       )
     types.Replay(item) -> "replay\n" <> json.to_string(types.replay_json(item))
-  }
-}
-
-/// An image by the content identity its payload already carries.
-fn image_identity(image: types.Image) -> String {
-  case types.image_data(image) {
-    types.InlineData(data) -> hash(data)
-    types.StoredData(hash, _, _) -> hash
   }
 }
 

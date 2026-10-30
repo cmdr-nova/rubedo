@@ -1,9 +1,13 @@
 """Retrieval keeps exact counts, scoped pages, and Unicode text offsets through the daemon."""
 
+import base64
+import hashlib
 import json
+import re
 import unittest
 
-from harness import Albedo, Provider, Reply, python, text
+from harness import Albedo, Provider, Reply, operation_id, python, text
+from image_limits_test import png
 
 
 class RetrievalTests(unittest.TestCase):
@@ -88,6 +92,39 @@ print('RETRIEVAL_PAGES_OK')
             if item.get("type") == "function_call_output"
         )
         self.assertIn("RETRIEVAL_PAGES_OK", output)
+
+    def test_a_repeated_image_reads_back_with_the_same_identity(self):
+        target = self.app.session()
+        same, other = (
+            base64.b64encode(png(width, height)).decode()
+            for width, height in ((2, 3), (4, 5))
+        )
+        for words, data in (("first", same), ("again", same), ("new", other)):
+            self.app.api(
+                f"/sessions/{target}/inputs/{operation_id()}",
+                {
+                    "kind": "message",
+                    "text": words,
+                    "images": [{"mime_type": "image/png", "data": data}],
+                },
+                method="PUT",
+            ).close()
+            self.app.idle(target)
+        self.code = f"print((await (await agents.get({target!r})).messages(limit=8000)).content)"
+        requests = self.turn(self.session, "read the target")
+        output = next(
+            item["output"]
+            for item in reversed(requests[-1]["input"])
+            if item.get("type") == "function_call_output"
+        )
+        labels = re.findall(
+            r"\[user with image/png \d+x\d+ #([0-9a-f]{8})\]",
+            json.loads(output)["output"],
+        )
+        expected = hashlib.sha256(same.encode()).hexdigest()[:8]
+        self.assertEqual(labels[:2], [expected, expected], output)
+        self.assertEqual(len(labels), 3, output)
+        self.assertNotEqual(labels[2], expected)
 
     def test_assistant_rows_read_as_text_and_reads_and_searches_take_bounds(self):
         # The code has quotes and a newline, which a provider's JSON escapes.

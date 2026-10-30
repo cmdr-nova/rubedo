@@ -146,9 +146,17 @@ fn arguments_text(arguments: String) -> String {
   }
 }
 
+/// The image's type and size, and the start of its content hash, so a
+/// reader can tell the same picture sent twice from two that look alike.
 fn image_description(image: types.Image) -> String {
   let #(mime, width, height, _) = types.image_meta(image)
-  mime <> " " <> int.to_string(width) <> "x" <> int.to_string(height)
+  mime
+  <> " "
+  <> int.to_string(width)
+  <> "x"
+  <> int.to_string(height)
+  <> " #"
+  <> text_scalars.take(types.image_identity(image), 8)
 }
 
 /// `value` cut to `maximum` scalars with an ellipsis.

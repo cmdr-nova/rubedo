@@ -1,3 +1,5 @@
+import gleam/bit_array
+import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -178,6 +180,18 @@ pub fn stored_image(
     bytes,
   ))
   Ok(Image(mime_type, StoredData(hash, size, read), width, height, bytes))
+}
+
+/// The SHA-256 of an image's base64 payload, the key the image store files
+/// it under, so two copies of one picture have the same identity.
+pub fn image_identity(image: Image) -> String {
+  case image.data {
+    InlineData(data) ->
+      crypto.hash(crypto.Sha256, bit_array.from_string(data))
+      |> bit_array.base16_encode
+      |> string.lowercase
+    StoredData(hash, _, _) -> hash
+  }
 }
 
 /// MIME type, width, height, and decoded byte count.
