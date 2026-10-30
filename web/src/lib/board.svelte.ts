@@ -1,4 +1,4 @@
-import type { Edge, Node, Viewport, useSvelteFlow } from '@xyflow/svelte';
+import { Position, type Edge, type Node, type Viewport, type useSvelteFlow } from '@xyflow/svelte';
 import { uuidv7 } from './api';
 import { growInto } from './agentTree';
 
@@ -122,10 +122,12 @@ export class Board {
   nodes = $state.raw<Window[]>([]);
   edges = $derived(
     this.nodes.flatMap((node): Edge[] => {
-      if (node.type === 'note' || !node.data.parent || !this.nodes.some((other) => other.id === node.data.parent)) return [];
+      if (node.type === 'note' || !node.data.parent) return [];
+      const source = this.nodes.find((other) => other.id === node.data.parent);
+      if (!source) return [];
       const kind = chipForWindow(node);
       if (kind && this.hasChip(node.data.parent, kind)) return [];
-      return [{ id: `${node.data.parent}->${node.id}`, source: node.data.parent, target: node.id, type: 'default', selectable: false, focusable: false, class: 'tether' }];
+      return [{ id: `${node.data.parent}->${node.id}`, source: source.id, target: node.id, ...tetherSides(source, node), type: 'default', selectable: false, focusable: false, class: 'tether' }];
     }),
   );
   viewport = $state.raw<Viewport>({ x: 0, y: 0, zoom: 1 });
@@ -561,6 +563,25 @@ export class Board {
 
 function paneRect() {
   return document.querySelector('.svelte-flow')?.getBoundingClientRect() ?? null;
+}
+
+/** Choose facing edges, using the centres' separation relative to the windows' size.
+ * A separated axis wins over an overlapping one, so the curve stays in the gap. */
+function tetherSides(source: Window, target: Window) {
+  const sw = source.width ?? source.measured?.width ?? SIZE.width;
+  const tw = target.width ?? target.measured?.width ?? SIZE.width;
+  const sh = source.height ?? source.measured?.height ?? heightOf(source);
+  const th = target.height ?? target.measured?.height ?? heightOf(target);
+  const dx = target.position.x + tw / 2 - source.position.x - sw / 2;
+  const dy = target.position.y + th / 2 - source.position.y - sh / 2;
+  if (Math.abs(dx) / (sw + tw) >= Math.abs(dy) / (sh + th)) {
+    return dx >= 0
+      ? { sourceHandle: Position.Right, targetHandle: Position.Left }
+      : { sourceHandle: Position.Left, targetHandle: Position.Right };
+  }
+  return dy >= 0
+    ? { sourceHandle: Position.Bottom, targetHandle: Position.Top }
+    : { sourceHandle: Position.Top, targetHandle: Position.Bottom };
 }
 
 function heightOf(node: Window): number {

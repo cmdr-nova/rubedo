@@ -43,8 +43,10 @@
   onResizeEnd={() => (resizing = false)}
 />
 <!-- Where the lines between a window and the views it opened meet it; nothing to grab. -->
-<Handle type="target" position={Position.Left} isConnectable={false} class="tether-end" />
-<Handle type="source" position={Position.Right} isConnectable={false} class="tether-end" />
+{#each [Position.Left, Position.Right, Position.Top, Position.Bottom] as position}
+  <Handle id={position} type="target" {position} isConnectable={false} class="tether-end" />
+  <Handle id={position} type="source" {position} isConnectable={false} class="tether-end" />
+{/each}
 
 <article class="window" class:selected class:resizing class:auto-height={autoHeight}>
   <header class="window-handle">
