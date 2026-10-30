@@ -494,6 +494,119 @@ class AcpCreationTests(AcpSessionCase):
 
 
 @exclusive
+class AcpModelTests(AcpSessionCase):
+    """The editor's choice reaches the provider without changing global defaults."""
+
+    def setUp(self):
+        def prepare(app):
+            app.provider.catalog = {
+                "data": [{"id": "fixture-model"}, {"id": "other-model"}]
+            }
+            app.providers = {
+                name: {
+                    "extension": "openai",
+                    "baseUrl": app.provider.url,
+                    "apiKey": "fixture-key",
+                    "model": "fixture-model",
+                    "protocol": "chat_completions",
+                }
+                for name in ("first", "second")
+            }
+
+        self.albedo_options = {"prepare": prepare}
+        super().setUp()
+
+    def test_model_choices_switch_only_the_session_and_survive_reattachment(self):
+        client = self.connect()
+        self.initialize(client)
+        created = self.result(
+            client.request(
+                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
+            )
+        )
+        session = created["sessionId"]
+        selector = created["configOptions"][0]
+        self.assertEqual(selector["currentValue"], "first/fixture-model")
+        self.assertIn("second/other-model", {m["value"] for m in selector["options"]})
+        selection = {
+            "sessionId": session,
+            "configId": "model",
+            "value": "second/other-model",
+        }
+        self.assertError(
+            client.request(
+                "session/set_config_option", {**selection, "value": "missing/model"}
+            ),
+            -32602,
+        )
+        with self.app.api(f"/sessions/{session}?view=configuration") as response:
+            etag = response.headers["ETag"]
+        for token in (None, "A" * 43):
+            headers = {"If-Match": etag, "Content-Type": "application/merge-patch+json"}
+            if token:
+                headers["Albedo-Attachment-Token"] = token
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                self.app.api(
+                    f"/sessions/{session}?view=configuration",
+                    {"model": "other-model"},
+                    method="PATCH",
+                    headers=headers,
+                )
+            self.assertEqual(refused.exception.code, 409)
+        changed = self.result(client.request("session/set_config_option", selection))
+        self.assertEqual(
+            changed["configOptions"][0]["currentValue"], selection["value"]
+        )
+        self.assertEqual(
+            self.stop_reason(
+                self.prompt(client, session, text_block("use the selected model"))
+            ),
+            "end_turn",
+        )
+        self.assertEqual(self.provider.requests[-1]["model"], "other-model")
+        self.assertEqual(self.snapshot(session)["provider_profile"], "second")
+        untouched = self.new_session(client)
+        self.assertEqual(self.snapshot(untouched)["model"], "fixture-model")
+        for method in ("session/resume", "session/load"):
+            loaded = self.result(
+                client.request(
+                    method,
+                    {
+                        "sessionId": session,
+                        "cwd": str(self.workspace),
+                        "mcpServers": [],
+                    },
+                )
+            )
+            self.assertEqual(
+                loaded["configOptions"][0]["currentValue"], selection["value"]
+            )
+
+    def test_model_switch_is_refused_while_a_turn_runs(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        gate, prompt = self.start_gated_prompt(client, session, "finished")
+        self.assertError(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": session,
+                    "configId": "model",
+                    "value": "second/other-model",
+                },
+            ),
+            -32602,
+            "busy",
+        )
+        self.release(gate)
+        self.assertEqual(
+            self.stop_reason(client.response(prompt, timeout=60)), "end_turn"
+        )
+        self.assertEqual(self.snapshot(session)["model"], "fixture-model")
+
+
+@exclusive
 class AcpNoProviderTests(AcpSessionCase):
     """A home with no default provider answers auth_required and stays usable."""
 

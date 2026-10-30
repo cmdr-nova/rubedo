@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -21,6 +22,14 @@ type setupBackend struct {
 	entered chan struct{}
 	unblock chan struct{}
 	calls   chan string
+}
+
+func (b *setupBackend) Models(context.Context, string) (app.ACPModels, error) {
+	return app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model"}}, nil
+}
+
+func (b *setupBackend) CurrentModel(context.Context, string) (string, error) {
+	return "fixture/model", nil
 }
 
 func (b *setupBackend) Observer(id string, cursor protocol.Cursor) *daemon.ChatClient {
@@ -143,6 +152,10 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 type refusedResumeBackend struct {
 	Backend
 	prior *session
+}
+
+func (b refusedResumeBackend) Models(context.Context, string) (app.ACPModels, error) {
+	return app.ACPModels{}, nil
 }
 
 func (b refusedResumeBackend) Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {

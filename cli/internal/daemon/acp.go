@@ -69,6 +69,15 @@ func ReleaseACP(ctx context.Context, conn *Connection, id, token string) error {
 	}}, []int{204}, func(_ []byte, _ int) error { return nil })
 }
 
+func SelectACPModel(ctx context.Context, conn *Connection, id, token string, selection ModelSelectionRequest) error {
+	headers, err := observedHeaders(selection.ETag)
+	if err != nil {
+		return err
+	}
+	headers.Set("Albedo-Attachment-Token", token)
+	_, err = patchSessionWithHeaders(ctx, conn, id, headers, map[string]any{"model": selection.Model, "provider_profile": selection.Provider})
+	return err
+}
 func (c *ChatClient) SeedCursor(cursor protocol.Cursor) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

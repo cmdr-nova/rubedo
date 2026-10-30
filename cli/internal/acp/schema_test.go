@@ -4,6 +4,7 @@
 package acp
 
 import (
+	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"encoding/json"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -22,6 +23,7 @@ func TestPinnedSchema(t *testing.T) {
 	}
 
 	s, backend := testSession(t)
+	s.models = app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model", "other/model"}}
 	s.adapter.respond(json.RawMessage("1"), initialize("test"), nil)
 	for _, event := range []daemon.StreamEvent{
 		{Type: daemon.EventUser, Source: "chat", EntryID: "user", Text: "question"},

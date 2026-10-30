@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -73,6 +74,7 @@ type session struct {
 	stop          context.CancelFunc
 	durable       map[string]bool
 	active        *pendingPrompt
+	models        app.ACPModels
 	id            string
 	turn          string
 	cursor        protocol.Cursor

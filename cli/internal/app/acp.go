@@ -5,6 +5,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 	"context"
 	"encoding/json"
+	"slices"
 )
 
 // ACPConnection owns HTTP workflows; the protocol controller owns observation policy.
@@ -16,6 +17,58 @@ type ACPConnection struct {
 type ACPModels struct {
 	Current   string
 	Available []string
+}
+
+func (a *ACPConnection) Models(ctx context.Context, id string) (ACPModels, error) {
+	profiles, err := daemon.ProviderProfiles(ctx, a.connection)
+	if err != nil {
+		return ACPModels{}, err
+	}
+	provider := profiles.Active
+	model := profiles.Providers[provider].Model
+	models := ACPModels{Current: provider + "/" + model}
+	if id != "" {
+		models.Current, err = a.CurrentModel(ctx, id)
+		if err != nil {
+			return ACPModels{}, err
+		}
+	}
+	for _, catalog := range configuredModels(ctx, a.connection, profiles) {
+		for _, model := range catalog.models {
+			models.Available = append(models.Available, catalog.provider+"/"+model)
+		}
+	}
+	if !slices.Contains(models.Available, models.Current) {
+		models.Available = append(models.Available, models.Current)
+	}
+	return models, nil
+}
+
+func (a *ACPConnection) CurrentModel(ctx context.Context, id string) (string, error) {
+	session, err := daemon.GetSession(ctx, a.connection, id)
+	return session.Provider + "/" + session.Model, err
+}
+
+func (a *ACPConnection) SetModel(ctx context.Context, id, value string) (ACPModels, error) {
+	profiles, err := daemon.ProviderProfiles(ctx, a.connection)
+	if err != nil {
+		return ACPModels{}, err
+	}
+	provider, model, err := daemon.ResolveSessionModel(profiles, value)
+	if err != nil {
+		return ACPModels{}, &daemon.APIError{StatusCode: 400, Code: "model_unavailable", Message: err.Error()}
+	}
+	if provider+"/"+model != value {
+		return ACPModels{}, &daemon.APIError{StatusCode: 400, Code: "model_unavailable", Message: "The selected provider is no longer configured; resume to refresh models"}
+	}
+	configuration, err := daemon.GetSessionConfiguration(ctx, a.connection, id)
+	if err != nil {
+		return ACPModels{}, err
+	}
+	if err := daemon.SelectACPModel(ctx, a.connection, id, a.token, daemon.ModelSelectionRequest{Provider: provider, Model: model, ETag: configuration.ETag}); err != nil {
+		return ACPModels{}, err
+	}
+	return a.Models(ctx, id)
 }
 
 func (s *Service) ConnectACP(ctx context.Context, token string) (*ACPConnection, error) {

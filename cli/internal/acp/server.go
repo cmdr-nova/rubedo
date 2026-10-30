@@ -19,6 +19,9 @@ import (
 )
 
 type Backend interface {
+	Models(context.Context, string) (app.ACPModels, error)
+	CurrentModel(context.Context, string) (string, error)
+	SetModel(context.Context, string, string) (app.ACPModels, error)
 	List(context.Context, *string, *string) (protocol.SessionPage, error)
 	History(context.Context, string, int64, int64) ([]daemon.StreamEvent, int64, error)
 	Cancel(context.Context, string, string) (protocol.InputCancellation, error)
@@ -143,7 +146,7 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 				adapter.respond(message.ID, nil, problem(-32602, "invalid_params", "No authentication methods are available"))
 			case "session/list":
 				adapter.workers.Go(func() { adapter.list(message) })
-			case "session/new", "session/resume", "session/load":
+			case "session/new", "session/resume", "session/load", "session/set_config_option":
 				adapter.workers.Go(adapter.setupRequest(message))
 			case "session/prompt":
 				adapter.prompt(message)
@@ -227,7 +230,12 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	var err error
+	// Provider discovery can be slow; do it before acquiring or pausing a lease.
+	models, err := a.backend.Models(a.ctx, params.SessionID)
+	if err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
 	var attachment protocol.ACPAttachment
 	var prior *session
 	if message.Method == "session/new" {
@@ -245,9 +253,25 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
+	models.Current, err = a.backend.CurrentModel(a.ctx, attachment.SessionID)
+	if err != nil {
+		if prior != nil {
+			prior.resumeObservation()
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = a.backend.Release(ctx, attachment.SessionID)
+		}
+		a.respond(message.ID, nil, err)
+		return
+	}
+	if !slices.Contains(models.Available, models.Current) {
+		models.Available = append(models.Available, models.Current)
+	}
 	a.stopPrior(attachment.SessionID)
 	a.mu.Lock()
 	current := newSession(a, attachment)
+	current.models = models
 	if message.Method == "session/load" {
 		current.pauseObservation()
 		for id := range current.boundaries {
@@ -270,7 +294,7 @@ func (a *adapter) setup(message request) {
 		}
 		return
 	}
-	result := map[string]any{}
+	result := map[string]any{"configOptions": modelOptions(models)}
 	if message.Method == "session/new" {
 		result["sessionId"] = attachment.SessionID
 	}
@@ -360,7 +384,11 @@ func (a *adapter) setupRequest(message request) func() {
 			close(done)
 			a.mu.Unlock()
 		}()
-		a.setup(message)
+		if message.Method == "session/set_config_option" {
+			a.setConfigOption(message)
+		} else {
+			a.setup(message)
+		}
 	}
 }
 

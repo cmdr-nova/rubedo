@@ -6,7 +6,7 @@
 
 The adapter supports local daemons and workspaces. It connects lazily, never prompts or restarts an incompatible daemon, and requires `capabilities.acp_attachment >= 3`. Provider credentials come from normal albedo configuration. Missing setup returns `provider_missing` with instructions to run `albedo login` in a terminal.
 
-`initialize` answers without contacting the daemon. Supported methods are `session/new`, `session/list`, `session/load`, `session/resume`, `session/prompt`, and `session/cancel`. Output uses `session/update`. Prompts accept text and resource links. Images, embedded resources, editor filesystem and terminal callbacks, and HTTP MCP servers are unsupported. File tools use saved disk contents.
+`initialize` answers without contacting the daemon. Supported methods are `session/new`, `session/list`, `session/load`, `session/resume`, `session/set_config_option`, `session/prompt`, and `session/cancel`. Output uses `session/update`. Prompts accept text and resource links. Images, embedded resources, editor filesystem and terminal callbacks, and HTTP MCP servers are unsupported. File tools use saved disk contents.
 
 Stdout contains newline-delimited JSON-RPC only; diagnostics use stderr. Reading, observation, and writing run independently. The writer bounds pending output to 4 MiB. Overflow or write failure disconnects the adapter without cancelling daemon work.
 
@@ -21,6 +21,10 @@ Disconnect or lease expiry releases ownership without cancelling accepted work o
 A stream gap or incompatible durable replacement fails observation and requires resume. Observation failure never cancels execution. After updating albedo, reconnect the editor's agent process as well as restarting the daemon; an existing process continues running its old binary.
 
 ## Models and history
+
+New, loaded, and resumed sessions return a `configOptions` model selector with `profile/model` choices from configured providers. Provider defaults remain available when a catalogue cannot be read. The current model remains visible even if no longer listed.
+
+`session/set_config_option` accepts `configId: "model"` and an advertised value. Switching requires an idle session, affects only that session, and rechecks attachment ownership inside the daemon actor. Resume refreshes choices and the current selection.
 
 `session/list` discovers ACP sessions without acquiring ownership. It supports an exact `cwd` filter and opaque pagination. Load and resume require full session IDs, matching workspaces, and the intended MCP configuration. Competing writers cannot attach.
 

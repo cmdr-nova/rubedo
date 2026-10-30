@@ -122,7 +122,7 @@ func (s *session) load(message request) (failure error) {
 	if s.bufferFailure != nil {
 		return s.bufferFailure
 	}
-	s.adapter.respond(message.ID, map[string]any{}, nil)
+	s.adapter.respond(message.ID, map[string]any{"configOptions": modelOptions(s.models)}, nil)
 	return s.drainBufferedLocked()
 }
 
