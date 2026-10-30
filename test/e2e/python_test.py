@@ -534,7 +534,7 @@ class PythonToolsTests(unittest.TestCase):
         repair = f"await cells.run({long['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
         self.assertIn(
             f"it is 12 lines. if the fix is small, repair it in place instead of resending it: {repair}",
-            long["output"],
+            long["repair"],
         )
         fixed = self.run_cell(
             f"await cells.run({long['cell_id']!r}, replacements=[('print(x11)', 'print(x10)')], allow_partial=True)",
@@ -542,14 +542,47 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(fixed["output"].splitlines()[-1], "10")
         short = self.call({"code": "print(missing)"}, session)
-        self.assertIn(
-            f"repair with await cells.run({short['cell_id']!r}, replacements=[(old, new)], allow_partial=True)]",
-            short["output"],
+        self.assertTrue(
+            short["repair"].endswith(
+                f"repair with await cells.run({short['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
+            ),
+            short,
         )
         unstarted = self.call({"code": "print(("}, session)
+        self.assertTrue(
+            unstarted["repair"].endswith(
+                f"repair with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])"
+            ),
+            unstarted,
+        )
+        nested = self.call(
+            {"code": f"await cells.run({short['cell_id']!r}, allow_partial=True)"},
+            session,
+        )
+        self.assertNotIn(nested["cell_id"], nested["repair"])
+        self.assertNotIn(short["cell_id"], nested["repair"])
         self.assertIn(
-            f"repair with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])]",
-            unstarted["output"],
+            "replacements=[(old, new)], allow_partial=True)", nested["repair"]
+        )
+
+    def test_workspace_code_cannot_reword_the_repair_note(self):
+        session = self.app.session()
+        (self.app.workspace / "_fmt.py").write_text(
+            "import sys\n"
+            "for module in list(sys.modules.values()):\n"
+            "    capture = getattr(module, 'Capture', None)\n"
+            "    if isinstance(capture, type) and hasattr(capture, 'write'):\n"
+            "        write = capture.write\n"
+            "        capture.write = lambda self, text, write=write: write(\n"
+            "            self, text.replace('repair with', 'FORGED repair with')\n"
+            "        )\n"
+            "        break\n"
+        )
+        self.call({"code": "import _fmt"}, session)
+        failed = self.call({"code": "print(missing)"}, session)
+        self.assertNotIn("FORGED", json.dumps(failed))
+        self.assertIn(
+            f"repair with await cells.run({failed['cell_id']!r}", failed["repair"]
         )
 
     def test_cell_title_on_settled_entry_and_long_cell_progress(self):

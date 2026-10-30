@@ -733,13 +733,11 @@ async def evaluate(
     durable: bool = False,
     on_started: Callable[[], None] | None = None,
 ) -> object:
-    started = False
     ACTIVE_CAPTURES.add(cell_id)
     try:
         prefix, suffix, tree = compile_cell(source, "<albedo:" + cell_id + ">")
         if durable:
             _ = await host("cells.started", {"id": cell_id})
-        started = True
         if on_started is not None:
             on_started()
         value = cast(object, eval(prefix, NAMESPACE))
@@ -766,7 +764,6 @@ async def evaluate(
             capture_definitions(source, tree, line)
         if not hasattr(error, "_albedo_cell_id"):
             setattr(error, "_albedo_cell_id", cell_id)
-            setattr(error, "_albedo_started", started)
         raise
     finally:
         ACTIVE_CAPTURES.discard(cell_id)
@@ -1457,28 +1454,13 @@ async def announce_cells() -> None:
             BACKGROUND_RESULTS.pop(id, None)
 
 
-def repair_hint(cell_id: str, lines: int, error: BaseException) -> str:
-    """The note under a failed durable cell: how to repair it in place, and for
-    a long cell that already ran part of itself, when that beats retyping it."""
-    started = getattr(error, "_albedo_started", False)
-    partial = ", allow_partial=True" if started else ""
-    repair = f"await cells.run({cell_id!r}, replacements=[(old, new)]{partial})"
-    if started and lines >= 10:
-        return (
-            f"\n[cell {cell_id} retained; it is {lines} lines. if the fix is small, repair it in place"
-            f" instead of resending it: {repair}, unless the lines before the failure did something"
-            f" you wouldn't want twice. inspect with await cells.read({cell_id!r})]\n"
-        )
-    return f"\n[cell {cell_id} retained; inspect with await cells.read({cell_id!r}); repair with {repair}]\n"
-
-
 async def execute_cell(
     message: albedo_api.Execute,
     capture: Capture,
     on_started: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     token = CELL.set(capture)
-    status, value = "ok", ""
+    status, value, failed = "ok", "", None
     began = LOOP.time()
     _ = swap_sink(capture)
     try:
@@ -1502,11 +1484,8 @@ async def execute_cell(
             )
     except BaseException as error:
         status = "error"
-        failed_id = cast(str, getattr(error, "_albedo_cell_id", capture.id))
+        failed = getattr(error, "_albedo_cell_id", capture.id)
         capture.write(traceback.format_exc())
-        if message.get("durable", False):
-            lines = len(message["code"].splitlines()) if failed_id == capture.id else 0
-            capture.write(repair_hint(failed_id, lines, error))
     finally:
         _ = drain()
         _ = swap_sink(None)
@@ -1521,6 +1500,7 @@ async def execute_cell(
         "value": value,
         "truncated": capture.seen > PREVIEW,
         "images": capture.encoded_images(),
+        "failed": failed,
     }
 
 

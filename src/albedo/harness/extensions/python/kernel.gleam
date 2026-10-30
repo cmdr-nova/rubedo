@@ -157,17 +157,20 @@ pub fn execute(
   timeout_ms: Int,
 ) -> Result(Outcome, Error) {
   run(kernel, id, code, timeout_ms, False, types.max_image_edge)
+  |> result.map(fn(ran) { ran.0 })
 }
 
 /// `images` are the session provider's limits: `show_image` refuses an image
 /// over them at the call, so the cell fails where the model can see why.
+/// A failed cell also names the saved cell the error came from, which is a
+/// `cells.run` copy when the failure was nested.
 pub fn execute_saved(
   kernel: Kernel,
   id: String,
   code: String,
   timeout_ms: Int,
   images: types.ImageLimits,
-) -> Result(Outcome, Error) {
+) -> Result(#(Outcome, Option(String)), Error) {
   run(kernel, id, code, timeout_ms, True, images.max_edge)
 }
 
@@ -178,7 +181,7 @@ fn run(
   timeout_ms: Int,
   durable: Bool,
   max_edge: Int,
-) -> Result(Outcome, Error) {
+) -> Result(#(Outcome, Option(String)), Error) {
   let size = string.byte_size(code)
   case timeout_ms < 1 || timeout_ms > 3_600_000 || size > 1_048_576 {
     True ->
@@ -195,7 +198,16 @@ fn run(
         ])
         |> json.to_string
       use response <- result.try(execute_native(kernel, id, command, timeout_ms))
-      json.parse(response, outcome_decoder())
+      let decoder = {
+        use outcome <- decode.then(outcome_decoder())
+        use failed <- decode.optional_field(
+          "failed",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(outcome, failed))
+      }
+      json.parse(response, decoder)
       |> result.replace_error(Unavailable("invalid kernel response"))
     }
   }

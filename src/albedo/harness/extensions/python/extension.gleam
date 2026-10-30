@@ -15,10 +15,12 @@ import albedo/openai_api/types
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{Get, Post}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 
 const default_timeout_ms = 300_000
 
@@ -80,7 +82,7 @@ fn invoke(
         )
         |> result.map_error(extension.Fatal),
       )
-      let outcome = case timeout {
+      let ran = case timeout {
         Ok(timeout_ms) ->
           python.execute_saved(
             context.kernel,
@@ -93,6 +95,11 @@ fn invoke(
           Error(python.Invalid(
             "timeout_ms must be an integer from 1 to 3600000; the code is saved, rerun it with cells.run(cell_id)",
           ))
+      }
+      let outcome = result.map(ran, fn(ran) { ran.0 })
+      let failed = case ran {
+        Ok(#(_, Some(failed))) -> failed
+        _ -> id
       }
       use _ <- result.try(
         journal.settle(context.store, id, outcome)
@@ -112,7 +119,7 @@ fn invoke(
             _ -> Ok(Nil)
           }
         })
-      Ok(outcome_output(id, outcome, context.images))
+      Ok(outcome_output(context, id, outcome, failed))
     }
     Error(_) ->
       Ok(extension.text(
@@ -232,10 +239,12 @@ fn kernel_command() -> command.Command {
 /// would refuse stays back and is reported with the unreadable ones, so the
 /// model can show a smaller one instead.
 fn outcome_output(
+  context: extension.Context,
   id: String,
   outcome: Result(python.Outcome, python.Error),
-  limits: types.ImageLimits,
+  failed: String,
 ) -> extension.Output {
+  let limits = context.images
   let outcome =
     result.map(outcome, fn(outcome) {
       let #(images, refusals) =
@@ -255,12 +264,23 @@ fn outcome_output(
     Ok(outcome) -> outcome.images
     Error(_) -> []
   }
-  extension.Output(json.to_string(outcome_json(id, outcome)), images)
+  let repair = case outcome {
+    Ok(python.Outcome(status: python.Failed, ..)) ->
+      case journal.get(context.store, failed) {
+        Ok(cell) if cell.session == context.session -> [
+          #("repair", json.string(repair_note(cell, id))),
+        ]
+        _ -> []
+      }
+    _ -> []
+  }
+  extension.Output(json.to_string(outcome_json(id, outcome, repair)), images)
 }
 
 fn outcome_json(
   id: String,
   outcome: Result(python.Outcome, python.Error),
+  repair: List(#(String, json.Json)),
 ) -> json.Json {
   case outcome {
     Ok(outcome) ->
@@ -271,12 +291,53 @@ fn outcome_json(
         #("output", json.string(outcome.output)),
         #("value", json.string(outcome.value)),
         #("truncated", json.bool(outcome.truncated)),
-        ..case outcome.image_errors {
+        ..list.append(repair, case outcome.image_errors {
           [] -> []
           errors -> [#("image_errors", json.array(errors, json.string))]
-        }
+        })
       ])
     Error(error) -> failure(id, reason(error))
+  }
+}
+
+/// How to repair the saved cell an error came from, written here from the
+/// journal rather than by the kernel, so code the cell imported cannot reword
+/// it. A started cell of 10 or more lines that failed itself gets the reason
+/// to repair rather than resend it.
+fn repair_note(cell: journal.Cell, ran: String) -> String {
+  let quoted = "'" <> cell.id <> "'"
+  let partial = case cell.started {
+    True -> ", allow_partial=True"
+    False -> ""
+  }
+  let repair =
+    "await cells.run("
+    <> quoted
+    <> ", replacements=[(old, new)]"
+    <> partial
+    <> ")"
+  let lines = case cell.id == ran {
+    True -> list.length(string.split(string.trim_end(cell.source), "\n"))
+    False -> 0
+  }
+  case cell.started && lines >= 10 {
+    True ->
+      "cell "
+      <> cell.id
+      <> " retained; it is "
+      <> int.to_string(lines)
+      <> " lines. if the fix is small, repair it in place instead of resending it: "
+      <> repair
+      <> ", unless the lines before the failure did something you wouldn't want twice. inspect with await cells.read("
+      <> quoted
+      <> ")"
+    False ->
+      "cell "
+      <> cell.id
+      <> " retained; inspect with await cells.read("
+      <> quoted
+      <> "); repair with "
+      <> repair
   }
 }
 
@@ -313,7 +374,7 @@ fn recover(context: extension.Context) -> option.Option(extension.Output) {
     Error(_) -> None
   }
   Some(case outcome {
-    Some(outcome) -> outcome_output(id, outcome, context.images)
+    Some(outcome) -> outcome_output(context, id, outcome, id)
     None ->
       failure(
         id,
