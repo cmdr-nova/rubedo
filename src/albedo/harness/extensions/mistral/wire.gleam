@@ -51,6 +51,7 @@ fn prepare_inputs(
   done: List(Input),
 ) -> Result(List(Input), Error) {
   case inputs, done {
+    [Assistant(""), ..rest], _ -> prepare_inputs(rest, thinking, images, done)
     [ToolOutput(id, text, attached), ..rest], _ -> {
       let id = native_tool_id(id)
       let #(text, images) = case attached {

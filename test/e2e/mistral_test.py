@@ -16,7 +16,16 @@ import json
 import unittest
 import urllib.parse
 
-from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    error,
+    exclusive,
+    operation_id,
+    python,
+    text,
+)
 
 MODEL = "mistral-medium-latest"
 
@@ -127,8 +136,8 @@ def scripting(replies):
 
 @exclusive
 class MistralTests(unittest.TestCase):
-    def start(self, replies, *, key=True):
-        provider = Provider(scripting(list(replies)), catalog=API_MODELS)
+    def start(self, replies, *, key=True, fixture=None):
+        provider = Provider(fixture or scripting(list(replies)), catalog=API_MODELS)
         self.addCleanup(provider.close)
         profile = {
             "extension": "mistral",
@@ -150,6 +159,68 @@ class MistralTests(unittest.TestCase):
     def ask(self, app, session, prompt):
         app.prompt(session, prompt).close()
         app.idle(session)
+
+    def test_proxy_drops_empty_assistant_messages_without_breaking_tool_history(self):
+        def enforce(request):
+            for message in request["messages"]:
+                if (
+                    message["role"] == "assistant"
+                    and not message.get("content")
+                    and not message.get("tool_calls")
+                ):
+                    return error(
+                        400, "Assistant message must have content or tool_calls"
+                    )
+            return text("accepted")
+
+        app, provider = self.start([], fixture=enforce)
+        app.write_extensions({"enabled": {"proxy": True}})
+        call = {
+            "id": "external-call",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+        history = [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": None, "refusal": None},
+            {"role": "user", "content": "second"},
+            {"role": "assistant", "content": "", "tool_calls": []},
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": call["id"], "content": "found"},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": "continue"},
+        ]
+        with app.api(
+            "/extensions/proxy/v1/chat/completions",
+            {"model": "mistral/" + MODEL, "messages": history, "stream": True},
+        ) as response:
+            chunks = [
+                json.loads(line.removeprefix("data: "))
+                for line in response.read().decode().splitlines()
+                if line.startswith("data: ") and line != "data: [DONE]"
+            ]
+        self.assertFalse([chunk for chunk in chunks if "error" in chunk], chunks)
+        self.assertEqual(
+            "".join(
+                choice["delta"].get("content", "")
+                for chunk in chunks
+                for choice in chunk.get("choices", [])
+            ),
+            "accepted",
+        )
+        [sent] = provider.requests
+        messages = sent["request"]["messages"]
+        self.assertEqual(
+            [message["role"] for message in messages],
+            ["user", "user", "assistant", "tool", "assistant", "user"],
+        )
+        self.assertEqual(messages[0]["content"], "first")
+        self.assertEqual(messages[1]["content"], "second")
+        self.assertEqual(messages[2]["tool_calls"][0]["function"], call["function"])
+        self.assertEqual(
+            messages[3]["tool_call_id"], messages[2]["tool_calls"][0]["id"]
+        )
+        self.assertEqual(messages[4]["content"], "I have processed the tool results.")
 
     def test_the_request_carries_only_what_mistral_documents(self):
         app, provider = self.start([text("an answer")])
