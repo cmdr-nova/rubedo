@@ -404,6 +404,53 @@ class McpTests(unittest.TestCase):
         advertised = self.tools(self.turn("list the tools"))
         self.assertEqual(len(advertised), 2, advertised)
 
+    def seen(self):
+        path = self.app.root / "control" / "seen"
+        return path.read_text().split() if path.exists() else []
+
+    def output(self, requests):
+        return next(
+            item["output"]
+            for item in requests[-1]["input"]
+            if item.get("type") == "function_call_output"
+        )
+
+    def test_a_stateless_server_answers_the_discover_probe(self):
+        (self.app.root / "control" / "mode").write_text("modern")
+        self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
+        requests = self.turn("use the modern server")
+        self.assertEqual(len(self.tools(requests)), 1)
+        self.assertIn(self.message, self.output(requests))
+        seen = self.seen()
+        self.assertEqual(seen[0], "server/discover")
+        self.assertNotIn("initialize", seen)
+
+    def test_a_server_that_ignores_the_probe_falls_back_quickly(self):
+        # Older servers may ignore a method they do not know before
+        # initialize; the probe waits a second for it, not the startup timeout.
+        (self.app.root / "control" / "mode").write_text("silent")
+        started = time.monotonic()
+        self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(self.seen()[:2], ["server/discover", "initialize"])
+        self.assertIn(self.message, self.output(self.turn("use the old server")))
+
+    def test_a_server_that_ignores_eof_is_still_stopped(self):
+        control = self.app.root / "control"
+        (control / "mode").write_text("deaf")
+        self.set_mcp(True)
+        pid = int((control / "pid").read_text())
+        self.set_mcp(False)
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            self.assertLess(time.monotonic(), deadline, "the server outlived close")
+            time.sleep(0.1)
+        self.assertTrue((self.app.root / "closed").exists())
+
     def test_a_changed_catalogue_refreshes_the_session_after_its_turn(self):
         self.set_mcp(True)
         self.turn("learn the catalogue")

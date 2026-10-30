@@ -71,7 +71,8 @@ join(Name, Config, {Lookup, Save}) when is_binary(Name), is_map(Config) ->
                             case connect(Name, Config, Secrets) of
                                 {ok, Server, Catalogue} ->
                                     Save(Name, Fingerprint, encode_catalogue(Catalogue)),
-                                    {ok, {Name, Config, Secrets, Catalogue, {connected, Server}}};
+                                    {ok, {Name, Config, Secrets, Catalogue,
+                                          {connected, Server, Fingerprint, Save}}};
                                 Unavailable -> Unavailable
                             end
                     end;
@@ -82,7 +83,7 @@ join(_, _, _) -> {error, <<"MCP server configuration is invalid">>}.
 
 %% Close what `join` connected before any connector took it over.
 close_joined(Joined) ->
-    close_servers([Server || {_, _, _, _, {connected, Server}} <- Joined]).
+    close_servers([Server || {_, _, _, _, {connected, Server, _, _}} <- Joined]).
 
 finish(Joined, Offline0, Retry) ->
     Offline = lists:keysort(1, Offline0),
@@ -92,8 +93,8 @@ finish(Joined, Offline0, Retry) ->
     case length(Operations) =< 512 andalso length(Names) =:= length(lists:usort(Names)) of
         true ->
             Watcher = watch(Offline, Retry),
-            Servers = [link(Name, Config, Secrets, Start, Watcher)
-                       || {Name, Config, Secrets, _, Start} <- Joined],
+            Servers = [link(Name, Config, Secrets, Catalogue, Start, Watcher)
+                       || {Name, Config, Secrets, Catalogue, Start} <- Joined],
             {ok, #{servers => Servers, operations => Operations, offline => [N || {N, _} <- Offline],
                    watcher => Watcher,
                    context => iolist_to_binary(lists:join("\n", Context))}};
@@ -265,7 +266,9 @@ discover(#{name := Name, client := Client, call_timeout := Timeout, config := Co
     Disabled = maps:get(<<"disabledTools">>, Config, []),
     try
         {ok, Tools0} = ?CLIENT:list(Client, <<"tools/list">>, <<"tools">>, Timeout),
-        Tools = [T || T <- Tools0, allowed(maps:get(<<"name">>, T, <<>>), Enabled, Disabled)],
+        Http = maps:get(<<"type">>, Config, undefined) =:= <<"http">>,
+        Tools = [T || T <- Tools0, allowed(maps:get(<<"name">>, T, <<>>), Enabled, Disabled),
+                      not Http orelse mirrorable(Name, T)],
         true = length(Tools) =< 256,
         Caps = case ?CLIENT:capabilities(Client) of C when is_map(C) -> C; _ -> #{} end,
         {Resources, ResourceTemplates} = resources(Client, Caps, Timeout),
@@ -307,9 +310,75 @@ operation(Server, Kind, Raw, Timeout, Description, Schema) ->
 
 tool_operation(Server, Tool, Timeout) ->
     Raw = maps:get(<<"name">>, Tool),
-    operation(Server, tool, Raw, Timeout,
-              tool_description(Server, Raw, maps:get(<<"description">>, Tool, <<>>)),
-              safe_schema(maps:get(<<"inputSchema">>, Tool, #{}))).
+    Schema = maps:get(<<"inputSchema">>, Tool, #{}),
+    Operation = operation(Server, tool, Raw, Timeout,
+                          tool_description(Server, Raw, maps:get(<<"description">>, Tool, <<>>)),
+                          safe_schema(Schema)),
+    case param_headers(Schema) of
+        {ok, []} -> Operation;
+        {ok, Headers} -> Operation#{headers => Headers};
+        invalid -> Operation
+    end.
+
+%% A tool over HTTP whose `x-mcp-header` annotations break the 2026-07-28
+%% streamable-http rules ("Schema Extension") is left out, with a warning.
+mirrorable(Server, Tool) ->
+    case param_headers(maps:get(<<"inputSchema">>, Tool, #{})) of
+        {ok, _} -> true;
+        invalid ->
+            logger:warning("MCP server ~ts: tool ~ts has an invalid x-mcp-header and is left out",
+                           [Server, maps:get(<<"name">>, Tool, <<>>)]),
+            false
+    end.
+
+%% The parameters a tool mirrors into headers, as {PropertyPath, Name}: each
+%% on a string, integer, or boolean property reached through `properties`
+%% alone, with token names unique regardless of case.
+param_headers(Schema) ->
+    Found = annotated(Schema, []),
+    Names = [string:lowercase(Name) || {_, Name, _} <- Found],
+    Valid = annotations(Schema) =:= length(Found)
+        andalso lists:all(fun valid_param/1, Found)
+        andalso length(Names) =:= length(lists:usort(Names)),
+    case Valid of
+        true -> {ok, [{Path, Name} || {Path, Name, _} <- Found]};
+        false -> invalid
+    end.
+
+annotated(#{<<"properties">> := Properties}, Path) when is_map(Properties) ->
+    lists:append([annotation(Property, Path ++ [Key]) ++ annotated(Property, Path ++ [Key])
+                  || {Key, Property} <- lists:sort(maps:to_list(Properties)), is_map(Property)]);
+annotated(_, _) -> [].
+
+annotation(#{<<"x-mcp-header">> := Name} = Property, Path) ->
+    [{Path, Name, maps:get(<<"type">>, Property, undefined)}];
+annotation(_, _) -> [].
+
+annotations(Value) when is_map(Value) ->
+    Own = case is_map_key(<<"x-mcp-header">>, Value) of true -> 1; false -> 0 end,
+    Own + annotations(maps:values(Value));
+annotations(Values) when is_list(Values) -> lists:sum([annotations(V) || V <- Values]);
+annotations(_) -> 0.
+
+valid_param({_, Name, Type}) ->
+    is_binary(Name) andalso valid_header(Name)
+        andalso lists:member(Type, [<<"string">>, <<"integer">>, <<"boolean">>]);
+valid_param(_) -> false.
+
+%% The headers one call's arguments fill: a missing or null value sends none.
+param_values(Headers, Arguments) ->
+    [{<<"Mcp-Param-", Name/binary>>, Text}
+     || {Path, Name} <- Headers, Text <- [param_text(at(Path, Arguments))], Text =/= none].
+
+at([], Value) -> Value;
+at([Key | Path], #{} = Map) -> at(Path, maps:get(Key, Map, null));
+at(_, _) -> null.
+
+param_text(Value) when is_binary(Value) -> Value;
+param_text(Value) when is_integer(Value) -> integer_to_binary(Value);
+param_text(true) -> <<"true">>;
+param_text(false) -> <<"false">>;
+param_text(_) -> none.
 
 resource_operation(Server, Timeout) ->
     operation(Server, resource, <<"read_resource">>, Timeout,
@@ -386,7 +455,7 @@ context(#{context := Context}) -> Context.
 %% narrow the handle to what one closure uses.
 only(#{servers := Servers, operations := Operations}, Advertised) ->
     #{servers => Servers,
-      operations => [maps:with([advertised, server, kind, raw, timeout], O)
+      operations => [maps:with([advertised, server, kind, raw, timeout, headers], O)
                      || O <- Operations, maps:get(advertised, O) =:= Advertised]}.
 
 %% What `observe` needs: the watcher.
@@ -442,8 +511,10 @@ timed_dispatch(#{timeout := Timeout} = Operation, Server, Arguments) ->
         {error, timeout}
     end.
 
-dispatch(#{kind := tool, raw := Raw, timeout := Timeout}, Server, Arguments) ->
-    request(Server, <<"tools/call">>, #{<<"name">> => Raw, <<"arguments">> => Arguments}, Timeout);
+dispatch(#{kind := tool, raw := Raw, timeout := Timeout} = Operation, #{client := Client}, Arguments) ->
+    Params = iolist_to_binary(json:encode(#{<<"name">> => Raw, <<"arguments">> => Arguments})),
+    Headers = param_values(maps:get(headers, Operation, []), Arguments),
+    ?CLIENT:request_with(Client, <<"tools/call">>, Params, Headers, Timeout);
 dispatch(#{kind := resource, timeout := Timeout}, Server, #{<<"uri">> := Uri}) when is_binary(Uri) ->
     request(Server, <<"resources/read">>, #{<<"uri">> => Uri}, Timeout);
 dispatch(#{kind := prompt, timeout := Timeout}, Server, #{<<"name">> := Name} = Args) when is_binary(Name) ->
@@ -472,15 +543,18 @@ close(_) -> nil.
 
 %% One server's connection for one handle. Calls wait while it dials; a
 %% client that drops is dialled again by the next call. A `check` start dials
-%% at once to confirm the saved catalogue, saving and reporting one that
+%% at once to confirm the saved catalogue, and a server that says a list
+%% changed is discovered again; either saves and reports a catalogue that
 %% changed so the watcher can refresh the session.
-link(Name, Config, Secrets, Start, Watcher) ->
+link(Name, Config, Secrets, Catalogue, Start, Watcher) ->
     Wait = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS))
          + positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
     Connector = spawn(fun() ->
-        Dial = #{name => Name, config => Config, secrets => Secrets, watcher => Watcher},
+        {_, _, Fingerprint, Save} = Start,
+        Dial = #{name => Name, config => Config, secrets => Secrets, watcher => Watcher,
+                 known => {Catalogue, Fingerprint, Save}, refresh => idle},
         connector(case Start of
-            {connected, Server} -> held(Dial, Server);
+            {connected, Server, _, _} -> held(Dial, Server);
             {check, _, _, _} = Check -> dial(Dial#{client => none, waiters => []}, Check)
         end)
     end),
@@ -497,8 +571,34 @@ client(#{connector := Connector, wait := Wait}) ->
         unavailable
     end.
 
-held(State, #{pid := Pid} = Server) ->
+held(State, #{client := Client, pid := Pid} = Server) ->
+    Self = self(),
+    ?CLIENT:on_change(Client, fun() -> Self ! {list_changed, Pid}, nil end),
     State#{client => {Server, erlang:monitor(process, Pid)}, waiters => [], dialler => none}.
+
+%% Discovers the held server again in the background; a change reported
+%% meanwhile runs it once more afterwards.
+refresh(#{refresh := idle, client := {Server, _}, known := {Expected, Fingerprint, Save},
+          name := Name, watcher := Watcher} = State) ->
+    Self = self(),
+    spawn(fun() ->
+        Found = case discover(Server) of
+            {ok, Ops, Text} when {Ops, Text} =:= Expected -> none;
+            {ok, Ops, Text} ->
+                Save(Name, Fingerprint, encode_catalogue({Ops, Text})),
+                Watcher ! {changed, Name},
+                {Ops, Text};
+            {error, _} -> none
+        end,
+        Self ! {refreshed, Found}
+    end),
+    State#{refresh := running};
+refresh(#{refresh := running} = State) -> State#{refresh := again};
+refresh(State) -> State.
+
+refreshed(none, State) -> State;
+refreshed(Catalogue, #{known := {_, Fingerprint, Save}} = State) ->
+    State#{known := {Catalogue, Fingerprint, Save}}.
 
 dial(State, Purpose) ->
     Self = self(),
@@ -508,11 +608,11 @@ dial(State, Purpose) ->
 
 dialled(Name, Config, Secrets, {check, Expected, Fingerprint, Save}, Watcher) ->
     case connect(Name, Config, Secrets) of
-        {ok, Server, Expected} -> {ok, Server};
+        {ok, Server, Expected} -> {ok, Server, Expected};
         {ok, Server, Catalogue} ->
             Save(Name, Fingerprint, encode_catalogue(Catalogue)),
             Watcher ! {changed, Name},
-            {ok, Server};
+            {ok, Server, Catalogue};
         _ -> unavailable
     end;
 dialled(Name, Config, Secrets, redial, _) ->
@@ -530,6 +630,20 @@ connector(#{client := Client, waiters := Waiters, dialler := Dialler} = State) -
         {dialled, Dialler, {ok, Server}} ->
             [Alias ! {Alias, {ok, Server}} || Alias <- Waiters],
             connector(held(State, Server));
+        {dialled, Dialler, {ok, Server, Catalogue}} ->
+            [Alias ! {Alias, {ok, Server}} || Alias <- Waiters],
+            connector(held(refreshed(Catalogue, State), Server));
+        {list_changed, Pid} ->
+            case Client of
+                {#{pid := Pid}, _} -> connector(refresh(State));
+                _ -> connector(State)
+            end;
+        {refreshed, Found} ->
+            Next = refreshed(Found, State),
+            case maps:get(refresh, State) of
+                again -> connector(refresh(Next#{refresh := idle}));
+                _ -> connector(Next#{refresh := idle})
+            end;
         {dialled, Dialler, _} ->
             [Alias ! {Alias, unavailable} || Alias <- Waiters],
             connector(State#{waiters => [], dialler => none});
@@ -546,6 +660,7 @@ drain(none) -> ok;
 drain(Dialler) ->
     receive
         {dialled, Dialler, {ok, Server}} -> close_client(Server);
+        {dialled, Dialler, {ok, Server, _}} -> close_client(Server);
         {dialled, Dialler, _} -> ok
     end.
 

@@ -10,6 +10,7 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/string_tree.{type StringTree}
 
 /// The id of a request the server sent: a number or a string.
@@ -18,9 +19,9 @@ pub type Id {
   TextId(String)
 }
 
-/// A JSON-RPC error object.
+/// A JSON-RPC error object; `data` is JSON null when it had none.
 pub type Rejection {
-  Rejection(code: Int, message: String)
+  Rejection(code: Int, message: String, data: Dynamic)
 }
 
 pub type Incoming {
@@ -33,6 +34,14 @@ pub type Incoming {
 
 pub const method_not_found = -32_601
 
+/// The errors only a 2026-07-28 server sends; one of them answering a probe
+/// means the server is modern even though the request failed.
+pub const header_mismatch = -32_020
+
+pub const missing_client_capability = -32_021
+
+pub const unsupported_protocol_version = -32_022
+
 /// A request frame; `params` is a JSON object's text.
 pub fn request(id: Int, method: String, params: String) -> StringTree {
   string_tree.from_strings([
@@ -44,6 +53,19 @@ pub fn request(id: Int, method: String, params: String) -> StringTree {
     params,
     "}",
   ])
+}
+
+/// `params` (a JSON object's text) with `_meta` added as its first member.
+pub fn with_meta(params: String, meta: Json) -> String {
+  let meta = "{\"_meta\":" <> json.to_string(meta)
+  case params {
+    "{" <> rest ->
+      case string.trim_start(rest) {
+        "}" <> _ -> meta <> "}"
+        _ -> meta <> "," <> rest
+      }
+    _ -> params
+  }
 }
 
 pub fn notification(method: String, params: Json) -> StringTree {
@@ -140,7 +162,8 @@ fn response(id: Int) -> decode.Decoder(Option(Incoming)) {
 fn rejection() -> decode.Decoder(Rejection) {
   use code <- decode.field("code", decode.int)
   use message <- decode.optional_field("message", "", decode.string)
-  decode.success(Rejection(code, message))
+  use data <- decode.optional_field("data", dynamic.nil(), decode.dynamic)
+  decode.success(Rejection(code, message, data))
 }
 
 fn id_decoder() -> decode.Decoder(Id) {

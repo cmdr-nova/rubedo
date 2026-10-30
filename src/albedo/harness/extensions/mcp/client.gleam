@@ -1,14 +1,18 @@
 //// One MCP server connection: a process that owns its transport, numbers
 //// albedo's requests, matches their responses, and answers what the server
 //// asks. Over stdio the process owns the server's port; over streamable HTTP
-//// each message goes out as its own POST from a linked worker, which reads
-//// the JSON or SSE response and hands the messages back.
+//// each message goes out as its own POST from a linked worker (`mcp/http`),
+//// which reads the JSON or SSE response and hands the messages back.
+////
+//// Opening follows the 2026-07-28 revision's backward-compatibility rules
+//// (basic/versioning, basic/transports/stdio and streamable-http): a
+//// `server/discover` probe first, the `initialize` handshake for a server
+//// that does not answer it as a 2026-07-28 server would.
 
 import albedo/actor_call
 import albedo/clock
+import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
-import albedo/openai_api/sse
-import albedo/openai_api/transport
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
@@ -24,20 +28,29 @@ import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
 
-/// What albedo offers in `initialize`; the server answers with the one it
-/// speaks, which must be in `supported`.
-const offered = "2025-11-25"
+/// Revisions without a handshake, newest first: each request carries its
+/// version and the client's capabilities in `_meta`.
+const modern = ["2026-07-28"]
 
-const supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+/// Revisions opened with `initialize`, newest first; the first is offered.
+const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
-/// The most one message may take: a stdio line, a JSON body, or an SSE event.
-const max_message_bytes = 16_777_216
+/// How long a stdio server may leave the `server/discover` probe unanswered
+/// before `initialize` follows it. The probe stays open, so a slow 2026-07-28
+/// server that answers it later is still recognised.
+const probe_ms = 1000
 
 /// Pages a list may take before the server's cursor is not believed.
 const max_pages = 100
 
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
+
+/// Reconnections in a row that may hear nothing before the server's stream
+/// is given up, and the longest wait between them.
+const max_listen_failures = 8
+
+const max_listen_wait_ms = 60_000
 
 pub type Transport {
   /// A server run as `executable arguments` with exactly `environment`.
@@ -73,33 +86,40 @@ type PortMessage {
   Other
 }
 
+/// The protocol a server was found to speak.
+type Era {
+  /// A 2026-07-28 or later server: no session, `_meta` on every request.
+  Modern(version: String)
+  /// A server that `initialize` opened at this version.
+  Legacy(version: String)
+}
+
 type Message {
   Call(
     method: String,
     params: String,
+    headers: List(#(String, String)),
     timeout: Int,
     reply: Subject(Result(Dynamic, Failure)),
   )
   Expired(id: Int)
+  Watch(changed: fn() -> Nil)
   Close
   FromPort(PortMessage)
   /// The session id an HTTP response assigned.
   Session(id: String)
   Received(messages: List(Incoming))
   /// A worker finished its POST; `id` is the request it carried, if any.
-  Posted(id: Option(Int), outcome: Result(Nil, Delivery))
-}
-
-/// Why a POST did not deliver its message.
-type Delivery {
-  Failed(reason: String)
-  /// The server no longer knows the session (404); it must start again.
-  SessionGone
+  Posted(id: Option(Int), outcome: http.Outcome)
+  /// The server's own stream ended.
+  Listened(end: http.StreamEnd)
+  Relisten
 }
 
 type Waiter {
   Caller(reply: Subject(Result(Dynamic, Failure)))
-  Handshake(started: Subject(Result(#(Subject(Message), Dynamic), String)))
+  /// `server/discover` or `initialize`, sent while opening.
+  Opener
 }
 
 type Pending {
@@ -112,32 +132,59 @@ type Link {
     url: String,
     headers: List(#(String, String)),
     session: Option(String),
-    version: Option(String),
     workers: Dict(Int, Pid),
   )
+}
+
+/// Where opening the connection is.
+type Opening {
+  Opening(
+    started: Subject(Result(#(Subject(Message), Dynamic), String)),
+    /// The `server/discover` probe, while it waits.
+    probe: Option(Int),
+    handshake: Handshake,
+    /// Over HTTP, the capabilities `initialize` returned while
+    /// `notifications/initialized` waits to be accepted, so no request can
+    /// overtake it.
+    announcing: Option(Dynamic),
+  )
+}
+
+/// Where the `initialize` request is.
+type Handshake {
+  Unsent
+  Sent(id: Int)
+  /// The server refused it while the stdio probe was still open.
+  Declined(reason: String)
+}
+
+/// The stream an HTTP server sends its own messages on.
+type Listener {
+  Silent
+  Listening(worker: Pid, failures: Int)
+  Waiting(failures: Int)
 }
 
 type State {
   State(
     subject: Subject(Message),
     link: Link,
+    startup_ms: Int,
     next_id: Int,
     pending: Dict(Int, Pending),
-    /// Over HTTP, the starter waiting for `notifications/initialized` to be
-    /// accepted, so no request can overtake it.
-    announcing: Option(Ready),
-  )
-}
-
-type Ready {
-  Ready(
-    started: Subject(Result(#(Subject(Message), Dynamic), String)),
+    opening: Option(Opening),
+    era: Option(Era),
     capabilities: Dynamic,
+    /// Called when the server says a list changed.
+    changed: Option(fn() -> Nil),
+    listener: Listener,
+    /// The last event the server's stream delivered, "" before any.
+    last_event: String,
   )
 }
 
-/// Connects and completes the `initialize` handshake within `startup_ms`.
-/// The client process is not linked to the caller; `close` ends it.
+/// Connects and opens the connection within `startup_ms`. The client process
+/// is not linked to the caller; `close` ends it.
 pub fn start(transport: Transport, startup_ms: Int) -> Result(Client, String) {
   let started = process.new_subject()
   let pid = process.spawn_unlinked(fn() { run(transport, startup_ms, started) })
@@ -187,9 +234,16 @@ pub fn pid(client: Client) -> Pid {
   client.pid
 }
 
-/// The capabilities the server declared in `initialize`.
+/// The capabilities the server declared in `server/discover` or
+/// `initialize`.
 pub fn capabilities(client: Client) -> Dynamic {
   client.capabilities
+}
+
+/// Has the client call `changed` whenever the server says its tools,
+/// resources, or prompts changed.
+pub fn on_change(client: Client, changed: fn() -> Nil) -> Nil {
+  process.send(client.subject, Watch(changed))
 }
 
 /// Sends one request with `params` (a JSON object's text) and waits for its
@@ -200,10 +254,22 @@ pub fn request(
   params: String,
   timeout: Int,
 ) -> Result(Dynamic, Failure) {
+  request_with(client, method, params, [], timeout)
+}
+
+/// `request`, mirroring `parameters` (header name, value) into HTTP headers
+/// for a 2026-07-28 server, as a tool's `x-mcp-header` asks.
+pub fn request_with(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  timeout: Int,
+) -> Result(Dynamic, Failure) {
   let wait = clock.delay_ms(timeout) + 1000
   case
     actor_call.try_call(client.subject, wait, fn(reply) {
-      Call(method, params, timeout, reply)
+      Call(method, params, parameters, timeout, reply)
     })
   {
     Ok(outcome) -> outcome
@@ -273,40 +339,58 @@ fn run(
     Stdio(executable, arguments, environment) ->
       open(executable, arguments, environment)
       |> result.map(fn(port) { Pipe(port, bytes_tree.new(), 0) })
-    Http(url, headers) -> Ok(Web(url, headers, None, None, dict.new()))
+    Http(url, headers) -> Ok(Web(url, headers, None, dict.new()))
   }
   case link {
     Error(reason) -> process.send(started, Error(reason))
     Ok(link) -> {
-      let state = State(subject, link, 0, dict.new(), None)
-      let params =
-        json.object([
-          #("protocolVersion", json.string(offered)),
-          #("capabilities", json.object([])),
-          #(
-            "clientInfo",
-            json.object([
-              #("name", json.string("albedo")),
-              #("version", json.string("1")),
-            ]),
-          ),
-        ])
-        |> json.to_string
-      case
-        send_request(
-          state,
-          Handshake(started),
-          "initialize",
-          params,
-          startup_ms,
+      let state =
+        State(
+          subject:,
+          link:,
+          startup_ms:,
+          next_id: 0,
+          pending: dict.new(),
+          opening: Some(Opening(started, None, Unsent, None)),
+          era: None,
+          capabilities: dynamic.properties([]),
+          changed: None,
+          listener: Silent,
+          last_event: "",
         )
-      {
+      case probe(state) {
         Ok(state) -> loop(state)
         Error(_) ->
           process.send(started, Error("the MCP server could not be reached"))
       }
     }
   }
+}
+
+/// Sends `server/discover` as the newest modern revision. A stdio server
+/// that stays silent gets `initialize` after `probe_ms`; over HTTP every
+/// server answers, so the probe waits for it.
+fn probe(state: State) -> Result(State, String) {
+  let assert [newest, ..] = modern
+  let wait = case state.link {
+    Pipe(..) -> int.min(probe_ms, state.startup_ms)
+    Web(..) -> state.startup_ms
+  }
+  let id = state.next_id
+  use state <- result.map(send_request(
+    state,
+    Opener,
+    "server/discover",
+    "{}",
+    [],
+    wait,
+    Some(Modern(newest)),
+  ))
+  update_opening(state, fn(opening) { Opening(..opening, probe: Some(id)) })
+}
+
+fn update_opening(state: State, change: fn(Opening) -> Opening) -> State {
+  State(..state, opening: option.map(state.opening, change))
 }
 
 fn loop(state: State) -> Nil {
@@ -329,31 +413,52 @@ fn loop(state: State) -> Nil {
 /// Handles one message; an Error ends the connection for that reason.
 fn handle(state: State, message: Message) -> Result(State, String) {
   case message {
-    Call(method, params, timeout, reply) ->
-      send_request(state, Caller(reply), method, params, timeout)
+    Call(method, params, headers, timeout, reply) ->
+      send_request(
+        state,
+        Caller(reply),
+        method,
+        params,
+        headers,
+        timeout,
+        state.era,
+      )
     Expired(id) -> expire(state, id)
+    Watch(changed) -> Ok(State(..state, changed: Some(changed)))
     Close -> Error("the MCP connection closed")
     FromPort(Line(bytes, complete)) -> line(state, bytes, complete)
     FromPort(Exited(status)) ->
       Error("the MCP server exited with status " <> int.to_string(status))
     FromPort(Other) -> Ok(state)
     Session(id) ->
-      case state.link {
-        Web(..) as web ->
-          Ok(State(..state, link: Web(..web, session: Some(id))))
-        Pipe(..) -> Ok(state)
+      case state.link, state.era, state.opening {
+        // Only `initialize` may assign a session, and a 2026-07-28 server
+        // has none.
+        Web(..) as web, Some(Legacy(_)), _
+        | Web(..) as web, None, Some(Opening(handshake: Sent(_), ..))
+        -> Ok(State(..state, link: Web(..web, session: Some(id))))
+        _, _, _ -> Ok(state)
       }
     Received(messages) -> list.try_fold(messages, state, receive)
     Posted(id, outcome) -> posted(state, id, outcome)
+    Listened(end) -> listened(state, end)
+    Relisten ->
+      case state.listener {
+        Waiting(failures) -> Ok(listen(state, failures))
+        _ -> Ok(state)
+      }
   }
 }
 
+/// Sends one request framed for `era`: none for `initialize`.
 fn send_request(
   state: State,
   waiter: Waiter,
   method: String,
   params: String,
+  parameters: List(#(String, String)),
   timeout: Int,
+  era: Option(Era),
 ) -> Result(State, String) {
   let id = state.next_id
   let timer = clock.send_after(state.subject, timeout, Expired(id))
@@ -363,7 +468,83 @@ fn send_request(
       next_id: id + 1,
       pending: dict.insert(state.pending, id, Pending(waiter, timer)),
     )
-  send(state, Some(id), jsonrpc.request(id, method, params), timeout)
+  let #(params, headers) = framed(era, method, params, parameters)
+  send(state, Some(id), jsonrpc.request(id, method, params), headers, timeout)
+}
+
+/// A request's params and the HTTP headers its revision asks for.
+fn framed(
+  era: Option(Era),
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+) -> #(String, List(#(String, String))) {
+  case era {
+    None -> #(params, [])
+    Some(Legacy(_)) -> #(params, [])
+    Some(Modern(version)) -> {
+      let headers = [
+        #("mcp-protocol-version", version),
+        #("mcp-method", method),
+        ..list.map(parameters, fn(header) {
+          #(header.0, header_value(header.1))
+        })
+      ]
+      let headers = case named(method, params) {
+        Some(name) -> [#("mcp-name", header_value(name)), ..headers]
+        None -> headers
+      }
+      #(jsonrpc.with_meta(params, meta(version)), headers)
+    }
+  }
+}
+
+/// The per-request `_meta` of the 2026-07-28 revision (basic/index, "_meta").
+fn meta(version: String) -> json.Json {
+  json.object([
+    #("io.modelcontextprotocol/protocolVersion", json.string(version)),
+    #(
+      "io.modelcontextprotocol/clientInfo",
+      json.object([
+        #("name", json.string("albedo")),
+        #("version", json.string("1")),
+      ]),
+    ),
+    #("io.modelcontextprotocol/clientCapabilities", json.object([])),
+  ])
+}
+
+/// What `Mcp-Name` carries: the tool or prompt name, or the resource URI.
+fn named(method: String, params: String) -> Option(String) {
+  let key = case method {
+    "tools/call" | "prompts/get" -> Ok("name")
+    "resources/read" -> Ok("uri")
+    _ -> Error(Nil)
+  }
+  case key {
+    Error(Nil) -> None
+    Ok(key) ->
+      json.parse(params, decode.at([key], decode.string)) |> option.from_result
+  }
+}
+
+/// A header value as the 2026-07-28 Streamable HTTP "Value Encoding" asks:
+/// as is when it is plain visible ASCII, else base64 between the sentinels.
+fn header_value(value: String) -> String {
+  let plain =
+    list.all(string.to_utf_codepoints(value), fn(point) {
+      let code = string.utf_codepoint_to_int(point)
+      code >= 0x20 && code <= 0x7E
+    })
+    && string.trim(value) == value
+    && !{
+      string.starts_with(value, "=?base64?") && string.ends_with(value, "?=")
+    }
+  case plain {
+    True -> value
+    False ->
+      "=?base64?" <> bit_array.base64_encode(<<value:utf8>>, True) <> "?="
+  }
 }
 
 /// Sends one frame. Over HTTP a worker posts it; `id` is the request it
@@ -372,6 +553,7 @@ fn send(
   state: State,
   id: Option(Int),
   frame: StringTree,
+  headers: List(#(String, String)),
   timeout: Int,
 ) -> Result(State, String) {
   case state.link {
@@ -380,12 +562,29 @@ fn send(
         Ok(Nil) -> Ok(state)
         Error(Nil) -> Error("the MCP server stopped reading")
       }
-    Web(url, headers, session, version, workers) as web -> {
+    Web(url, base, session, workers) as web -> {
       let owner = state.subject
-      let headers = request_headers(headers, session, version)
+      let headers = post_headers(base, session, state.era, headers)
+      let resumable = case state.era {
+        Some(Legacy(_)) -> True
+        _ -> False
+      }
+      let in_session = session != None
+      let sink = sink(owner)
       let worker =
         process.spawn(fn() {
-          post(owner, url, headers, session != None, frame, id, timeout)
+          let outcome =
+            http.post(
+              url,
+              headers,
+              frame,
+              id,
+              in_session,
+              resumable,
+              timeout,
+              sink,
+            )
+          process.send(owner, Posted(id, outcome))
         })
       case id {
         Some(id) ->
@@ -401,30 +600,48 @@ fn send(
   }
 }
 
+fn sink(owner: Subject(Message)) -> http.Sink {
+  http.Sink(
+    received: fn(messages) { process.send(owner, Received(messages)) },
+    session: fn(id) { process.send(owner, Session(id)) },
+  )
+}
+
 fn notify(
   state: State,
   method: String,
   params: json.Json,
 ) -> Result(State, String) {
-  send(state, None, jsonrpc.notification(method, params), 10_000)
+  send(state, None, jsonrpc.notification(method, params), [], 10_000)
 }
 
 fn expire(state: State, id: Int) -> Result(State, String) {
-  case dict.get(state.pending, id) {
-    Error(Nil) -> Ok(state)
-    Ok(Pending(Handshake(_), _)) ->
+  case dict.get(state.pending, id), state.opening {
+    Error(Nil), _ -> Ok(state)
+    // A stdio server left the probe unanswered: try `initialize` too.
+    Ok(Pending(Opener, _)),
+      Some(Opening(probe: Some(probe), handshake: Unsent, ..))
+      if probe == id
+    -> handshake(state)
+    Ok(Pending(Opener, _)), _ ->
       Error("the MCP server did not initialize in time")
-    Ok(Pending(Caller(reply), _)) -> {
+    Ok(Pending(Caller(reply), _)), _ -> {
       process.send(reply, Error(Timeout))
       let state = abandon(forget(state, id), id)
-      notify(
-        state,
-        "notifications/cancelled",
-        json.object([
-          #("requestId", json.int(id)),
-          #("reason", json.string("timed out")),
-        ]),
-      )
+      case state.era, state.link {
+        // Closing its stream was the cancellation (2026-07-28
+        // streamable-http, "Cancellation").
+        Some(Modern(_)), Web(..) -> Ok(state)
+        _, _ ->
+          notify(
+            state,
+            "notifications/cancelled",
+            json.object([
+              #("requestId", json.int(id)),
+              #("reason", json.string("timed out")),
+            ]),
+          )
+      }
     }
   }
 }
@@ -465,7 +682,10 @@ fn line(
 ) -> Result(State, String) {
   let assert Pipe(port, partial, size) = state.link
   let size = size + bit_array.byte_size(bytes)
-  use <- guard(size > max_message_bytes, "the MCP server sent a line too long")
+  use <- guard(
+    size > http.max_message_bytes,
+    "the MCP server sent a line too long",
+  )
   let partial = bytes_tree.append(partial, bytes)
   case complete {
     False -> Ok(State(..state, link: Pipe(port, partial, size)))
@@ -501,14 +721,13 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
       case dict.get(state.pending, id) {
         Error(Nil) -> Ok(state)
         Ok(Pending(Caller(reply), _)) -> {
-          process.send(reply, result.map_error(outcome, rejected))
+          process.send(reply, completed(outcome))
           Ok(forget(state, id))
         }
-        Ok(Pending(Handshake(started), _)) ->
-          initialized(forget(state, id), started, outcome)
+        Ok(Pending(Opener, _)) -> opened(forget(state, id), id, outcome)
       }
     jsonrpc.Request(id, "ping") ->
-      send(state, None, jsonrpc.result(id, json.object([])), 10_000)
+      send(state, None, jsonrpc.result(id, json.object([])), [], 10_000)
     jsonrpc.Request(id, method) ->
       send(
         state,
@@ -518,21 +737,169 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
           jsonrpc.method_not_found,
           "Method not found: " <> method,
         ),
+        [],
         10_000,
       )
+    jsonrpc.Notification("notifications/tools/list_changed")
+    | jsonrpc.Notification("notifications/resources/list_changed")
+    | jsonrpc.Notification("notifications/prompts/list_changed") -> {
+      case state.changed {
+        Some(changed) -> changed()
+        None -> Nil
+      }
+      Ok(state)
+    }
     jsonrpc.Notification(_) -> Ok(state)
   }
 }
 
-fn rejected(rejection: Rejection) -> Failure {
-  Rejected(rejection.code, rejection.message)
+/// A request's answer. Albedo declares no client capabilities, so a server
+/// asking for input (2026-07-28 basic/patterns/mrtr) cannot be served.
+fn completed(outcome: Result(Dynamic, Rejection)) -> Result(Dynamic, Failure) {
+  case outcome {
+    Error(rejection) -> Error(Rejected(rejection.code, rejection.message))
+    Ok(value) ->
+      case decode.run(value, decode.at(["resultType"], decode.string)) {
+        Ok("input_required") ->
+          Error(Invalid("the MCP server asked for input albedo cannot give"))
+        _ -> Ok(value)
+      }
+  }
+}
+
+/// The answer to `server/discover` or `initialize`.
+fn opened(
+  state: State,
+  id: Int,
+  outcome: Result(Dynamic, Rejection),
+) -> Result(State, String) {
+  case state.opening {
+    Some(Opening(probe: Some(probe), ..)) if probe == id -> {
+      let state =
+        update_opening(state, fn(opening) { Opening(..opening, probe: None) })
+      discovered(state, outcome)
+    }
+    Some(Opening(handshake: Sent(handshake), ..)) if handshake == id ->
+      initialized(state, outcome)
+    _ -> Ok(state)
+  }
+}
+
+/// Reads the probe's answer: a DiscoverResult or an
+/// UnsupportedProtocolVersionError names the versions a modern server
+/// speaks; any other error means a server that needs `initialize`
+/// (2026-07-28 basic/versioning, "Backward Compatibility"). Albedo speaks
+/// one modern version, the one it probed with, so a modern server that
+/// refuses it can only be opened with `initialize`.
+fn discovered(
+  state: State,
+  outcome: Result(Dynamic, Rejection),
+) -> Result(State, String) {
+  let versions = case outcome {
+    Ok(value) -> {
+      let decoder = {
+        use versions <- decode.field(
+          "supportedVersions",
+          decode.list(decode.string),
+        )
+        use capabilities <- decode.optional_field(
+          "capabilities",
+          dynamic.properties([]),
+          decode.dynamic,
+        )
+        decode.success(#(versions, capabilities))
+      }
+      decode.run(value, decoder) |> option.from_result
+    }
+    Error(jsonrpc.Rejection(code:, data:, ..))
+      if code == jsonrpc.unsupported_protocol_version
+    ->
+      decode.run(data, decode.at(["supported"], decode.list(decode.string)))
+      |> result.map(fn(versions) { #(versions, dynamic.properties([])) })
+      |> option.from_result
+    Error(_) -> None
+  }
+  case versions, outcome {
+    Some(#(versions, capabilities)), Ok(_) ->
+      case first_shared(modern, versions) {
+        Ok(version) -> ready(state, Modern(version), capabilities)
+        Error(Nil) -> handshake_for(state, versions)
+      }
+    // A modern server that does not speak albedo's modern version.
+    Some(#(versions, _)), Error(_) -> handshake_for(state, versions)
+    None, Error(jsonrpc.Rejection(code:, message:, ..))
+      if code == jsonrpc.header_mismatch
+      || code == jsonrpc.missing_client_capability
+    -> Error("the MCP server refused server/discover: " <> message)
+    None, _ -> handshake(state)
+  }
+}
+
+fn first_shared(
+  ours: List(String),
+  theirs: List(String),
+) -> Result(String, Nil) {
+  list.find(ours, list.contains(theirs, _))
+}
+
+/// Falls back to `initialize` when the versions a modern server named
+/// include one albedo opens that way.
+fn handshake_for(
+  state: State,
+  versions: List(String),
+) -> Result(State, String) {
+  case first_shared(legacy, versions) {
+    Ok(_) -> handshake(state)
+    Error(Nil) ->
+      Error(
+        "the MCP server speaks no protocol albedo supports: "
+        <> string.join(versions, ", "),
+      )
+  }
+}
+
+/// Sends `initialize`, unless it already went out.
+fn handshake(state: State) -> Result(State, String) {
+  case state.opening {
+    Some(Opening(handshake: Declined(reason), ..)) -> Error(reason)
+    Some(Opening(handshake: Unsent, ..)) -> {
+      let assert [offered, ..] = legacy
+      let params =
+        json.object([
+          #("protocolVersion", json.string(offered)),
+          #("capabilities", json.object([])),
+          #(
+            "clientInfo",
+            json.object([
+              #("name", json.string("albedo")),
+              #("version", json.string("1")),
+            ]),
+          ),
+        ])
+        |> json.to_string
+      let id = state.next_id
+      use state <- result.map(send_request(
+        state,
+        Opener,
+        "initialize",
+        params,
+        [],
+        state.startup_ms,
+        None,
+      ))
+      update_opening(state, fn(opening) {
+        Opening(..opening, handshake: Sent(id))
+      })
+    }
+    _ -> Ok(state)
+  }
 }
 
 fn initialized(
   state: State,
-  started: Subject(Result(#(Subject(Message), Dynamic), String)),
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
+  let assert Some(opening) = state.opening
   let decoder = {
     use version <- decode.field("protocolVersion", decode.string)
     use capabilities <- decode.optional_field(
@@ -550,32 +917,181 @@ fn initialized(
         Error(_) ->
           Error("the MCP server answered initialize without a protocol version")
         Ok(#(version, capabilities)) ->
-          case list.contains(supported, version) {
+          case list.contains(legacy, version) {
             True -> Ok(#(version, capabilities))
             False ->
               Error("the MCP server speaks unsupported protocol " <> version)
           }
       }
   }
-  case accepted {
-    Error(reason) -> {
-      process.send(started, Error(reason))
-      Error(reason)
-    }
-    Ok(#(version, capabilities)) -> {
-      let state = case state.link {
-        Web(..) as web ->
-          State(
-            ..state,
-            link: Web(..web, version: Some(version)),
-            announcing: Some(Ready(started, capabilities)),
-          )
+  case accepted, opening.probe {
+    // A stdio probe still open may yet be answered by a modern server.
+    Error(reason), Some(_) ->
+      Ok(
+        update_opening(state, fn(opening) {
+          Opening(..opening, handshake: Declined(reason))
+        }),
+      )
+    Error(reason), None -> Error(reason)
+    Ok(#(version, capabilities)), probe -> {
+      let state = case probe {
+        Some(probe) -> forget(state, probe)
+        None -> state
+      }
+      let state =
+        update_opening(state, fn(opening) {
+          Opening(..opening, probe: None, handshake: Unsent)
+        })
+      case state.link {
+        Web(..) -> {
+          let state =
+            State(..state, era: Some(Legacy(version)))
+            |> update_opening(fn(opening) {
+              Opening(..opening, announcing: Some(capabilities))
+            })
+          notify(state, "notifications/initialized", json.object([]))
+        }
         Pipe(..) -> {
-          process.send(started, Ok(#(state.subject, capabilities)))
-          state
+          use state <- result.try(ready(state, Legacy(version), capabilities))
+          notify(state, "notifications/initialized", json.object([]))
         }
       }
-      notify(state, "notifications/initialized", json.object([]))
+    }
+  }
+}
+
+/// Reports the client started, drops the opening request still waiting, and
+/// opens the server's own stream.
+fn ready(
+  state: State,
+  era: Era,
+  capabilities: Dynamic,
+) -> Result(State, String) {
+  let assert Some(opening) = state.opening
+  process.send(opening.started, Ok(#(state.subject, capabilities)))
+  let state = case opening.probe {
+    Some(id) -> forget(state, id)
+    None -> state
+  }
+  let state = case opening.handshake {
+    Sent(id) -> forget(state, id)
+    _ -> state
+  }
+  let state =
+    State(..state, opening: None, era: Some(era), capabilities: capabilities)
+  case era, state.link {
+    Legacy(_), Pipe(..) -> Ok(state)
+    Modern(_), _ ->
+      case changes(capabilities) {
+        True -> subscribe(state)
+        False -> Ok(state)
+      }
+    Legacy(_), Web(..) -> Ok(listen(state, 0))
+  }
+}
+
+/// Whether the server says any of its lists can change.
+fn changes(capabilities: Dynamic) -> Bool {
+  list.any(["tools", "resources", "prompts"], fn(kind) {
+    decode.run(capabilities, decode.at([kind, "listChanged"], decode.bool))
+    == Ok(True)
+  })
+}
+
+/// Asks a modern server for its list changes with `subscriptions/listen`
+/// (2026-07-28 basic/patterns/subscriptions). Over stdio the notifications
+/// arrive on the one channel; over HTTP a worker holds the stream.
+fn subscribe(state: State) -> Result(State, String) {
+  case state.link {
+    Web(..) -> Ok(listen(state, 0))
+    Pipe(..) -> {
+      let id = state.next_id
+      let state = State(..state, next_id: id + 1)
+      let #(frame, _) = subscription(state, id)
+      send(state, None, frame, [], 10_000)
+    }
+  }
+}
+
+fn subscription(
+  state: State,
+  id: Int,
+) -> #(StringTree, List(#(String, String))) {
+  let params =
+    json.object([
+      #(
+        "notifications",
+        json.object([
+          #("toolsListChanged", json.bool(True)),
+          #("resourcesListChanged", json.bool(True)),
+          #("promptsListChanged", json.bool(True)),
+        ]),
+      ),
+    ])
+    |> json.to_string
+  let #(params, headers) = framed(state.era, "subscriptions/listen", params, [])
+  #(jsonrpc.request(id, "subscriptions/listen", params), headers)
+}
+
+/// Opens the stream an HTTP server sends its own messages on: the GET
+/// stream of a 2025-11-25 session (basic/transports, "Listening for Messages
+/// from the Server") or a modern server's `subscriptions/listen`.
+fn listen(state: State, failures: Int) -> State {
+  let assert Web(url, base, session, _) = state.link
+  let #(how, headers, state) = case state.era {
+    Some(Modern(_)) -> {
+      let id = state.next_id
+      let state = State(..state, next_id: id + 1)
+      let #(frame, headers) = subscription(state, id)
+      #(http.Subscribe(frame, id), headers, state)
+    }
+    _ -> #(http.Get(state.last_event), [], state)
+  }
+  let headers = post_headers(base, session, state.era, headers)
+  let in_session = session != None
+  let owner = state.subject
+  let sink = sink(owner)
+  let worker =
+    process.spawn(fn() {
+      process.send(
+        owner,
+        Listened(http.listen(url, headers, how, in_session, sink)),
+      )
+    })
+  State(..state, listener: Listening(worker, failures))
+}
+
+/// Reconnects a stream that dropped, after the wait the server asked for
+/// and at least one that doubles with each attempt that heard nothing.
+fn listened(state: State, end: http.StreamEnd) -> Result(State, String) {
+  let failures = case state.listener {
+    Listening(_, failures) -> failures
+    _ -> 0
+  }
+  case end {
+    http.Unsupported | http.Closed -> Ok(State(..state, listener: Silent))
+    http.StreamSessionGone -> Error("the MCP server ended the session")
+    http.Dropped(last_event, retry, heard) -> {
+      let failures = case heard {
+        True -> 0
+        False -> failures + 1
+      }
+      let state = State(..state, last_event: last_event)
+      case failures > max_listen_failures {
+        True -> Ok(State(..state, listener: Silent))
+        False -> {
+          let backoff =
+            int.min(
+              1000 * int.bitwise_shift_left(1, failures),
+              max_listen_wait_ms,
+            )
+          let wait =
+            int.max(backoff, option.unwrap(retry, 0))
+            |> int.min(max_listen_wait_ms)
+          clock.send_after(state.subject, wait, Relisten)
+          Ok(State(..state, listener: Waiting(failures)))
+        }
+      }
     }
   }
 }
@@ -583,35 +1099,50 @@ fn initialized(
 fn posted(
   state: State,
   id: Option(Int),
-  outcome: Result(Nil, Delivery),
+  outcome: http.Outcome,
 ) -> Result(State, String) {
   let state = case id, state.link {
     Some(id), Web(workers:, ..) as web ->
       State(..state, link: Web(..web, workers: dict.delete(workers, id)))
     _, _ -> state
   }
+  let probing = case state.opening, id {
+    Some(Opening(probe: Some(probe), ..)), Some(id) ->
+      probe == id && dict.has_key(state.pending, id)
+    _, _ -> False
+  }
   case outcome, id {
-    Error(SessionGone), _ -> Error("the MCP server ended the session")
+    http.SessionGone, _ -> Error("the MCP server ended the session")
     _, None -> announced(state, outcome)
-    Ok(Nil), Some(id) ->
+    // A status without a modern JSON-RPC error, or no answer at all: a
+    // server that needs `initialize` (2026-07-28 streamable-http, "Backward
+    // Compatibility").
+    http.Finished, Some(id) | http.Refused(_), Some(id) if probing ->
+      forget(state, id)
+      |> update_opening(fn(opening) { Opening(..opening, probe: None) })
+      |> handshake
+    http.Finished, Some(id) ->
       fail(state, id, "the MCP server answered without a response")
-    Error(Failed(reason)), Some(id) -> fail(state, id, reason)
+    http.Refused(status), Some(id) ->
+      fail(state, id, "the MCP server answered HTTP " <> int.to_string(status))
+    http.Failed(reason), Some(id) -> fail(state, id, reason)
   }
 }
 
 /// Reports the client ready once the server took `notifications/initialized`.
-fn announced(
-  state: State,
-  outcome: Result(Nil, Delivery),
-) -> Result(State, String) {
-  case state.announcing, outcome {
-    None, _ -> Ok(state)
-    Some(Ready(started, capabilities)), Ok(Nil) -> {
-      process.send(started, Ok(#(state.subject, capabilities)))
-      Ok(State(..state, announcing: None))
+fn announced(state: State, outcome: http.Outcome) -> Result(State, String) {
+  case state.opening, outcome {
+    Some(Opening(announcing: Some(capabilities), ..)), http.Finished -> {
+      let assert Some(Legacy(version)) = state.era
+      ready(state, Legacy(version), capabilities)
     }
-    Some(_), Error(Failed(reason)) -> Error(reason)
-    Some(_), Error(SessionGone) -> Error("the MCP server ended the session")
+    Some(Opening(announcing: Some(_), ..)), http.Failed(reason) -> Error(reason)
+    Some(Opening(announcing: Some(_), ..)), http.Refused(status) ->
+      Error(
+        "the MCP server refused notifications/initialized with HTTP "
+        <> int.to_string(status),
+      )
+    _, _ -> Ok(state)
   }
 }
 
@@ -623,7 +1154,7 @@ fn fail(state: State, id: Int, reason: String) -> Result(State, String) {
       process.send(reply, Error(Lost(reason)))
       Ok(forget(state, id))
     }
-    Ok(Pending(Handshake(_), _)) -> Error(reason)
+    Ok(Pending(Opener, _)) -> Error(reason)
   }
 }
 
@@ -632,42 +1163,52 @@ fn shut(state: State, reason: String) -> Nil {
   dict.each(state.pending, fn(_, pending) {
     case pending.waiter {
       Caller(reply) -> process.send(reply, Error(Lost(reason)))
-      Handshake(started) -> process.send(started, Error(reason))
+      Opener -> Nil
     }
   })
-  case state.announcing {
-    Some(Ready(started, _)) -> process.send(started, Error(reason))
+  case state.opening {
+    Some(opening) -> process.send(opening.started, Error(reason))
     None -> Nil
   }
-  case state.link {
-    Pipe(port, ..) -> close_port(port)
-    Web(url, headers, Some(session), version, _) -> {
+  case state.listener {
+    Listening(worker, _) -> {
+      process.unlink(worker)
+      process.kill(worker)
+    }
+    _ -> Nil
+  }
+  case state.link, state.era {
+    Pipe(port, ..), _ -> close_port(port)
+    Web(url, headers, Some(session), _), era -> {
       let _ =
         http_request(
           atom.create("delete"),
           url,
-          request_headers(headers, Some(session), version),
+          post_headers(headers, Some(session), era, []),
           atom.create("none"),
           delete_ms,
           delete_ms,
         )
       Nil
     }
-    Web(..) -> Nil
+    Web(..), _ -> Nil
   }
 }
 
-fn request_headers(
+/// The headers of one HTTP request: a 2025-11-25 session's id and version
+/// go on every one after `initialize`; `extra` are the message's own.
+fn post_headers(
   headers: List(#(String, String)),
   session: Option(String),
-  version: Option(String),
+  era: Option(Era),
+  extra: List(#(String, String)),
 ) -> List(#(String, String)) {
-  let extra = case session {
-    Some(session) -> [#("mcp-session-id", session)]
-    None -> []
+  let extra = case era {
+    Some(Legacy(version)) -> [#("mcp-protocol-version", version), ..extra]
+    _ -> extra
   }
-  let extra = case version {
-    Some(version) -> [#("mcp-protocol-version", version), ..extra]
+  let extra = case session {
+    Some(session) -> [#("mcp-session-id", session), ..extra]
     None -> extra
   }
   [
@@ -675,170 +1216,6 @@ fn request_headers(
     #("accept", "application/json, text/event-stream"),
     ..list.append(extra, headers)
   ]
-}
-
-/// One POST and its response, reported to `owner` as the messages it
-/// carried and then `Posted`. A request's worker stops reading once its
-/// response arrived.
-fn post(
-  owner: Subject(Message),
-  url: String,
-  headers: List(#(String, String)),
-  in_session: Bool,
-  frame: StringTree,
-  id: Option(Int),
-  timeout: Int,
-) -> Nil {
-  let deadline = clock.monotonic_ms() + clock.delay_ms(timeout)
-  let outcome = case transport.open(url, headers, frame, timeout) {
-    Error(error) -> Error(Failed(describe(error)))
-    Ok(connection) -> {
-      let outcome = respond(owner, connection, deadline, in_session, id)
-      transport.close(connection)
-      outcome
-    }
-  }
-  process.send(owner, Posted(id, outcome))
-}
-
-fn respond(
-  owner: Subject(Message),
-  connection: transport.Connection,
-  deadline: Int,
-  in_session: Bool,
-  id: Option(Int),
-) -> Result(Nil, Delivery) {
-  use message <- result.try(next(connection, deadline))
-  case message {
-    transport.Data(..) ->
-      Error(Failed("the MCP server sent data before headers"))
-    transport.Headers(status, headers, final) -> {
-      case list.key_find(headers, "mcp-session-id") {
-        Ok(session) -> process.send(owner, Session(session))
-        Error(Nil) -> Nil
-      }
-      let content = list.key_find(headers, "content-type") |> result.unwrap("")
-      case status {
-        404 if in_session -> Error(SessionGone)
-        _ if status < 200 || status >= 300 ->
-          Error(Failed("the MCP server answered HTTP " <> int.to_string(status)))
-        _ if final -> Ok(Nil)
-        _ ->
-          case string.contains(string.lowercase(content), "text/event-stream") {
-            True ->
-              events(
-                owner,
-                connection,
-                deadline,
-                id,
-                sse.new(max_message_bytes),
-              )
-            False -> body(owner, connection, deadline, bytes_tree.new(), 0)
-          }
-      }
-    }
-  }
-}
-
-fn body(
-  owner: Subject(Message),
-  connection: transport.Connection,
-  deadline: Int,
-  collected: BytesTree,
-  size: Int,
-) -> Result(Nil, Delivery) {
-  use message <- result.try(next(connection, deadline))
-  case message {
-    transport.Headers(..) -> Error(Failed("the MCP server sent headers twice"))
-    transport.Data(bytes, final) -> {
-      let size = size + bit_array.byte_size(bytes)
-      let collected = bytes_tree.append(collected, bytes)
-      case size > max_message_bytes, final {
-        True, _ -> Error(Failed("the MCP response is too large"))
-        False, False -> body(owner, connection, deadline, collected, size)
-        False, True ->
-          case bit_array.to_string(bytes_tree.to_bit_array(collected)) {
-            Ok("") -> Ok(Nil)
-            Ok(text) -> {
-              let _ = deliver(owner, text, None)
-              Ok(Nil)
-            }
-            Error(Nil) -> Error(Failed("the MCP response is not UTF-8"))
-          }
-      }
-    }
-  }
-}
-
-fn events(
-  owner: Subject(Message),
-  connection: transport.Connection,
-  deadline: Int,
-  id: Option(Int),
-  parser: sse.Parser,
-) -> Result(Nil, Delivery) {
-  use message <- result.try(next(connection, deadline))
-  case message {
-    transport.Headers(..) -> Error(Failed("the MCP server sent headers twice"))
-    transport.Data(bytes, final) -> {
-      use #(parser, frames) <- result.try(
-        sse.feed(parser, bytes)
-        |> result.replace_error(Failed("the MCP event stream is malformed")),
-      )
-      use frames <- result.try(case final {
-        False -> Ok(frames)
-        True ->
-          sse.finish(parser)
-          |> result.map(list.append(frames, _))
-          |> result.replace_error(Failed("the MCP event stream is malformed"))
-      })
-      let answered =
-        list.any(frames, fn(frame) {
-          case frame.name, frame.data {
-            "", "" | "message", "" -> False
-            "", data | "message", data -> deliver(owner, data, id)
-            _, _ -> False
-          }
-        })
-      case answered || final {
-        True -> Ok(Nil)
-        False -> events(owner, connection, deadline, id, parser)
-      }
-    }
-  }
-}
-
-/// Hands the messages in `text` to the owner; True when one answers `id`.
-fn deliver(owner: Subject(Message), text: String, id: Option(Int)) -> Bool {
-  case jsonrpc.decode(text) {
-    Error(Nil) -> False
-    Ok(messages) -> {
-      process.send(owner, Received(messages))
-      list.any(messages, fn(message) {
-        case message, id {
-          jsonrpc.Response(answered, _), Some(id) -> answered == id
-          _, _ -> False
-        }
-      })
-    }
-  }
-}
-
-fn next(
-  connection: transport.Connection,
-  deadline: Int,
-) -> Result(transport.Message, Delivery) {
-  transport.receive_until(connection, deadline)
-  |> result.map_error(fn(error) { Failed(describe(error)) })
-}
-
-fn describe(error: transport.Error) -> String {
-  case error {
-    transport.InvalidUrl -> "the MCP server URL is invalid"
-    transport.TransportError(reason) -> reason
-    transport.RequestRefused(reason) -> reason
-    transport.TimedOut -> "the MCP server timed out"
-  }
 }
 
 @external(erlang, "albedo_mcp_stdio", "open")

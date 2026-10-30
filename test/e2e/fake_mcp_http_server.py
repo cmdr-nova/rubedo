@@ -1,9 +1,15 @@
 """Streamable HTTP MCP server used by mcp_http_test.py.
 
-It answers initialize with JSON and a session id, pages tools/list over two
-SSE responses, and answers tools/call only after asking the client for its
-roots on the same stream and hearing back. Every request it receives is kept
-in ``seen`` for the test to inspect.
+By default it speaks 2025-06-18 with a session: it answers initialize with
+JSON and a session id, pages tools/list over two SSE responses, answers
+tools/call only after asking the client for its roots on the same stream,
+and keeps a GET stream open that ``push`` writes server messages to. A call
+with the message "drop" breaks its SSE response after the first events and
+finishes it on the GET that resumes with Last-Event-ID. ``get=False`` answers
+GET with 405. ``modern=True`` is a 2026-07-28 server instead: no session, no
+initialize, server/discover, the request headers and ``_meta`` checked on
+every request, and change notifications on a ``subscriptions/listen`` stream.
+Every request it receives is kept in ``seen`` for the test to inspect.
 """
 
 import json
@@ -11,16 +17,14 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SESSION = "fake-session-1"
+MODERN = "2026-07-28"
+SCHEMA = {
+    "type": "object",
+    "required": ["message"],
+    "properties": {"message": {"type": "string"}},
+}
 TOOLS = [
-    {
-        "name": name,
-        "description": f"{name} one message",
-        "inputSchema": {
-            "type": "object",
-            "required": ["message"],
-            "properties": {"message": {"type": "string"}},
-        },
-    }
+    {"name": name, "description": f"{name} one message", "inputSchema": SCHEMA}
     for name in ("echo", "shout")
 ]
 
@@ -28,11 +32,20 @@ TOOLS = [
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, modern=False, get=True, tools=None):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.modern = modern
+        self.get = get
+        self.tools = TOOLS if tools is None else tools
         self.seen = []
         self.answers = {}
         self.answered = threading.Condition()
+        # Server messages waiting for the open GET or listen stream, and
+        # the SSE events a dropped call has not delivered yet.
+        self.outbox = []
+        self.streams = 0
+        self.replay = {}
+        self.stopping = False
 
     @property
     def url(self):
@@ -43,6 +56,9 @@ class Server(ThreadingHTTPServer):
         return self
 
     def stop(self):
+        with self.answered:
+            self.stopping = True
+            self.answered.notify_all()
         self.shutdown()
         self.server_close()
 
@@ -50,6 +66,16 @@ class Server(ThreadingHTTPServer):
         with self.answered:
             self.answered.wait_for(lambda: id in self.answers, timeout)
             return self.answers.get(id)
+
+    def wait_for_stream(self, timeout=10):
+        with self.answered:
+            return self.answered.wait_for(lambda: self.streams > 0, timeout)
+
+    def push(self, message):
+        """Sends a message on the open GET or subscriptions/listen stream."""
+        with self.answered:
+            self.outbox.append(message)
+            self.answered.notify_all()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,20 +92,72 @@ class Handler(BaseHTTPRequestHandler):
                 "session": self.headers.get("mcp-session-id"),
                 "version": self.headers.get("mcp-protocol-version"),
                 "token": self.headers.get("x-fake-token"),
+                "method": self.headers.get("mcp-method"),
+                "name": self.headers.get("mcp-name"),
+                "param": self.headers.get("mcp-param-message"),
+                "last_event": self.headers.get("last-event-id"),
                 "message": message,
             }
         )
 
     def do_DELETE(self):
         self.record(None)
-        self.send_response(200 if self.headers.get("mcp-session-id") else 400)
-        self.send_header("content-length", "0")
-        self.end_headers()
+        if self.server.modern:
+            return self.empty(405)
+        self.empty(200 if self.headers.get("mcp-session-id") else 400)
+
+    def do_GET(self):
+        self.record(None)
+        if self.server.modern or not self.server.get:
+            return self.empty(405)
+        if self.headers.get("mcp-session-id") != SESSION:
+            return self.empty(400)
+        last = self.headers.get("last-event-id") or ""
+        if last.startswith("call-"):
+            return self.resume(last)
+        self.start_events()
+        self.stream(prefix="listen")
+
+    def resume(self, last):
+        events = self.server.replay.pop(last.rsplit("-", 1)[0], None)
+        if events is None:
+            return self.empty(404)
+        self.start_events()
+        for event_id, message in events:
+            self.event(message, event_id)
+
+    def stream(self, prefix, tag=None):
+        """Writes pushed messages until the server stops."""
+        count = 0
+        with self.server.answered:
+            self.server.streams += 1
+            self.server.answered.notify_all()
+        while True:
+            with self.server.answered:
+                self.server.answered.wait_for(
+                    lambda: self.server.outbox or self.server.stopping, 1
+                )
+                if self.server.stopping:
+                    return
+                messages, self.server.outbox[:] = list(self.server.outbox), []
+            for message in messages:
+                count += 1
+                if tag is not None:
+                    params = message.setdefault("params", {})
+                    params.setdefault("_meta", {})[
+                        "io.modelcontextprotocol/subscriptionId"
+                    ] = tag
+                try:
+                    self.event(message, f"{prefix}-{count}")
+                except OSError:
+                    return
 
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
         message = json.loads(self.rfile.read(length))
         self.record(message)
+        if self.server.modern:
+            return self.modern(message)
         method, id = message.get("method"), message.get("id")
         if method is None:
             with self.server.answered:
@@ -104,25 +182,34 @@ class Handler(BaseHTTPRequestHandler):
                 session=SESSION,
             )
         if self.headers.get("mcp-session-id") != SESSION:
-            return self.empty(400)
-        if method == "tools/list":
-            cursor = (message.get("params") or {}).get("cursor")
-            page = (
-                {"tools": TOOLS[:1], "nextCursor": "page-2"}
-                if cursor is None
-                else {"tools": TOOLS[1:]}
+            # What session-based SDK servers answer before initialize.
+            return self.json(
+                None,
+                error={"code": -32000, "message": "Bad Request: No valid session"},
+                status=400,
             )
-            return self.events([reply(id, page)])
+        if method == "tools/list":
+            return self.events([reply(id, self.page(message))])
         if method == "tools/call":
             return self.call(id, message["params"])
         return self.events([reply(id, error={"code": -32601, "message": "no"})])
 
+    def page(self, message):
+        cursor = (message.get("params") or {}).get("cursor")
+        tools = self.server.tools
+        if cursor is None and len(tools) > 1:
+            return {"tools": tools[:1], "nextCursor": "page-2"}
+        return {"tools": tools[1:] if cursor else tools}
+
     def call(self, id, params):
         self.start_events()
-        if params["arguments"].get("message") == "hang":
+        message = params["arguments"].get("message")
+        if message == "hang":
             # Answer nothing until the client cancels the request.
             self.server.answer(("cancelled", id), timeout=20)
             return
+        if message == "drop":
+            return self.drop(id, params)
         asked = f"roots-{id}"
         self.event(
             {
@@ -133,14 +220,95 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.event({"jsonrpc": "2.0", "id": asked, "method": "roots/list"})
         answer = self.server.answer(asked) or {}
-        text = json.dumps(
-            {
-                "echoed": params["arguments"].get("message"),
-                "tool": params["name"],
-                "roots": answer.get("error", {}).get("code"),
-            }
+        self.event(reply(id, echoed(params, answer.get("error", {}).get("code"))))
+
+    def drop(self, id, params):
+        """Primes the stream, sends a progress event, then closes the
+        connection; the response waits for a GET with Last-Event-ID."""
+        stream = f"call-{id}"
+        progress = {
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {"progressToken": 1, "progress": 1},
+        }
+        self.server.replay[stream] = [(f"{stream}-3", reply(id, echoed(params)))]
+        self.wfile.write(f"id: {stream}-1\nretry: 100\ndata:\n\n".encode())
+        self.event(progress, f"{stream}-2")
+        self.wfile.flush()
+
+    def modern(self, message):
+        method, id = message.get("method"), message.get("id")
+        params = message.get("params") or {}
+        meta = params.get("_meta") or {}
+        if (
+            self.headers.get("mcp-protocol-version") != MODERN
+            or meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
+        ):
+            return self.json(
+                id,
+                error={
+                    "code": -32022,
+                    "message": "Unsupported protocol version",
+                    "data": {"supported": [MODERN], "requested": None},
+                },
+                status=400,
+            )
+        if "io.modelcontextprotocol/clientCapabilities" not in meta:
+            return self.json(
+                id, error={"code": -32602, "message": "no capabilities"}, status=400
+            )
+        name = params.get("name") or params.get("uri")
+        if self.headers.get("mcp-method") != method or (
+            method in ("tools/call", "resources/read", "prompts/get")
+            and self.headers.get("mcp-name") != name
+        ):
+            return self.json(
+                id, error={"code": -32020, "message": "Header mismatch"}, status=400
+            )
+        if method == "server/discover":
+            return self.json(
+                id,
+                {
+                    "resultType": "complete",
+                    "supportedVersions": [MODERN],
+                    "capabilities": {"tools": {"listChanged": True}},
+                    "_meta": {
+                        "io.modelcontextprotocol/serverInfo": {
+                            "name": "fake-modern",
+                            "version": "1",
+                        }
+                    },
+                },
+            )
+        if method == "tools/list":
+            page = self.page(message)
+            page.update(resultType="complete", ttlMs=0, cacheScope="private")
+            return self.json(id, page)
+        if method == "tools/call":
+            text = params["arguments"].get("message")
+            if self.headers.get("mcp-param-message") != text:
+                return self.json(
+                    id,
+                    error={"code": -32020, "message": "Mcp-Param-Message"},
+                    status=400,
+                )
+            return self.json(id, {"resultType": "complete", **echoed(params)})
+        if method == "subscriptions/listen":
+            self.start_events()
+            self.event(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/subscriptions/acknowledged",
+                    "params": {
+                        "_meta": {"io.modelcontextprotocol/subscriptionId": id},
+                        "notifications": {"toolsListChanged": True},
+                    },
+                }
+            )
+            return self.stream(prefix="sub", tag=id)
+        return self.json(
+            id, error={"code": -32601, "message": "Method not found"}, status=404
         )
-        self.event(reply(id, {"content": [{"type": "text", "text": text}]}))
 
     def accepted(self):
         self.empty(202)
@@ -150,9 +318,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", "0")
         self.end_headers()
 
-    def json(self, id, result, session=None):
-        body = json.dumps(reply(id, result)).encode()
-        self.send_response(200)
+    def json(self, id, result=None, session=None, error=None, status=200):
+        body = json.dumps(reply(id, result, error)).encode()
+        self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         if session:
@@ -167,9 +335,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
-    def event(self, message):
+    def event(self, message, event_id=None):
+        head = f"id: {event_id}\n".encode() if event_id else b""
         self.wfile.write(
-            b"event: message\ndata: " + json.dumps(message).encode() + b"\n\n"
+            head + b"event: message\ndata: " + json.dumps(message).encode() + b"\n\n"
         )
         self.wfile.flush()
 
@@ -177,6 +346,17 @@ class Handler(BaseHTTPRequestHandler):
         self.start_events()
         for message in messages:
             self.event(message)
+
+
+def echoed(params, roots=None):
+    text = json.dumps(
+        {
+            "echoed": params["arguments"].get("message"),
+            "tool": params["name"],
+            "roots": roots,
+        }
+    )
+    return {"content": [{"type": "text", "text": text}]}
 
 
 def reply(id, result=None, error=None):
