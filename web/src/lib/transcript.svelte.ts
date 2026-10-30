@@ -1,4 +1,4 @@
-import { readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad } from './api';
+import { readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -7,7 +7,7 @@ import { formatGap, outcome, type Mood } from './moods';
 
 // One session's transcript as the chat shows it. Entries arrive as history
 // pages; blocks are what the chat draws. Content a page only referenced is
-// fetched when it is needed: message text at once, tool output on opening.
+// fetched when needed: messages and shell receipts at once, tool output on opening.
 
 /** Why a turn failed: the error's own words, and all it said. */
 type Failure = { text: string; detail: string };
@@ -21,7 +21,8 @@ export type Block =
   | { kind: 'compaction'; key: string; text: string }
   | ({ kind: 'failure'; key: string } & Failure)
   | { kind: 'end'; key: string; turnId: string | null; from: number; mood: Mood; seed: number; elapsedMs: number; tools: number; text: string; changed: { files: number; added: number; removed: number } }
-  | { kind: 'progress'; key: string; name: string; title?: string | null; preview: string };
+  | { kind: 'progress'; key: string; name: string; title?: string | null; preview: string }
+  | { kind: 'shell'; key: string; command: ShellCommand };
 
 /** An artifact a cell made or revised: its id, the version, and its title. */
 export interface Made {
@@ -150,6 +151,20 @@ const failureOf = (detail: string): Failure => ({ text: failureLine(detail), det
 
 const at = (entry: HistoryEntry) => (entry.created_at ? Date.parse(entry.created_at) : 0);
 
+function shellCommandOf(value: unknown): ShellCommand | null {
+  if (!value || typeof value !== 'object') return null;
+  const command = value as Record<string, unknown>;
+  if (
+    typeof command.id !== 'string' || typeof command.command !== 'string' ||
+    !['running', 'completed', 'cancelled', 'interrupted', 'failed'].includes(String(command.status)) ||
+    (command.exit_code !== null && typeof command.exit_code !== 'number') || typeof command.output !== 'string' ||
+    typeof command.output_bytes !== 'number' || typeof command.truncated !== 'boolean' ||
+    (command.error !== null && typeof command.error !== 'string') ||
+    (command.history_seq !== null && typeof command.history_seq !== 'number')
+  ) return null;
+  return value as ShellCommand;
+}
+
 function referenced(entry: HistoryEntry): boolean {
   return entry.content.some((part) => part.kind === 'reference' && !part.reference.field.startsWith('image-'));
 }
@@ -189,6 +204,7 @@ export class Transcript {
   streaming = $state(false);
   live = $state.raw<Live[]>([]);
   progress = $state.raw<Progress[]>([]);
+  shellCommands = $state.raw<ShellCommand[]>([]);
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
   #replacing: 'all' | string[] = [];
@@ -224,6 +240,10 @@ export class Transcript {
   #polling = false;
 
   constructor(readonly sessionId: string) {}
+
+  trackShell(command: ShellCommand) {
+    this.shellCommands = [...this.shellCommands.filter((item) => item.id !== command.id), command];
+  }
 
   async load() {
     try {
@@ -314,6 +334,7 @@ export class Transcript {
             output.kind === 'text' || output.kind === 'thinking' ? [{ id: output.message_id, kind: output.kind, text: output.text ?? '…' }] : [],
           );
           this.progress = (snapshot.current_progress ?? []).map(progressOf);
+          this.shellCommands = (snapshot.shell_commands ?? []).flatMap((command: unknown) => { const checked = shellCommandOf(command); return checked ? [checked] : []; });
           this.#commit(null);
           break;
         }
@@ -332,6 +353,11 @@ export class Transcript {
           const at = this.live.findIndex((item) => item.id === data.message_id);
           if (at < 0) this.live = [...this.live, { id: data.message_id, kind: event.type, text: data.text }];
           else this.live = this.live.map((item, index) => (index === at ? { ...item, text: item.text + data.text } : item));
+          break;
+        }
+        case 'shell_command': {
+          const shell = shellCommandOf(data.shell_command);
+          if (shell) this.shellCommands = [...this.shellCommands.filter((item) => item.id !== shell.id), shell];
           break;
         }
         case 'tool_progress': {
@@ -477,9 +503,9 @@ export class Transcript {
     }
   }
 
-  // Message text is what the chat is for; fetch it up front. Tool content waits.
+  // Fetch visible messages and bounded shell receipts up front; tool content waits.
   #hydrateText(entries: HistoryEntry[]) {
-    return Promise.all(entries.map((entry) => (['user', 'assistant', 'thinking', 'note', 'compaction'].includes(entry.kind) ? hydrate(entry) : entry)));
+    return Promise.all(entries.map((entry) => (['user', 'assistant', 'thinking', 'note', 'compaction', 'shell_command'].includes(entry.kind) ? hydrate(entry) : entry)));
   }
 
   #blocks(): Block[] {
@@ -501,6 +527,18 @@ export class Transcript {
     };
 
     for (const entry of this.entries) {
+      // Human shell outcomes commit while idle, after the model turn. They must
+      // not move its sign-off below the command or add shell time to its duration.
+      if (entry.kind === 'shell_command') {
+        signOff();
+        turn = null;
+        speaker = 'you';
+        const part = entry.content.find((item) => item.kind === 'json' && item.field === 'shell_command');
+        const command = part?.kind === 'json' ? shellCommandOf(part.value) : null;
+        if (command) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
+        if (at(entry)) previous = at(entry);
+        continue;
+      }
       const text = textOf(entry.content);
       // An entry outside any turn (a system or scheduled note) shows where it landed but
       // does not end the turn around it; that turn would sign off twice.
@@ -566,6 +604,8 @@ export class Transcript {
     for (const item of this.progress) {
       if (!called.has(item.call)) blocks.push({ kind: 'progress', key: `progress:${item.id}`, name: item.name, title: item.title, preview: item.preview });
     }
+    const durableShells = new Set(blocks.flatMap((block) => block.kind === 'shell' ? [block.command.id] : []));
+    for (const command of this.shellCommands) if (!durableShells.has(command.id)) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
     for (const send of this.pending) {
       const images = send.images.map((image) => ({ src: image.preview }));
       blocks.push({ kind: 'user', key: `pending:${send.id}`, text: send.text, images, from: null, gap: null, at: send.at, state: send.error ? 'failed' : send.accepted ? 'sent' : 'sending', error: send.error });

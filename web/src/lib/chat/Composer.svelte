@@ -12,6 +12,7 @@
   let {
     draft,
     onsend,
+    onshell,
     onpopout,
     onstop,
     busy,
@@ -26,6 +27,8 @@
     /** What was typed and not sent, kept by the chat so another board does not lose it. */
     draft: Draft;
     onsend: (text: string, images: Attached[]) => void;
+    /** Runs a human-entered ! command; false keeps the draft on admission failure. */
+    onshell?: (command: string) => Promise<boolean>;
     onpopout?: (text: string) => void;
     onstop?: () => Promise<void>;
     busy: boolean;
@@ -217,6 +220,13 @@
 
   function send() {
     if (!ready) return;
+    const shell = onshell && !marked.length && text.startsWith('!') ? text.slice(1).trim() : null;
+    if (shell !== null && onshell) {
+      if (!shell) { notice = "type a command after !"; return; }
+      notice = "";
+      onshell(shell).then((accepted) => { if (accepted) { images.clear(); draft.next = 0; setText("", true); } }).catch((error) => (notice = String((error as Error).message ?? error)));
+      return;
+    }
     const typed = oncommand && !marked.length ? parse(commands, text) : null;
     if (typed) {
       oncommand!(typed.command, typed.rest);

@@ -190,6 +190,25 @@ export async function interruptSession(sessionId: string): Promise<string[]> {
 }
 
 /** One background job as the kernel's job book keeps it; times are wall-clock milliseconds. */
+export type ShellCommand = components['schemas']['ShellCommand'];
+
+/** Runs a human-authored shell command through the daemon, with a retry-stable id. */
+export async function submitShellCommand(sessionId: string, id: string, command: string): Promise<ShellCommand> {
+  return request<{ shell_command: ShellCommand }>('PUT', `/sessions/${sessionId}/shell-commands/${id}`, { body: { command } }).then((value) => value.shell_command);
+}
+
+export async function getShellCommand(sessionId: string, id: string): Promise<ShellCommand> {
+  return get<{ shell_command: ShellCommand }>(`/sessions/${sessionId}/shell-commands/${id}`).then((value) => value.shell_command);
+}
+
+export async function stopShellCommand(sessionId: string, id: string): Promise<ShellCommand> {
+  return request<{ shell_command: ShellCommand }>('POST', `/sessions/${sessionId}/shell-commands/${id}/stop`).then((value) => value.shell_command);
+}
+
+export async function readShellOutput(sessionId: string, id: string, offset: number): Promise<{ text: string; next_offset: number | null }> {
+  return get<components['schemas']['ShellCommandOutput']>(`/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=65536`);
+}
+
 export type Job = components['schemas']['JobRecord'];
 
 /** A page of a job's output: the bytes from `offset` to `next_offset`, cut on characters. */

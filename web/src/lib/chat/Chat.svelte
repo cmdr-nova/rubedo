@@ -43,7 +43,7 @@
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { popped } from '../board.svelte';
-  import { copyText, interruptSession, uuidv7, type HistoryEntry, type Session } from '../api';
+  import { ApiError, copyText, getShellCommand, interruptSession, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
@@ -58,6 +58,8 @@
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
+  import ShellCommand from './ShellCommand.svelte';
+  import { pendingShell, resolveShell } from './shellAttempts';
   import ReviewView from '../views/ReviewView.svelte';
   import TerminalView from '../views/TerminalView.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
@@ -432,6 +434,28 @@
     return () => controller.abort();
   });
 
+  async function shell(commandText: string): Promise<boolean> {
+    let attempt: ReturnType<typeof pendingShell>;
+    try { attempt = pendingShell(sessionId, commandText); }
+    catch (error) { answer = { name: '!', text: `couldn't save retry identity: ${(error as Error).message ?? error}`, failed: true }; return false; }
+    try {
+      let result;
+      try { result = await getShellCommand(sessionId, attempt.id); }
+      catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        result = await submitShellCommand(sessionId, attempt.id, attempt.command);
+      }
+      pinned = true;
+      transcript.trackShell(result);
+      try { resolveShell(attempt); }
+      catch (error) { answer = { name: '!', text: `command was recorded, but its retry marker could not be cleared: ${(error as Error).message ?? error}`, failed: true }; }
+      return true;
+    } catch (error) {
+      answer = { name: '!', text: String((error as Error).message ?? error), failed: true };
+      return false;
+    }
+  }
+
   async function command(chosen: Command, rest: string) {
     answer = null;
     try {
@@ -538,6 +562,8 @@
             {#if group.plate}<span class="plate agent">albedo</span>{/if}
             <Markdown text={group.text} />
           </div>
+        {:else if group.kind === 'shell'}
+          <ShellCommand sessionId={sessionId} command={group.command} />
         {:else if group.kind === 'work'}
           <WorkSteps block={group.key} steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
@@ -638,7 +664,7 @@
         </section>
       {/if}
     {/if}
-    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 
