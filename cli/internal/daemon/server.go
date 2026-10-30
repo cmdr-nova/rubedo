@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"os"
+	"syscall"
+	"time"
 
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -123,6 +127,36 @@ func StopDaemon(ctx context.Context, conn *Connection, stopKernels bool) error {
 		}
 		return nil
 	})
+}
+
+// WaitForExit waits up to 35 seconds for a local daemon process to exit.
+func WaitForExit(parent context.Context, pid int) error {
+	if pid <= 0 {
+		return errors.New("cannot wait for a daemon without its process id")
+	}
+	ctx, cancel := context.WithTimeout(parent, 35*time.Second)
+	defer cancel()
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	defer process.Release()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		err := process.Signal(syscall.Signal(0))
+		if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		if err != nil && !errors.Is(err, syscall.EPERM) {
+			return fmt.Errorf("checking daemon %d: %w", pid, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("daemon %d did not exit after shutdown; check daemon.log before retrying: %w", pid, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func noticeValues(rows []struct {

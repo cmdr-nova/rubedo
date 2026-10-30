@@ -30,6 +30,7 @@ const (
 	Absent DiscoveryKind = iota
 	Stale
 	Running
+	Stopping
 )
 
 type Discovery struct {
@@ -109,10 +110,13 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		if ctx.Err() != nil {
 			return Discovery{}, ctx.Err()
 		}
-		if endpointGone(err) && !ownsHome(homeDir, snapshot.Pid) {
+		if endpointGone(err) {
 			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
 		}
 		if api, ok := errors.AsType[*daemon.APIError](err); ok {
+			if api.DaemonRestarting() {
+				return Discovery{Kind: Stopping, Snapshot: snapshot}, nil
+			}
 			if api.StatusCode == http.StatusUnauthorized || api.StatusCode == http.StatusForbidden {
 				return fail(AuthenticationFailed, err)
 			}
@@ -135,7 +139,28 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	}
 	snapshot.InstanceID, snapshot.Digest = server.InstanceID, server.Digest
 	discovery := Discovery{Kind: Running, Snapshot: snapshot, Server: server}
-	return discovery, daemon.CheckCompatible(server)
+	err = daemon.CheckCompatible(server)
+	if api, ok := errors.AsType[*daemon.APIError](err); ok && api.Code == "server_draining" {
+		discovery.Kind = Stopping
+		return discovery, nil
+	}
+	return discovery, err
+}
+
+// AttachOrLaunch attaches to a discovered daemon, replacing it if shutdown wins the race.
+func AttachOrLaunch(ctx context.Context, options LocalOptions, snapshot daemon.ConnectionSnapshot) (*daemon.Connection, error) {
+	connection, err := daemon.Attach(ctx, snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
+		return Rediscover(ctx, options.HomeDir)
+	})
+	if err != nil && restartingEndpoint(err) {
+		return Launch(ctx, options)
+	}
+	return connection, err
+}
+
+func restartingEndpoint(err error) bool {
+	api, ok := errors.AsType[*daemon.APIError](err)
+	return endpointGone(err) || ok && (api.DaemonRestarting() || api.Code == "server_draining")
 }
 
 // Rediscover waits for a verified replacement endpoint without starting one.
@@ -337,11 +362,26 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 	defer cancel()
 	discovery, discoveryErr := Discover(ctx, home)
 	if approved == nil {
-		if discoveryErr != nil {
-			return nil, discoveryErr
-		}
-		if discovery.Kind == Running {
-			return daemon.Attach(ctx, discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
+		for {
+			if discoveryErr != nil {
+				return nil, discoveryErr
+			}
+			if discovery.Kind == Running {
+				connection, err := daemon.Attach(ctx, discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
+				if err == nil || !restartingEndpoint(err) {
+					return connection, err
+				}
+			} else if discovery.Kind == Absent || discovery.Kind == Stale && !ownsHome(home, discovery.Snapshot.Pid) {
+				break
+			}
+			if err := waitForPoll(ctx); err != nil {
+				return nil, &LocalError{
+					Kind: HomeInUse, HomeDir: home,
+					Cause: fmt.Errorf("previous daemon %d has not released its home; check %s: %w",
+						discovery.Snapshot.Pid, filepath.Join(home, "daemon.log"), err),
+				}
+			}
+			discovery, discoveryErr = Discover(ctx, home)
 		}
 	} else {
 		var compatible *daemon.CompatibilityError

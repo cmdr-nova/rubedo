@@ -1,7 +1,7 @@
 //go:build unix
 
-// A stale daemon.json is told from a live one by who holds the home lock, so
-// these tests need a second process holding it: fcntl locks never conflict
+// Replacing a refused endpoint waits for its recorded owner to release the
+// home lock. These tests need another process: fcntl locks never conflict
 // with their own process, and a reused pid is any other live process.
 package localdaemon
 
@@ -104,31 +104,28 @@ func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		owner bool
-		stale bool
+		held  bool
 	}{
-		{name: "reused pid", stale: true},
-		{name: "home held by another process", owner: true, stale: true},
-		{name: "home held by the recorded daemon", owner: true},
+		{name: "reused pid"},
+		{name: "home held by another process", owner: true},
+		{name: "home held by the recorded daemon", owner: true, held: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
 			pid := 1
 			if test.owner {
 				holder := holdHomeLock(t, home)
-				if !test.stale {
+				if test.held {
 					pid = holder
 				}
 			}
 			writeDiscovery(t, home, daemon.ConnectionSnapshot{Pid: pid, Port: refused, Token: "token", Version: daemon.ProtocolVersion})
 			found, err := Discover(t.Context(), home)
-			if test.stale {
-				if err != nil || found.Kind != Stale {
-					t.Fatalf("record without a live owner was not stale: %+v, %v", found, err)
-				}
-				return
+			if err != nil || found.Kind != Stale {
+				t.Fatalf("refused endpoint was not stale: %+v, %v", found, err)
 			}
-			if local, ok := errors.AsType[*LocalError](err); !ok || local.Kind != UnreachableDaemon {
-				t.Fatalf("live owner with a refused port was not unreachable: %+v, %v", found, err)
+			if held := ownsHome(home, pid); held != test.held {
+				t.Fatalf("recorded pid holds the home lock: %t, want %t", held, test.held)
 			}
 		})
 	}

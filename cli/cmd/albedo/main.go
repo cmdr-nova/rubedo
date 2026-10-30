@@ -38,7 +38,6 @@ func run(args []string) error {
 		term.OpenBrowser = config.OpenBrowser
 	}
 	options := localdaemon.LocalOptions{HomeDir: home, ProjectRoot: findProjectRoot()}
-	rediscover := func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return localdaemon.Rediscover(ctx, home) }
 	var chosen *daemon.Connection
 	application := &app.Service{
 		Connect: func(ctx context.Context) (*daemon.Connection, error) {
@@ -76,7 +75,7 @@ func run(args []string) error {
 					return localdaemon.Upgrade(ctx, options, found.Snapshot)
 				}
 			}
-			chosen, err = daemon.Attach(ctx, found.Snapshot, rediscover)
+			chosen, err = localdaemon.AttachOrLaunch(ctx, options, found.Snapshot)
 			return chosen, err
 		},
 		Existing: func(ctx context.Context) (*daemon.Connection, error) {

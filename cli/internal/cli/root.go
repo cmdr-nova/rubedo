@@ -314,7 +314,7 @@ func newDaemon(deps Dependencies) *cobra.Command {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Albedo is running in the background at 127.0.0.1:%d\n", conn.Port())
 		return err
 	}}
-	command.Flags().BoolVar(&stop, "stop", false, "stop the running daemon")
+	command.Flags().BoolVar(&stop, "stop", false, "stop the running daemon and wait for it to exit")
 	command.Flags().BoolVar(&kernels, "kernels", false, "with --stop, end every Python kernel too instead of leaving them for the next daemon: variables are saved and restored, running jobs end")
 	return command
 }
