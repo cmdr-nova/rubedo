@@ -755,25 +755,26 @@ fn reattach(
   case link.find(store, session) {
     None -> Error(Nil)
     Some(record) ->
-      case boot(record, False), location.parse(cwd) {
-        Error(Lost), _ | Error(_), Ok(location.Local(_)) -> {
-          // Gone. The port owner forgets what it found gone; this also covers
-          // a local bridge that never started.
+      case boot(record, False) {
+        // Gone: no kernel at its socket, or one that refused its token. The
+        // port owner forgets what it found gone. Any other failure proves
+        // nothing, so the record stays for the kernel's next attach.
+        Error(Lost) -> {
           link.lose(store, record)
           let _ = link.forget(store, record)
           Error(Nil)
         }
-        Error(_), _ -> Error(Nil)
-        Ok(kernel), _ if record.cwd == cwd && record.modules == modules ->
+        Error(_) -> Error(Nil)
+        Ok(kernel) if record.cwd == cwd && record.modules == modules ->
           Ok(kernel)
         // Another module set: kept, like an older bundle, and swapped at the
         // session's next idle moment so its variables come along.
-        Ok(kernel), _ if record.cwd == cwd -> {
+        Ok(kernel) if record.cwd == cwd -> {
           mark_stale(kernel, Modules)
           Ok(kernel)
         }
         // Another workspace is a move, which never keeps the namespace.
-        Ok(kernel), _ -> {
+        Ok(kernel) -> {
           io.println_error(
             "kernel "
             <> record.kernel

@@ -555,28 +555,35 @@ startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
                     end;
                 {refused, _, S1} -> startup_fail(S1, Parent, Ref, lost);
                 {skip, S1} -> startup(S1, Mode, Parent, Ref, Deadline);
+                invalid when Mode =:= attach -> unreachable(S, Parent, Ref, invalid_handshake);
                 invalid -> startup_fail(S, Parent, Ref, {unavailable, <<"invalid kernel handshake">>})
             end;
         {host_reply, Id, Reply} -> startup(host_reply(Id, Reply, S), Mode, Parent, Ref, Deadline);
         flush_ack -> startup(flush_ack(S), Mode, Parent, Ref, Deadline);
+        {Port, {data, _}} when Mode =:= attach -> unreachable(S, Parent, Ref, invalid_handshake);
         {Port, {data, _}} -> startup_fail(S, Parent, Ref, {unavailable, <<"invalid kernel handshake">>});
         {Port, {exit_status, ?GONE}} when Mode =:= attach -> startup_fail(S#{port => none}, Parent, Ref, lost);
-        %% Only "no kernel there" or a refusal proves a remote kernel gone. Any
-        %% other end of an attach (ssh down, a timeout) is a connection that
-        %% dropped: the kernel stays ours and is attached again in the
-        %% background, as after a drop mid-session.
-        {Port, {exit_status, _}} when Mode =:= attach, map_get(remote, S) =/= none ->
-            detached_start(S#{port => none}, Parent, Ref);
+        %% Only "no kernel there" or a refusal proves a recorded kernel gone.
+        %% Any other end of an attach (ssh down, a socket that refuses us for
+        %% another reason, a timeout) is a connection that dropped: the kernel
+        %% stays ours and is attached again in the background, as after a drop
+        %% mid-session. Ending it here would end a live namespace and its jobs.
+        {Port, {exit_status, Status}} when Mode =:= attach ->
+            unreachable(S#{port => none}, Parent, Ref, {exit_status, Status});
         {Port, {exit_status, ?NO_FOLDER}} when Mode =:= start, map_get(remote, S) =/= none ->
             startup_fail(S#{port => none}, Parent, Ref, {unavailable, <<(maps:get(cwd, S))/binary, " is not a folder there">>});
         {Port, {exit_status, ?SSH_FAILED}} when map_get(remote, S) =/= none ->
             startup_fail(S#{port => none}, Parent, Ref, {unavailable, <<"ssh to the kernel's host failed">>});
         {Port, {exit_status, _}} -> startup_fail(S#{port => none}, Parent, Ref, {unavailable, <<"python exited at startup">>});
+        {'DOWN', _, process, _, _} when Mode =:= attach ->
+            %% The daemon is stopping: let the kernel be, as a detach would.
+            close_port(Port),
+            Parent ! {Ref, {error, {unavailable, <<"kernel owner stopped during attach">>}}};
         {'DOWN', _, process, _, _} -> startup_fail(S, Parent, Ref, lost)
     after After ->
-        case Mode =:= attach andalso maps:get(remote, S) =/= none of
-            true -> close_port(Port), detached_start(S#{port => none}, Parent, Ref);
-            false -> startup_fail(S, Parent, Ref, {unavailable, <<"python startup timed out">>})
+        case Mode of
+            attach -> unreachable(S, Parent, Ref, startup_timeout);
+            start -> startup_fail(S, Parent, Ref, {unavailable, <<"python startup timed out">>})
         end
     end.
 
@@ -623,13 +630,20 @@ observation_value(S) ->
     {observation, maps:get(kernel, S), Build, maps:get(port, S) =/= none, Stale, Count, JobIds,
      job_summaries(Jobs, Remote), Unlisted}.
 
-%% A remote kernel on record that ssh can't reach right now: the session gets
-%% it at once, reattaching, and the attach goes on in the background.
+%% A kernel on record that did not answer this attach and was not proved
+%% gone: the session gets it at once, reattaching, and the attach goes on in
+%% the background.
+unreachable(S = #{port := Port}, Parent, Ref, Reason) ->
+    close_port(Port),
+    log({kernel_unreachable_at_attach, maps:get(kernel, S), Reason}),
+    detached_start(S#{port => none}, Parent, Ref).
+
 detached_start(S, Parent, Ref) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
     started(lost_at(S), Parent, Ref).
 
 startup_fail(S, Parent, Ref, Error) ->
+    log({kernel_startup_failed, maps:get(kernel, S), Error}),
     reap_start(S), Parent ! {Ref, {error, Error}}.
 
 execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
@@ -972,22 +986,29 @@ reattach(S = #{remote := {some, _}, give_up := GiveUp}) when is_integer(GiveUp) 
         true -> expire(S);
         false -> attach_again(S)
     end;
+%% Out of tries without proof the kernel is gone: let it go as a detach does,
+%% keeping its record, so its own grace ends it or the next open attaches.
 reattach(S = #{retries := Tries}) when Tries >= ?REATTACH_TRIES ->
     log({kernel_unreachable, maps:get(kernel, S)}),
-    abandon(S);
+    release(S),
+    nil;
 reattach(S) -> attach_again(S).
 
 %% A remote kernel unreachable for longer than its grace has exited by itself
 %% and reaped its own jobs: forget it without reaching for the host again.
 expire(S) ->
+    link_forget(release(S)),
+    nil.
+
+%% Stop owning the kernel without touching it: a waiting cell hears it is lost.
+release(S) ->
     case maps:get(active, S) of
         {From, Ref, Timer, Caller, _} ->
             erlang:cancel_timer(Timer), demonitor(Caller, [flush]),
             From ! {Ref, {error, lost}};
         none -> ok
     end,
-    link_forget(S),
-    nil.
+    S.
 
 attach_again(S = #{retries := Tries}) ->
     case open_bridge(S, attach) of

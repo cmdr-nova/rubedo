@@ -13,6 +13,7 @@ import signal
 import sqlite3
 import subprocess
 from contextlib import closing
+from pathlib import Path
 import time
 import unittest
 
@@ -131,6 +132,33 @@ class KernelDetachTests(unittest.TestCase):
         )
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {first['value']})")
+
+    @exclusive
+    def test_a_kernel_unreachable_at_restart_is_kept_until_it_answers(self):
+        """Only proof of absence forgets a kernel: a socket that refuses the
+        attach for another reason leaves the kernel, its namespace and its
+        jobs alone, and the daemon attaches once the socket answers."""
+        first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
+        kernel = int(first["value"])
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            (run_dir,) = db.execute(
+                "SELECT run_dir FROM kernel_links WHERE session=?", (self.session,)
+            ).fetchone()
+        socket_path = Path(run_dir) / "kernel.sock"
+        # connect(2) fails with EACCES, which says nothing about the kernel.
+        self.app.restart(prepare=lambda app: socket_path.chmod(0))
+        log = self.app.home / "daemon.log"
+        harness.wait_until(
+            lambda: (
+                not alive(kernel) or "kernel_unreachable_at_attach" in log.read_text()
+            ),
+            15,
+            "the daemon never tried to attach",
+        )
+        self.assertTrue(alive(kernel), "an unreachable kernel was ended")
+        socket_path.chmod(0o600)
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        self.assertEqual(after["value"], f"(42, {kernel})")
 
     @exclusive
     def test_a_connection_dropped_mid_cell_still_delivers_the_result(self):

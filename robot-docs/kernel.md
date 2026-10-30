@@ -640,8 +640,17 @@ Kernels stay resident while their session uses them. A resting session releases 
 ## drops
 
 - the connection drops (the relay's socket closes, or the bridge dies): the port owner reattaches with backoff (50 ms doubling to
-  2 s, 40 tries); exit 3 or a refusal means the kernel is gone and the old
-  abandon path reaps it. a port owner attaching after a restart starts from
+  2 s, 40 tries); exit 3 (no socket, or nothing listening on it) or a
+  refusal means the kernel is gone and the old abandon path reaps it. only
+  that proves a recorded kernel gone: an attach that fails any other way (a
+  socket that refuses the connection for another reason, an invalid
+  handshake, no hello within the startup window) logs
+  `kernel_unreachable_at_attach` with the reason, hands the session the kernel
+  as reattaching, and keeps attaching in the background. a local kernel still
+  unreachable after the 40 tries is let go like a detach (`kernel_unreachable`
+  in the log): its record stays, its own grace ends it, or the next open
+  attaches to it. a failed boot or proven-gone attach logs
+  `kernel_startup_failed` before it is reaped. a port owner attaching after a restart starts from
   the record's pid/pgid/leader and groups, so a kernel that died hard while
   nobody was attached still has its process group and its jobs' groups
   ended. the leader token (start time, from `/proc` or Darwin's `sysctl`)
