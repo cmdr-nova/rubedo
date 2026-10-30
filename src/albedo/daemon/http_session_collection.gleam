@@ -2,6 +2,7 @@
 
 import albedo/clock
 import albedo/daemon/bus
+import albedo/daemon/http_acp
 import albedo/daemon/http_api
 import albedo/daemon/http_stream
 import albedo/daemon/http_wire
@@ -67,6 +68,7 @@ fn collection_filter(
     }),
   )
   use archived <- result.try(http_api.boolean_parameter(parameters, "archived"))
+  use acp <- result.try(http_api.boolean_parameter(parameters, "acp"))
   use needs_reload <- result.try(http_api.boolean_parameter(
     parameters,
     "needs_reload",
@@ -85,6 +87,7 @@ fn collection_filter(
       value("workspace"),
       value("search"),
       archived,
+      acp,
       sort == "frequent",
       case needs_reload {
         Some(True) -> Some(pending)
@@ -120,6 +123,7 @@ pub fn read(
         "workspace",
         "search",
         "archived",
+        "acp",
         "needs_reload",
         "sort",
         "limit",
@@ -218,7 +222,12 @@ pub fn read(
                     }
                 }
             })
-            Ok(http_wire.summary(durable, live, usage.now()))
+            Ok(http_wire.summary(
+              durable,
+              live,
+              usage.now(),
+              http_acp.state_field(runtime.ledger(host), durable.info.id),
+            ))
           }),
         )
         let next =

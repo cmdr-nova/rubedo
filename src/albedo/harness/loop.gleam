@@ -111,6 +111,8 @@ pub type Loop {
     spent: Int,
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
+    /// Editor prompts may finish successfully without assistant text.
+    allow_empty_reply: Bool,
   )
 }
 
@@ -267,20 +269,25 @@ fn converse(
   // A turn that ends with neither a reply nor a call left the user nothing.
   // Sending the same request again buys another full reasoning pass that
   // likely ends the same way, so the one retry says what went wrong.
-  use called <- result.try(case speechless(answered.1) {
-    False -> Ok(Answered(answered))
-    True -> {
-      let nudge = types.User(speechless_nudge)
-      case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
-        False -> Error("cancelled")
-        True ->
-          answer(
-            types.Request(..request, input: list.append(request.input, [nudge])),
-            list.append(original, [nudge]),
-          )
+  use called <- result.try(
+    case !state.allow_empty_reply && speechless(answered.1) {
+      False -> Ok(Answered(answered))
+      True -> {
+        let nudge = types.User(speechless_nudge)
+        case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
+          False -> Error("cancelled")
+          True ->
+            answer(
+              types.Request(
+                ..request,
+                input: list.append(request.input, [nudge]),
+              ),
+              list.append(original, [nudge]),
+            )
+        }
       }
-    }
-  })
+    },
+  )
   use #(row, turn, sent, attempt) <- go_on(state, id, inputs, step, called)
   let cache = fading(state, sent)
   let cache_loss = case row {
@@ -316,7 +323,7 @@ fn converse(
   ))
   attach(state, row, seq)
   use _ <- result.try(state.record_usage(completed_usage))
-  let speechless_turn = speechless(turn)
+  let speechless_turn = !state.allow_empty_reply && speechless(turn)
   let state =
     Loop(
       ..state,

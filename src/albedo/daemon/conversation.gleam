@@ -271,6 +271,80 @@ pub fn create_identified(
   })
 }
 
+/// An ACP session: the durable marker and its overlay identities commit
+/// with the session and its creation receipt.
+pub fn create_acp_identified(
+  ledger: store.Store,
+  info: Info,
+  creation: Creation,
+  identities: String,
+) -> Result(operations.Receipt, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(creation_available_in(db, info.id))
+      operations.admit_in(
+        db,
+        creation.request,
+        201,
+        creation.submitted,
+        None,
+        fn(db) {
+          use _ <- result.try(create_in(db, info))
+          use _ <- result.try(
+            store.run(
+              db,
+              "UPDATE sessions SET acp=1, acp_overlay_identities=? WHERE id=?",
+              [sqlight.text(identities), sqlight.text(info.id)],
+            ),
+          )
+          record_creation_in(db, info.id, creation)
+        },
+      )
+    })
+  })
+}
+
+/// The overlay identities an ACP session requires, as stored JSON, or None
+/// when the session is not an ACP session.
+pub fn acp_marker(
+  ledger: store.Store,
+  id: String,
+) -> Result(Option(String), String) {
+  store.snapshot(ledger, fn(db) {
+    store.rows(
+      db,
+      "SELECT acp, acp_overlay_identities FROM sessions WHERE id=?",
+      [sqlight.text(id)],
+      {
+        use acp <- decode.field(0, decode.int)
+        use identities <- decode.field(1, decode.string)
+        decode.success(#(acp, identities))
+      },
+    )
+  })
+  |> result.map(fn(rows) {
+    case rows {
+      [#(1, identities)] -> Some(identities)
+      _ -> None
+    }
+  })
+}
+
+/// Record the overlay an ACP session now requires.
+pub fn set_acp_identities(
+  ledger: store.Store,
+  id: String,
+  identities: String,
+) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    store.run(
+      db,
+      "UPDATE sessions SET acp_overlay_identities=? WHERE id=? AND acp=1",
+      [sqlight.text(identities), sqlight.text(id)],
+    )
+  })
+}
+
 pub fn create_child_identified(
   ledger: store.Store,
   child: ChildCreation,
@@ -447,6 +521,8 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
             #("transcript_count", "INTEGER"),
             #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
+            #("acp", "INTEGER NOT NULL DEFAULT 0"),
+            #("acp_overlay_identities", "TEXT NOT NULL DEFAULT '[]'"),
           ]),
         )
         use _ <- result.try(
@@ -466,6 +542,16 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         ))
         use _ <- result.try(operations.initialise(db))
         use _ <- result.try(operations.abandon_unfinished(db))
+        use _ <- result.try(operations.cancel_acp_pending_in(db))
+        // An editor's interrupted turn is not continued after a restart: the
+        // editor sends a new prompt once it resumes.
+        use _ <- result.try(
+          store.run(
+            db,
+            "UPDATE sessions SET stage='interrupted' WHERE acp=1 AND stage IN ('model','tool')",
+            [],
+          ),
+        )
         use _ <- result.try(
           store.run(
             db,

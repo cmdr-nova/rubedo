@@ -308,7 +308,7 @@ fn user_view(
   case ownership.display {
     Some(display) ->
       case display.source {
-        "chat" | "mail" | "webhook" | "event" | "continue" ->
+        "chat" | "acp" | "mail" | "webhook" | "event" | "continue" ->
           Some(#(
             "user",
             case ownership.letter {

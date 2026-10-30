@@ -1,10 +1,14 @@
 //// Session HTTP operations preserve admission decisions and session-owned execution.
 
+import albedo/daemon/acp
+import albedo/daemon/acp_attachments
+import albedo/daemon/acp_session
 import albedo/daemon/bus
 import albedo/daemon/child_models
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/family
+import albedo/daemon/http_acp
 import albedo/daemon/http_api
 import albedo/daemon/http_catalog
 import albedo/daemon/http_configuration
@@ -27,6 +31,7 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
 import albedo/harness/command
+import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/openai_api/types
@@ -109,6 +114,13 @@ pub fn create(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     let ledger = runtime.ledger(host)
+    use #(submitted, attachment) <- result.try(acp_creation(
+      config,
+      ledger,
+      id,
+      submitted,
+      req,
+    ))
     // Resolved here, not in the registry: listing models can wait on an
     // endpoint. A missing parent is left for the registry to report.
     let choice = case submitted {
@@ -132,6 +144,12 @@ pub fn create(
       Ok(receipt) if receipt.status != "accepted" ->
         creation_failure(ledger, id, rejection_failure(receipt), Some(receipt))
       Ok(_) -> {
+        use _ <- result.try(case attachment, submitted {
+          Some(#(digest, catalogues)),
+            session_creation.AcpSession(_, servers, _)
+          -> http_acp.install_created(id, digest, servers, catalogues)
+          _, _ -> Ok(Nil)
+        })
         use worker <- result.try(
           registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
@@ -154,6 +172,55 @@ pub fn create(
     }
   }
   http_api.answer(outcome)
+}
+
+/// An ACP creation carries its attachment token and gets its overlay
+/// identities here. The attachment is installed only by the request that
+/// creates the session; a resend after the session exists recovers the
+/// decision and installs nothing.
+fn acp_creation(
+  config: Config,
+  ledger: store.Store,
+  id: String,
+  submitted: session_creation.Intent,
+  req: request.Request(BitArray),
+) -> Result(
+  #(session_creation.Intent, Option(#(acp.Digest, acp_attachments.Catalogues))),
+  http_api.Failure,
+) {
+  case submitted {
+    session_creation.AcpSession(workspace, servers, _) -> {
+      use digest <- result.try(http_api.require_attachment_token(req))
+      use identities <- result.try(
+        acp.identities(config.home, servers)
+        |> result.map_error(http_api.Failure(503, "daemon_unavailable", _)),
+      )
+      let fresh = case conversation.get(ledger, id) {
+        Ok(_) -> None
+        Error(_) -> Some(digest)
+      }
+      // The overlay is checked strictly before the creation can commit; a
+      // resend of an existing session's creation starts nothing.
+      use catalogues <- result.try(case fresh {
+        None -> Ok([])
+        Some(_) ->
+          case location.workspace(workspace) {
+            Ok(at) ->
+              http_acp.validate_and_probe_overlay(
+                servers,
+                location.to_string(at),
+              )
+            // The registry reports the workspace failure.
+            Error(_) -> Ok([])
+          }
+      })
+      Ok(#(
+        session_creation.AcpSession(workspace, servers, identities),
+        option.map(fresh, fn(attachment) { #(attachment, catalogues) }),
+      ))
+    }
+    _ -> Ok(#(submitted, None))
+  }
 }
 
 fn missing_session_decision(
@@ -537,6 +604,7 @@ pub fn input(
       http_api.ContinueInput(client) -> #("continue", client)
       http_api.SkillInput(_, _, _, client) -> #("skill", client)
       http_api.CommandInput(_, _, client) -> #("command", client)
+      http_api.AcpPromptInput(_) -> #("acp_prompt", None)
     }
     let request =
       operations.Request(
@@ -559,9 +627,11 @@ pub fn input(
         }
       }),
     )
+    use token <- result.try(http_api.attachment_token(req))
     use _ <- result.try(case prior {
       Some(_) -> Ok(Nil)
       None -> {
+        use _ <- result.try(http_acp.guard_input(ledger, id, input, token))
         let prepared = {
           use worker <- result.try(registry.lookup(registry, id))
           use prepared <- result.try(prepare_input(
@@ -572,7 +642,13 @@ pub fn input(
             id,
             input_id,
           ))
-          session.admit_durable(worker, request, prepared)
+          case input, token {
+            // The lease is checked again inside the session actor, at the
+            // moment the input is taken.
+            http_api.AcpPromptInput(..), Some(digest) ->
+              session.admit_acp(worker, request, prepared, digest)
+            _, _ -> session.admit_durable(worker, request, prepared)
+          }
         }
         case prepared {
           Ok(_) -> Ok(Nil)
@@ -616,6 +692,7 @@ fn prepare_input(
     | http_api.ContinueInput(client)
     | http_api.SkillInput(_, _, _, client)
     | http_api.CommandInput(_, _, client) -> option.unwrap(client, "")
+    http_api.AcpPromptInput(_) -> ""
   }
   case input {
     http_api.MessageInput(text, uploaded, pasted, _) -> {
@@ -653,6 +730,18 @@ fn prepare_input(
       ))
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
+    http_api.AcpPromptInput(blocks) -> {
+      let text = acp.render(blocks)
+      Ok(turn.Submission(
+        text,
+        text,
+        client,
+        turn.Acp,
+        [],
+        Some(input_id),
+        Some(input_id),
+      ))
+    }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
       use capture <- result.try(session.capture(worker))
       use snapshot <- result.try(session_catalog.inspect(
@@ -859,6 +948,7 @@ pub fn cancel(
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
+    use token <- result.try(http_api.attachment_token(req))
     use known <- result.try(input_outcome(runtime.ledger(host), id, input_id))
     let terminal =
       known.receipt.status == "rejected"
@@ -868,13 +958,19 @@ pub fn cancel(
         None -> False
       }
     use cancelled <- result.try(case terminal {
-      True -> Ok(session.NotPending)
+      True -> {
+        use _ <- result.try(
+          acp_session.authorize_cancellation(runtime.ledger(host), id, token)
+          |> result.map_error(http_api.failure),
+        )
+        Ok(session.NotPending)
+      }
       False -> {
         use worker <- result.try(
           registry.lookup(registry, id)
           |> result.map_error(http_api.failure),
         )
-        session.cancel_input(worker, input_id)
+        session.cancel_input(worker, input_id, token)
         |> result.map_error(http_api.failure)
       }
     })
@@ -1110,6 +1206,21 @@ pub fn context(
   http_api.answer(outcome)
 }
 
+/// Name and preferences are not execution; the selection, the model, and the
+/// workspace are.
+fn changes_execution(change: http_configuration.Change) -> Bool {
+  case change {
+    http_configuration.Move(..) -> True
+    http_configuration.Edit(patch) ->
+      patch.provider_profile != None
+      || patch.model != None
+      || patch.effort != None
+      || patch.context_window != None
+      || patch.selection
+      != session_configuration.SelectionPatch(None, None, None, None)
+  }
+}
+
 pub fn patch(
   config: Config,
   registry: Subject(Message),
@@ -1126,6 +1237,27 @@ pub fn patch(
         ))
     })
     use change <- result.try(http_configuration.change(req))
+    use token <- result.try(http_api.attachment_token(req))
+    // The editor's token permits model selection, not workspace or tool changes.
+    let attachment = case change {
+      http_configuration.Edit(session_configuration.Patch(
+        None,
+        _,
+        Some(_),
+        None,
+        None,
+        None,
+        None,
+        None,
+        session_configuration.SelectionPatch(None, None, None, None),
+        None,
+      )) -> token
+      _ -> None
+    }
+    use _ <- result.try(case changes_execution(change) && attachment == None {
+      True -> http_acp.guard(registry, id)
+      False -> Ok(Nil)
+    })
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -1148,7 +1280,7 @@ pub fn patch(
     )
     use changed <- result.try(case change {
       http_configuration.Edit(patch) ->
-        session.change_configuration(worker, version, patch)
+        session.change_configuration(worker, version, patch, attachment)
         |> result.map(fn(capture) { #(capture, json.null()) })
         |> result.map_error(http_api.failure)
       http_configuration.Move(workspace, revision) -> {
@@ -1300,6 +1432,7 @@ pub fn delete(
       )
       |> result.map_error(http_api.failure),
     )
+    list.each(deleted.deleted_ids, acp_attachments.forget)
     Ok(http_api.reply(
       200,
       json.object([
@@ -1365,6 +1498,7 @@ pub fn rewind(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
     use #(checkpoint, wanted) <- result.try(
       http_api.body(req, ["checkpoint_id", "summary"], {
         use checkpoint <- decode.field(
@@ -1449,6 +1583,7 @@ pub fn upgrade(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
     use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
@@ -1538,6 +1673,7 @@ pub fn compaction(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
     use strategy <- result.try(
       http_api.body(req, ["strategy"], {
         decode.optional_field(
@@ -1613,6 +1749,7 @@ pub fn reload(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
     use target <- result.try(http_api.body(
       req,
       ["target"],

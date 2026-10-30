@@ -1,0 +1,349 @@
+//// Values an ACP editor connection supplies: its attachment token, its
+//// prompt blocks, and its stdio MCP servers. Decoding belongs to http_api;
+//// this module owns their validation, durable identity, and the text the
+//// model reads. See robot-docs/acp.md.
+
+import gleam/bit_array
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+pub type EnvVariable {
+  EnvVariable(name: String, value: String)
+}
+
+/// A stdio MCP server an editor asks the session to use. `env` values are
+/// literal secrets: they live in daemon memory only.
+pub type McpServer {
+  McpServer(
+    name: String,
+    command: String,
+    args: List(String),
+    env: List(EnvVariable),
+  )
+}
+
+/// A durable overlay server identity without literal secret values.
+pub type Identity {
+  Identity(name: String, fingerprint: String)
+}
+
+pub type Block {
+  TextBlock(text: String, annotations: Option(Dynamic), meta: Option(Dynamic))
+  ResourceLink(
+    uri: String,
+    name: String,
+    title: Option(String),
+    description: Option(String),
+    mime_type: Option(String),
+    size: Option(Int),
+    path: Option(String),
+    annotations: Option(Dynamic),
+    meta: Option(Dynamic),
+  )
+}
+
+/// The token's SHA-256 digest; the daemon never keeps the token itself.
+pub type Digest {
+  Digest(BitArray)
+}
+
+/// A canonical attachment token: 32 bytes as unpadded base64url.
+pub fn digest(token: String) -> Result(Digest, Nil) {
+  use bytes <- result.try(bit_array.base64_url_decode(token))
+  case
+    bit_array.byte_size(bytes) == 32
+    && bit_array.base64_url_encode(bytes, False) == token
+  {
+    True -> Ok(Digest(sha256(bit_array.from_string(token))))
+    False -> Error(Nil)
+  }
+}
+
+/// Constant-time comparison of two digests.
+pub fn same(left: Digest, right: Digest) -> Bool {
+  let Digest(left) = left
+  let Digest(right) = right
+  secure_compare(left, right)
+}
+
+@external(erlang, "albedo_acp", "sha256")
+fn sha256(data: BitArray) -> BitArray
+
+@external(erlang, "albedo_acp", "secure_compare")
+fn secure_compare(left: BitArray, right: BitArray) -> Bool
+
+@external(erlang, "albedo_acp", "hmac")
+fn hmac(key: BitArray, data: BitArray) -> BitArray
+
+@external(erlang, "albedo_acp", "fingerprint_key")
+fn fingerprint_key(home: String) -> Result(BitArray, String)
+
+/// Why a server list cannot be an overlay; `Conflict` is a 409.
+pub type Rejection {
+  Invalid(String)
+  Conflict(String)
+}
+
+/// Overlay names are unique, commands absolute, env names unique per server,
+/// and no name may shadow a server configured for every session.
+pub fn validate(
+  servers: List(McpServer),
+  configured: List(String),
+) -> Result(Nil, Rejection) {
+  use _ <- result.try(
+    list.try_each(servers, fn(server) {
+      use _ <- result.try(case string.starts_with(server.command, "/") {
+        True -> Ok(Nil)
+        False ->
+          Error(Invalid(
+            "MCP server " <> server.name <> " needs an absolute command path",
+          ))
+      })
+      case unique(list.map(server.env, fn(variable) { variable.name })) {
+        True -> Ok(Nil)
+        False ->
+          Error(Invalid(
+            "MCP server " <> server.name <> " repeats an environment variable",
+          ))
+      }
+    }),
+  )
+  let names = list.map(servers, fn(server) { server.name })
+  case unique(names), list.find(names, list.contains(configured, _)) {
+    False, _ -> Error(Conflict("two MCP servers share a name"))
+    True, Ok(name) ->
+      Error(Conflict("MCP server " <> name <> " is already configured"))
+    True, Error(_) -> Ok(Nil)
+  }
+}
+
+fn unique(names: List(String)) -> Bool {
+  list.length(list.unique(names)) == list.length(names)
+}
+
+/// Each server's name and keyed fingerprint, in the order supplied.
+pub fn identities(
+  home: String,
+  servers: List(McpServer),
+) -> Result(List(Identity), String) {
+  use key <- result.try(fingerprint_key(home))
+  Ok(
+    list.map(servers, fn(server) {
+      Identity(
+        server.name,
+        hmac(key, bit_array.from_string(canonical(server)))
+          |> bit_array.base64_url_encode(False),
+      )
+    }),
+  )
+}
+
+/// The fingerprinted encoding: command, args in order, env sorted by name.
+fn canonical(server: McpServer) -> String {
+  json.object([
+    #("command", json.string(server.command)),
+    #("args", json.array(server.args, json.string)),
+    #(
+      "env",
+      json.array(
+        list.sort(server.env, fn(left, right) {
+          string.compare(left.name, right.name)
+        }),
+        fn(variable) {
+          json.preprocessed_array([
+            json.string(variable.name),
+            json.string(variable.value),
+          ])
+        },
+      ),
+    ),
+  ])
+  |> json.to_string
+}
+
+/// Overlays are identical when they hold the same servers by name, whatever
+/// the order of servers or env entries.
+pub fn same_overlay(left: List(McpServer), right: List(McpServer)) -> Bool {
+  let keyed = fn(servers: List(McpServer)) {
+    list.map(servers, fn(server) { #(server.name, canonical(server)) })
+    |> dict.from_list
+  }
+  list.length(left) == list.length(right) && keyed(left) == keyed(right)
+}
+
+pub fn encode_identities(identities: List(Identity)) -> json.Json {
+  json.array(identities, fn(identity) {
+    json.object([
+      #("name", json.string(identity.name)),
+      #("fingerprint", json.string(identity.fingerprint)),
+    ])
+  })
+}
+
+/// Decode the absolute path of a `file:` URI. Other schemes return None.
+/// The URI must have an empty or `localhost` authority and no query or fragment.
+/// Decode the path once, leaving `+` unchanged.
+pub fn file_path(uri: String) -> Result(Option(String), String) {
+  case string.split_once(uri, ":") {
+    Error(_) -> Error("resource link URI has no scheme")
+    Ok(#(scheme, rest)) ->
+      case valid_scheme(scheme), string.lowercase(scheme) {
+        False, _ -> Error("resource link URI has an invalid scheme")
+        True, "file" -> local_path(rest) |> result.map(Some)
+        True, _ -> Ok(None)
+      }
+  }
+}
+
+fn valid_scheme(scheme: String) -> Bool {
+  case string.to_graphemes(scheme) {
+    [first, ..rest] ->
+      letter(first)
+      && list.all(rest, fn(char) {
+        letter(char) || digit(char) || char == "+" || char == "-" || char == "."
+      })
+    [] -> False
+  }
+}
+
+fn letter(char: String) -> Bool {
+  string.contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", char)
+}
+
+fn digit(char: String) -> Bool {
+  string.contains("0123456789", char)
+}
+
+fn local_path(rest: String) -> Result(String, String) {
+  use _ <- result.try(
+    case string.contains(rest, "?") || string.contains(rest, "#") {
+      True -> Error("file URI must not carry a query or fragment")
+      False -> Ok(Nil)
+    },
+  )
+  use encoded <- result.try(case rest {
+    "//" <> authority_and_path ->
+      case string.split_once(authority_and_path, "/") {
+        Ok(#(authority, path)) ->
+          case string.lowercase(authority) {
+            "" | "localhost" -> Ok("/" <> path)
+            _ -> Error("file URI must name a local path")
+          }
+        Error(_) -> Error("file URI has no path")
+      }
+    "/" <> _ -> Ok(rest)
+    _ -> Error("file URI must be absolute")
+  })
+  use decoded <- result.try(
+    percent_decode(encoded) |> result.replace_error("file URI has a bad escape"),
+  )
+  case string.starts_with(decoded, "/"), string.contains(decoded, "\u{0}") {
+    True, False -> Ok(decoded)
+    _, _ -> Error("file URI must decode to an absolute path")
+  }
+}
+
+@external(erlang, "albedo_acp", "percent_decode")
+fn percent_decode(path: String) -> Result(String, Nil)
+
+/// What the model reads: text verbatim, each resource link as a reference.
+/// Nothing is fetched; tools read files from disk when the model wants them.
+pub fn render(blocks: List(Block)) -> String {
+  list.map(blocks, fn(block) {
+    case block {
+      TextBlock(text:, ..) -> text
+      ResourceLink(
+        uri:,
+        name:,
+        path:,
+        title:,
+        description:,
+        mime_type:,
+        size:,
+        ..,
+      ) -> {
+        let location = case path {
+          Some(path) -> "file " <> path <> " (" <> uri <> ")"
+          None -> uri
+        }
+        let details =
+          [
+            option.map(title, fn(title) { "title: " <> title }),
+            option.map(description, fn(description) {
+              "description: " <> description
+            }),
+            option.map(mime_type, fn(mime) { "type: " <> mime }),
+            option.map(size, fn(bytes) { int.to_string(bytes) <> " bytes" }),
+          ]
+          |> option.values
+        "[Resource "
+        <> name
+        <> ": "
+        <> location
+        <> case details {
+          [] -> "]"
+          _ -> "; " <> string.join(details, ", ") <> "]"
+        }
+      }
+    }
+  })
+  |> string.join("\n")
+}
+
+/// The durable intent: every block in order with its metadata and URI.
+pub fn encode_blocks(
+  blocks: List(Block),
+  encode_dynamic: fn(Dynamic) -> json.Json,
+) -> json.Json {
+  let optional = fn(key: String, value: Option(a), encode: fn(a) -> json.Json) {
+    case value {
+      Some(value) -> [#(key, encode(value))]
+      None -> []
+    }
+  }
+  json.array(blocks, fn(block) {
+    case block {
+      TextBlock(text, annotations, meta) ->
+        json.object(
+          list.flatten([
+            [#("type", json.string("text")), #("text", json.string(text))],
+            optional("annotations", annotations, encode_dynamic),
+            optional("meta", meta, encode_dynamic),
+          ]),
+        )
+      ResourceLink(
+        uri,
+        name,
+        title,
+        description,
+        mime_type,
+        size,
+        path,
+        annotations,
+        meta,
+      ) ->
+        json.object(
+          list.flatten([
+            [
+              #("type", json.string("resource_link")),
+              #("uri", json.string(uri)),
+              #("name", json.string(name)),
+              #("path", json.nullable(path, json.string)),
+            ],
+            optional("title", title, json.string),
+            optional("description", description, json.string),
+            optional("mime_type", mime_type, json.string),
+            optional("size", size, json.int),
+            optional("annotations", annotations, encode_dynamic),
+            optional("meta", meta, encode_dynamic),
+          ]),
+        )
+    }
+  })
+}

@@ -201,7 +201,7 @@ export interface paths {
         head?: never;
         /**
          * Edit configuration or move workspace
-         * @description Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry.
+         * @description Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
          */
         patch: operations["patchSession"];
         trace?: never;
@@ -261,7 +261,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel or interrupt only this input
-         * @description Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input.
+         * @description Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input. ACP sessions require the current attachment token.
          */
         post: operations["cancelInput"];
         delete?: never;
@@ -284,6 +284,50 @@ export interface paths {
          * @description Capture run_id and through_input_order from the installed session. Retry cannot interrupt a later run or cancel newer inputs.
          */
         post: operations["interruptSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/acp-attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach this ACP connection as the session's single writer
+         * @description Attach or re-attach with the same token. 409 not_acp_session for a session created without kind acp; 409 workspace_mismatch unless workspace equals the session's canonical workspace exactly; 409 attachment_held while another token holds a live lease (never stolen); 409 session_busy when the session has an active turn and the overlay differs from the installed one (nothing changes); 409 mcp_overlay_conflict for duplicate names or names already configured globally; 409 mcp_overlay_failed when an idle replacement could not be prepared (the previous overlay and attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means publication or reload was not confirmed within 15 seconds and may still complete. An identical reattach retries a failed reload. With editor-mcp enabled, turns wait for a successful editor reattach; new ACP prompts receive 409 overlay_installed_reload_failed before admission. Failed setup releases a newly acquired lease and retains a preexisting same-token lease. An empty list removes only the editor overlay.
+         */
+        put: operations["attachACPSession"];
+        post?: never;
+        /**
+         * Release this connection's attachment
+         * @description Idempotent. Never cancels accepted inputs, the active turn, or the MCP overlay.
+         */
+        delete: operations["releaseACPSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/acp-attachment/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend this connection's attachment lease
+         * @description 409 attachment_lost when this token no longer holds the attachment (expired, released, or the daemon restarted). Renewal never re-attaches; the client must attach again.
+         */
+        post: operations["renewACPSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2226,7 +2270,7 @@ export interface components {
             path: string;
             label: string | null;
         };
-        /** @description Live fields and cursor are captured together. Extra response fields may be ignored. */
+        /** @description Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored. */
         SessionSummary: {
             id: components["schemas"]["ID"];
             name: string;
@@ -2251,6 +2295,8 @@ export interface components {
             current_progress: components["schemas"]["ToolProgress"][];
             activity: components["schemas"]["Activity"];
             cursor: components["schemas"]["Cursor"] | null;
+            /** @description Present only for ACP-owned sessions. Attachment state is read separately from the session capture. */
+            acp?: components["schemas"]["ACPState"];
         };
         /**
          * @example {
@@ -2511,9 +2557,9 @@ export interface components {
             model: components["schemas"]["ID"] | null;
             effort: string | null;
         };
-        SessionCreationRequest: components["schemas"]["NewSessionRequest"] | components["schemas"]["ForkSessionRequest"] | components["schemas"]["ChildSessionRequest"];
+        SessionCreationRequest: components["schemas"]["NewSessionRequest"] | components["schemas"]["ForkSessionRequest"] | components["schemas"]["ChildSessionRequest"] | components["schemas"]["ACPSessionRequest"];
         Creation: {
-            submitted: components["schemas"]["NewSessionIntent"] | components["schemas"]["ForkSessionIntent"] | components["schemas"]["ChildSessionIntent"];
+            submitted: components["schemas"]["NewSessionIntent"] | components["schemas"]["ForkSessionIntent"] | components["schemas"]["ChildSessionIntent"] | components["schemas"]["ACPSessionIntent"];
             resolved: {
                 workspace: components["schemas"]["Workspace"];
                 provider_profile: components["schemas"]["ID"] | null;
@@ -2875,6 +2921,98 @@ export interface components {
             }[];
             truncated: boolean;
         };
+        /** @description 32 random bytes, canonical unpadded base64url (the last character carries no stray bits). */
+        AttachmentToken: string;
+        /** @description Editor-supplied stdio MCP server. command is an absolute executable run without a shell in the session workspace; env values are literal secrets held only in daemon memory. */
+        ACPMCPServer: {
+            name: string;
+            command: string;
+            args: string[];
+            /** @description Names must be unique; duplicates are rejected. */
+            env: components["schemas"]["ACPEnvVariable"][];
+        };
+        ACPEnvVariable: {
+            name: string;
+            value: string;
+        };
+        /** @description Durable stand-in for an overlay server. The fingerprint is a keyed digest of command, args and env; literal values are never stored. */
+        ACPMCPServerIdentity: {
+            name: string;
+            fingerprint: string;
+        };
+        /** @description Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (any server failure rejects the creation with 409 mcp_overlay_failed); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md. */
+        ACPSessionRequest: {
+            /** @constant */
+            kind: "acp";
+            workspace: components["schemas"]["Workspace"];
+            mcp_servers: components["schemas"]["ACPMCPServer"][];
+        };
+        ACPSessionIntent: {
+            /** @constant */
+            kind: "acp";
+            workspace: components["schemas"]["Workspace"];
+            mcp_servers: components["schemas"]["ACPMCPServerIdentity"][];
+        };
+        /** @description Present on ACP-owned sessions. Other clients may read, stop and delete them but not submit input or change execution. */
+        ACPState: {
+            /** @enum {string} */
+            attachment: "attached" | "detached";
+        };
+        ACPAttachRequest: {
+            workspace: components["schemas"]["Workspace"];
+            mcp_servers: components["schemas"]["ACPMCPServer"][];
+        };
+        ACPLease: {
+            heartbeat_ms: number;
+            lease_ms: number;
+        };
+        ACPActiveTurn: {
+            turn_id: components["schemas"]["ID"];
+            /** @description The exclusive acp_prompt input of this turn, which session/cancel targets. Null for a turn started by system work (mail, schedule), which stays observable and busy but is never interrupted by the adapter. */
+            acp_input_id: components["schemas"]["ID"] | null;
+        };
+        ACPAttachment: {
+            session_id: components["schemas"]["ID"];
+            lease: components["schemas"]["ACPLease"];
+            cursor: components["schemas"]["Cursor"];
+            active_turn: components["schemas"]["ACPActiveTurn"] | null;
+            /** @description Accepted ACP inputs not yet consumed, in acceptance order. */
+            pending_input_ids: components["schemas"]["ID"][];
+            /** @description For every unfinished live text or thinking message at the cursor, how much had streamed before it. Reconciliation only; the client never emits this content. Installing this capture stands in for the initial snapshot reset of a fresh stream. */
+            output_boundaries: components["schemas"]["ACPOutputBoundary"][];
+            /** @description Position of the newest durable history entry at the same capture as cursor and output_boundaries (0 when there is none). Entries at or before it are history; everything later arrives on the stream after cursor. */
+            history_cutoff: components["schemas"]["Counter"];
+        };
+        ACPOutputBoundary: {
+            live_id: components["schemas"]["ID"];
+            utf8_bytes: number;
+        };
+        ACPTextBlock: {
+            /** @constant */
+            type: "text";
+            text: string;
+            annotations?: components["schemas"]["DynamicJSON"];
+            meta?: components["schemas"]["DynamicJSON"];
+        };
+        ACPResourceLinkBlock: {
+            /** @constant */
+            type: "resource_link";
+            uri: string;
+            name: string;
+            title?: string | null;
+            description?: string | null;
+            mime_type?: string | null;
+            size?: number | null;
+            annotations?: components["schemas"]["DynamicJSON"];
+            meta?: components["schemas"]["DynamicJSON"];
+        };
+        ACPPromptBlock: components["schemas"]["ACPTextBlock"] | components["schemas"]["ACPResourceLinkBlock"];
+        /** @description Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs. */
+        ACPPromptInputRequest: {
+            /** @constant */
+            kind: "acp_prompt";
+            blocks: components["schemas"]["ACPPromptBlock"][];
+        };
         /** @description Strict base64; decoded dimensions and provider constraints are validated before admission. */
         ImageUpload: {
             /** @enum {string} */
@@ -2922,7 +3060,7 @@ export interface components {
             arguments: components["schemas"]["DynamicJSON"];
             client_id?: string;
         };
-        InputRequest: components["schemas"]["MessageInputRequest"] | components["schemas"]["ContinueInputRequest"] | components["schemas"]["SkillInputRequest"] | components["schemas"]["CommandInputRequest"];
+        InputRequest: components["schemas"]["MessageInputRequest"] | components["schemas"]["ContinueInputRequest"] | components["schemas"]["SkillInputRequest"] | components["schemas"]["CommandInputRequest"] | components["schemas"]["ACPPromptInputRequest"];
         Turn: {
             id: components["schemas"]["ID"];
             /** @enum {string} */
@@ -2952,7 +3090,7 @@ export interface components {
             id: components["schemas"]["ID"];
             session_id: components["schemas"]["ID"];
             /** @enum {string} */
-            kind: "message" | "continue" | "skill" | "command";
+            kind: "message" | "continue" | "skill" | "command" | "acp_prompt";
             /** @enum {string} */
             admission: "accepted" | "rejected";
             http_status: number;
@@ -5225,6 +5363,10 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it. */
+        AttachmentToken: components["schemas"]["AttachmentToken"];
+        /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+        AttachmentTokenOptional: components["schemas"]["AttachmentToken"];
         /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
         IfMatch: components["schemas"]["ETag"];
         /** @description Conditional creation only. */
@@ -5529,6 +5671,8 @@ export interface operations {
                 search?: string;
                 archived?: boolean;
                 needs_reload?: boolean;
+                /** @description true lists only ACP-owned sessions, false only the others. Combine with workspace for an exact canonical workspace match. */
+                acp?: boolean;
                 sort?: "activity" | "frequent";
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];
@@ -5603,6 +5747,8 @@ export interface operations {
             header: {
                 /** @description Conditional creation only. */
                 "If-None-Match": components["parameters"]["IfNoneMatch"];
+                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
             };
             path: {
                 session_id: components["schemas"]["UUIDv7"];
@@ -5691,6 +5837,8 @@ export interface operations {
             header: {
                 /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
                 "If-Match": components["parameters"]["IfMatch"];
+                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
             };
             path: {
                 session_id: components["schemas"]["ID"];
@@ -5799,7 +5947,10 @@ export interface operations {
     putInput: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
+            };
             path: {
                 input_id: components["schemas"]["UUIDv7"];
                 session_id: components["schemas"]["ID"];
@@ -5848,7 +5999,10 @@ export interface operations {
     cancelInput: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
+            };
             path: {
                 input_id: components["schemas"]["ID"];
                 session_id: components["schemas"]["ID"];
@@ -5877,6 +6031,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
@@ -5914,6 +6069,114 @@ export interface operations {
             404: components["responses"]["Problem404"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    attachACPSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it. */
+                "Albedo-Attachment-Token": components["parameters"]["AttachmentToken"];
+            };
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ACPAttachRequest"];
+            };
+        };
+        responses: {
+            /** @description Attached. The cursor and active turn are one session-actor capture; follow the stream from the cursor to receive only later events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ACPAttachment"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    releaseACPSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it. */
+                "Albedo-Attachment-Token": components["parameters"]["AttachmentToken"];
+            };
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Released, or this token held no attachment. Accepted work keeps running. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    renewACPSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it. */
+                "Albedo-Attachment-Token": components["parameters"]["AttachmentToken"];
+            };
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyRequest"];
+            };
+        };
+        responses: {
+            /** @description Lease extended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];

@@ -1,6 +1,8 @@
 import albedo/clock
+import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
 import albedo/daemon/configuration
+import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
 import albedo/daemon/http_auth
@@ -78,6 +80,8 @@ pub fn start(
     |> supervisor.add(
       supervision.worker(fn() { registry.start(config, host, name) }),
     )
+    // Editor attachments and overlays: memory only, empty after a restart.
+    |> supervisor.add(supervision.worker(acp_attachments.start))
     // One daemon-wide quota poller: every account it can see, on its own
     // cadence, recorded as raw readings.
     |> supervisor.add(
@@ -626,6 +630,12 @@ fn daemon_route(
       http_sessions.cancel(registry, id, input_id, req)
     Post, ["sessions", id, "interrupt"] ->
       http_sessions.interrupt(registry, id, req)
+    Put, ["sessions", id, "acp-attachment"] ->
+      http_acp.attach(config, registry, id, req)
+    Delete, ["sessions", id, "acp-attachment"] ->
+      http_acp.release(registry, id, req)
+    Post, ["sessions", id, "acp-attachment", "renew"] ->
+      http_acp.renew(registry, id, req)
     Put, ["sessions", id, "visits", visit_id] ->
       http_sessions.visit(config, registry, id, visit_id, req)
     Get, ["sessions", id, "history"] ->
@@ -997,12 +1007,15 @@ fn protocol_server(
               "provider_auth",
               "history_rewind",
               "zstd_requests",
+              "acp_attachment",
             ],
             fn(name) {
               #(
                 name,
                 json.int(case name {
                   "session_replay" -> 2
+                  // 2: session/list filtering, history_cutoff for load.
+                  "acp_attachment" -> 3
                   _ -> 1
                 }),
               )

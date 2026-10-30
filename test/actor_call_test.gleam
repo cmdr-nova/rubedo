@@ -118,3 +118,37 @@ fn mailbox_size() -> Int
 
 @external(erlang, "albedo_actor_call_test_support", "monitor_state")
 fn monitor_state() -> #(Int, Int)
+
+pub fn waiting_for_a_definite_reply_cleans_up_on_reply_and_death_test() -> Nil {
+  let before = monitor_state()
+  actor_call.await_reply(server(answers), Ping) |> should.equal(Ok("pong"))
+  monitor_state() |> should.equal(before)
+  actor_call.await_reply(server(dies_on_call), fn(_) { Die })
+  |> should.equal(Error(actor_call.CalleeDown))
+  monitor_state() |> should.equal(before)
+}
+
+pub fn waiting_pins_delivery_to_the_monitored_incarnation_test() -> Nil {
+  let name = process.new_name("await_reply_incarnation")
+  let assert Ok(_) =
+    actor.new(Nil)
+    |> actor.on_message(fn(_, message) { answers(message) })
+    |> actor.named(name)
+    |> actor.start
+  actor_call.await_reply(process.named_subject(name), fn(reply) {
+    let assert Ok(_) = process.unregister(name)
+    let assert Ok(_) =
+      actor.new(Nil)
+      |> actor.on_message(fn(_, message) {
+        case message {
+          Ping(reply) -> process.send(reply, "replacement")
+          Die -> Nil
+        }
+        actor.continue(Nil)
+      })
+      |> actor.named(name)
+      |> actor.start
+    Ping(reply)
+  })
+  |> should.equal(Ok("pong"))
+}

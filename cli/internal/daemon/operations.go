@@ -80,7 +80,7 @@ func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, 
 	}
 	handle := &OperationHandle{id: id, kind: kind, sessionID: session}
 	handle.operation = operation{Name: "admit input", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPutInputRequestWithBody(base, session, id, "application/json", body)
+		return protocol.NewPutInputRequestWithBody(base, session, id, &protocol.PutInputParams{}, "application/json", body)
 	}, Body: json.RawMessage(payload), Policy: receiptRecovery, Handle: handle}
 	return handle, nil
 }
@@ -178,7 +178,7 @@ func validInput(input protocol.Input) error {
 		return fieldError("input identity")
 	}
 	switch input.Kind {
-	case "message", "continue", "skill", "command":
+	case "message", "continue", "skill", "command", "acp_prompt":
 	default:
 		return fieldError("input kind")
 	}

@@ -3,6 +3,9 @@
 import albedo/actor_call
 import albedo/clock
 
+import albedo/daemon/acp
+import albedo/daemon/acp_attachments
+import albedo/daemon/acp_session
 import albedo/daemon/active_output
 import albedo/daemon/bus
 import albedo/daemon/context_snapshot
@@ -222,12 +225,17 @@ pub type Message {
   ChangeConfiguration(
     session_configuration.Version,
     session_configuration.Patch,
+    Option(acp.Digest),
     Subject(Result(Unobserved, String)),
   )
   InterruptCaptured(Option(String), Int, Subject(Result(Interruption, String)))
   Abort(String)
   Submit(Submission, Subject(Result(Bool, SubmissionError)))
-  CancelInput(String, Subject(Result(InputCancellation, String)))
+  CancelInput(
+    String,
+    Option(acp.Digest),
+    Subject(Result(InputCancellation, String)),
+  )
   ReadCommands(
     Subject(Result(#(List(command.Command), command.Context), String)),
   )
@@ -381,6 +389,19 @@ pub type Message {
     operations.Request,
     Submission,
     Subject(Result(operations.Receipt, String)),
+  )
+  /// Recheck the ACP lease at admission, inside its ordering authority.
+  AdmitACP(
+    operations.Request,
+    Submission,
+    acp.Digest,
+    Subject(Result(operations.Receipt, String)),
+  )
+  PublishACPOverlay(
+    acp.Digest,
+    Int,
+    Option(acp_session.Candidate),
+    Subject(Result(Nil, acp_session.Failure)),
   )
 }
 
@@ -579,8 +600,9 @@ pub fn submit(
 pub fn cancel_input(
   session: Session,
   input_id: String,
+  digest: Option(acp.Digest),
 ) -> Result(InputCancellation, String) {
-  actor.call(session, 5000, CancelInput(input_id, _))
+  actor.call(session, 5000, CancelInput(input_id, digest, _))
 }
 
 /// This session's materialized command catalog and the context that runs them.
@@ -654,8 +676,14 @@ pub fn change_configuration(
   session: Session,
   expected: session_configuration.Version,
   patch: session_configuration.Patch,
+  attachment: Option(acp.Digest),
 ) -> Result(Capture, String) {
-  actor.call(session, 30_000, ChangeConfiguration(expected, patch, _))
+  actor.call(session, 30_000, ChangeConfiguration(
+    expected,
+    patch,
+    attachment,
+    _,
+  ))
   |> result.try(fn(observe) { observe() })
 }
 
@@ -1400,15 +1428,21 @@ fn handle(
         }
       }
     }
-    ChangeConfiguration(expected, patch, reply) -> {
-      let #(state, changed) =
-        session_configure.change(
-          state,
-          session_configure.Conditional(expected, patch),
-        )
-      case changed {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(_) -> answer(state, reply, capture_state(state))
+    ChangeConfiguration(expected, patch, attachment, reply) -> {
+      // Recheck ownership in the actor: the lease can expire after HTTP validation.
+      case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
+        Some(False) -> answer(state, reply, Error("attachment_lost"))
+        _ -> {
+          let #(state, changed) =
+            session_configure.change(
+              state,
+              session_configure.Conditional(expected, patch),
+            )
+          case changed {
+            Error(error) -> answer(state, reply, Error(error))
+            Ok(_) -> answer(state, reply, capture_state(state))
+          }
+        }
       }
     }
     Resume -> actor.continue(begin_workspace_probe(state, ResumeStart))
@@ -1464,6 +1498,56 @@ fn handle(
     StartQueued -> actor.continue(start_queued(state))
     AdmitOperation(operation, submission, reply) ->
       admit_operation(state, operation, submission, reply)
+    AdmitACP(operation, submission, digest, reply) ->
+      case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
+        False, _ -> answer(state, reply, Error("attachment_lost"))
+        True, Error(reason) -> answer(state, reply, Error(reason))
+        True, Ok(_) -> admit_operation(state, operation, submission, reply)
+      }
+    PublishACPOverlay(digest, generation, candidate, reply) -> {
+      let pending = acp_attachments.read(state.info.id).0.reload_pending
+      case
+        candidate,
+        pending,
+        busy(state) || state.booting != None || replacing_kernel(state)
+      {
+        None, False, _ -> answer(state, reply, Ok(Nil))
+        _, _, True -> answer(state, reply, Error(acp_session.Busy))
+        _, _, False -> {
+          let published = case candidate {
+            Some(candidate) ->
+              acp_session.publish(
+                runtime.ledger(state.host),
+                state.info.id,
+                digest,
+                generation,
+                candidate,
+              )
+            None ->
+              case acp_attachments.holds(state.info.id, digest) {
+                True -> Ok(Nil)
+                False -> Error(acp_session.AttachmentChanged)
+              }
+          }
+          case published {
+            Error(reason) -> answer(state, reply, Error(reason))
+            Ok(_) -> {
+              let #(state, outcome) =
+                session_extensions.reload(state, "editor MCP overlay replaced")
+              answer(
+                state,
+                reply,
+                outcome
+                  |> result.map(fn(_) {
+                    acp_attachments.reloaded(state.info.id)
+                  })
+                  |> result.map_error(acp_session.ReloadFailed),
+              )
+            }
+          }
+        }
+      }
+    }
     Abort(id) ->
       case turn.owner(state.activity, id) {
         Some(run) if run.cancelled -> {
@@ -1498,59 +1582,16 @@ fn handle(
       actor.continue(state)
     }
     ReadSelection(reply) -> answer(state, reply, model_selection(state.info))
-    CancelInput(id, reply) -> {
-      let #(selected, remaining) =
-        list.partition(state.steering, fn(submission) {
-          submission.operation_id == Some(id)
-        })
-      case list.length(remaining) != list.length(state.steering) {
-        True ->
-          case
-            operations.cancel_inputs(
-              runtime.ledger(state.host),
-              state.info.id,
-              turn.operations(selected),
-            )
-          {
-            Error(error) -> answer(state, reply, Error(error))
-            Ok(_) ->
-              answer(
-                session_state.State(..state, steering: remaining)
-                  |> session_submission.refresh_ids([id])
-                  |> session_state.announce,
-                reply,
-                Ok(Cancelled),
-              )
-          }
-        False ->
-          case turn.running(state.activity), state.active_submissions {
-            Some(run), [submission] if submission.operation_id == Some(id) -> {
-              interrupt_kernel(state)
-              let _ = clock.send_after(state.self, 2500, Abort(run.id))
-              answer(
-                session_state.State(..state, activity: cancel_turn(state))
-                  |> session_state.announce,
-                reply,
-                Ok(InterruptRequested),
-              )
-            }
-            Some(_), submissions ->
-              answer(
-                state,
-                reply,
-                Ok(
-                  case
-                    list.any(submissions, fn(submission) {
-                      submission.operation_id == Some(id)
-                    })
-                  {
-                    True -> SharedRunning
-                    False -> NotPending
-                  },
-                ),
-              )
-            _, _ -> answer(state, reply, Ok(NotPending))
-          }
+    CancelInput(id, digest, reply) -> {
+      case
+        acp_session.authorize_cancellation(
+          runtime.ledger(state.host),
+          state.info.id,
+          digest,
+        )
+      {
+        Ok(_) -> cancel_input_in(state, id, reply)
+        Error(reason) -> answer(state, reply, Error(reason))
       }
     }
     InterruptCaptured(run_id, through_order, reply) -> {
@@ -2019,7 +2060,10 @@ fn handle(
     DrainSteering(id, reply) ->
       case
         turn.live(state.activity, id),
-        list.partition(state.steering, turn.steers)
+        case turn.exclusive(state.active_submissions) {
+          True -> #([], state.steering)
+          False -> list.partition(state.steering, turn.steers)
+        }
       {
         False, _ -> answer(state, reply, Error("cancelled"))
         True, #([], _) -> answer(state, reply, Ok([]))
@@ -2804,6 +2848,10 @@ fn discard(path: String) -> Nil
 fn prepare_submission(
   state: State,
 ) -> Result(#(State, runtime.Prepared, extension.Upstream), SubmissionError) {
+  use _ <- result.try(
+    editor_ready(state)
+    |> result.map_error(Rejected),
+  )
   use state <- result.try(
     session_history.ensure_history(state) |> result.map_error(Rejected),
   )
@@ -3722,6 +3770,9 @@ fn prepare_turn_pipeline(
       )
     None -> []
   }
+  // What stays queued waits for this turn to end: an ACP prompt starts a
+  // turn of its own.
+  let #(submissions, waiting) = turn.next_batch(submissions)
   let accepted =
     list.append(recovered, session_submission.inputs(submissions))
     |> with_notice(state.notice)
@@ -3751,12 +3802,26 @@ fn prepare_turn_pipeline(
       session_state.State(
         ..state,
         notice: None,
-        steering: [],
+        steering: waiting,
         active_submissions: submissions,
         blocked_until: 0,
       )
     }
   Ok(#(state, kernel, client, history, run_id))
+}
+
+fn editor_ready(state: State) -> Result(Nil, String) {
+  let ledger = runtime.ledger(state.host)
+  use selected <- result.try(selection.enabled(
+    ledger,
+    runtime.installed(state.host),
+    runtime.base_defaults(state.host),
+    state.info.id,
+  ))
+  let enabled = list.any(selected, fn(item) { item.name == "editor-mcp" })
+  use _ <- result.try(acp_session.ready(ledger, state.info.id, enabled))
+  acp_session.resolve_overlay(ledger, state.info.id, enabled)
+  |> result.replace(Nil)
 }
 
 fn start_now(
@@ -4701,6 +4766,31 @@ pub fn admit_durable(
   actor.call(worker, 15_000, AdmitOperation(operation, submission, _))
 }
 
+pub fn admit_acp(
+  worker: Session,
+  operation: operations.Request,
+  submission: Submission,
+  digest: acp.Digest,
+) -> Result(operations.Receipt, String) {
+  actor.call(worker, 15_000, AdmitACP(operation, submission, digest, _))
+}
+
+pub fn publish_acp_overlay(
+  worker: Session,
+  digest: acp.Digest,
+  generation: Int,
+  candidate: Option(acp_session.Candidate),
+) -> Result(Nil, acp_session.Failure) {
+  actor_call.try_call(worker, 15_000, PublishACPOverlay(
+    digest,
+    generation,
+    candidate,
+    _,
+  ))
+  |> result.map_error(fn(_) { acp_session.Uncertain })
+  |> result.flatten
+}
+
 pub fn continuation(client: String, operation_id: String) -> Submission {
   Submission(
     "",
@@ -4963,5 +5053,65 @@ fn forget_recomputed_context(state: State) -> State {
   case state.kernel {
     None -> session_state.State(..state, context: session_state.unprepared())
     Some(_) -> state
+  }
+}
+
+fn cancel_input_in(
+  state: State,
+  id: String,
+  reply: Subject(Result(InputCancellation, String)),
+) -> actor.Next(session_state.State(Message), Message) {
+  let #(selected, remaining) =
+    list.partition(state.steering, fn(submission) {
+      submission.operation_id == Some(id)
+    })
+  case list.length(remaining) != list.length(state.steering) {
+    True ->
+      case
+        operations.cancel_inputs(
+          runtime.ledger(state.host),
+          state.info.id,
+          turn.operations(selected),
+        )
+      {
+        Error(error) -> answer(state, reply, Error(error))
+        Ok(_) ->
+          answer(
+            session_state.State(..state, steering: remaining)
+              |> session_submission.refresh_ids([id])
+              |> session_state.announce,
+            reply,
+            Ok(Cancelled),
+          )
+      }
+    False ->
+      case turn.running(state.activity), state.active_submissions {
+        Some(run), [submission] if submission.operation_id == Some(id) -> {
+          interrupt_kernel(state)
+          let _ = clock.send_after(state.self, 2500, Abort(run.id))
+          answer(
+            session_state.State(..state, activity: cancel_turn(state))
+              |> session_state.announce,
+            reply,
+            Ok(InterruptRequested),
+          )
+        }
+        Some(_), submissions ->
+          answer(
+            state,
+            reply,
+            Ok(
+              case
+                list.any(submissions, fn(submission) {
+                  submission.operation_id == Some(id)
+                })
+              {
+                True -> SharedRunning
+                False -> NotPending
+              },
+            ),
+          )
+        _, _ -> answer(state, reply, Ok(NotPending))
+      }
   }
 }

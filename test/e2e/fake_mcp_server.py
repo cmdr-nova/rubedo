@@ -31,6 +31,14 @@ CONTROL = Path(os.environ.get("FAKE_MCP_CONTROL") or "/nonexistent")
 MODERN = "2026-07-28"
 
 
+REVISIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
+STRICT = os.environ.get("FAKE_MCP_STRICT") == "1"
+REFUSE = os.environ.get("FAKE_MCP_REFUSE_INITIALIZE") == "1"
+RECORD = os.environ.get("FAKE_MCP_RECORD")
+if os.environ.get("FAKE_MCP_PIDFILE"):
+    Path(os.environ["FAKE_MCP_PIDFILE"]).write_text(str(os.getpid()))
+
+
 def control(name):
     path = CONTROL / name
     return path.read_text() if path.exists() else None
@@ -46,6 +54,29 @@ def record(method):
     if CONTROL.exists():
         with (CONTROL / "seen").open("a") as seen:
             seen.write(f"{method}\n")
+
+
+def initialized(params):
+    """The answer to an initialize, under the opt-in modes above."""
+    if REFUSE:
+        return None, {"code": -32603, "message": "initialize refused"}
+    if not STRICT:
+        return {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "fake", "version": "1"},
+        }, None
+    version = params.get("protocolVersion")
+    if version not in REVISIONS:
+        return None, {
+            "code": -32602,
+            "message": f"unsupported protocolVersion: {version!r}",
+        }
+    return {
+        "protocolVersion": version,
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "fake", "version": "1"},
+    }, None
 
 
 def reply(id, result=None, error=None):
@@ -82,14 +113,12 @@ for line in sys.stdin:
         time.sleep(float(control("delay") or 0))
         while control("hold") is not None:
             time.sleep(0.05)
-        reply(
-            id,
-            {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "fake", "version": "1"},
-            },
-        )
+        params = message.get("params") or {}
+        if RECORD:
+            with open(RECORD, "a") as record_file:
+                record_file.write(json.dumps(params) + chr(10))
+        result, error = initialized(params)
+        reply(id, result, error=error)
     elif method == "tools/list":
         tools = control("tools")
         reply(id, {"tools": json.loads(tools) if tools else TOOLS})
@@ -108,6 +137,11 @@ for line in sys.stdin:
                             {
                                 "echoed": arguments.get("message"),
                                 "secret": os.environ.get("FAKE_SECRET"),
+                                **(
+                                    {"cwd": os.getcwd()}
+                                    if os.environ.get("FAKE_REPORT_CWD")
+                                    else {}
+                                ),
                                 "ambient": os.environ.get("ALBEDO_MCP_AMBIENT"),
                             }
                         ),
@@ -120,6 +154,7 @@ for line in sys.stdin:
     else:
         reply(id, error={"code": -32601, "message": "method not found"})
 
-Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed")
+if os.environ.get("FAKE_MCP_CLOSED"):
+    Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed")
 if MODE == "deaf":
     time.sleep(120)

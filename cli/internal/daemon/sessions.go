@@ -176,8 +176,12 @@ func patchSession(ctx context.Context, conn *Connection, id, etag string, body a
 	if err != nil {
 		return Session{}, err
 	}
+	return patchSessionWithHeaders(ctx, conn, id, headers, body)
+}
+
+func patchSessionWithHeaders(ctx context.Context, conn *Connection, id string, headers http.Header, body any) (Session, error) {
 	var result Session
-	err = executeMutation(ctx, conn, operation{Name: "edit session configuration", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+	err := executeMutation(ctx, conn, operation{Name: "edit session configuration", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPatchSessionRequestWithBody(base, id, &protocol.PatchSessionParams{View: "configuration", IfMatch: headers.Get("If-Match")}, "application/merge-patch+json", body)
 	}, Headers: headers, Body: body, Policy: authRecovery}, []int{200}, func(data []byte, _ int) error {
 		var change protocol.SessionChange

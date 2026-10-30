@@ -21,6 +21,12 @@ phase is display metadata, not a failed connection. before live status is
 known, enter preserves the draft; superseded status replies cannot unblock
 it. starting a new turn does not require `/compact` to change the old phase.
 
+## ACP sessions
+
+ACP creation commits the `sessions.acp` marker and `acp_overlay_identities` together. The marker survives a restart. While it is set, the session accepts input only as `acp_prompt` from the current attachment. `turn.next_batch` runs each ACP input as its own turn.
+
+`daemon/acp_attachments.gleam` owns the in-memory attachments and overlays. `daemon/http_acp.gleam` owns the routes and their authorization. The [ACP reference](acp.md) covers leases, resume, history loading, and restart behavior.
+
 ## Live status without a poll
 
 `GET /sessions/{session_id}?view=status` answers the live facts alone: `id`,

@@ -753,12 +753,14 @@ This operation has no automatic replay after transport loss.
 ### Input admission and outcomes
 
 `PUT /sessions/{session_id}/inputs/{input_id}` uses a client UUIDv7. The body
-has optional `client_id` for echo correlation and exactly one variant:
+has exactly one variant. Ordinary input variants accept optional `client_id`
+for echo correlation; `acp_prompt` does not:
 
 | `kind` | Fields |
 | --- | --- |
 | `message` | `text`; optional `images`, up to ten, each with `mime_type` and base64 `data`; optional `pastes`, up to twenty texts |
 | `continue` | No content fields |
+| `acp_prompt` | Ordered `text` and `resource_link` blocks; requires the current ACP attachment token |
 | `skill` | `candidate_id`, `catalog_revision`, and `arguments` as text |
 | `command` | `command_id` and typed `arguments`; only a catalog entry with `delivery: "input"` |
 
@@ -823,6 +825,12 @@ Recovery queries the same input URI and may resend the exact same PUT within
 the caller's deadline. `404` means unknown at the time of the read, not safe
 to invent another ID. `410` stops automatic recovery and keeps an unresolved
 UI row. A matching durable event can still reconcile that row later.
+
+### ACP sessions and attachments
+
+ACP input and session creation send an attachment token in the `Albedo-Attachment-Token` header, in addition to the daemon's auth token. The daemon keeps only a digest of each token, in memory, so a restart clears every attachment. Session creation stores HMAC-SHA256 fingerprints of the editor's MCP servers. A retried creation can match the original request without the daemon storing the editor's credentials.
+
+[OpenAPI](openapi.yaml) defines the routes. The [ACP reference](../robot-docs/acp.md) defines ownership, leases, and recovery.
 
 ### Targeted cancellation and interruption
 

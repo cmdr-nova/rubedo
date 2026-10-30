@@ -1,6 +1,8 @@
 -module(albedo_mcp).
 -export([check_candidate/3]).
 
+-export([prepare_overlay/4, probe_overlay/2]).
+
 -export([prepare/5, definitions/1, context/1, offline/1, sign_in/1, observe/3, only/2, observer/1, closer/1,
          call/3, close/1, url_allowed/1, validate_settings/3]).
 
@@ -32,6 +34,55 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save) ->
         end
     catch
         _:_ -> {error, <<"MCP configuration is invalid">>}
+    end.
+
+%% An editor's servers for one session (see robot-docs/acp.md). Every one
+%% must start and answer discovery, or none is kept: unlike configured
+%% servers, a partial overlay is a failure. `env` values are literal and stay
+%% in memory, passed through the same secrets map creds.json fills.
+prepare_overlay(ServersJson, Workspace, Lookup, Save) ->
+    try
+        Servers = json:decode(ServersJson),
+        true = is_list(Servers),
+        Candidates = [overlay_candidate(Server, Workspace) || Server <- Servers],
+        case join_overlay(Candidates, [], {Lookup, Save}) of
+            {ok, Joined} -> finish(Joined, [], ?DEFAULT_RETRY_MS);
+            Error -> Error
+        end
+    catch
+        _:_ -> {error, <<"editor MCP servers are invalid">>}
+    end.
+
+overlay_candidate(#{<<"name">> := Name, <<"command">> := Command, <<"args">> := Args,
+                    <<"env">> := Env}, Workspace)
+        when is_binary(Name), is_binary(Command), is_list(Args), is_list(Env) ->
+    Literal = maps:from_list([{N, V} || #{<<"name">> := N, <<"value">> := V} <- Env,
+                                        is_binary(N), is_binary(V)]),
+    Config = #{<<"type">> => <<"stdio">>, <<"command">> => Command, <<"args">> => Args,
+               <<"cwd">> => Workspace},
+    {Name, Config, #{<<"env">> => Literal}}.
+
+%% Probe with no saved catalogue or global writes. A rejected candidate owns
+%% no cache entries, and every connection closes before returning its values.
+probe_overlay(ServersJson, Workspace) ->
+    try
+        Candidates = [overlay_candidate(Server, Workspace) || Server <- json:decode(ServersJson)],
+        Cache = {fun(_, _) -> none end, fun(_, _, _) -> nil end},
+        case join_overlay(Candidates, [], Cache) of
+            {ok, Joined} ->
+                try
+                    {ok, [{Name, fingerprint(Config, Secrets), encode_catalogue(Catalogue)}
+                          || {Name, Config, Secrets, Catalogue, _} <- Joined]}
+                after close_joined(Joined) end;
+            Error -> Error
+        end
+    catch _:_ -> {error, <<"editor MCP servers are invalid">>} end.
+
+join_overlay([], Joined, _) -> {ok, lists:reverse(Joined)};
+join_overlay([{Name, Config, Secrets} | Rest], Joined, Cache) ->
+    case join_with_secrets(Name, Config, Secrets, Cache) of
+        {ok, Joining} -> join_overlay(Rest, [Joining | Joined], Cache);
+        _ -> close_joined(Joined), {error, <<"editor MCP server ", Name/binary, " did not start">>}
     end.
 
 open_servers(Candidates, Preferences, Retry, Cache) ->
@@ -66,23 +117,25 @@ join(Name, Config, {Lookup, Save}) when is_binary(Name), is_map(Config) ->
         true ->
             case albedo_mcp_credentials:server(Name) of
                 {ok, Secrets} ->
-                    Fingerprint = fingerprint(Config, Secrets),
-                    case saved(Lookup(Name, Fingerprint)) of
-                        {ok, Catalogue} ->
-                            {ok, {Name, Config, Secrets, Catalogue, {check, Catalogue, Fingerprint, Save}}};
-                        none ->
-                            case connect(Name, Config, Secrets) of
-                                {ok, Server, Catalogue} ->
-                                    Save(Name, Fingerprint, encode_catalogue(Catalogue)),
-                                    {ok, {Name, Config, Secrets, Catalogue,
-                                          {connected, Server, Fingerprint, Save}}};
-                                Unavailable -> Unavailable
-                            end
-                    end;
+                    join_with_secrets(Name, Config, Secrets, {Lookup, Save});
                 Error -> Error
             end
     end;
 join(_, _, _) -> {error, <<"MCP server configuration is invalid">>}.
+
+join_with_secrets(Name, Config, Secrets, {Lookup, Save}) ->
+    Fingerprint = fingerprint(Config, Secrets),
+    case saved(Lookup(Name, Fingerprint)) of
+        {ok, Catalogue} ->
+            {ok, {Name, Config, Secrets, Catalogue, {check, Catalogue, Fingerprint, Save}}};
+        none ->
+            case connect(Name, Config, Secrets) of
+                {ok, Server, Catalogue} ->
+                    Save(Name, Fingerprint, encode_catalogue(Catalogue)),
+                    {ok, {Name, Config, Secrets, Catalogue, {connected, Server, Fingerprint, Save}}};
+                Unavailable -> Unavailable
+            end
+    end.
 
 %% Close what `join` connected before any connector took it over.
 close_joined(Joined) ->

@@ -97,6 +97,7 @@ fn installed() -> Config {
       lcm.extension(),
       notes.extension(),
       mcp.configured_extension(),
+      mcp.editor_extension(),
       remote.extension(),
       colab.extension(),
       browser.extension(),
@@ -116,7 +117,7 @@ fn installed() -> Config {
       "models", "openai", "codex", "antigravity", "opencode-go", "opencode-zen",
       "bedrock", "claude", "vertex", "rolling", "snapcompact-memory",
       "lcm-memory", "notes", "remote", "browser", "warm", "exa", "perplexity",
-      "mistral", "web-search",
+      "mistral", "web-search", "editor-mcp", "editor-mcp",
     ],
   )
 }
