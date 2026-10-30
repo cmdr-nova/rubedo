@@ -492,12 +492,22 @@ class Job(JobOutput):
 
     async def _wait(self) -> Job:
         """Wait for the job. An await cut short (an interrupted cell, a
-        wait_for deadline) never delivered the result, so the job still wakes
-        the session when it ends."""
+        wait_for deadline) never delivered the result and did not stop the
+        job, so the cell says so, and the job still wakes the session when it
+        ends."""
         self._waiters += 1
         try:
             await asyncio.shield(self.task)
             self._awaited = True
+        except asyncio.CancelledError:
+            if self.traced and not self.task.done():
+                print(
+                    f"\n[job {self.id} is still running: {self._facts()['command']}. "
+                    "the interrupted await did not stop it, and it wakes the session "
+                    f"when it ends; jobs[{self.id!r}] reaches it, "
+                    f"await jobs[{self.id!r}].stop() ends it]"
+                )
+            raise
         finally:
             self._waiters -= 1
             if self.task.done():

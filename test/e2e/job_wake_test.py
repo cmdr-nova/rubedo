@@ -75,7 +75,7 @@ class JobWakeCase(unittest.TestCase):
                 program = (
                     f"open({str(self.job_gate)!r}, 'rb').read(1); print('wake-done')"
                 )
-                code = f"import sys\njob = run(sys.executable, '-c', {program!r})\nawait job"
+                code = f"import sys\nawait run(sys.executable, '-c', {program!r})"
                 return Reply(
                     "python", tool_arguments={"code": code, "timeout_ms": 1500}
                 )
@@ -237,14 +237,19 @@ class JobWakeTests(JobWakeCase):
 
     def test_an_await_cut_short_by_the_cell_deadline_still_wakes(self):
         session = self.start_blocked_job("await a slow job past its cell deadline")
-        statuses = [
-            json.loads(part["value"])["status"]
+        results = [
+            json.loads(part["value"])
             for entry in self.app.history(session)["items"]
             if entry["kind"] == "tool_result"
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ]
-        self.assertEqual(statuses, ["interrupted"])
+        self.assertEqual([result["status"] for result in results], ["interrupted"])
+        # The await never bound the handle; the cell says the job runs on and
+        # where to reach it.
+        job = self.job_api(session, "recent")["items"][0]["id"]
+        self.assertIn(f"job {job} is still running", results[0]["output"])
+        self.assertIn(f"jobs[{job!r}]", results[0]["output"])
         gate = self.job_gate
         assert gate is not None
         wait_for(lambda: release_fifo(gate))
