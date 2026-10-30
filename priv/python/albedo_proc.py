@@ -224,8 +224,10 @@ def table() -> list[tuple[int, int, int, bool]] | None:
             processes.append(
                 (int(entry), int(fields[1]), int(fields[2]), fields[0] == b"Z")
             )
-        except FileNotFoundError:
-            continue  # process exited while enumerating
+        except (FileNotFoundError, ProcessLookupError):
+            # Exited while enumerating: Linux answers ESRCH, not ENOENT, to a
+            # read of a stat file whose process went after the open.
+            continue
         except (OSError, IndexError, ValueError):
             return None  # an incomplete view cannot prove the group empty
     return processes
