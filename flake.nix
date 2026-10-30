@@ -21,11 +21,11 @@
       flake = false;
     };
 
-    # tg, the Tangled CLI (okami.mom's fork of alyraffauf/tg), for the dev shell.
+    # tg, the Tangled CLI, for the dev shell.
     # A source input built with its own nix/tg.nix: its flake would bring
     # uv2nix and git-hooks into this lock for one Go binary.
     tg = {
-      url = "git+https://tangled.org/okami.mom/tg";
+      url = "git+https://tangled.org/aly.codes/tg";
       flake = false;
     };
   };

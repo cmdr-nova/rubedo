@@ -16,6 +16,7 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
 from urllib.parse import parse_qs, urlencode, urlparse
 
 
@@ -88,7 +89,10 @@ class AuthServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server: AuthServer
+
+    @property
+    def auth_server(self) -> AuthServer:
+        return cast(AuthServer, self.server)
 
     def log_message(self, format, *args):
         pass
@@ -96,9 +100,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
-        self.server.seen.append({"path": url.path, "query": query})
+        self.auth_server.seen.append({"path": url.path, "query": query})
         if url.path == "/.well-known/oauth-authorization-server":
-            issuer = self.server.issuer
+            issuer = self.auth_server.issuer
             return self.json(
                 200,
                 {
@@ -116,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json(404, {"error": "not_found"})
 
     def authorize(self, query):
-        client = self.server.clients.get(query.get("client_id"))
+        client = self.auth_server.clients.get(query.get("client_id"))
         if (
             client is None
             or query.get("redirect_uri") not in client["redirect_uris"]
@@ -126,12 +130,12 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.json(400, {"error": "invalid_request"})
         code = secrets.token_hex(8)
-        self.server.codes[code] = query
+        self.auth_server.codes[code] = query
         location = (
             query["redirect_uri"]
             + "?"
             + urlencode(
-                {"code": code, "state": query["state"], "iss": self.server.issuer}
+                {"code": code, "state": query["state"], "iss": self.auth_server.issuer}
             )
         )
         self.send_response(302)
@@ -144,22 +148,22 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         if url.path == "/register":
             request = json.loads(body)
-            self.server.seen.append({"path": url.path, "body": request})
-            client = f"client-{len(self.server.clients) + 1}"
-            self.server.clients[client] = request
+            self.auth_server.seen.append({"path": url.path, "body": request})
+            client = f"client-{len(self.auth_server.clients) + 1}"
+            self.auth_server.clients[client] = request
             return self.json(
                 201,
                 {"client_id": client, "token_endpoint_auth_method": "none", **request},
             )
         if url.path == "/token":
             form = {key: values[0] for key, values in parse_qs(body.decode()).items()}
-            self.server.seen.append({"path": url.path, "body": form})
+            self.auth_server.seen.append({"path": url.path, "body": form})
             return self.token(form)
         self.json(404, {"error": "not_found"})
 
     def token(self, form):
         if form.get("grant_type") == "authorization_code":
-            grant = self.server.codes.pop(form.get("code"), None)
+            grant = self.auth_server.codes.pop(form.get("code"), None)
             verifier = form.get("code_verifier", "")
             challenge = (
                 base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -176,16 +180,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(400, {"error": "invalid_grant"})
             scope = grant.get("scope", "")
             return self.json(
-                200, self.server.issue(grant["client_id"], scope, grant["resource"])
+                200,
+                self.auth_server.issue(grant["client_id"], scope, grant["resource"]),
             )
         if form.get("grant_type") == "refresh_token":
-            with self.server.lock:
-                grant = self.server.refresh.pop(form.get("refresh_token"), None)
+            with self.auth_server.lock:
+                grant = self.auth_server.refresh.pop(form.get("refresh_token"), None)
             if grant is None or grant["resource"] != form.get("resource"):
                 return self.json(400, {"error": "invalid_grant"})
             return self.json(
                 200,
-                self.server.issue(grant["client"], grant["scope"], grant["resource"]),
+                self.auth_server.issue(
+                    grant["client"], grant["scope"], grant["resource"]
+                ),
             )
         self.json(400, {"error": "unsupported_grant_type"})
 

@@ -19,6 +19,7 @@ Every request it receives is kept in ``seen`` for the test to inspect.
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
 
 SESSION = "fake-session-1"
 MODERN = "2026-07-28"
@@ -85,13 +86,16 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server: Server
+
+    @property
+    def mcp_server(self) -> Server:
+        return cast(Server, self.server)
 
     def log_message(self, format, *args):
         pass
 
     def record(self, message):
-        self.server.seen.append(
+        self.mcp_server.seen.append(
             {
                 "verb": self.command,
                 "session": self.headers.get("mcp-session-id"),
@@ -107,12 +111,12 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def metadata_url(self):
-        return f"{self.server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-resource/mcp"
+        return f"{self.mcp_server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-resource/mcp"
 
     def refused(self, message=None):
         """Answers 401 or 403 when OAuth is on and the token cannot do
         this; False when the request may go on."""
-        oauth = self.server.oauth
+        oauth = self.mcp_server.oauth
         if oauth is None:
             return False
         header = self.headers.get("authorization") or ""
@@ -143,16 +147,16 @@ class Handler(BaseHTTPRequestHandler):
         self.record(None)
         if self.refused():
             return
-        if self.server.modern:
+        if self.mcp_server.modern:
             return self.empty(405)
         self.empty(200 if self.headers.get("mcp-session-id") else 400)
 
     def do_GET(self):
-        oauth = self.server.oauth
+        oauth = self.mcp_server.oauth
         if oauth and self.path == "/.well-known/oauth-protected-resource/mcp":
             body = json.dumps(
                 {
-                    "resource": self.server.url,
+                    "resource": self.mcp_server.url,
                     "authorization_servers": [oauth.issuer],
                     "scopes_supported": ["read"],
                 }
@@ -165,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
         self.record(None)
         if self.refused():
             return
-        if self.server.modern or not self.server.get:
+        if self.mcp_server.modern or not self.mcp_server.get:
             return self.empty(405)
         if self.headers.get("mcp-session-id") != SESSION:
             return self.empty(400)
@@ -176,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         self.stream(prefix="listen")
 
     def resume(self, last):
-        events = self.server.replay.pop(last.rsplit("-", 1)[0], None)
+        events = self.mcp_server.replay.pop(last.rsplit("-", 1)[0], None)
         if events is None:
             return self.empty(404)
         self.start_events()
@@ -186,17 +190,17 @@ class Handler(BaseHTTPRequestHandler):
     def stream(self, prefix, tag=None):
         """Writes pushed messages until the server stops."""
         count = 0
-        with self.server.answered:
-            self.server.streams += 1
-            self.server.answered.notify_all()
+        with self.mcp_server.answered:
+            self.mcp_server.streams += 1
+            self.mcp_server.answered.notify_all()
         while True:
-            with self.server.answered:
-                self.server.answered.wait_for(
-                    lambda: self.server.outbox or self.server.stopping, 1
+            with self.mcp_server.answered:
+                self.mcp_server.answered.wait_for(
+                    lambda: self.mcp_server.outbox or self.mcp_server.stopping, 1
                 )
-                if self.server.stopping:
+                if self.mcp_server.stopping:
                     return
-                messages, self.server.outbox[:] = list(self.server.outbox), []
+                messages, self.mcp_server.outbox[:] = list(self.mcp_server.outbox), []
             for message in messages:
                 count += 1
                 if tag is not None:
@@ -215,20 +219,20 @@ class Handler(BaseHTTPRequestHandler):
         self.record(message)
         if self.refused(message):
             return
-        if self.server.modern:
+        if self.mcp_server.modern:
             return self.modern(message)
         method, id = message.get("method"), message.get("id")
         if method is None:
-            with self.server.answered:
-                self.server.answers[id] = message
-                self.server.answered.notify_all()
+            with self.mcp_server.answered:
+                self.mcp_server.answers[id] = message
+                self.mcp_server.answered.notify_all()
             return self.accepted()
         if id is None:
             if method == "notifications/cancelled":
                 key = ("cancelled", message["params"]["requestId"])
-                with self.server.answered:
-                    self.server.answers[key] = message
-                    self.server.answered.notify_all()
+                with self.mcp_server.answered:
+                    self.mcp_server.answers[key] = message
+                    self.mcp_server.answered.notify_all()
             return self.accepted()
         if method == "initialize":
             return self.json(
@@ -255,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def page(self, message):
         cursor = (message.get("params") or {}).get("cursor")
-        tools = self.server.tools
+        tools = self.mcp_server.tools
         if cursor is None and len(tools) > 1:
             return {"tools": tools[:1], "nextCursor": "page-2"}
         return {"tools": tools[1:] if cursor else tools}
@@ -265,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         message = params["arguments"].get("message")
         if message == "hang":
             # Answer nothing until the client cancels the request.
-            self.server.answer(("cancelled", id), timeout=20)
+            self.mcp_server.answer(("cancelled", id), timeout=20)
             return
         if message == "drop":
             return self.drop(id, params)
@@ -278,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
             }
         )
         self.event({"jsonrpc": "2.0", "id": asked, "method": "roots/list"})
-        answer = self.server.answer(asked) or {}
+        answer = self.mcp_server.answer(asked) or {}
         self.event(reply(id, echoed(params, answer.get("error", {}).get("code"))))
 
     def drop(self, id, params):
@@ -290,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
             "method": "notifications/progress",
             "params": {"progressToken": 1, "progress": 1},
         }
-        self.server.replay[stream] = [(f"{stream}-3", reply(id, echoed(params)))]
+        self.mcp_server.replay[stream] = [(f"{stream}-3", reply(id, echoed(params)))]
         self.wfile.write(f"id: {stream}-1\nretry: 100\ndata:\n\n".encode())
         self.event(progress, f"{stream}-2")
         self.wfile.flush()

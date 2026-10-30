@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  zig,
+  zig_0_16,
   src,
 }:
 # The provide-usage CLI: a pure Zig core the daemon drives one round at a
@@ -19,7 +19,7 @@ stdenv.mkDerivation {
     runHook postUnpack
   '';
   sourceRoot = "provide-usage-main";
-  nativeBuildInputs = [zig];
+  nativeBuildInputs = [zig_0_16];
   # The build.zig ranlib step hardcodes zig-out, so the default prefix it is
   # (no --prefix): artifacts are copied out in installPhase instead.
   buildPhase = ''
