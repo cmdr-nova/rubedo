@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 import contextlib
@@ -9,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -114,6 +117,67 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
             # Close page
             await page.close()
+        finally:
+            await b.close()
+
+    async def test_prerender_takes_the_opt_in_and_the_page_follows_activation(self):
+        if not self.has_chrome:
+            self.skipTest("No Chrome or Chromium installed on this system")
+
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        (Path(root.name) / "index.html").write_text(
+            "<!doctype html><title>Start</title>"
+            '<script type="speculationrules">'
+            '{"prerender": [{"source": "list", "urls": ["/next.html"]}]}'
+            "</script>"
+            '<a href="/next.html">Next</a>'
+        )
+        (Path(root.name) / "next.html").write_text(
+            "<!doctype html><title>Next</title><h1>Prerendered</h1>"
+        )
+        handler = partial(SimpleHTTPRequestHandler, directory=root.name)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        start = f"http://127.0.0.1:{server.server_port}/index.html"
+
+        b = await spawn(headless=True)
+        try:
+            outcomes = {}
+            for prerender in (False, True):
+                page = await b.new_page(prerender=prerender)
+                await page.cdp.send("Preload.enable")
+                async with page.events(
+                    "Preload.prerenderStatusUpdated", enable=False
+                ) as updates:
+                    await page.goto(start)
+                    update = await updates.next(
+                        where=lambda e: e["status"] in {"Ready", "Failure"}
+                    )
+                outcomes[prerender] = (update["status"], update.get("prerenderStatus"))
+                if prerender:
+                    before = page.target_id
+                    await page.click(
+                        one(await page.observe(), role="link", name="Next")
+                    )
+                    await page.wait_for(role="heading", name="Prerendered")
+                    self.assertNotEqual(page.target_id, before)
+                    self.assertEqual(
+                        await page.evaluate(
+                            "[document.title, performance.getEntriesByType('navigation')[0].activationStart > 0]"
+                        ),
+                        ["Next", True],
+                    )
+                await page.close()
+            self.assertEqual(
+                outcomes,
+                {
+                    False: ("Failure", "PrerenderingDisabledByDevTools"),
+                    True: ("Ready", None),
+                },
+            )
         finally:
             await b.close()
 

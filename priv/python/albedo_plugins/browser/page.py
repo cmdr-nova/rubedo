@@ -55,7 +55,13 @@ def now() -> str:
 
 class Page:
     def __init__(
-        self, browser: Browser, target_id: str, session_id: str, *, owned: bool
+        self,
+        browser: Browser,
+        target_id: str,
+        session_id: str,
+        *,
+        owned: bool,
+        tab: str | None = None,
     ) -> None:
         self.browser = browser
         self.target_id = target_id
@@ -75,6 +81,8 @@ class Page:
         self.last_action: JSON | None = None
         self._frame_sessions: dict[str, str | None] = {}
         self._frame_info: dict[str, JSON] = {}
+        self._tab = tab
+        self._prerenders: dict[str, FrameSession] = {}
 
     async def _initialize(self) -> None:
         session_id = self.cdp.session_id
@@ -105,6 +113,9 @@ class Page:
                 raise
 
     def _on_event(self, method: str, params: JSON, session_id: str) -> None:
+        if session_id == self._tab:
+            self._on_tab_event(method, params)
+            return
         state = self._sessions.get(session_id)
         if (
             method
@@ -137,7 +148,53 @@ class Page:
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
+    def _on_tab_event(self, method: str, params: JSON) -> None:
+        info = params.get("targetInfo", {})
+        if method == "Target.attachedToTarget" and info.get("subtype") == "prerender":
+            sid = params["sessionId"]
+            state = FrameSession(
+                CDPSession(self.browser._connection, sid), info["targetId"]
+            )
+            self._prerenders[sid] = state
+            self.browser._routes[sid] = self
+            task = asyncio.create_task(
+                self._init_prerender(state), name="browser-prerender-init"
+            )
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        if method == "Target.targetInfoChanged" and "subtype" not in info:
+            for sid, state in self._prerenders.items():
+                if state.target_id == info["targetId"]:
+                    self._activate(sid)
+                    return
+
+    async def _init_prerender(self, state: FrameSession) -> None:
+        await self._init_session(state)
+        try:
+            for item in self.recovery_settings:
+                await state.cdp.send(item["method"], item["params"])
+        except BrowserError as exc:
+            state.error = type(exc).__name__ + ": " + str(exc)
+        if state.cdp.session_id == self.cdp.session_id:
+            self._main_frame = state.root_frame
+
+    def _activate(self, sid: str) -> None:
+        """The tab now shows the prerendered page: this handle follows it."""
+        state = self._prerenders.pop(sid)
+        self.browser._pages.pop(self.target_id, None)
+        self.target_id = state.target_id
+        self.browser._pages[self.target_id] = self
+        self.cdp = PageCDPSession(self, sid)
+        state.cdp = self.cdp
+        self._sessions = {sid: state}
+        self._snapshots.clear()
+        self._frame_sessions.clear()
+        self._frame_info.clear()
+        self._main_frame = state.root_frame
+        self._closed = False
+
     def _detached(self, sid: str) -> None:
+        self._prerenders.pop(sid, None)
         state = self._sessions.pop(sid, None)
         if state is not None:
             state.generation += 1
@@ -296,13 +353,15 @@ class Page:
                     target_id=self.target_id,
                 )
             attach_started = True
+            if self._tab is not None:
+                self.browser._routes.pop(self._tab, None)
+                with contextlib.suppress(BrowserError):
+                    await self.browser.cdp.send(
+                        "Target.detachFromTarget", {"sessionId": self._tab}, timeout=2
+                    )
             try:
-                result = await self.browser.cdp.send(
-                    "Target.attachToTarget",
-                    {
-                        "targetId": self.target_id,
-                        "flatten": True,
-                    },
+                new_sid, tab = await self.browser._attach_target(
+                    self.target_id, self._tab is not None
                 )
             except ProtocolError as exc:
                 # A protocol rejection acknowledges that no attachment succeeded.
@@ -316,7 +375,9 @@ class Page:
                         target_id=self.target_id,
                     ) from exc
                 raise
-            new_sid = result["sessionId"]
+            if tab is not None:
+                self._tab = tab
+                self.browser._routes[tab] = self
             self.cdp = PageCDPSession(self, new_sid)
             self._sessions = {new_sid: FrameSession(self.cdp, self.target_id)}
             self.browser._pages[self.target_id] = self
@@ -781,7 +842,14 @@ class Page:
         try:
             async with asyncio.timeout(timeout):
                 while True:
-                    snapshot = await self.observe(frame_id=query.get("frame_id"))
+                    try:
+                        snapshot = await self.observe(frame_id=query.get("frame_id"))
+                    except ConnectionLost:
+                        # A prerender activation swaps the session under the poll.
+                        if self._tab is None or not (self._prerenders or self.attached):
+                            raise
+                        await asyncio.sleep(interval)
+                        continue
                     matches = find(snapshot, **query)
                     last_coverage = snapshot["coverage"]
                     if state == "absent" and not matches:

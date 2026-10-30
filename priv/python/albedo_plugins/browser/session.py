@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import json
 
-from .errors import BrowserError, ConnectionLost, UnsupportedOperation
+from .errors import BrowserError, ConnectionLost, TargetGone, UnsupportedOperation
 from .events import EventScope
 from .page import Page
 from .transport import CDPSession, Connection, JSON, positive
@@ -63,7 +63,9 @@ class Browser:
         result = await self.cdp.send("Target.getTargets")
         return [dict(t) for t in result["targetInfos"] if t["type"] == "page"]
 
-    async def attach(self, target_id: str, *, owned: bool = False) -> Page:
+    async def attach(
+        self, target_id: str, *, owned: bool = False, prerender: bool = False
+    ) -> Page:
         page = self._pages.get(target_id)
         if page is not None and not page._destroyed:
             return page if page.attached else await page.reattach()
@@ -78,16 +80,66 @@ class Browser:
                         return await page._reattach_locked(
                             restore_settings=True, max_message_bytes=None
                         )
-            return await self._attach_new(target_id, owned=owned)
+            return await self._attach_new(target_id, owned=owned, prerender=prerender)
 
-    async def _attach_new(self, target_id: str, *, owned: bool = False) -> Page:
-        result = await self.cdp.send(
-            "Target.attachToTarget", {"targetId": target_id, "flatten": True}
-        )
-        sid = result["sessionId"]
-        page = Page(self, target_id, sid, owned=owned)
+    async def _attach_target(
+        self, target_id: str, prerender: bool
+    ) -> tuple[str, str | None]:
+        """Attach to a page, through its tab when it should be allowed to prerender.
+
+        Chrome refuses speculation-rules prerendering while a client is attached
+        to the page target itself. A tab session sees the prerendered page too.
+        """
+        if not prerender:
+            result = await self.cdp.send(
+                "Target.attachToTarget", {"targetId": target_id, "flatten": True}
+            )
+            return result["sessionId"], None
+        page = next((t for t in await self.pages() if t["targetId"] == target_id), {})
+        tabs = (
+            await self.cdp.send("Target.getTargets", {"filter": [{"type": "tab"}]})
+        )["targetInfos"]
+        # Nothing links a page to its tab but asking the tab, so try likely ones first.
+        tabs.sort(key=lambda t: t["url"] != page.get("url"))
+        for tab in tabs:
+            if tab.get("browserContextId") != page.get("browserContextId"):
+                continue
+            tab_sid = (
+                await self.cdp.send(
+                    "Target.attachToTarget",
+                    {"targetId": tab["targetId"], "flatten": True},
+                )
+            )["sessionId"]
+            session = CDPSession(self._connection, tab_sid)
+            attached = self._connection.subscribe("Target.attachedToTarget", tab_sid)
+            try:
+                await session.send(
+                    "Target.setAutoAttach",
+                    {
+                        "autoAttach": True,
+                        "waitForDebuggerOnStart": False,
+                        "flatten": True,
+                    },
+                )
+                child = await attached.next(
+                    where=lambda e: "subtype" not in e["targetInfo"], timeout=5
+                )
+            finally:
+                attached.close()
+            if child["targetInfo"]["targetId"] == target_id:
+                return child["sessionId"], tab_sid
+            await self.cdp.send("Target.detachFromTarget", {"sessionId": tab_sid})
+        raise TargetGone("No tab holds this page.", target_id=target_id)
+
+    async def _attach_new(
+        self, target_id: str, *, owned: bool = False, prerender: bool = False
+    ) -> Page:
+        sid, tab = await self._attach_target(target_id, prerender)
+        page = Page(self, target_id, sid, owned=owned, tab=tab)
         self._pages[target_id] = page
         self._routes[sid] = page
+        if tab is not None:
+            self._routes[tab] = page
         try:
             await page._initialize()
         except BaseException:
@@ -96,7 +148,9 @@ class Browser:
             await page._stop_tasks()
             try:
                 await self.cdp.send(
-                    "Target.detachFromTarget", {"sessionId": sid}, timeout=2
+                    "Target.detachFromTarget",
+                    {"sessionId": tab or sid},
+                    timeout=2,
                 )
             except Exception:
                 pass
@@ -104,14 +158,25 @@ class Browser:
         return page
 
     async def new_page(
-        self, url: str = "about:blank", *, context_id: str | None = None
+        self,
+        url: str = "about:blank",
+        *,
+        context_id: str | None = None,
+        prerender: bool = False,
     ) -> Page:
+        """Open a tab. prerender=True lets its speculation rules prerender.
+
+        Chrome refuses prerendering while a client is attached to the page itself,
+        which is how pages attach by default. With prerender=True the page attaches
+        through its tab, and on activation this handle follows the prerendered page:
+        page.target_id changes.
+        """
         params: JSON = {"url": "about:blank"}
         if context_id is not None:
             params["browserContextId"] = context_id
         result = await self.cdp.send("Target.createTarget", params)
         target_id = result["targetId"]
-        page = await self.attach(target_id, owned=True)
+        page = await self.attach(target_id, owned=True, prerender=prerender)
         if url != "about:blank":
             await page.goto(url)
         return page

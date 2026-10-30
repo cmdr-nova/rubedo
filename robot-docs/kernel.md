@@ -73,6 +73,21 @@ as the cell's own change. Without one it files a uniquely named PNG under
 tree, outside the cell's file-change trace, and first removes PNGs there older than
 seven days.
 
+### prerendering
+
+Chrome refuses speculation-rules prerendering (`Preload.prerenderStatusUpdated`
+says `PrerenderingDisabledByDevTools`) while a client is attached to the page
+target itself, which is how `b.new_page()` and `b.attach(target_id)` attach.
+`prerender=True` on either attaches through the page's tab target instead
+(`Browser._attach_target` in `browser/session.py`): the tab session auto-attaches
+each prerendered page, and the page initialises it like an iframe session and
+replays its recorded settings on it. When a click or in-page navigation
+activates one, Chrome detaches the old page and the tab shows the prerendered
+target; the same `Page` handle follows it (`Page._activate`), so `page.target_id`
+changes and earlier snapshots and event scopes go stale. `page.wait_for` keeps
+polling across that swap. `page.goto` (a CDP `Page.navigate`) never activates a
+prerender; Chrome discards it and loads the page again.
+
 ## spawned browsers
 
 `priv/python/albedo_plugins/browser/launch.py` owns browser discovery and spawned
