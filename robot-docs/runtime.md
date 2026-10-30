@@ -208,8 +208,8 @@ in unanswered calls still waits for the kernel, which alone can recover them.
 
 Each model request arms a rest timer: once the wait passes `rest_ms` (3 s) with
 no tool call, the kernel is released through the resting release's guards (no
-live work, no watcher, no transition, pool healthy; see kernel.md), rechecked
-every second while they fail. Releasing at once cost 132 ms per step of a fast
+live work, no watcher, no transition), rechecked every second while they fail.
+Releasing at once cost 132 ms per step of a fast
 tool loop; at 3 s a fast loop never releases. A test shortens the wait with
 `ALBEDO_TEST_TIME_SCALE`.
 

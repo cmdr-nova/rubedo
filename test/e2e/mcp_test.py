@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from harness import no_spares, Albedo, Provider, exclusive, operation_id, Reply, text
+from harness import Albedo, Provider, exclusive, operation_id, Reply, text
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
@@ -140,8 +140,7 @@ class McpTests(unittest.TestCase):
         self.app.idle(session, timeout=60)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    # no spares: the test reads the session's kernel between turns
-    @no_spares
+    @exclusive
     def test_cold_command_and_recorded_recovery_do_not_block_another_session(self):
         other = self.app.session()
         for session, enabled in ((self.session, True), (other, False)):

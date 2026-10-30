@@ -4,7 +4,16 @@ import json
 import time
 import unittest
 
-from harness import Albedo, Provider, Reply, exclusive, latest_user, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    latest_user,
+    python,
+    text,
+    is_note,
+)
 
 
 def wait_for(predicate, timeout=40):
@@ -26,7 +35,8 @@ class CellBackgroundTests(unittest.TestCase):
         self.cell_id = None
 
         def script(request):
-            last = request["messages"][-1]
+            # A note the kernel's arrival left follows the cell's result.
+            last = next(m for m in reversed(request["messages"]) if not is_note(m))
             user = latest_user(request)
             if last.get("role") == "tool":
                 result = json.loads(last["content"])

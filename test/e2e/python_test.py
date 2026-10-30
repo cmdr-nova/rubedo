@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import no_spares, exclusive, Albedo, Provider, Reply, python, text
+from harness import exclusive, Albedo, Provider, Reply, python, text
 
 
 class PythonToolsTests(unittest.TestCase):
@@ -65,8 +65,7 @@ class PythonToolsTests(unittest.TestCase):
             },
         )
 
-    # no spares: the tools kept in a variable must be the same objects in the next turn
-    @no_spares
+    @exclusive
     def test_deleting_shadowed_tools_recovers_the_original_bindings(self):
         (self.app.workspace / "note.txt").write_text("recovered\n")
         session = self.app.session()

@@ -3,14 +3,13 @@
 import json
 import unittest
 
-from harness import no_spares, ROOT, Albedo, Provider, exclusive, python, text
+from harness import ROOT, Albedo, Provider, exclusive, python, text
 from inspect_support import Inspection
 
 
 @exclusive
 class KernelStopTests(unittest.TestCase):
-    # no spares: the test stops a kernel it keeps open across turns
-    @no_spares
+    @exclusive
     def test_runtime_serves_reads_and_other_boots_while_stopping(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"

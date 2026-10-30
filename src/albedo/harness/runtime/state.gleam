@@ -253,7 +253,11 @@ pub type State {
     /// Observation workers share the same admission budget as preparation.
     observing: Int,
     spares: List(python.Spare),
+    /// How many spares to keep while released sessions wake.
     spare_target: Int,
+    /// Until when (monotonic ms) wakes want spares warm; past
+    /// it the pool drains to none.
+    spare_demand: Int,
     /// False admits a warmup result; True retires it or tracks cleanup.
     warming: Dict(Reference, Bool),
     retired_spares: List(python.Spare),
@@ -287,8 +291,12 @@ pub type Message {
   SpareReady(Reference, Result(python.Spare, python.Error))
   SpareStopped(Reference, python.Spare, Result(Nil, String))
   SpareAvailable(Subject(Bool))
-  PoolHealthy(Subject(Bool))
-  WhenPoolHealthy(fn(Bool) -> Nil)
+  /// Whether kernels should be released now, answered through the callback.
+  WhenPressed(fn(Bool) -> Nil)
+  /// A released session's wake: keep spares warm for a while.
+  WantSpares
+  /// The spare demand may have lapsed.
+  SparesQuiet
   /// Answered through the callback, never by blocking the caller: a session
   /// actor asks and keeps serving while its kernel boots.
   Open(String, String, fn(Result(Session, python.Error)) -> Nil)

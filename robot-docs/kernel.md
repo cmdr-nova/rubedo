@@ -359,7 +359,7 @@ offset, `head()`, `tail(lines=)`), iterates a text or line value, and
 it survives a release. The cell's output gets one note naming the values moved
 and what the kernel holds now. A kernel still above the cap after that reports
 `bloated` in its work frames (`runtime.bloated`); the session then releases it
-when it rests even where the pool would not (no spares), under the same keep
+as soon as it rests, without waiting out the idle window or the budget, under the same keep
 rules: a live cell or job, a watcher, or a name the save could not keep retain
 the kernel, and the note says the process stays above the cap.
 
@@ -442,7 +442,9 @@ completion. A read racing with the completion journal also retires the wake.
 - **port owner** (`albedo_python.erl`): one erlang process per kernel, as
   before. it owns the job groups the kernel reports and the
   `albedo_signal.py` termination ladder, aimed at the pid/pgid/leader the
-  kernel declares in its hello.
+  kernel declares in its hello. the ladder runs in one shared helper
+  (`albedo_signals.erl`) that the first stop starts and that exits once a
+  minute passes without a request.
 
 a kernel run with plain `albedo_kernel.py <modules>` (no `--run`) keeps the
 old raw stdio protocol and dies with its pipe: the remote plugin's targets use
@@ -467,8 +469,9 @@ runs `gc.freeze()` so children share those pages, and forks one child per
 connection to its unix socket; the child speaks the same ready/adoption lines
 over that connection and gets its own event loop. The zygote stays
 single-threaded, is held by a registered `albedo_zygote` process that serves
-the first runtime owner and stops with it, and exits by itself when the bundle
-digest changes at a fork, so the next spare starts a fresh one. A forked child
+the first runtime owner and stops with it, starts with the first spare that
+needs it, exits once a minute passes without a fork, and exits by itself when
+the bundle digest changes at a fork, so the next spare starts a fresh one. A forked child
 remembers the digest its code was imported from, so a bundle edit between fork
 and adoption is refused like any stale spare. Any zygote failure falls back to
 a directly started spare. A cold open with no spare in hand also takes
@@ -626,13 +629,13 @@ still for it, `generation_over` ends it and replays what waited.
 
 ### fresh spare kernels
 
-The runtime keeps a bounded pool of fresh local Python processes. `ALBEDO_KERNEL_SPARES` sets the target from 0 to 32 for the machine's size; the default is 2. A spare imports the kernel core without an agent namespace, workspace, plugin setup, or session environment. A spare is consumed once. Released kernels exit instead of returning to the pool.
+The runtime keeps a bounded pool of fresh local Python processes, but only while released sessions wake: one asking for its kernel again keeps the pool warm for a minute, and once a minute passes without another the ready spares exit. A release alone warms nothing, since most released sessions stay idle. At rest there are none, so one person's single agent pays for no spares. `ALBEDO_KERNEL_SPARES` caps the pool at 0 to 32 for the machine's size; the default is 2. A spare imports the kernel core without an agent namespace, workspace, plugin setup, or session environment. A spare is consumed once. Released kernels exit instead of returning to the pool.
 
 `boot_next` admits warmup and cleanup requests through the existing worker budget. Warmups wait behind session work and leave one admission slot free. The runtime holds one ticket per queued or running warmup. Admission removes a spare from the ready list before starting an open worker, so concurrent sessions cannot adopt the same process. An empty pool uses the ordinary cold open. Adoption consumes the spare even when an existing kernel reattaches or a remote workspace uses another launch path.
 
 The Python owner checks the source bundle before adoption. A stale spare stops before a cold replacement starts. Explicit reloads and upgrades retire ready spares and invalidate in-flight warmups. Failed cleanup retains its resource in the bounded pool accounting. Warmup failures retry after one second and mark the pool unhealthy until the retry. Shutdown drains admitted workers, stops all remaining spares, then closes the ledger. A spare also monitors the runtime actor and stops when that owner dies; spares never survive a daemon restart.
 
-A completed turn asks, without waiting on the runtime actor, whether the pool is healthy: enabled, not shutting down or detaching, and not in a warmup-failure retry. If it is healthy and the session has no attached client, the session runs the ordinary release path and saves its namespace. Release does not wait for a ready spare, so a drained pool costs the next open a cold boot (about 147 ms more on macOS) instead of leaving the kernel resident. The release handler rechecks that the session is resting and has no live cell or job. Unknown live-work observations and snapshots that report unsaved names retain the kernel. Maintenance applies the same early-release policy to idle sessions and unowned kernels, using the 30 s detached grace. A pool of 0 spares is never healthy, so with `ALBEDO_KERNEL_SPARES=0` kernels stay resident until the idle and memory-budget limits release them, as they still do with a pool. A test that needs a kernel to stay up holds it the way a person would, with a running cell or a live job.
+Kernels stay resident while their session uses them. A resting session releases its kernel once two minutes pass without a turn, cell or job (`idle_release_ms` in session.gleam; each turn end or job ending restarts the wait), and a long model wait releases a waiting turn's kernel (runtime.md). The kernel memory budget (`ALBEDO_KERNEL_BUDGET_MB`, default a tenth of physical memory, at most 256 MiB; `0` releases every idle kernel) is a cap on top. Each maintenance sweep adds up the live kernels' resident sets; near or over nine tenths of the budget it marks the daemon pressed (`albedo_daemon:kernel_pressure/0`, read without a call; between sweeps live kernels times the last average count too), releases idle kernels past the 30 s detached grace and then the least recently used ones until the sum is back under, and while pressed a completed turn releases its kernel at once. A release saves the namespace, rechecks that the session is resting and has no live cell or job, and keeps a kernel whose snapshot reports unsaved names or whose live work is unknown. Release does not wait for a ready spare, so a drained pool costs the next open a cold boot (about 147 ms more on macOS). A test shortens the idle wait with `ALBEDO_TEST_TIME_SCALE`; one that needs a kernel to stay holds it the way a person would, with a running cell or a live job.
 
 ## drops
 

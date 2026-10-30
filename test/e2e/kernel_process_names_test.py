@@ -4,12 +4,11 @@ import ast
 import subprocess
 import unittest
 
-from harness import Albedo, Provider, exclusive, no_spares, python, text
+from harness import Albedo, Provider, exclusive, python, text
 from kernel_support import ModelCells, process_name
 
 
 @exclusive
-@no_spares
 class ProcessNameTests(ModelCells, unittest.TestCase):
     def boot(self, prepare):
         self.cells = []

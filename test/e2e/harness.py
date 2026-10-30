@@ -160,15 +160,6 @@ def exclusive(target):
     return target
 
 
-def no_spares(target):
-    """Like `exclusive`, on a daemon with no spare pool: nothing is released
-    early, so an idle kernel stays up between turns as on a machine configured
-    with `ALBEDO_KERNEL_SPARES=0`. For a test whose subject is something else
-    that reads one kernel across turns; say why at the use."""
-    target._e2e_no_spares = True
-    return exclusive(target)
-
-
 _providers = {}
 _provider_ids = itertools.count(1)
 _server = None

@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, no_spares, operation_id, python, text
+from harness import Albedo, Provider, exclusive, operation_id, python, text
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -827,9 +827,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(host["state"], "needs_auth", host)
         self.assertTrue(host["authentication"]["control_path"].endswith("/%C"), host)
 
-    # no spares: a local spare starts the local stop helper this test checks a
-    # remote kernel's end never uses
-    @no_spares
+    @exclusive
     def test_a_remote_kernel_is_ended_on_its_host_never_here(self):
         session = self.create(f"fakehost:{self.project}")["id"]
         started = self.cell(

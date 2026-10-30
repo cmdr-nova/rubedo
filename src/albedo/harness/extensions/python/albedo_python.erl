@@ -52,6 +52,7 @@
 -define(REATTACH_TRIES, 40).     %% consecutive failed attaches before giving up
 -define(REMOTE_REATTACH_MAX_MS, 30000).
 -define(GRACE_MARGIN_S, 60).     %% past a remote kernel's grace before it is given up
+-define(ZYGOTE_IDLE_MS, 60000).   %% without a fork before the zygote exits
 
 %% A custodian owns the launcher until a detached spare is adopted or stopped.
 start_spare(Owner) ->
@@ -314,6 +315,8 @@ zygote_start(Owner) ->
     catch error:badarg -> ok  %% another holder registered first; callers see DOWN
     end.
 
+%% It exits once a minute passes with no fork asked of it; the next spare
+%% starts another.
 zygote_loop(Owner, Watch, Port, Path) ->
     receive
         {zygote_path, From, Ref, Asker} ->
@@ -322,6 +325,7 @@ zygote_loop(Owner, Watch, Port, Path) ->
         {'DOWN', Watch, process, Owner, _} -> ok;
         {Port, eof} -> ok;
         {Port, {data, _}} -> zygote_loop(Owner, Watch, Port, Path)
+    after ?ZYGOTE_IDLE_MS -> ok
     end.
 
 warm_launch(S, Launch) ->
@@ -343,11 +347,6 @@ warm_launch(S, Launch) ->
 
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
 start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, Token, Grace, OutSeq, Owned, Fresh, Remote, Spare}) ->
-    %% A remote kernel is ended over ssh; only local ones need the helper.
-    case Remote of
-        none -> albedo_signals:warm();
-        _ -> ok
-    end,
     Parent = self(), Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
         albedo_inspect:label(<<"albedo_kernel">>, Kernel),

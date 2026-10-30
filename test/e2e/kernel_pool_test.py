@@ -53,6 +53,10 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 ALBEDO_INSPECT="1",
                 ALBEDO_KERNEL_SPARES=str(spares),
             )
+            if spares:
+                # A zero memory budget is constant pressure: every idle kernel
+                # is released, and released sessions waking keep spares warm.
+                app.env["ALBEDO_KERNEL_BUDGET_MB"] = "0"
             if zygote is not None:
                 app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
             if ssh:
@@ -79,6 +83,12 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
+        # A released session waking warms the pool: in a session of its own,
+        # a cell, a release, and a second cell.
+        self.session = self.app.session()
+        if spares:
+            self.cell("1")
+            self.cell("2")
         self.session = self.app.session()
         self.inspection = Inspection(self.app)
 

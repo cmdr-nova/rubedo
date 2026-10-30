@@ -701,10 +701,13 @@ pub fn main() -> Nil {
       token,
       setting("ALBEDO_IDLE_SECONDS", 10 * 60, 1, 604_800) * 1000,
       setting("ALBEDO_UNLOAD_SECONDS", 60 * 60, 1, 604_800) * 1000,
-      setting("ALBEDO_KERNEL_BUDGET_MB", 2048, 64, 1_048_576) * 1024,
+      setting("ALBEDO_KERNEL_BUDGET_MB", default_budget_mb(), 0, 1_048_576)
+        * 1024,
       setting("ALBEDO_STATE_EXPIRY_SECONDS", 1_209_600, 1, 31_536_000),
       setting("ALBEDO_SCHEDULE_TICK_MS", 15_000, 50, 60_000),
     )
+  // Pressure is known from the first kernel, not from the first sweep.
+  set_kernel_budget(config.budget_kb)
   case claim_home(home) {
     Ok(_) -> Nil
     Error(sqlight.SqlightError(code: sqlight.Busy, ..))
@@ -732,6 +735,22 @@ pub fn main() -> Nil {
   watch_parent(env("ALBEDO_PARENT_PID"))
   process.sleep_forever()
 }
+
+/// What live kernels may take before the least recently used are released:
+/// a tenth of physical memory, at most 256 MiB, room for one person's few
+/// working agents.
+fn default_budget_mb() -> Int {
+  case physical_memory_mb() {
+    0 -> 256
+    total -> int.min(256, total / 10)
+  }
+}
+
+@external(erlang, "albedo_daemon", "set_kernel_budget")
+fn set_kernel_budget(kilobytes: Int) -> Nil
+
+@external(erlang, "albedo_daemon", "physical_memory_mb")
+fn physical_memory_mb() -> Int
 
 /// An operator's limit, clamped to a range this daemon can honour.
 fn setting(name: String, fallback: Int, low: Int, high: Int) -> Int {

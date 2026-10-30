@@ -443,7 +443,7 @@ fn refill(state: runtime_state.State) -> runtime_state.State {
   let state =
     runtime_state.State(..state, waiting: list.append(foreground, background))
   let missing =
-    state.spare_target
+    wanted_spares(state)
     - list.length(state.spares)
     - dict.size(state.warming)
     - list.length(state.retired_spares)
@@ -520,11 +520,46 @@ fn retire_spares(
   )
 }
 
-/// The pool is enabled and not failing. Release does not wait for a ready
-/// spare, so a drained pool costs the next open a cold boot.
-pub fn pool_healthy(state: runtime_state.State) -> Bool {
-  state.spare_target > 0
+/// Kernels should be released now: live ones are near the memory budget (as
+/// the last sweep measured, or as this many kernels at its average come to)
+/// and the runtime is not shutting down or detaching. Release does not wait
+/// for a ready spare, so a drained pool costs the next open a cold boot.
+pub fn pressed(state: runtime_state.State) -> Bool {
+  kernel_pressure(dict.size(state.sessions))
   && state.shutdown == None
   && !state.detaching
-  && !state.spare_retry
+}
+
+@external(erlang, "albedo_daemon", "kernel_pressure")
+fn kernel_pressure(live: Int) -> Bool
+
+/// How long spares stay warm after the last wake.
+const spare_quiet_ms = 60_000
+
+/// Spares are kept only while released sessions wake, since their opens are
+/// what adopt one; at rest there are none.
+fn wanted_spares(state: runtime_state.State) -> Int {
+  case clock.monotonic_ms() < state.spare_demand {
+    True -> state.spare_target
+    False -> 0
+  }
+}
+
+/// A released session woke: keep spares warm until `spare_quiet_ms` passes
+/// without another.
+pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
+  let _ =
+    clock.send_after(state.self, spare_quiet_ms, runtime_state.SparesQuiet)
+  runtime_state.State(
+    ..state,
+    spare_demand: clock.monotonic_ms() + spare_quiet_ms,
+  )
+}
+
+/// Past the demand, ready spares exit.
+pub fn spares_quiet(state: runtime_state.State) -> runtime_state.State {
+  case wanted_spares(state) {
+    0 -> retire_spares(state, [], state.spares)
+    _ -> state
+  }
 }

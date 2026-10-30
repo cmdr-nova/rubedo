@@ -1,6 +1,7 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
 import albedo/actor_call
+import albedo/clock
 import albedo/daemon/configuration
 import albedo/daemon/session_configuration
 import albedo/daemon/store
@@ -239,6 +240,8 @@ pub fn start_with_config(
         observing: 0,
         spares: [],
         spare_target: spare_target(),
+        // Monotonic time may be negative: no demand is "until now".
+        spare_demand: clock.monotonic_ms(),
         warming: dict.new(),
         retired_spares: [],
         spare_retry: False,
@@ -706,7 +709,7 @@ fn refuse(
       process.send(reply, Error(reason))
       True
     }
-    runtime_state.WhenPoolHealthy(answer) -> {
+    runtime_state.WhenPressed(answer) -> {
       answer(False)
       True
     }
@@ -818,14 +821,14 @@ fn serve(
       process.send(reply, list.any(state.spares, python.spare_current))
       continue(boot.boot_next(state))
     }
-    runtime_state.PoolHealthy(reply) -> {
-      process.send(reply, boot.pool_healthy(state))
+    runtime_state.WhenPressed(answer) -> {
+      answer(boot.pressed(state))
       continue(state)
     }
-    runtime_state.WhenPoolHealthy(answer) -> {
-      answer(boot.pool_healthy(state))
-      continue(state)
-    }
+    runtime_state.WantSpares ->
+      continue(boot.want_spares(state) |> boot.boot_next)
+    runtime_state.SparesQuiet ->
+      continue(boot.spares_quiet(state) |> boot.boot_next)
     runtime_state.Open(id, cwd, answer) ->
       case dict.get(state.sessions, id), dict.get(state.booting, id) {
         Ok(session), _ ->
@@ -1833,17 +1836,15 @@ pub fn spare_available(runtime: Runtime) -> Bool {
   |> result.unwrap(False)
 }
 
-/// Whether spare-backed release may run: the pool is enabled and not failing.
-/// Release does not wait for a ready spare; a drained pool costs the next open
-/// a cold boot.
-pub fn pool_healthy(runtime: Runtime) -> Bool {
-  actor_call.try_call(runtime.subject, 1000, runtime_state.PoolHealthy)
-  |> result.unwrap(False)
+/// Whether kernels should be released now (live ones are near the memory
+/// budget), answered through `answer` without waiting for the runtime.
+pub fn when_pressed(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
+  process.send(runtime.subject, runtime_state.WhenPressed(answer))
 }
 
-/// `pool_healthy` answered through `answer` without waiting for the runtime.
-pub fn when_pool_healthy(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
-  process.send(runtime.subject, runtime_state.WhenPoolHealthy(answer))
+/// A released session is waking: keep spares warm for the wakes that follow.
+pub fn want_spares(runtime: Runtime) -> Nil {
+  process.send(runtime.subject, runtime_state.WantSpares)
 }
 
 fn spare_target() -> Int {

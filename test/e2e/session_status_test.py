@@ -12,7 +12,6 @@ import urllib.parse
 import uuid
 
 from harness import (
-    no_spares,
     ROOT,
     Albedo,
     Provider,
@@ -147,8 +146,7 @@ class SessionStatusPushTests(unittest.TestCase):
                 "second turn", latest_user(self.provider.requests[-1]["request"])
             )
 
-    # no spares: the test inspects notifications from a kernel that stays attached
-    @no_spares
+    @exclusive
     def test_kernel_notifications_do_not_retain_session_state(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"

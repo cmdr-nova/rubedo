@@ -1,26 +1,32 @@
-%% One long-lived signal helper (albedo_signal.py --serve) for the daemon.
+%% One signal helper (albedo_signal.py --serve) for the daemon, started by
+%% the first stop and ended after a quiet minute.
 %%
 %% A stop needs an interpreter that checks and ends process groups. Starting a
 %% fresh one for every stop competes with the kernel boots that saturate the
-%% machine during a burst, so the daemon keeps one running and sends it
-%% requests. The wait for an answer starts when the helper has the request, so
-%% interpreter start has its own, longer budget.
+%% machine during a burst, so while stops keep coming the daemon keeps one
+%% running and sends it requests. The wait for an answer starts when the
+%% helper has the request, so interpreter start has its own, longer budget.
 -module(albedo_signals).
--export([request/2, warm/0]).
+-export([request/2]).
 
 -define(STARTUP_MS, 20000).
-
-%% Starts the helper without waiting for it.
-warm() ->
-    _ = spawn(fun() -> _ = ensure() end),
-    ok.
+%% How long the helper waits for another request before it exits.
+-define(IDLE_MS, 60000).
 
 %% The helper's answer to one termination request (a JSON binary): its decoded
 %% map, `{error, Reason}`, or `unavailable` when no helper can run, in which
 %% case the caller starts a one-shot helper. `Wait` bounds the helper's work.
-request(Request, Wait) ->
+request(Request, Wait) -> request(Request, Wait, 1).
+
+request(Request, Wait, Retries) ->
     case ensure() of
-        {ok, Server} -> call(Server, Request, Wait);
+        {ok, Server} ->
+            case call(Server, Request, Wait) of
+                %% It exited, idle, as the request arrived: start another once.
+                retry when Retries > 0 -> request(Request, Wait, Retries - 1);
+                retry -> {error, <<"termination helper exited">>};
+                Answer -> Answer
+            end;
         error -> unavailable
     end.
 
@@ -66,6 +72,7 @@ open(Parent, Ref) ->
 %% Ready is true once the helper printed its ready line; requests written
 %% earlier wait in its stdin. Pending maps a request id to its caller.
 loop(Port, Ready, Next, Pending, Partial) ->
+    Idle = case map_size(Pending) of 0 -> ?IDLE_MS; _ -> infinity end,
     receive
         {request, From, Ref, Request} ->
             Id = Next + 1,
@@ -88,6 +95,7 @@ loop(Port, Ready, Next, Pending, Partial) ->
         {Port, {exit_status, _}} -> fail(Pending);
         {'EXIT', Port, _} -> fail(Pending);
         _ -> loop(Port, Ready, Next, Pending, Partial)
+    after Idle -> stop(Port)
     end.
 
 handle(Port, Ready, Next, Pending, Line) ->
@@ -124,7 +132,7 @@ call(Server, Request, Wait) ->
     Result = receive
         {Ref, accepted} -> answered(Server, Ref, Mon, Wait);
         {Ref, Reply} -> reply(Reply);
-        {'DOWN', Mon, process, Server, _} -> {error, <<"termination helper exited">>}
+        {'DOWN', Mon, process, Server, _} -> retry
     after ?STARTUP_MS ->
         Server ! {expired, Ref}, {error, <<"termination helper did not start">>}
     end,

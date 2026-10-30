@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from harness import no_spares, alive, latest_user
+from harness import alive, latest_user
 from harness import Albedo, Provider, exclusive, python, text
 from stream_support import StreamProbe
 
@@ -87,9 +87,7 @@ class IdleReapTests(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    # no spares: the idle limit releases kernels only on a machine without spares;
-    # with a pool they go when the turn ends
-    @no_spares
+    @exclusive
     def test_idle_kernel_reaps_and_restores_variables_with_notices(self):
         app = self.app
         existing = set(kernels(app.home))
@@ -149,9 +147,7 @@ class IdleReapTests(unittest.TestCase):
             outputs,
         )
 
-    # no spares: a kernel left idle across a crash exists only without spares; with
-    # a pool it is released when the turn ends
-    @no_spares
+    @exclusive
     def test_reattached_kernel_without_a_loaded_session_is_released(self):
         app = self.app
         app.restart(prepare=lambda a: a.env.update(ALBEDO_IDLE_SECONDS="600"))

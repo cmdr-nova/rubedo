@@ -1,6 +1,6 @@
 -module(albedo_daemon).
 -include_lib("kernel/include/file.hrl").
--export([defaults/0,refuse_home/1,env/1,free_port/0,bind_failure/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1]).
+-export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,refuse_home/1,env/1,free_port/0,bind_failure/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1]).
 env(Name) -> case os:getenv(binary_to_list(Name)) of false -> <<>>; Value -> unicode:characters_to_binary(Value) end.
 %% Home and authentication belong to the daemon, including direct starts.
 defaults() ->
@@ -250,3 +250,58 @@ http_request(Handle) ->
                 _ -> erlang:raise(error,Reason,Stack)
             end
     end.
+
+%% Megabytes of physical memory, or 0 when it cannot be read.
+physical_memory_mb() ->
+    case os:type() of
+        {unix, linux} ->
+            case file:read_file("/proc/meminfo") of
+                {ok, Info} ->
+                    case re:run(Info, "MemTotal:\\s+(\\d+) kB", [{capture, all_but_first, list}]) of
+                        {match, [Kb]} -> list_to_integer(Kb) div 1024;
+                        nomatch -> 0
+                    end;
+                _ -> 0
+            end;
+        {unix, darwin} ->
+            case string:to_integer(os:cmd("sysctl -n hw.memsize")) of
+                {Bytes, _} when is_integer(Bytes) -> Bytes div (1024 * 1024);
+                _ -> 0
+            end;
+        _ -> 0
+    end.
+
+%% Whether live kernels are near the kernel memory budget. The maintenance
+%% sweep measures them and sets the flag, and the average footprint it saw;
+%% between sweeps kernel_pressure/1 also counts what `Live` kernels at that
+%% average come to. Read without a call.
+-define(PRESSED, 1).
+-define(BUDGET_KB, 2).
+-define(AVERAGE_KB, 3).
+
+pressure_cells() ->
+    case persistent_term:get(albedo_kernel_pressure, undefined) of
+        undefined ->
+            Cells = atomics:new(3, []),
+            atomics:put(Cells, ?AVERAGE_KB, 30 * 1024),
+            persistent_term:put(albedo_kernel_pressure, Cells),
+            Cells;
+        Cells -> Cells
+    end.
+
+kernel_pressure() -> atomics:get(pressure_cells(), ?PRESSED) =:= 1.
+
+kernel_pressure(Live) ->
+    Cells = pressure_cells(),
+    Budget = atomics:get(Cells, ?BUDGET_KB),
+    atomics:get(Cells, ?PRESSED) =:= 1 orelse Budget =:= 0
+        orelse Live * atomics:get(Cells, ?AVERAGE_KB) * 10 > Budget * 9.
+
+set_kernel_pressure(Pressed) ->
+    atomics:put(pressure_cells(), ?PRESSED, case Pressed of true -> 1; false -> 0 end),
+    nil.
+
+set_kernel_budget(Kb) -> atomics:put(pressure_cells(), ?BUDGET_KB, Kb), nil.
+
+set_kernel_average(Kb) when Kb > 0 -> atomics:put(pressure_cells(), ?AVERAGE_KB, Kb), nil;
+set_kernel_average(_) -> nil.

@@ -19,7 +19,7 @@ import urllib.error
 
 import harness
 from harness import alive
-from harness import Albedo, Provider, exclusive, no_spares, python, text
+from harness import Albedo, Provider, exclusive, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon
 
 
@@ -95,9 +95,7 @@ class KernelUpgradeTests(Swaps):
             "import albedo_bundle, os\n(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
         )
 
-    # no spares: with a pool the idle kernel is released before the restart, so
-    # only a machine without spares reattaches an idle stale kernel to swap
-    @no_spares
+    @exclusive
     def test_restart_onto_a_new_bundle_swaps_the_kernel_and_keeps_variables(self):
         first, _ = self.cell("import os\nsurvivor = 41\nos.getpid()")
         self.edit_bundle()
@@ -181,9 +179,7 @@ class ModuleSkewTests(Swaps):
     def probe(self):
         return self.cell("import os\n(survivor, 'skills' in globals(), os.getpid())")
 
-    # no spares: with a pool the idle kernel is released before the restart, so
-    # only a machine without spares reattaches an idle stale kernel to swap
-    @no_spares
+    @exclusive
     def test_a_changed_module_set_swaps_the_kernel_and_keeps_variables(self):
         first, _ = self.cell(
             "import os\nsurvivor = 41\n('skills' in globals(), os.getpid())"

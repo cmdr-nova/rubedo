@@ -363,8 +363,9 @@ pub type Message {
   PreparedOpened(Result(runtime.Prepared, python.Error))
   /// The model wait a rest timer measured has passed; see `arm_rest`.
   RestKernel(String, Int)
-  /// The spare pool can refill what a rest release takes.
-  RestHealthy(String, Int)
+  /// The kernel went unused for `idle_release_ms` since the timer `token`
+  /// was armed; see `request_resting_release`.
+  IdleKernel(Int)
   /// A run's worker asks for the kernel its next tool call runs in.
   AcquireKernel(
     String,
@@ -1365,10 +1366,10 @@ fn handle(
     CaptureIn(db, reply) -> answer(state, reply, capture_in(state, db))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
     ReadStatus(reply) -> answer(state, reply, status_state(state))
-    KernelJobs -> {
-      request_resting_release(state)
-      actor.continue(session_namespace.announce_kernel(state))
-    }
+    KernelJobs ->
+      actor.continue(
+        request_resting_release(state) |> session_namespace.announce_kernel,
+      )
     WorkspaceReset(pending, outcome) ->
       actor.continue(workspace_reset(state, pending, outcome))
     GlancesDue -> actor.continue(glances_due(state))
@@ -1436,31 +1437,26 @@ fn handle(
     KernelOpened(result) -> actor.continue(kernel_opened(state, result))
     PreparedOpened(result) -> actor.continue(prepared_opened(state, result))
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
-    RestKernel(id, token) -> {
-      let self = state.self
+    RestKernel(id, token) ->
       case token == state.rest_token && turn.live(state.activity, id) {
         // A tool call or the next request armed a newer timer.
-        False -> Nil
+        False -> actor.continue(state)
         True ->
-          case restable(state, id, token) {
-            True ->
-              when_release_allowed(state, fn(available) {
-                case available {
-                  True -> process.send(self, RestHealthy(id, token))
-                  False -> rest_later(self, id, token)
-                }
-              })
+          case restable(state, id, token), state.kernel {
+            True, Some(kernel) ->
+              actor.continue(release_kernel(state, kernel, None))
             // Work still running, a watcher, or a transition: look again.
-            False -> rest_later(self, id, token)
+            _, _ -> {
+              rest_later(state.self, id, token)
+              actor.continue(state)
+            }
           }
       }
-      actor.continue(state)
-    }
-    RestHealthy(id, token) ->
-      case restable(state, id, token), state.kernel {
-        True, Some(kernel) ->
-          actor.continue(release_kernel(state, kernel, None))
-        _, _ -> actor.continue(state)
+    IdleKernel(token) ->
+      case token == state.rest_token {
+        // A turn, a cell or a job ending since armed a newer timer.
+        False -> actor.continue(state)
+        True -> begin_release(state, None)
       }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
@@ -3092,6 +3088,11 @@ fn park_kernel(state: State, work: Message) -> State {
 
 fn request_kernel(state: State) -> Nil {
   let self = state.self
+  // A released session waking is what spares are kept for.
+  case state.released {
+    Some(_) -> runtime.want_spares(state.host)
+    None -> Nil
+  }
   runtime.open_session_async(
     state.host,
     state.info.id,
@@ -3909,26 +3910,29 @@ fn finish_turn(
     |> session_state.announce
   report_end(state, run)
   process.send(state.self, Collect)
-  let state = start_queued(state)
-  request_resting_release(state)
-  actor.continue(state)
+  actor.continue(start_queued(state) |> request_resting_release)
 }
 
-/// Early release is allowed while the pool is healthy, and always for a kernel
-/// that holds more than its memory cap: only a new process gives that back.
+/// Released now: live kernels are near the memory budget, or this one holds
+/// more than its memory cap, which only a new process gives back.
 fn when_release_allowed(state: State, answer: fn(Bool) -> Nil) -> Nil {
   case option.map(state.kernel, runtime.bloated) {
     Some(True) -> answer(True)
-    _ -> runtime.when_pool_healthy(state.host, answer)
+    _ -> runtime.when_pressed(state.host, answer)
   }
 }
 
-/// Asks the runtime whether the pool allows releasing this resting session's
-/// kernel, and sends `ReleaseResting` when it does. Runs when a turn ends and
-/// when the kernel reports changed facts (a thread that was still unwinding at
-/// turn end has stopped), so release never waits for the maintenance sweep.
-/// `begin_release` rechecks every condition.
-fn request_resting_release(state: State) -> Nil {
+/// How long a resting session keeps a kernel it no longer uses: past the
+/// pause between one person's prompts, short enough that a crowd of idle
+/// agents holds none.
+const idle_release_ms = 120_000
+
+/// Releases a resting session's kernel once it goes `idle_release_ms`
+/// without a turn, cell or job, or at once when live kernels are near the
+/// memory budget. Runs when a turn ends and when the kernel reports changed
+/// facts (a job ended), each run restarting the wait; `begin_release`
+/// rechecks every condition.
+fn request_resting_release(state: State) -> State {
   case
     state.kernel,
     turn.running(state.activity),
@@ -3937,15 +3941,18 @@ fn request_resting_release(state: State) -> Nil {
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
     Some(_), None, True -> {
+      let token = state.rest_token + 1
       let self = state.self
+      let _ = clock.send_after(self, idle_release_ms, IdleKernel(token))
       when_release_allowed(state, fn(available) {
         case available {
           True -> process.send(self, ReleaseResting)
           False -> Nil
         }
       })
+      session_state.State(..state, rest_token: token)
     }
-    _, _, _ -> Nil
+    _, _, _ -> state
   }
 }
 

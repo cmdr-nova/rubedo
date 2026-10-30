@@ -90,7 +90,17 @@ fn release_idle(
       )
     })
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
-  let idle_ms = case runtime.pool_healthy(sweep.host) {
+  let total_kb = list.fold(candidates, 0, fn(sum, one) { sum + one.kilobytes })
+  // Near the budget, a kernel goes when its turn ends or its model wait runs
+  // long, and idle ones past the detachment grace go here; under it, only
+  // the idle limit releases one.
+  let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
+  set_kernel_pressure(pressed)
+  case candidates {
+    [] -> Nil
+    _ -> set_kernel_average(total_kb / list.length(candidates))
+  }
+  let idle_ms = case pressed {
     True -> sweep.detached_ms
     False -> sweep.idle_ms
   }
@@ -161,7 +171,7 @@ fn unload_quiet(
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
-  let idle_ms = case runtime.pool_healthy(sweep.host) {
+  let idle_ms = case kernel_pressure() {
     True -> sweep.detached_ms
     False -> sweep.idle_ms
   }
@@ -184,6 +194,15 @@ fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
     }
   })
 }
+
+@external(erlang, "albedo_daemon", "set_kernel_pressure")
+fn set_kernel_pressure(pressed: Bool) -> Nil
+
+@external(erlang, "albedo_daemon", "kernel_pressure")
+fn kernel_pressure() -> Bool
+
+@external(erlang, "albedo_daemon", "set_kernel_average")
+fn set_kernel_average(kilobytes: Int) -> Nil
 
 fn expire(
   reports: List(#(String, session.Session, session.Report)),

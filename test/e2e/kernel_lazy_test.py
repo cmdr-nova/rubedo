@@ -249,8 +249,9 @@ class KernelLazyTests(unittest.TestCase):
         )
 
     def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self):
-        # The time scale makes the 3 s rest threshold 30 ms.
-        app = self.start(ALBEDO_KERNEL_SPARES="1")
+        # A zero memory budget is constant pressure, under which a long model
+        # wait releases the kernel; the time scale makes the 3 s rest 30 ms.
+        app = self.start(ALBEDO_KERNEL_BUDGET_MB="0", ALBEDO_KERNEL_SPARES="1")
         session = app.session()
         place = app.workspace / "place"
         place.mkdir()

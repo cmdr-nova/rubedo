@@ -8,7 +8,7 @@ restore path lives in the kernel and the notice in the daemon.
 import unittest
 
 from harness import latest_user, wait_until
-from harness import Albedo, Provider, exclusive, no_spares, python, text
+from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
 BIG_DEFINITION = "def big():\n    return '" + "x" * 40000 + "'\n"
@@ -83,9 +83,7 @@ class KernelStateTests(unittest.TestCase):
             for item in self.provider.requests[-1]["request"]["input"]
         )
 
-    # no spares: the idle limit releases a kernel holding values too big to
-    # save only without spares; with a pool the detached grace keeps it longer
-    @no_spares
+    @exclusive
     def test_helpers_classes_imports_and_failed_cells_survive_a_restart(self):
         session = self.app.session()
         self.turn(session, "define")

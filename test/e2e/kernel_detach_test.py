@@ -18,7 +18,7 @@ import unittest
 
 import harness
 from harness import alive
-from harness import Albedo, Provider, exclusive, no_spares, python, text
+from harness import Albedo, Provider, exclusive, python, text
 
 
 def bridges(home):
@@ -251,9 +251,7 @@ class KernelDetachTests(unittest.TestCase):
         self.assertIn("<system-note>The python kernel restarted", prompt)
         self.assertIn(f"Jobs stopped by the restart: {handle} (sleep 300)", prompt)
 
-    # no spares: with a pool, an idle kernel with nothing running is released
-    # before the restart, so only a machine without spares reattaches one
-    @no_spares
+    @exclusive
     def test_a_restart_tells_the_model_when_nothing_was_running(self):
         self.cell("survivor = 1")
         self.app.restart()
