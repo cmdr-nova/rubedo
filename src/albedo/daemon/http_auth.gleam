@@ -328,10 +328,12 @@ pub fn login(
             #("values", json.object([])),
           ])
           |> json.to_string
-        let login =
-          list.find(logins, fn(login) { login.provider == provider })
-          |> result.map(Some)
-          |> result.unwrap(None)
+        use login <- result.try(
+          case list.find(logins, fn(login) { login.provider == provider }) {
+            Ok(login) -> Ok(Some(login))
+            Error(Nil) -> resolved_login(config, registry, provider)
+          },
+        )
         use created <- result.try(
           oauth.start_identified(config.home, id, provider, login, intent)
           |> result.map_error(http_api.native_failure),
@@ -409,6 +411,24 @@ pub fn login(
     }
   }
   http_api.answer(outcome)
+}
+
+/// A sign-in an extension names at request time, such as an MCP server's.
+/// One it names but cannot start yet is refused with its reason.
+fn resolved_login(
+  config: Config,
+  registry: Subject(Message),
+  provider: String,
+) -> Result(Option(oauth.Login), http_api.Failure) {
+  use host <- result.try(
+    registry.host(registry) |> result.map_error(http_api.failure),
+  )
+  case extension.resolve_login(runtime.installed(host), config.home, provider) {
+    None -> Ok(None)
+    Some(Ok(login)) -> Ok(Some(login))
+    Some(Error(reason)) ->
+      Error(http_api.Failure(409, "sign_in_unavailable", reason))
+  }
 }
 
 pub fn account(

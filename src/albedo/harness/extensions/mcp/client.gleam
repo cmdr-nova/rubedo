@@ -55,8 +55,29 @@ const max_listen_wait_ms = 60_000
 pub type Transport {
   /// A server run as `executable arguments` with exactly `environment`.
   Stdio(executable: String, arguments: List(String), environment: Environment)
-  /// A streamable HTTP endpoint and the headers every request carries.
-  Http(url: String, headers: List(#(String, String)))
+  /// A streamable HTTP endpoint, the headers every request carries, and
+  /// its OAuth sign-in when it may have one.
+  Http(url: String, headers: List(#(String, String)), auth: Option(Auth))
+}
+
+/// An HTTP server's OAuth sign-in (MCP basic/authorization). `token(None)`
+/// is the bearer token for the next request, None when the server has no
+/// sign-in; `token(Some(refused))` replaces a token the server refused with
+/// 401, refreshing it once. Error means the server needs the user to sign
+/// in, and why. `challenged(status, www_authenticate)` records a 401 or 403
+/// the token could not get past and returns that reason.
+pub type Auth {
+  Auth(
+    token: fn(Option(String)) -> Result(Option(String), String),
+    challenged: fn(Int, String) -> String,
+  )
+}
+
+/// Why a client did not start.
+pub type StartError {
+  Unreachable(reason: String)
+  /// The server wants an OAuth sign-in albedo does not have.
+  NeedsSignIn(reason: String)
 }
 
 /// An Erlang port environment: names to values, or to `false` to unset.
@@ -72,6 +93,9 @@ pub type Failure {
   Lost(reason: String)
   /// The answer did not have the shape the method promises.
   Invalid(reason: String)
+  /// The server refused the request for want of a sign-in, or of a wider
+  /// one, before running it.
+  Unauthorized(reason: String)
 }
 
 pub opaque type Client {
@@ -111,6 +135,8 @@ type Message {
   Received(messages: List(Incoming))
   /// A worker finished its POST; `id` is the request it carried, if any.
   Posted(id: Option(Int), outcome: http.Outcome)
+  /// A worker's POST was refused for want of a sign-in.
+  Denied(id: Option(Int), reason: String)
   /// The server's own stream ended.
   Listened(end: http.StreamEnd)
   Relisten
@@ -131,6 +157,7 @@ type Link {
   Web(
     url: String,
     headers: List(#(String, String)),
+    auth: Option(Auth),
     session: Option(String),
     workers: Dict(Int, Pid),
   )
@@ -139,7 +166,7 @@ type Link {
 /// Where opening the connection is.
 type Opening {
   Opening(
-    started: Subject(Result(#(Subject(Message), Dynamic), String)),
+    started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
     /// The `server/discover` probe, while it waits.
     probe: Option(Int),
     handshake: Handshake,
@@ -185,7 +212,10 @@ type State {
 
 /// Connects and opens the connection within `startup_ms`. The client process
 /// is not linked to the caller; `close` ends it.
-pub fn start(transport: Transport, startup_ms: Int) -> Result(Client, String) {
+pub fn start(
+  transport: Transport,
+  startup_ms: Int,
+) -> Result(Client, StartError) {
   let started = process.new_subject()
   let pid = process.spawn_unlinked(fn() { run(transport, startup_ms, started) })
   let monitor = process.monitor(pid)
@@ -193,7 +223,7 @@ pub fn start(transport: Transport, startup_ms: Int) -> Result(Client, String) {
     process.new_selector()
     |> process.select(started)
     |> process.select_specific_monitor(monitor, fn(_) {
-      Error("the MCP client exited")
+      Error(Unreachable("the MCP client exited"))
     })
     |> process.selector_receive(clock.delay_ms(startup_ms) + 250)
   case outcome {
@@ -207,7 +237,7 @@ pub fn start(transport: Transport, startup_ms: Int) -> Result(Client, String) {
     }
     Error(Nil) -> {
       stop(pid, monitor, started)
-      Error("the MCP server did not initialize in time")
+      Error(Unreachable("the MCP server did not initialize in time"))
     }
   }
 }
@@ -217,7 +247,7 @@ pub fn start(transport: Transport, startup_ms: Int) -> Result(Client, String) {
 fn stop(
   pid: Pid,
   monitor: process.Monitor,
-  started: Subject(Result(#(Subject(Message), Dynamic), String)),
+  started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
 ) -> Nil {
   process.kill(pid)
   let _ =
@@ -332,17 +362,17 @@ pub fn close(client: Client) -> Nil {
 fn run(
   transport: Transport,
   startup_ms: Int,
-  started: Subject(Result(#(Subject(Message), Dynamic), String)),
+  started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
 ) -> Nil {
   let subject = process.new_subject()
   let link = case transport {
     Stdio(executable, arguments, environment) ->
       open(executable, arguments, environment)
       |> result.map(fn(port) { Pipe(port, bytes_tree.new(), 0) })
-    Http(url, headers) -> Ok(Web(url, headers, None, dict.new()))
+    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None, dict.new()))
   }
   case link {
-    Error(reason) -> process.send(started, Error(reason))
+    Error(reason) -> process.send(started, Error(Unreachable(reason)))
     Ok(link) -> {
       let state =
         State(
@@ -361,7 +391,10 @@ fn run(
       case probe(state) {
         Ok(state) -> loop(state)
         Error(_) ->
-          process.send(started, Error("the MCP server could not be reached"))
+          process.send(
+            started,
+            Error(Unreachable("the MCP server could not be reached")),
+          )
       }
     }
   }
@@ -404,9 +437,39 @@ fn loop(state: State) -> Nil {
       })
     Web(..) -> selector
   }
-  case handle(state, process.selector_receive_forever(selector)) {
-    Ok(state) -> loop(state)
-    Error(reason) -> shut(state, reason)
+  case process.selector_receive_forever(selector) {
+    Denied(id, reason) ->
+      case denied(state, id, reason) {
+        Ok(state) -> loop(state)
+        Error(Nil) -> shut(state, NeedsSignIn(reason))
+      }
+    message ->
+      case handle(state, message) {
+        Ok(state) -> loop(state)
+        Error(reason) -> shut(state, Unreachable(reason))
+      }
+  }
+}
+
+/// A request refused for want of a sign-in fails as unauthorized; while the
+/// connection is opening, the connection cannot open (Error).
+fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
+  let state = case id, state.link {
+    Some(id), Web(workers:, ..) as web ->
+      State(..state, link: Web(..web, workers: dict.delete(workers, id)))
+    _, _ -> state
+  }
+  case state.opening, id {
+    Some(_), _ -> Error(Nil)
+    None, Some(id) ->
+      case dict.get(state.pending, id) {
+        Ok(Pending(Caller(reply), _)) -> {
+          process.send(reply, Error(Unauthorized(reason)))
+          Ok(forget(state, id))
+        }
+        _ -> Ok(state)
+      }
+    None, None -> Ok(state)
   }
 }
 
@@ -441,6 +504,8 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       }
     Received(messages) -> list.try_fold(messages, state, receive)
     Posted(id, outcome) -> posted(state, id, outcome)
+    // `loop` answers these itself, since one can end the connection.
+    Denied(..) -> Ok(state)
     Listened(end) -> listened(state, end)
     Relisten ->
       case state.listener {
@@ -562,7 +627,7 @@ fn send(
         Ok(Nil) -> Ok(state)
         Error(Nil) -> Error("the MCP server stopped reading")
       }
-    Web(url, base, session, workers) as web -> {
+    Web(url, base, auth, session, workers) as web -> {
       let owner = state.subject
       let headers = post_headers(base, session, state.era, headers)
       let resumable = case state.era {
@@ -573,18 +638,23 @@ fn send(
       let sink = sink(owner)
       let worker =
         process.spawn(fn() {
-          let outcome =
-            http.post(
-              url,
-              headers,
-              frame,
-              id,
-              in_session,
-              resumable,
-              timeout,
-              sink,
-            )
-          process.send(owner, Posted(id, outcome))
+          let posted =
+            authorized(auth, headers, fn(headers) {
+              http.post(
+                url,
+                headers,
+                frame,
+                id,
+                in_session,
+                resumable,
+                timeout,
+                sink,
+              )
+            })
+          process.send(owner, case posted {
+            Ok(outcome) -> Posted(id, outcome)
+            Error(reason) -> Denied(id, reason)
+          })
         })
       case id {
         Some(id) ->
@@ -598,6 +668,58 @@ fn send(
       }
     }
   }
+}
+
+/// Runs `post` with the sign-in's bearer token. A 401 refreshes the token
+/// once and posts again (2026-07-28 basic/authorization, "Token
+/// Handling"); a challenge that remains, or a 403 for a wider scope, is the
+/// sign-in's to record (Error). The server refused before running anything,
+/// so posting again is safe. Without a sign-in a challenge is a refusal.
+fn authorized(
+  auth: Option(Auth),
+  headers: List(#(String, String)),
+  post: fn(List(#(String, String))) -> http.Outcome,
+) -> Result(http.Outcome, String) {
+  case auth {
+    None ->
+      case post(headers) {
+        http.Challenged(status, _) -> Ok(http.Refused(status))
+        outcome -> Ok(outcome)
+      }
+    Some(auth) -> {
+      use token <- result.try(auth.token(None))
+      case post(bearer(headers, token)), token {
+        http.Challenged(401, _), Some(refused) -> {
+          use fresh <- result.try(auth.token(Some(refused)))
+          case post(bearer(headers, fresh)) {
+            http.Challenged(status, challenge) ->
+              Error(auth.challenged(status, challenge))
+            outcome -> Ok(outcome)
+          }
+        }
+        http.Challenged(status, challenge), _ ->
+          Error(auth.challenged(status, challenge))
+        outcome, _ -> Ok(outcome)
+      }
+    }
+  }
+}
+
+fn bearer(
+  headers: List(#(String, String)),
+  token: Option(String),
+) -> List(#(String, String)) {
+  case token {
+    Some(token) -> [#("authorization", "Bearer " <> token), ..headers]
+    None -> headers
+  }
+}
+
+/// The bearer token a request without a refusal to answer may carry.
+fn current_token(auth: Option(Auth)) -> Option(String) {
+  option.then(auth, fn(auth) {
+    auth.token(None) |> option.from_result |> option.flatten
+  })
 }
 
 fn sink(owner: Subject(Message)) -> http.Sink {
@@ -1037,7 +1159,7 @@ fn subscription(
 /// stream of a 2025-11-25 session (basic/transports, "Listening for Messages
 /// from the Server") or a modern server's `subscriptions/listen`.
 fn listen(state: State, failures: Int) -> State {
-  let assert Web(url, base, session, _) = state.link
+  let assert Web(url, base, auth, session, _) = state.link
   let #(how, headers, state) = case state.era {
     Some(Modern(_)) -> {
       let id = state.next_id
@@ -1053,6 +1175,7 @@ fn listen(state: State, failures: Int) -> State {
   let sink = sink(owner)
   let worker =
     process.spawn(fn() {
+      let headers = bearer(headers, current_token(auth))
       process.send(
         owner,
         Listened(http.listen(url, headers, how, in_session, sink)),
@@ -1123,7 +1246,7 @@ fn posted(
       |> handshake
     http.Finished, Some(id) ->
       fail(state, id, "the MCP server answered without a response")
-    http.Refused(status), Some(id) ->
+    http.Refused(status), Some(id) | http.Challenged(status, _), Some(id) ->
       fail(state, id, "the MCP server answered HTTP " <> int.to_string(status))
     http.Failed(reason), Some(id) -> fail(state, id, reason)
   }
@@ -1159,15 +1282,15 @@ fn fail(state: State, id: Int, reason: String) -> Result(State, String) {
 }
 
 /// Answers every waiting request and closes the transport.
-fn shut(state: State, reason: String) -> Nil {
+fn shut(state: State, failure: StartError) -> Nil {
   dict.each(state.pending, fn(_, pending) {
     case pending.waiter {
-      Caller(reply) -> process.send(reply, Error(Lost(reason)))
+      Caller(reply) -> process.send(reply, Error(Lost(failure.reason)))
       Opener -> Nil
     }
   })
   case state.opening {
-    Some(opening) -> process.send(opening.started, Error(reason))
+    Some(opening) -> process.send(opening.started, Error(failure))
     None -> Nil
   }
   case state.listener {
@@ -1179,12 +1302,13 @@ fn shut(state: State, reason: String) -> Nil {
   }
   case state.link, state.era {
     Pipe(port, ..), _ -> close_port(port)
-    Web(url, headers, Some(session), _), era -> {
+    Web(url, headers, auth, Some(session), _), era -> {
       let _ =
         http_request(
           atom.create("delete"),
           url,
-          post_headers(headers, Some(session), era, []),
+          post_headers(headers, Some(session), era, [])
+            |> bearer(current_token(auth)),
           atom.create("none"),
           delete_ms,
           delete_ms,

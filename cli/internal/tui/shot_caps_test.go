@@ -5,6 +5,7 @@ import (
 	"albedo/cli/internal/daemon"
 	"errors"
 	"slices"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -108,6 +109,16 @@ func init() {
 			return m.View()
 		}},
 		shotState{"mcp-form-stdio", capsShot("mcp", servers, true, nil, stdio...)},
+		shotState{"mcp-needs-sign-in", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil)},
+		shotState{"mcp-signed-out", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_out"}), true, nil)},
+		shotState{"mcp-signing-in", func(w, h int) string {
+			m := capsModel("mcp", w, h, capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil, chord('l'))
+			m, _ = m.Update(mcpSignInStartedMsg{Server: "docs", Started: daemon.StartedSignIn{ID: "login-1", URL: "https://auth.docs.example/authorize?response_type=code&client_id=client-1&resource=https%3A%2F%2Fdocs.example%2Fmcp"}})
+			return m.View()
+		}},
+		shotState{"mcp-signed-in", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ExpiresAt: capsExpiry}), true, nil)},
+		shotState{"mcp-step-up", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
+		shotState{"mcp-confirm-sign-out", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},
 	)
 }
 
@@ -149,6 +160,15 @@ func capsInstructions() []capabilityItem {
 		{ID: "AGENTS.md", Title: "AGENTS.md", Candidate: daemon.CatalogCandidate{ID: "AGENTS.md", Source: "/work/AGENTS.md", Description: new("workspace conventions"), PreferenceKey: &key, Valid: true, GlobalPreference: &on, EffectiveEnabled: true, Eligible: true}},
 		{ID: "CLAUDE.md", Title: "CLAUDE.md", Candidate: daemon.CatalogCandidate{ID: "CLAUDE.md", Source: "/home/dawn/.claude/CLAUDE.md", Description: new("personal notes, shadowed by AGENTS.md"), PreferenceKey: &key, Valid: true, ShadowedBy: new("AGENTS.md")}},
 	}
+}
+
+var capsExpiry = time.Date(2026, 10, 14, 15, 42, 0, 0, time.Local)
+
+// capsOAuthServers are the servers with docs signing in through OAuth.
+func capsOAuthServers(auth daemon.MCPAuth) []capabilityItem {
+	items := capsServers()
+	items[0].Secrets = daemon.MCPSecretNames{Auth: auth}
+	return items
 }
 
 func capsServers() []capabilityItem {

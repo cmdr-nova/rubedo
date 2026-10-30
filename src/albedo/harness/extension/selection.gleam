@@ -567,6 +567,7 @@ pub fn summaries(
             extension.ModelsPlugin(_) -> "models"
             extension.ModelProviderPlugin(_) -> "model_provider"
             extension.LoginPlugin(_) -> "login"
+            extension.LoginResolverPlugin(_) -> "login"
             extension.ServicePlugin(_) -> "service"
             extension.StartupPlugin(_) -> "startup"
             extension.GlancePlugin(..) -> "glance"

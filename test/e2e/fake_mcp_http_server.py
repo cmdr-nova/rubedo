@@ -9,6 +9,10 @@ finishes it on the GET that resumes with Last-Event-ID. ``get=False`` answers
 GET with 405. ``modern=True`` is a 2026-07-28 server instead: no session, no
 initialize, server/discover, the request headers and ``_meta`` checked on
 every request, and change notifications on a ``subscriptions/listen`` stream.
+``oauth=AuthServer`` makes it a protected resource (RFC 9728): it publishes
+its metadata at the well-known path, answers a request without a live token
+from that server with 401 and a ``WWW-Authenticate`` challenge, and a call to
+the ``admin`` tool without the ``admin`` scope with 403 insufficient_scope.
 Every request it receives is kept in ``seen`` for the test to inspect.
 """
 
@@ -32,8 +36,9 @@ TOOLS = [
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, modern=False, get=True, tools=None):
+    def __init__(self, modern=False, get=True, tools=None, oauth=None):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.oauth = oauth
         self.modern = modern
         self.get = get
         self.tools = TOOLS if tools is None else tools
@@ -96,18 +101,70 @@ class Handler(BaseHTTPRequestHandler):
                 "name": self.headers.get("mcp-name"),
                 "param": self.headers.get("mcp-param-message"),
                 "last_event": self.headers.get("last-event-id"),
+                "authorization": self.headers.get("authorization"),
                 "message": message,
             }
         )
 
+    def metadata_url(self):
+        return f"{self.server.url.rsplit('/mcp', 1)[0]}/.well-known/oauth-protected-resource/mcp"
+
+    def refused(self, message=None):
+        """Answers 401 or 403 when OAuth is on and the token cannot do
+        this; False when the request may go on."""
+        oauth = self.server.oauth
+        if oauth is None:
+            return False
+        header = self.headers.get("authorization") or ""
+        scopes = oauth.scopes(header.removeprefix("Bearer ")) if header else None
+        if scopes is None:
+            challenge = (
+                f'Bearer resource_metadata="{self.metadata_url()}", scope="read"'
+            )
+            self.challenge(401, challenge)
+            return True
+        params = (message or {}).get("params") or {}
+        if params.get("name") == "admin" and "admin" not in scopes:
+            challenge = (
+                'Bearer error="insufficient_scope", scope="admin", '
+                f'resource_metadata="{self.metadata_url()}"'
+            )
+            self.challenge(403, challenge)
+            return True
+        return False
+
+    def challenge(self, status, value):
+        self.send_response(status)
+        self.send_header("www-authenticate", value)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
     def do_DELETE(self):
         self.record(None)
+        if self.refused():
+            return
         if self.server.modern:
             return self.empty(405)
         self.empty(200 if self.headers.get("mcp-session-id") else 400)
 
     def do_GET(self):
+        oauth = self.server.oauth
+        if oauth and self.path == "/.well-known/oauth-protected-resource/mcp":
+            body = json.dumps(
+                {
+                    "resource": self.server.url,
+                    "authorization_servers": [oauth.issuer],
+                    "scopes_supported": ["read"],
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         self.record(None)
+        if self.refused():
+            return
         if self.server.modern or not self.server.get:
             return self.empty(405)
         if self.headers.get("mcp-session-id") != SESSION:
@@ -156,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         message = json.loads(self.rfile.read(length))
         self.record(message)
+        if self.refused(message):
+            return
         if self.server.modern:
             return self.modern(message)
         method, id = message.get("method"), message.get("id")

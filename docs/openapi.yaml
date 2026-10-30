@@ -5967,6 +5967,50 @@ components:
           maxItems: 200
       required: [bearer_token, environment, headers]
       additionalProperties: false
+    MCPAuth:
+      type: object
+      description: A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it
+        asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start
+        a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client
+        secrets never appear.
+      properties:
+        state:
+          type: string
+          enum: [none, needs_sign_in, signed_in, signed_out]
+        account:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        scope:
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+        step_up:
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+          description: The wider scope a signed-in server asked for; signing in again grants it.
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+        client:
+          anyOf:
+          - type: string
+            enum: [configured, registered]
+          - type: 'null'
+          description: configured when the user set a client id, registered when albedo registered itself.
+      required: [state, account, expires_at, scope, step_up, reason, client]
+      additionalProperties: false
     MCPDefinition:
       type: object
       properties:
@@ -6033,8 +6077,10 @@ components:
           maximum: 3600000
         secret_presence:
           $ref: '#/components/schemas/SecretPresence'
+        auth:
+          $ref: '#/components/schemas/MCPAuth'
       required: [enabled, transport, command, arguments, cwd, url, environment, headers, bearer_token_env_var,
-        enabled_tools, disabled_tools, startup_timeout_ms, call_timeout_ms, secret_presence]
+        enabled_tools, disabled_tools, startup_timeout_ms, call_timeout_ms, secret_presence, auth]
       additionalProperties: false
     MCPSecretsPatch:
       type: object
@@ -6062,6 +6108,28 @@ components:
               writeOnly: true
               maxLength: 16384
             - type: 'null'
+        oauth:
+          type: 'null'
+          description: Null signs the server out of its OAuth sign-in.
+        oauth_client:
+          anyOf:
+          - type: object
+            properties:
+              client_id:
+                type: string
+                minLength: 1
+                maxLength: 1024
+              client_secret:
+                anyOf:
+                - type: string
+                  writeOnly: true
+                  maxLength: 4096
+                - type: 'null'
+            required: [client_id]
+            additionalProperties: false
+          - type: 'null'
+          description: A client the user registered with the server's authorization server, used instead
+            of registering albedo; null forgets it.
       writeOnly: true
       additionalProperties: false
     MCPDefinitionPatch:

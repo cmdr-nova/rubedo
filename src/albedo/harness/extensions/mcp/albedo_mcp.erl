@@ -1,7 +1,7 @@
 -module(albedo_mcp).
 -export([check_candidate/3]).
 
--export([prepare/5, definitions/1, context/1, offline/1, observe/3, only/2, observer/1, closer/1,
+-export([prepare/5, definitions/1, context/1, offline/1, sign_in/1, observe/3, only/2, observer/1, closer/1,
          call/3, close/1, url_allowed/1, validate_settings/3]).
 
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
@@ -37,8 +37,9 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save) ->
 open_servers(Candidates, Preferences, Retry, Cache) ->
     open_servers(Candidates, [], [], Preferences, Retry, Cache).
 
-%% A server that cannot start is left out and named; one that is badly
-%% configured still fails the whole preparation.
+%% A server that cannot start, or that needs the user to sign in, is left
+%% out and named; one that is badly configured still fails the whole
+%% preparation.
 open_servers([], Joined, Offline, _, Retry, _) ->
     finish(lists:reverse(Joined), lists:reverse(Offline), Retry);
 open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache) ->
@@ -47,7 +48,9 @@ open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache
         {true, {ok, true}} ->
             case join(Name, Config, Cache) of
                 {ok, Server} -> open_servers(Rest, [Server | Joined], Offline, Preferences, Retry, Cache);
-                {unavailable, _} -> open_servers(Rest, Joined, [{Name, Config} | Offline], Preferences, Retry, Cache);
+                {unavailable, _} -> open_servers(Rest, Joined, [{Name, Config, unavailable} | Offline], Preferences, Retry, Cache);
+                {needs_sign_in, _, Reason} ->
+                    open_servers(Rest, Joined, [{Name, Config, {needs_sign_in, Reason}} | Offline], Preferences, Retry, Cache);
                 {error, Reason} -> close_joined(Joined), {error, Reason}
             end;
         {false, _} -> open_servers(Rest, Joined, Offline, Preferences, Retry, Cache);
@@ -85,18 +88,23 @@ join(_, _, _) -> {error, <<"MCP server configuration is invalid">>}.
 close_joined(Joined) ->
     close_servers([Server || {_, _, _, _, {connected, Server, _, _}} <- Joined]).
 
-finish(Joined, Offline0, Retry) ->
-    Offline = lists:keysort(1, Offline0),
+finish(Joined, Offline1, Retry) ->
+    Offline0 = lists:keysort(1, Offline1),
+    Offline = [{Name, Config} || {Name, Config, _} <- Offline0],
+    SignIn = [{Name, Reason} || {Name, _, {needs_sign_in, Reason}} <- Offline0],
     Operations = lists:append([Ops || {_, _, _, {Ops, _}, _} <- Joined]),
-    Context = [Text || {_, _, _, {_, Text}, _} <- Joined],
+    Context = [Text || {_, _, _, {_, Text}, _} <- Joined]
+        ++ [<<"MCP server '", Name/binary, "' needs the user to sign in (", Reason/binary,
+              "); its tools join once they sign in from the MCP settings.">> || {Name, Reason} <- SignIn],
     Names = [maps:get(advertised, O) || O <- Operations],
     case length(Operations) =< 512 andalso length(Names) =:= length(lists:usort(Names)) of
         true ->
             Watcher = watch(Offline, Retry),
             Servers = [link(Name, Config, Secrets, Catalogue, Start, Watcher)
                        || {Name, Config, Secrets, Catalogue, Start} <- Joined],
-            {ok, #{servers => Servers, operations => Operations, offline => [N || {N, _} <- Offline],
-                   watcher => Watcher,
+            {ok, #{servers => Servers, operations => Operations,
+                   offline => [N || {N, _} <- Offline, not lists:keymember(N, 1, SignIn)],
+                   sign_in => [N || {N, _} <- SignIn], watcher => Watcher,
                    context => iolist_to_binary(lists:join("\n", Context))}};
         false ->
             close_joined(Joined),
@@ -118,10 +126,11 @@ open_server_with_secrets(Name, Config, Secrets) ->
     try
         Startup = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)),
         Call = positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-        case ?CLIENT:start(transport(Config, Secrets), Startup) of
+        case ?CLIENT:start(transport(Name, Config, Secrets), Startup) of
             {ok, Client} ->
                 {ok, #{name => Name, client => Client, pid => ?CLIENT:pid(Client),
                        call_timeout => Call, config => Config}};
+            {error, {needs_sign_in, Reason}} -> {needs_sign_in, Name, Reason};
             {error, _} -> {unavailable, Name}
         end
     catch
@@ -141,8 +150,10 @@ connect(Name, Config, Secrets) ->
 
 %% Names one server's configuration and credentials, so a saved catalogue
 %% is only trusted for the setup that produced it.
+%% A sign-in's tokens change on every refresh, so they are left out.
 fingerprint(Config, Secrets) ->
-    binary:encode_hex(crypto:hash(sha256, term_to_binary({Config, Secrets}, [deterministic])), lowercase).
+    Stable = maps:remove(<<"oauth">>, Secrets),
+    binary:encode_hex(crypto:hash(sha256, term_to_binary({Config, Stable}, [deterministic])), lowercase).
 
 encode_catalogue({Ops, Text}) -> term_to_binary({?CATALOGUE_VERSION, Ops, Text}).
 
@@ -155,18 +166,31 @@ saved({some, Encoded}) when is_binary(Encoded) ->
 saved(_) -> none.
 
 %% The client's transport: an https server is reached through the provider
-%% transport, verified against albedo_trust's roots.
-transport(#{<<"type">> := <<"http">>, <<"url">> := Url} = Config, Secrets)
+%% transport, verified against albedo_trust's roots. An HTTP server without
+%% an authorization header of its own may sign in with OAuth.
+transport(Name, #{<<"type">> := <<"http">>, <<"url">> := Url} = Config, Secrets)
         when is_binary(Url), byte_size(Url) > 0 ->
     case url_allowed(Url) of true -> ok; false -> erlang:error(unsafe_url) end,
-    {http, Url, http_headers(Config, Secrets)};
-transport(#{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, Secrets)
+    Headers = http_headers(Config, Secrets),
+    Auth = case lists:keymember(<<"authorization">>, 1, [{string:lowercase(K), V} || {K, V} <- Headers]) of
+        true -> none;
+        false -> {some, oauth(Name, Url)}
+    end,
+    {http, Url, Headers, Auth};
+transport(_, #{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, Secrets)
         when is_binary(Command), byte_size(Command) > 0 ->
     Args = string_list(maps:get(<<"args">>, Config, [])),
     Cwd = optional_binary(maps:get(<<"cwd">>, Config, null)),
     {stdio, executable(<<"python3">>), [launcher(), Cwd, executable(Command) | Args],
      scoped_env(maps:get(<<"env">>, Config, #{}), maps:get(<<"env">>, Secrets, #{}))};
-transport(_, _) -> erlang:error(invalid_transport).
+transport(_, _, _) -> erlang:error(invalid_transport).
+
+%% The client.Auth for one server's OAuth sign-in in this daemon's home.
+oauth(Name, Url) ->
+    Home = albedo_extension_settings:home(),
+    {auth,
+     fun(Refused) -> albedo_mcp_oauth:access(Home, Name, Url, Refused) end,
+     fun(Status, Challenge) -> albedo_mcp_oauth:challenged(Home, Name, Url, Status, Challenge) end}.
 
 url_allowed(Url) ->
     try
@@ -475,8 +499,10 @@ call(#{servers := Servers, operations := Operations}, Advertised, ArgumentsJson)
                 case timed_dispatch(Operation, Server, Arguments) of
                     {ok, Value} -> encode_result(Value);
                     {error, timeout} -> {error, <<"MCP request timed out; outcome unknown. Inspect effects before any retry.">>};
+                    {error, {unauthorized, Reason}} -> {error, needs_sign_in(maps:get(name, Link), Reason)};
                     {error, _} -> {error, <<"MCP request failed; outcome unknown. Inspect effects before any retry.">>}
                 end;
+            {needs_sign_in, Reason} -> {error, needs_sign_in(maps:get(name, Link), Reason)};
             unavailable -> {error, unavailable(maps:get(name, Link))}
         end
     catch
@@ -644,8 +670,12 @@ connector(#{client := Client, waiters := Waiters, dialler := Dialler} = State) -
                 again -> connector(refresh(Next#{refresh := idle}));
                 _ -> connector(Next#{refresh := idle})
             end;
-        {dialled, Dialler, _} ->
-            [Alias ! {Alias, unavailable} || Alias <- Waiters],
+        {dialled, Dialler, Failed} ->
+            Answer = case Failed of
+                {needs_sign_in, _, Reason} -> {needs_sign_in, Reason};
+                _ -> unavailable
+            end,
+            [Alias ! {Alias, Answer} || Alias <- Waiters],
             connector(State#{waiters => [], dialler => none});
         {'DOWN', Monitor, process, _, _} ->
             connector(State#{client => none});
@@ -693,8 +723,16 @@ optional_binary(_) -> erlang:error(invalid_value).
 
 unavailable(Name) -> <<"MCP server '", Name/binary, "' is unavailable">>.
 
+%% A request the server refused before running it, for want of a sign-in.
+needs_sign_in(Name, Reason) ->
+    <<"MCP server '", Name/binary, "' needs the user to sign in: ", Reason/binary,
+      ". The request did not run; ask the user to sign in from the MCP settings.">>.
+
 %% The servers that were configured and enabled but could not be reached.
 offline(#{offline := Offline}) -> Offline.
+
+%% The servers left out because they need the user to sign in.
+sign_in(#{sign_in := Names}) -> Names.
 
 probe(Name, Config) ->
     case open_server(Name, Config) of
@@ -702,11 +740,13 @@ probe(Name, Config) ->
         _ -> false
     end.
 
+%% A server that asks for a sign-in is saved, so the user can sign in to it.
 check_candidate(Name, Config, Secrets) ->
     case maps:get(<<"enabled">>, Config, true) of
         false -> {ok, nil};
         true -> case open_server_with_secrets(Name, Config, Secrets) of
             {ok, Server} -> close_servers([Server]), {ok, nil};
+            {needs_sign_in, _, _} -> {ok, nil};
             _ -> {error, unavailable(Name)}
         end
     end.
@@ -803,6 +843,8 @@ validate_settings(Name, Server, Secret) ->
         true = is_map(Secret),
         maps:foreach(fun
             (<<"bearerToken">>, null) -> ok;
+            (<<"oauth">>, Record) -> true = is_map(Record);
+            (<<"oauthClient">>, #{<<"clientId">> := Id}) -> true = is_binary(Id);
             (<<"bearerToken">>, Token) when is_binary(Token) -> false = contains_newline(Token);
             (Field, null) when Field =:= <<"headers">>; Field =:= <<"env">> -> ok;
             (Field, Changes) when Field =:= <<"headers">>; Field =:= <<"env">> ->

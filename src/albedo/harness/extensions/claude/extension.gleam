@@ -75,6 +75,7 @@ fn login() -> oauth.Login {
         #("code_challenge_method", "S256"),
         #("state", grant.state),
       ])
+      |> Ok
     },
     fn(grant, code, _progress) {
       native_exchange(code, grant.state, grant.verifier, grant.redirect)

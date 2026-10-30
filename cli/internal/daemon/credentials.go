@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // The daemon alone reads and writes creds.json. A client changes a profile's
@@ -16,11 +17,28 @@ type Credentials struct {
 	Providers []string `json:"providers"`
 }
 
-// MCPSecretNames is what an MCP server has saved, by name only.
+// MCPSecretNames is what an MCP server has saved, by name only, and where
+// its OAuth sign-in stands.
 type MCPSecretNames struct {
 	Headers     []string `json:"headers"`
 	Env         []string `json:"env"`
 	BearerToken bool     `json:"bearerToken"`
+	Auth        MCPAuth  `json:"auth"`
+}
+
+// MCPAuth is an HTTP server's OAuth sign-in as the daemon reports it. State
+// is "none" until the server asks for a sign-in, then "needs_sign_in",
+// "signed_in" or "signed_out"; StepUp names a wider scope a signed-in
+// server asked for. Tokens never reach the client.
+type MCPAuth struct {
+	State, Account, Scope, StepUp, Reason, Client string
+	ExpiresAt                                     time.Time
+}
+
+// SignInNeeded reports whether the server asks the user to sign in, or to
+// sign in again for more access.
+func (a MCPAuth) SignInNeeded() bool {
+	return a.State == "needs_sign_in" || a.State == "signed_out" || a.StepUp != ""
 }
 
 // Any reports whether the server has any secret saved.

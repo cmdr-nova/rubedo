@@ -86,6 +86,7 @@ pub fn login() -> oauth.Login {
         #("access_type", "offline"),
         #("prompt", "consent"),
       ])
+      |> Ok
     },
     fn(grant, code, progress) {
       native_exchange(code, grant.redirect, progress)

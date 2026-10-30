@@ -1735,6 +1735,19 @@ export interface components {
             environment: string[];
             headers: string[];
         };
+        /** @description A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client secrets never appear. */
+        MCPAuth: {
+            /** @enum {string} */
+            state: "none" | "needs_sign_in" | "signed_in" | "signed_out";
+            account: string | null;
+            expires_at: string | null;
+            scope: string | null;
+            /** @description The wider scope a signed-in server asked for; signing in again grants it. */
+            step_up: string | null;
+            reason: string | null;
+            /** @description configured when the user set a client id, registered when albedo registered itself. */
+            client: ("configured" | "registered") | null;
+        };
         MCPDefinition: {
             enabled: boolean;
             /** @enum {string} */
@@ -1755,6 +1768,7 @@ export interface components {
             startup_timeout_ms: number;
             call_timeout_ms: number;
             secret_presence: components["schemas"]["SecretPresence"];
+            auth: components["schemas"]["MCPAuth"];
         };
         MCPSecretsPatch: {
             bearer_token?: string | null;
@@ -1764,6 +1778,13 @@ export interface components {
             headers?: {
                 [key: string]: string | null;
             };
+            /** @description Null signs the server out of its OAuth sign-in. */
+            oauth?: null;
+            /** @description A client the user registered with the server's authorization server, used instead of registering albedo; null forgets it. */
+            oauth_client?: {
+                client_id: string;
+                client_secret?: string | null;
+            } | null;
         };
         /** @description Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch. */
         MCPDefinitionPatch: {

@@ -51,6 +51,9 @@ pub type Outcome {
   Refused(status: Int)
   /// The server no longer knows the session (404 to a request carrying it).
   SessionGone
+  /// The server wants authorization: a 401, or a 403 whose
+  /// `WWW-Authenticate` says `insufficient_scope`, with that header's value.
+  Challenged(status: Int, challenge: String)
   Failed(reason: String)
 }
 
@@ -174,15 +177,18 @@ fn resumed(
   id: Option(Int),
   progress: Progress,
 ) -> Read {
-  use status, _, final <- headers(exchange, connection)
+  use status, _, final, challenge <- headers(exchange, connection)
   case status, final {
     404, _ if exchange.in_session -> Stopped(SessionGone)
     _, _ if status < 200 || status >= 300 ->
-      Stopped(Failed(
-        "the MCP server would not resume the stream (HTTP "
-        <> int.to_string(status)
-        <> ")",
-      ))
+      challenged(exchange, connection, status, final, challenge)
+      |> option.lazy_unwrap(fn() {
+        Stopped(Failed(
+          "the MCP server would not resume the stream (HTTP "
+          <> int.to_string(status)
+          <> ")",
+        ))
+      })
     // The server took the resumption but sent nothing: try again.
     _, True -> Ended(Progress(..progress, events: 0))
     _, False ->
@@ -239,11 +245,11 @@ fn listened(
   last_event: String,
 ) -> StreamEnd {
   let read = {
-    use status, content, final <- headers(exchange, connection)
+    use status, content, final, challenge <- headers(exchange, connection)
     case status, final, is_stream(content) {
       404, _, _ if exchange.in_session -> Stopped(SessionGone)
       _, _, _ if status < 200 || status >= 300 ->
-        refused(exchange, connection, status, final)
+        refused(exchange, connection, status, final, challenge)
       _, True, _ -> Ended(Progress(last_event, None, 0))
       _, False, True ->
         events(exchange, connection, id, sse.new(max_message_bytes), 0)
@@ -262,6 +268,7 @@ fn listened(
     Answered -> Closed
     Stopped(SessionGone) -> StreamSessionGone
     Stopped(Refused(_)) -> Unsupported
+    // Tried again later, with whatever token the connection has by then.
     Stopped(_) -> Dropped(last_event, None, False)
     Ended(progress) ->
       Dropped(
@@ -280,11 +287,11 @@ fn respond(
   connection: transport.Connection,
   id: Option(Int),
 ) -> Read {
-  use status, content, final <- headers(exchange, connection)
+  use status, content, final, challenge <- headers(exchange, connection)
   case status {
     404 if exchange.in_session -> Stopped(SessionGone)
     _ if status < 200 || status >= 300 ->
-      refused(exchange, connection, status, final)
+      refused(exchange, connection, status, final, challenge)
     _ if final -> Answered
     _ ->
       case is_stream(content) {
@@ -298,11 +305,12 @@ fn respond(
 }
 
 /// Reads the response head, reporting a session id it carries, and hands
-/// the status, content type, and whether a body follows to `next`.
+/// the status, content type, whether a body follows, and the
+/// `WWW-Authenticate` value ("" when none) to `next`.
 fn headers(
   exchange: Exchange,
   connection: transport.Connection,
-  next: fn(Int, String, Bool) -> Read,
+  next: fn(Int, String, Bool, String) -> Read,
 ) -> Read {
   case receive(exchange, connection) {
     Error(reason) -> Stopped(Failed(reason))
@@ -314,7 +322,9 @@ fn headers(
         Error(Nil) -> Nil
       }
       let content = list.key_find(headers, "content-type") |> result.unwrap("")
-      next(status, string.lowercase(content), final)
+      let challenge =
+        list.key_find(headers, "www-authenticate") |> result.unwrap("")
+      next(status, string.lowercase(content), final, challenge)
     }
   }
 }
@@ -324,13 +334,22 @@ fn is_stream(content: String) -> Bool {
 }
 
 /// Passes on a JSON-RPC error in a refusal's body, so a 2026-07-28 server's
-/// error reaches its request; any other body is dropped.
+/// error reaches its request; any other body is dropped. An authorization
+/// challenge is not an answer, so its body is drained unread.
 fn refused(
   exchange: Exchange,
   connection: transport.Connection,
   status: Int,
   final: Bool,
+  challenge: String,
 ) -> Read {
+  use <- option.lazy_unwrap(challenged(
+    exchange,
+    connection,
+    status,
+    final,
+    challenge,
+  ))
   case final {
     True -> Nil
     False -> {
@@ -339,6 +358,35 @@ fn refused(
     }
   }
   Stopped(Refused(status))
+}
+
+/// A 401, or a 403 for `insufficient_scope` (RFC 6750 section 3.1), as the
+/// challenge it carries; None for any other refusal.
+fn challenged(
+  exchange: Exchange,
+  connection: transport.Connection,
+  status: Int,
+  final: Bool,
+  challenge: String,
+) -> Option(Read) {
+  let scope = string.contains(string.lowercase(challenge), "insufficient_scope")
+  case status == 401 || { status == 403 && scope } {
+    False -> None
+    True -> {
+      case final {
+        True -> Nil
+        False -> drain(exchange, connection)
+      }
+      Some(Stopped(Challenged(status, challenge)))
+    }
+  }
+}
+
+fn drain(exchange: Exchange, connection: transport.Connection) -> Nil {
+  case receive(exchange, connection) {
+    Ok(transport.Data(_, False)) -> drain(exchange, connection)
+    _ -> Nil
+  }
 }
 
 fn result_read(outcome: Result(Nil, String), next: fn(Nil) -> Read) -> Read {

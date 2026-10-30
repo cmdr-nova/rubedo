@@ -2,6 +2,7 @@
 
 import albedo/daemon/store
 import albedo/harness/extension
+import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/rpc
 import albedo/harness/settings
 import albedo/openai_api/types
@@ -161,6 +162,7 @@ pub fn configured_extension() -> extension.Extension {
     ["python"],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
+      extension.LoginResolverPlugin(sign_in.resolve),
       extension.ManagedPlugin(fn(ledger, session, workspace) {
         use config <- result.try(settings.load_section(config_section()))
         prepare(config, ledger, session, workspace)
@@ -269,11 +271,18 @@ fn prepare(
               fn(_) { None },
             )
           }),
-          warnings: list.map(native_offline(handle), fn(name) {
-            "MCP server '"
-            <> name
-            <> "' is unavailable; its tools join the session once it connects"
-          }),
+          warnings: list.append(
+            list.map(native_offline(handle), fn(name) {
+              "MCP server '"
+              <> name
+              <> "' is unavailable; its tools join the session once it connects"
+            }),
+            list.map(native_sign_in(handle), fn(name) {
+              "MCP server '"
+              <> name
+              <> "' needs you to sign in; sign in from /mcp and its tools join the session"
+            }),
+          ),
           observe: fn(session: extension.Session, event) {
             case event {
               extension.Stirred ->
@@ -462,6 +471,9 @@ fn native_context(handle: Handle) -> String
 
 @external(erlang, "albedo_mcp", "offline")
 fn native_offline(handle: Handle) -> List(String)
+
+@external(erlang, "albedo_mcp", "sign_in")
+fn native_sign_in(handle: Handle) -> List(String)
 
 @external(erlang, "albedo_mcp", "observe")
 fn native_observe(

@@ -136,6 +136,7 @@ fn login() -> oauth.Login {
         #("codex_cli_simplified_flow", "true"),
         #("originator", "albedo"),
       ])
+      |> Ok
     },
     fn(grant, code, _progress) {
       native_exchange(code, grant.verifier, grant.redirect)

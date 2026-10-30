@@ -4,13 +4,14 @@
 %% tracks the flows; each flow owns its loopback callback listener and ends by
 %% storing the credential in creds.json's accounts under the provider's key.
 
--export([put_key/6, rename_account/4, accounts/2,
+-export([put_key/6, rename_account/4, accounts/2, callback_issuer/0,
          parse_input/1, start_identified/5, get_identified/3, input_identified/5,
          cancel_identified/3, auth_snapshot/2, account_overview/2, remove_account/3]).
 
 -define(OWNER, albedo_oauth).
 -define(FLOW_TIMEOUT_MS, 300000).
 -define(CALL_MS, 60000).
+-define(ISSUER, albedo_oauth_issuer).
 
 %% Login is the Gleam oauth.Login record:
 %% {login, Provider, Label, Detail, Kind, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange, Account}
@@ -188,29 +189,36 @@ run_flow(Owner, Id, {login, Provider, _, _, _, Store, {callback, Host, Port, Pat
             Challenge = base64url(crypto:hash(sha256, Verifier)),
             Redirect = iolist_to_binary(["http://", Host, ":", integer_to_binary(Bound), Path]),
             Grant = {grant, Redirect, State, Verifier, Challenge},
-            Self = self(),
-            spawn_link(fun() -> accept(Socket, Path, Self) end),
-            Owner ! {Id, ready, Authorize(Grant)},
-            albedo_clock:send_after(?FLOW_TIMEOUT_MS, self(), timeout),
-            Settle = settle_fn(Owner, Id),
-            Outcome = wait(State),
-            gen_tcp:close(Socket),
-            case Outcome of
-                {ok, Code} ->
-                    Settle({exchanging, <<"exchanging authorization code">>}),
-                    Progress = fun(Text) -> Settle({exchanging, Text}), nil end,
-                    try Exchange(Grant, Code, Progress) of
-                        {ok, Credential} ->
-                            case Save(Store, Credential, Account) of
-                                {ok, Label} -> Settle({done, Label});
-                                {error, Reason} -> Settle({failed, Reason})
-                            end;
+            case Authorize(Grant) of
+                {ok, Url} -> callback_flow(Owner, Id, Socket, Path, Grant, Url, Exchange, Store, Account, Save);
+                {error, Reason} -> gen_tcp:close(Socket), Owner ! {Id, refused, Reason}
+            end
+    end.
+
+%% Waits for the browser's callback or a pasted code, then trades the code.
+callback_flow(Owner, Id, Socket, Path, {grant, _, State, _, _} = Grant, Url, Exchange, Store, Account, Save) ->
+    Self = self(),
+    spawn_link(fun() -> accept(Socket, Path, Self) end),
+    Owner ! {Id, ready, Url},
+    albedo_clock:send_after(?FLOW_TIMEOUT_MS, self(), timeout),
+    Settle = settle_fn(Owner, Id),
+    Outcome = wait(State),
+    gen_tcp:close(Socket),
+    case Outcome of
+        {ok, Code} ->
+            Settle({exchanging, <<"exchanging authorization code">>}),
+            Progress = fun(Text) -> Settle({exchanging, Text}), nil end,
+            try Exchange(Grant, Code, Progress) of
+                {ok, Credential} ->
+                    case Save(Store, Credential, Account) of
+                        {ok, Label} -> Settle({done, Label});
                         {error, Reason} -> Settle({failed, Reason})
-                    catch Class:Reason ->
-                        Settle({failed, iolist_to_binary(io_lib:format("sign-in failed: ~p:~p", [Class, Reason]))})
                     end;
                 {error, Reason} -> Settle({failed, Reason})
-            end
+            catch Class:Reason ->
+                Settle({failed, iolist_to_binary(io_lib:format("sign-in failed: ~p:~p", [Class, Reason]))})
+            end;
+        {error, Reason} -> Settle({failed, Reason})
     end.
 
 listen(Port, Fixed) ->
@@ -236,9 +244,12 @@ wait(State) ->
                               (maps:get(<<"error_description">>, Query, Error))/binary>>};
                 _ -> wait(State)
             end;
-        {callback, #{<<"code">> := <<_, _/binary>> = Code, <<"state">> := State}} -> {ok, Code};
+        {callback, #{<<"code">> := <<_, _/binary>> = Code, <<"state">> := State} = Query} ->
+            put(?ISSUER, maps:get(<<"iss">>, Query, none)),
+            {ok, Code};
         {callback, _} -> wait(State);
         {input, Text} ->
+            put(?ISSUER, input_issuer(Text)),
             case parse_input(Text) of
                 {<<>>, _} -> {error, <<"missing authorization code">>};
                 {Code, <<>>} -> {ok, Code};
@@ -311,6 +322,26 @@ parse_input(Text0) ->
 query_pair(Q) ->
     Query = maps:from_list(uri_string:dissect_query(Q)),
     {maps:get(<<"code">>, Query, <<>>), maps:get(<<"state">>, Query, <<>>)}.
+
+%% The `iss` a pasted callback url or query string carries (RFC 9207), or none.
+input_issuer(Text0) ->
+    Text = string:trim(unicode:characters_to_binary(Text0)),
+    Query = case uri_string:parse(Text) of
+        #{scheme := _, host := _, query := Q} -> Q;
+        _ -> string:trim(Text, leading, "?#")
+    end,
+    try maps:get(<<"iss">>, maps:from_list(uri_string:dissect_query(Query)), none)
+    catch _:_ -> none
+    end.
+
+%% The `iss` the authorization response carried, for an `exchange` that
+%% checks it (RFC 9207); none when it carried none. Exchange runs in the flow
+%% process that received the response.
+callback_issuer() ->
+    case get(?ISSUER) of
+        Issuer when is_binary(Issuer) -> {some, Issuer};
+        _ -> none
+    end.
 
 %% ---- creds.json accounts ------------------------------------------------
 
@@ -460,6 +491,8 @@ create_identified(Home, Id, Provider, Login0, Intent, Flows) ->
                         true -> Flow#{<<"url">> => Url};
                         false -> exit(Pid, kill), failed_record(Flow, <<"Provider authorization URL is invalid.">>)
                     end;
+                {Id, refused, Reason} ->
+                    finish(Flow#{<<"state">> => <<"failed">>, <<"failure">> => bounded(Reason, 4096)});
                 {Id, failed, Reason} ->
                     Failure = case element(7, Login) of
                         {device, _} when is_binary(Reason), Reason =/= <<>> -> bounded(Reason, 4096);
@@ -520,18 +553,26 @@ store_identified(Id, Home, Store, Credential0, Account, Flows) ->
         true = is_map(Credential0),
         RawId = id(Account, Credential0), true = is_binary(RawId) andalso byte_size(RawId) > 0,
         Creds = albedo_settings_store:read(Home, <<"creds.json">>),
-        Accounts = albedo_settings_store:object(<<"accounts">>, Creds), Values = albedo_credentials:values(Accounts, Store),
-        Previous = [V || V <- Values, id(Account, V) =:= RawId],
-        PublicId = case Previous of [P | _] -> maps:get(<<"_albedo_account_id">>, P, token(16)); [] -> token(16) end,
-        {account, _, Label, Detail, _} = Account(Credential0),
-        Credential = Credential0#{<<"_albedo_account_id">> => PublicId,
-            <<"_albedo_account_meta">> => #{<<"provider">> => maps:get(<<"provider">>, Flow), <<"label">> => bounded(Label, 256), <<"detail">> => bounded(Detail, 4096)}},
-        NewValues = case Previous of [] -> Values ++ [Credential]; _ -> [case id(Account, V) =:= RawId of true -> Credential; false -> V end || V <- Values] end,
+        {PublicId, NextCreds} = stored_credential(Creds, Store, Credential0, Account, RawId, maps:get(<<"provider">>, Flow)),
         Next = finish(Flow#{<<"state">> => <<"complete">>, <<"progress">> => <<>>, <<"failure">> => null, <<"account_ids">> => [PublicId]}),
-        albedo_settings_store:commit_group(Home, #{<<"creds.json">> => Creds#{<<"accounts">> => albedo_credentials:put_values(Accounts, Store, NewValues)},
-            <<"oauth-logins.json">> => Records#{Id => Next}}), Next
+        albedo_settings_store:commit_group(Home, #{<<"creds.json">> => NextCreds, <<"oauth-logins.json">> => Records#{Id => Next}}), Next
     end),
     {{ok, hd(maps:get(<<"account_ids">>, Completed))}, Flows#{Id := Active#{record => Completed}}}.
+
+%% Creds with a signed-in credential in place, and the id it is known by. An
+%% MCP server's sign-in replaces that server's tokens; any other replaces the
+%% account with the same identity or joins the store's accounts.
+stored_credential(Creds, <<"mcp:", Server/binary>> = Store, Credential, _, _, _) ->
+    {Store, albedo_mcp_oauth:signed_in(Creds, Server, Credential)};
+stored_credential(Creds, Store, Credential0, Account, RawId, Provider) ->
+    Accounts = albedo_settings_store:object(<<"accounts">>, Creds), Values = albedo_credentials:values(Accounts, Store),
+    Previous = [V || V <- Values, id(Account, V) =:= RawId],
+    PublicId = case Previous of [P | _] -> maps:get(<<"_albedo_account_id">>, P, token(16)); [] -> token(16) end,
+    {account, _, Label, Detail, _} = Account(Credential0),
+    Credential = Credential0#{<<"_albedo_account_id">> => PublicId,
+        <<"_albedo_account_meta">> => #{<<"provider">> => Provider, <<"label">> => bounded(Label, 256), <<"detail">> => bounded(Detail, 4096)}},
+    NewValues = case Previous of [] -> Values ++ [Credential]; _ -> [case id(Account, V) =:= RawId of true -> Credential; false -> V end || V <- Values] end,
+    {PublicId, Creds#{<<"accounts">> => albedo_credentials:put_values(Accounts, Store, NewValues)}}.
 
 stopped(Flows, Pid) -> maps:map(fun
     (Id, #{pid := P, home := Home, record := Record} = F) when P =:= Pid ->

@@ -21,11 +21,13 @@ fn fake(callback: oauth.Callback) -> oauth.Login {
     "fake-accounts",
     callback,
     fn(grant) {
-      "https://auth.example/authorize?"
-      <> uri.query_to_string([
-        #("redirect_uri", grant.redirect),
-        #("state", grant.state),
-      ])
+      Ok(
+        "https://auth.example/authorize?"
+        <> uri.query_to_string([
+          #("redirect_uri", grant.redirect),
+          #("state", grant.state),
+        ]),
+      )
     },
     fn(_grant, code, progress) {
       progress("provisioning " <> code)
@@ -175,7 +177,7 @@ fn device_login() -> oauth.Login {
         ),
       )
     }),
-    fn(_) { "" },
+    fn(_) { Ok("") },
     fn(_, _, _) { Error("unused") },
     fn(credential) {
       let email =

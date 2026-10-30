@@ -305,6 +305,12 @@ pub type Plugin {
   ModelProviderPlugin(provider: ModelProvider)
   /// A browser sign-in the daemon runs on behalf of clients.
   LoginPlugin(login: oauth.Login)
+  /// Sign-ins named at request time, such as one per configured MCP server.
+  /// `resolve(home, provider)` is None for a provider it does not serve, and
+  /// may reach the network to describe one it does.
+  LoginResolverPlugin(
+    resolve: fn(String, String) -> Option(Result(oauth.Login, String)),
+  )
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
   /// is enabled globally.
   ServicePlugin(service: Service)
@@ -1010,6 +1016,24 @@ pub fn logins(installed: List(Extension)) -> List(oauth.Login) {
       _ -> Error(Nil)
     }
   })
+}
+
+/// The sign-in a resolver names for `provider`, when no static one does.
+pub fn resolve_login(
+  installed: List(Extension),
+  home: String,
+  provider: String,
+) -> Option(Result(oauth.Login, String)) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      LoginResolverPlugin(resolve) -> Ok(resolve)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.find_map(fn(resolve) {
+    resolve(home, provider) |> option.to_result(Nil)
+  })
+  |> option.from_result
 }
 
 pub fn upstream(

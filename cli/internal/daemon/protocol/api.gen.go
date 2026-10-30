@@ -1668,9 +1668,27 @@ type LoginRequest struct {
 	Values   map[string]json.RawMessage `json:"values"`
 }
 
+// MCPAuth A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client secrets never appear.
+type MCPAuth struct {
+	Account *string `json:"account" nullable:"true"`
+
+	// Client configured when the user set a client id, registered when albedo registered itself.
+	Client    *string `json:"client" nullable:"true"`
+	ExpiresAt *string `json:"expires_at" nullable:"true"`
+	Reason    *string `json:"reason" nullable:"true"`
+	Scope     *string `json:"scope" nullable:"true"`
+	State     string  `json:"state"`
+
+	// StepUp The wider scope a signed-in server asked for; signing in again grants it.
+	StepUp *string `json:"step_up" nullable:"true"`
+}
+
 // MCPDefinition defines model for MCPDefinition.
 type MCPDefinition struct {
-	Arguments         []string               `json:"arguments"`
+	Arguments []string `json:"arguments"`
+
+	// Auth A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client secrets never appear.
+	Auth              MCPAuth                `json:"auth"`
 	BearerTokenEnvVar *string                `json:"bearer_token_env_var" nullable:"true"`
 	CallTimeoutMs     int64                  `json:"call_timeout_ms"`
 	Command           *string                `json:"command" nullable:"true"`
@@ -1709,6 +1727,15 @@ type MCPSecretsPatch struct {
 	BearerToken *string            `json:"bearer_token,omitempty" nullable:"true"`
 	Environment map[string]*string `json:"environment,omitempty"`
 	Headers     map[string]*string `json:"headers,omitempty"`
+
+	// Oauth Null signs the server out of its OAuth sign-in.
+	Oauth any `json:"oauth,omitempty" nullable:"true"`
+
+	// OauthClient A client the user registered with the server's authorization server, used instead of registering albedo; null forgets it.
+	OauthClient *struct {
+		ClientID     string  `json:"client_id"`
+		ClientSecret *string `json:"client_secret,omitempty" nullable:"true"`
+	} `json:"oauth_client,omitempty" nullable:"true"`
 }
 
 // MCPSettings defines model for MCPSettings.

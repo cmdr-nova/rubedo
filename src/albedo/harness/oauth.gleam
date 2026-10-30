@@ -23,7 +23,8 @@ pub type Login {
     /// The creds.json accounts key holding one account object or an array of them.
     store: String,
     callback: Callback,
-    authorize: fn(Grant) -> String,
+    /// The authorize url for a grant, or why this sign-in cannot start.
+    authorize: fn(Grant) -> Result(String, String),
     /// Trades the code for the credential object to store. `progress`
     /// reports slow follow-up steps such as account provisioning.
     exchange: fn(Grant, String, fn(String) -> Nil) ->
@@ -135,6 +136,11 @@ pub fn remove_account(
 
 @external(erlang, "albedo_oauth", "accounts")
 pub fn accounts(home: String, login: Login) -> List(Account)
+
+/// The `iss` the authorization response carried (RFC 9207), for an
+/// `exchange` that checks it.
+@external(erlang, "albedo_oauth", "callback_issuer")
+pub fn callback_issuer() -> Option(String)
 
 pub fn authorize_url(base: String, query: List(#(String, String))) -> String {
   base <> "?" <> uri.query_to_string(query)

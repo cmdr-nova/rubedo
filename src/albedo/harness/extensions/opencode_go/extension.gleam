@@ -44,7 +44,7 @@ pub fn login() -> oauth.Login {
     oauth.Model,
     provider_name,
     oauth.Device(native_device_start),
-    fn(_) { "" },
+    fn(_) { Ok("") },
     fn(_, _, _) { Error("OpenCode Go uses device authorization") },
     native_account,
   )
