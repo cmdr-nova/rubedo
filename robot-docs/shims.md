@@ -58,6 +58,10 @@ kernel. what it does with a command line:
    stderr after `albedo:`, then exec'd.
 4. anything else is exec'd unchanged.
 
+### finding the real nix
+
+The shim looks for the next `nix` on PATH without its own directory (compared with `os.path.samefile`) and without any directory whose `nix` is another albedo home's shim (recognized by the script's header line). A job started from an albedo session keeps that session's shim on PATH, so a test or private daemon that writes its own shim puts two homes' shims on one PATH; each skipping only itself would hand the call back and forth without end.
+
 ### refs and lock files
 
 `flake_ref`: `jj log -r @` snapshots the working copy, so commit `@` holds every

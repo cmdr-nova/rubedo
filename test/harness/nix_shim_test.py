@@ -113,6 +113,55 @@ class RewriteTest(unittest.TestCase):
 
 
 class ShimProcessTest(unittest.TestCase):
+    def test_two_homes_shims_reach_the_real_nix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            first, second, real = (
+                root / name / "shims" / "nix" for name in ("first", "second", "real")
+            )
+            for directory in (first, second):
+                directory.mkdir(parents=True)
+                (directory / "nix").write_text(albedo_shims.NIX)
+                (directory / "nix").chmod(0o755)
+            real.mkdir(parents=True)
+            launches = root / "launches"
+            # Bounds a broken resolver: each shim level starts this launcher once.
+            launcher = root / "python"
+            launcher.write_text(
+                f"#!{sys.executable}\nimport os,sys\n"
+                f"with open({str(launches)!r}, 'a+') as out:\n"
+                "    out.write('x'); out.seek(0); count = len(out.read())\n"
+                "if count > 6: sys.exit(99)\n"
+                "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
+            )
+            launcher.chmod(0o755)
+            (real / "nix").write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = __dump-cli ]; then\n'
+                """  echo '{"args": {"flags": {}, "args": [], "commands": {}}}'\n"""
+                'else echo REAL-NIX "$@"; fi\n'
+            )
+            (real / "nix").chmod(0o755)
+            environment = {
+                **os.environ,
+                "PATH": os.pathsep.join(
+                    [str(first), str(second), str(real), os.environ.get("PATH", "")]
+                ),
+                "ALBEDO_HOME": str(root / "home"),
+                "ALBEDO_SHIMS_PYTHON": str(launcher),
+                "ALBEDO_SHIMS_LIB": str(Path(albedo_nix.__file__).parent),
+            }
+            result = subprocess.run(
+                [str(first / "nix"), "--version"],
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("REAL-NIX --version", result.stdout)
+            self.assertEqual(launches.read_text(), "x")
+
     def test_a_timed_out_helper_does_not_leave_its_child_running(self):
         with tempfile.TemporaryDirectory() as temporary:
             pidfile = Path(temporary) / "pids"

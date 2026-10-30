@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import quote
 
+# the first line albedo_shims.NIX writes after its shebang, in every generation
+SHIM_HEADER = b"# albedo's nix: albedo_nix.py"
 FEATURES = ["--extra-experimental-features", "nix-command flakes"]
 # What a dev shell is made of; an edit anywhere else keeps the cached shell.
 SHELL_FILES = ("*.nix", "flake.lock", "rust-toolchain", "rust-toolchain.toml")
@@ -682,6 +684,17 @@ def _is_here(entry: str, here: str) -> bool:
         return False
 
 
+def _is_shim(entry: str) -> bool:
+    """Whether a PATH entry holds another albedo home's nix shim. A job run
+    from an albedo session keeps that session's shim on PATH; two shims that
+    each skip only themselves hand every call back and forth, without end."""
+    try:
+        with open(os.path.join(entry, "nix"), "rb") as script:
+            return SHIM_HEADER in script.read(256)
+    except OSError:
+        return False
+
+
 def develop(nix: str, here: str, command: Command, cwd: Path) -> None:
     """Run a `nix develop ... -c program` in its cached dev shell; return
     when a flag asks for more than the shell's environment."""
@@ -714,7 +727,10 @@ def main(argv: list[str]) -> NoReturn:
     here, words = argv[1], argv[2:]
     path = os.environ.get("PATH", "").split(os.pathsep)
     nix = shutil.which(
-        "nix", path=os.pathsep.join(e for e in path if not _is_here(e, here))
+        "nix",
+        path=os.pathsep.join(
+            e for e in path if not _is_here(e, here) and not _is_shim(e)
+        ),
     )
     if nix is None:
         sys.exit(f"{NOTE} nix is not on PATH")
