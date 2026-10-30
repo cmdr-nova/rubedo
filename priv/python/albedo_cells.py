@@ -825,6 +825,10 @@ class Cells:
             return False
         READ_CELLS.add(id)
         CELL_CAPTURES[id].interruption = "cancelled"
+        if task is asyncio.current_task():
+            # task.cancel() would land only once the cell returns, ending the
+            # task cancelled instead of interrupted, and serve() with it.
+            raise asyncio.CancelledError()
         return task.cancel()
 
     async def list(self, limit: int = 20) -> albedo_api.ReadyList:
