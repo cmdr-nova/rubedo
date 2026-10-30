@@ -10,7 +10,7 @@
 %% last receive read and can tell a reusable connection from a broken one.
 %% The socket closes when its owner exits.
 
--export([open/4, receive_message/1, receive_message/2, receive_until/2, close/1, with_connection/2,
+-export([open/4, open/5, receive_message/1, receive_message/2, receive_until/2, close/1, with_connection/2,
          with_connection_discard_errors/2, with_request_guard/2, materialize/1]).
 -export([unframe/2, setopts/3, close_socket/2, budget_cap/0]).
 
@@ -25,13 +25,17 @@
     "a local socket (EADDRNOTAVAIL or EINVAL); its ephemeral ports may be "
     "exhausted by another program's connections">>).
 
-open(URL, Headers, Body, Timeout)
-        when is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
+open(URL, Headers, Body, Timeout) ->
+    open(<<"POST">>, URL, Headers, Body, Timeout).
+
+%% A GET sends no body and no content-length.
+open(Method, URL, Headers, Body, Timeout)
+        when is_binary(Method), is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
     EffectiveTimeout = albedo_clock:delay(Timeout),
     case parse_url(URL) of
         {ok, Request} ->
             Guard = get({?MODULE, request_guard}),
-            case connection(Request#{guard => Guard}, Headers, Body, EffectiveTimeout) of
+            case connection(Request#{guard => Guard, method => Method}, Headers, Body, EffectiveTimeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),
@@ -43,7 +47,7 @@ open(URL, Headers, Body, Timeout)
             end;
         error -> {error, invalid_url}
     end;
-open(_, _, _, _) ->
+open(_, _, _, _, _) ->
     {error, invalid_url}.
 
 %% Only the calling process sees this scope. try/after restores nesting even
@@ -209,8 +213,12 @@ send_request(Transport, Socket, #{host := Host, port := Port, target := Target} 
         true -> [];
         false -> [<<"host: ">>, host_header(Host, Port, Transport), <<"\r\n">>]
     end,
-    Head = [<<"POST ">>, Target, <<" HTTP/1.1\r\n">>, HostHeader,
-            <<"content-length: ">>, integer_to_binary(Length), <<"\r\n">>,
+    Method = maps:get(method, Request, <<"POST">>),
+    ContentLength = case Method of
+        <<"GET">> -> [];
+        _ -> [<<"content-length: ">>, integer_to_binary(Length), <<"\r\n">>]
+    end,
+    Head = [Method, <<" ">>, Target, <<" HTTP/1.1\r\n">>, HostHeader, ContentLength,
             [[Name, <<": ">>, Value, <<"\r\n">>] || {Name, Value} <- Headers],
             <<"\r\n">>],
     Send = fun(Data) ->

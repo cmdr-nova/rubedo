@@ -4,6 +4,7 @@ import albedo/openai_api/sse
 import gleam/bit_array
 import gleam/int
 import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 
@@ -43,6 +44,17 @@ pub fn non_byte_aligned_input_is_a_typed_error_test() -> Nil {
 pub fn flushes_unterminated_event_test() -> Nil {
   let assert Ok(#(parser, [])) = sse.feed(sse.new(1024), <<"data: [DONE]">>)
   assert sse.finish(parser) == Ok([sse.Event("", "[DONE]")])
+}
+
+pub fn event_ids_count_once_dispatched_and_retry_needs_digits_test() -> Nil {
+  let assert Ok(#(parser, [sse.Event("", "one")])) =
+    sse.feed(sse.new(1024), <<"retry: 250\nid: 7\ndata: one\n\nid: 8\n":utf8>>)
+  assert sse.last_event_id(parser) == "7"
+  assert sse.retry(parser) == option.Some(250)
+  let assert Ok(#(parser, [sse.Event("", "")])) =
+    sse.feed(parser, <<"retry: 1s\nid: x\u{0000}\ndata:\n\n":utf8>>)
+  assert sse.last_event_id(parser) == "8"
+  assert sse.retry(parser) == option.Some(250)
 }
 
 fn bytes(input: BitArray) -> List(BitArray) {

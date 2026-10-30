@@ -39,6 +39,16 @@ pub fn open(
   timeout_ms: Int,
 ) -> Result(Connection, Error)
 
+/// `open` with another HTTP method; a GET sends no body.
+@external(erlang, "albedo_openai_transport", "open")
+pub fn open_method(
+  method: String,
+  url: String,
+  headers: List(#(String, String)),
+  body: StringTree,
+  timeout_ms: Int,
+) -> Result(Connection, Error)
+
 /// Wait for the next response headers or body chunk. The open timeout bounds
 /// the wait for headers; a body chunk is awaited for as long as the
 /// connection is alive, which TCP keepalive checks on the same timeout.
