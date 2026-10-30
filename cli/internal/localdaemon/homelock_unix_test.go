@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,8 @@ func TestEndpointGoneClassifiesClosedProbe(t *testing.T) {
 		{name: "refused", err: syscall.ECONNREFUSED, gone: true},
 		{name: "reset", err: syscall.ECONNRESET, gone: true},
 		{name: "eof", err: io.EOF, gone: true},
+		{name: "broken pipe", err: &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}, gone: true},
+		{name: "closed keep-alive", err: &url.Error{Op: "Get", URL: "http://127.0.0.1:1/server", Err: errors.New("http: server closed idle connection")}, gone: true},
 		{name: "other", err: errors.New("connection timed out"), gone: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

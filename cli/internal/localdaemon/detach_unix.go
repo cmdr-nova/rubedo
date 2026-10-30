@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -60,7 +61,12 @@ func tryLauncherLock(file *os.File) (bool, error) {
 	return err == nil, err
 }
 
+// endpointGone reports whether the daemon refused the connection or closed it
+// under the probe, as a draining daemon does: mid-write (EPIPE), or a keep-alive
+// it closed under a retried probe, which net/http reports with its unexported
+// errServerClosedIdle, recognisable only by its text.
 func endpointGone(err error) bool {
-	return errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF)
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) ||
+		err != nil && strings.Contains(err.Error(), "http: server closed idle connection")
 }
