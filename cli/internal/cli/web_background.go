@@ -6,12 +6,9 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -40,7 +37,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		}
 	}
 	if alive && (stop || rotate) {
-		if err := stopWeb(manifest.PID); err != nil {
+		if err := stopDetached(manifest.PID); err != nil {
 			return err
 		}
 		alive = false
@@ -77,49 +74,15 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 				return err
 			}
 		}
-		executable, err := os.Executable()
-		if err != nil {
-			return err
-		}
 		args := serveArgs(options)
 		if save {
 			args = append(args, "--save")
 		}
-		logPath := filepath.Join(home, "web.log")
-		log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
-			return err
-		}
-		defer log.Close()
-		child := exec.Command(executable, args...)
-		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		child.Stdout, child.Stderr = log, log
-		if err := child.Start(); err != nil {
-			return err
-		}
-		done := make(chan error, 1)
-		go func() { done <- child.Wait() }()
-		ctx, cancel := context.WithTimeout(cmd.Context(), webGrace)
-		defer cancel()
-		ticker := time.NewTicker(25 * time.Millisecond)
-		defer ticker.Stop()
-		for {
+		if err := startDetached(cmd.Context(), args, filepath.Join(home, "web.log"), func(pid int) bool {
 			manifest, _ = webui.ReadManifest(webui.ManifestPath())
-			if manifest.PID == child.Process.Pid && webui.ManifestAlive(manifest) {
-				break
-			}
-			select {
-			case err := <-done:
-				output, _ := os.ReadFile(logPath)
-				return fmt.Errorf("web server did not start: %s (%v)", strings.TrimSpace(string(output)), err)
-			case <-ctx.Done():
-				// Stopped rather than killed, so a tailscale handler it
-				// created is removed on the way out.
-				_ = stopWeb(child.Process.Pid)
-				<-done
-				return fmt.Errorf("web server startup: %w (check %s)", ctx.Err(), logPath)
-			case <-ticker.C:
-			}
+			return manifest.PID == pid && webui.ManifestAlive(manifest)
+		}); err != nil {
+			return err
 		}
 	}
 	key, err := os.ReadFile(webui.KeyPath())
@@ -153,23 +116,6 @@ func serveArgs(options webui.Options) []string {
 // webGrace is how long a background server may take to start or stop: a claim
 // on tailscale serve runs up to five tailscale commands.
 const webGrace = 30 * time.Second
-
-// stopWeb asks a web server to stop, waits while it removes its tailscale
-// handler and web.json, and kills it if it does not stop in time.
-func stopWeb(pid int) error {
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		return err
-	}
-	until := time.Now().Add(webGrace)
-	for syscall.Kill(pid, 0) == nil {
-		if time.Now().After(until) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			return fmt.Errorf("web server %d did not stop, so it was killed", pid)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return nil
-}
 
 // releaseTailnet removes the tailscale serve handler for the listener on port,
 // even after Ctrl-C, and says so when it cannot.

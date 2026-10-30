@@ -14,10 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +35,9 @@ type Upstream interface {
 }
 
 type Server struct {
-	dist     string
-	key      string
-	hosts    map[string]bool
-	public   *url.URL
-	clients  []*net.IPNet
+	dist string
+	key  string
+	*Access
 	upstream Upstream
 	proxy    *httputil.ReverseProxy
 	static   http.Handler
@@ -80,7 +76,7 @@ func New(dist string, upstream Upstream) (*Server, error) {
 			return nil, fmt.Errorf("invalid web sign-in key in %s", KeyPath())
 		}
 	}
-	s := &Server{dist: dist, key: key, hosts: map[string]bool{"127.0.0.1": true, "localhost": true}, upstream: upstream, static: http.FileServer(http.Dir(dist))}
+	s := &Server{dist: dist, key: key, Access: NewAccess(), upstream: upstream, static: http.FileServer(http.Dir(dist))}
 	s.proxy = &httputil.ReverseProxy{
 		Rewrite:        s.rewrite,
 		FlushInterval:  -1, // session streams are server-sent events
@@ -91,42 +87,9 @@ func New(dist string, upstream Upstream) (*Server, error) {
 	return s, nil
 }
 
-// Share opens the server to other devices on the given networks, as
-// `albedo web --allow` does: it answers on this machine's addresses inside
-// them (only those names, so a stranger's DNS name pointed here still does
-// not pass) and only to clients from them or this machine. A device still
-// signs in with the printed link. It returns the addresses it answers on.
-func (s *Server) Share(networks []*net.IPNet, addresses []string) []string {
-	s.clients = append(s.clients, networks...)
-	var shared []string
-	for _, address := range addresses {
-		if ip := net.ParseIP(address); ip != nil && inside(networks, ip) {
-			s.hosts[address] = true
-			shared = append(shared, address)
-		}
-	}
-	return shared
-}
-
-// Answer also accepts these names as the `Host` of a request, for the names
-// this machine is reached by on a network it shares to (Tailscale's MagicDNS).
-func (s *Server) Answer(names ...string) {
-	for _, name := range names {
-		s.hosts[strings.ToLower(name)] = true
-	}
-}
-
 // Key is the sign-in key the printed links carry; a browser trades it once
 // for the cookie and keeps that after.
 func (s *Server) Key() string { return s.key }
-
-// Publish accepts the origin a proxy in front of this listener serves the page
-// through: its host is answered, since a proxy may pass it as Host (tailscale
-// serve does), and it is the page's Origin rather than the request host's own.
-func (s *Server) Publish(origin *url.URL) {
-	s.public = origin
-	s.Answer(origin.Hostname())
-}
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Every answer on the frame route is sandboxed, refusals included.
@@ -253,22 +216,6 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 	s.proxy.ServeHTTP(w, r)
 }
 
-// ownOrigin reports whether a browser Origin is this page: the host the request
-// arrived through, whatever scheme it used (a proxy that terminates TLS makes
-// the page https while this server speaks http), or the origin Publish named,
-// whose host need not be r.Host because a proxy may pass loopback as Host.
-func (s *Server) ownOrigin(origin, host string) bool {
-	parsed, err := ParseOrigin(origin)
-	if err != nil {
-		return false
-	}
-	// The Host header is the same origin when it names the same host and port;
-	// a proxy may forward the default port the browser left out of the origin
-	// (nginx's $host:$server_port), and an absent port means the scheme's own.
-	request := &url.URL{Scheme: parsed.Scheme, Host: host}
-	return SameOrigin(parsed, request) || SameOrigin(parsed, s.public)
-}
-
 func (s *Server) rewrite(pr *httputil.ProxyRequest) {
 	s.toDaemon(pr)
 	pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, "/api")
@@ -312,84 +259,6 @@ func (s *Server) refresh() {
 
 func (s *Server) validKey(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.key)) == 1
-}
-
-// allowed refuses other names that resolve here (DNS rebinding).
-func (s *Server) allowed(hostport string) bool {
-	host, _, err := net.SplitHostPort(hostport)
-	if err != nil {
-		host = hostport
-	}
-	return s.hosts[strings.ToLower(strings.Trim(host, "[]"))]
-}
-
-// client lets this machine in, and devices on the shared networks. Unshared,
-// the listener is on loopback alone and every client is this machine.
-func (s *Server) client(remote string) bool {
-	if len(s.clients) == 0 {
-		return true
-	}
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
-	ip := net.ParseIP(host)
-	return ip == nil || ip.IsLoopback() || inside(s.clients, ip)
-}
-
-func inside(networks []*net.IPNet, ip net.IP) bool {
-	for _, network := range networks {
-		if network.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// ParseNetwork reads a network as CIDR, or as an IPv4 address whose trailing
-// zero octets stand for any: 10.0.0.0 is 10.0.0.0/8, 100.64.0.0 is
-// 100.64.0.0/16, and an address with no zero octets is that address alone.
-func ParseNetwork(text string) (*net.IPNet, error) {
-	if strings.Contains(text, "/") {
-		_, network, err := net.ParseCIDR(text)
-		return network, err
-	}
-	ip := net.ParseIP(text).To4()
-	if ip == nil {
-		return nil, fmt.Errorf("%q is not an IPv4 address or a CIDR network (on a tailnet albedo web already serves it; no --allow needed)", text)
-	}
-	bits := 32
-	for octet := 3; octet >= 0 && ip[octet] == 0; octet-- {
-		bits -= 8
-	}
-	return &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, 32)}, nil
-}
-
-// NetworkAddresses are this machine's addresses other devices can reach: up
-// interfaces' IPv4 addresses, without loopback and link-local ones.
-func NetworkAddresses() ([]string, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	var found []string
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addresses, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, address := range addresses {
-			network, ok := address.(*net.IPNet)
-			if !ok || network.IP.To4() == nil || network.IP.IsLinkLocalUnicast() {
-				continue
-			}
-			found = append(found, network.IP.String())
-		}
-	}
-	return found, nil
 }
 
 func writeError(w http.ResponseWriter, status int, code, detail string) {
