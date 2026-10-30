@@ -717,7 +717,7 @@ class SettingsTest(unittest.TestCase):
         before = self.group("capabilities")
         invalid = next(
             row
-            for row in self.discovery()["candidates"]
+            for row in self.discovery(kind="instructions")["candidates"]
             if row["preference_key"] == "project:AGENTS.md"
         )
         self.assertFalse(invalid["valid"])

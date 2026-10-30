@@ -149,13 +149,17 @@ fn detail(body: String) -> String {
 /// id is another catalog's to describe.
 fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use url <- option.then(at)
+  // An id models.dev's `mistral` namespace lacks needs no endpoint check, so a
+  // turn on another provider's model does not load the native module.
+  use found <- option.then(models.lookup_provider(provider_name, id))
   use <- bool.guard(!native_serves(settings.home(), url), None)
-  use found <- option.map(models.lookup_provider(provider_name, id))
-  extension.ModelInfo(
-    ..found,
-    provider: provider_name,
-    endpoint: Some(url),
-    environment: ["MISTRAL_API_KEY"],
+  Some(
+    extension.ModelInfo(
+      ..found,
+      provider: provider_name,
+      endpoint: Some(url),
+      environment: ["MISTRAL_API_KEY"],
+    ),
   )
 }
 
