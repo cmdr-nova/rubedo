@@ -31,6 +31,15 @@ _: {
           config.packages.tg
         ]
         ++ lib.attrValues config.treefmt.build.programs;
+      # gleam fetches git dependencies under build/packages. A git command there
+      # that finds no repository of its own walks up to this checkout's .git,
+      # which every worktree shares, and once rewrote its origin and core.bare.
+      # Git stops looking at build/.
+      shellHook = ''
+        if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+          export GIT_CEILING_DIRECTORIES="$top/build''${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+        fi
+      '';
     };
   };
 }

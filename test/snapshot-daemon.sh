@@ -7,6 +7,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$1"
+# A git dependency fetch must not walk up into the checkout's shared .git (see
+# nix/devShells.nix).
+export GIT_CEILING_DIRECTORIES="$root/build${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
 # A reused directory would keep the previous beams, and `ln -s` would follow its
 # old priv link into the checkout.
 rm -rf "$out"
