@@ -16,6 +16,20 @@
     children,
   }: { label: string; count?: number; live?: boolean; up?: boolean; inline?: boolean; open?: boolean; icon: Snippet; children: Snippet } = $props();
   let element = $state<HTMLElement>();
+  let list = $state<HTMLElement>();
+  // The list hangs left from the icon's right edge, moved right by as much as
+  // it would otherwise stick out past the left edge of its window.
+  let shift = $state(0);
+
+  $effect(() => {
+    if (!open || inline || up || !list || !element) return;
+    const frame = (element.closest('.svelte-flow__node') ?? document.body).getBoundingClientRect();
+    const icon = element.getBoundingClientRect();
+    // The canvas scales a window; CSS lengths are unscaled.
+    const scale = icon.width / element.offsetWidth || 1;
+    const past = frame.left + 8 - (icon.right - list.getBoundingClientRect().width);
+    shift = Math.max(0, past) / scale;
+  });
 
   $effect(() => {
     if (!open || inline) return;
@@ -41,7 +55,7 @@
       {#if count}<span class="count">{count}</span>{/if}
     </button>
     {#if open}
-      <ul class="list nowheel holds-wheel" class:up>
+      <ul class="list nowheel holds-wheel" class:up style:right={shift ? `${-shift}px` : undefined} bind:this={list}>
         {@render children()}
       </ul>
     {/if}
