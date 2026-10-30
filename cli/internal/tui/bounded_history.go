@@ -14,6 +14,7 @@ const (
 	EntryAssistant EntryKind = "assistant"
 	EntryThinking  EntryKind = "thinking"
 	EntryTool      EntryKind = "tool"
+	EntryShell     EntryKind = "shell_command"
 	EntryNote      EntryKind = "note"
 	EntryError     EntryKind = "error"
 	EntryCompacted EntryKind = "compacted"
@@ -30,8 +31,11 @@ type HistoryEntry struct {
 	ToolArgs        map[string]any
 	// facts is what this entry contributes to a grouped row, computed once
 	// when the entry settles. Targets stay as recorded; naming is at render.
-	facts     *entryFacts
-	ToolTrace *daemon.ToolTrace
+	facts               *entryFacts
+	ToolTrace           *daemon.ToolTrace
+	ShellCommand        *daemon.ShellCommand
+	ShellOutputLoaded   bool
+	ShellExpandedOutput string
 	// Skill is the skill a user's slash activation loaded.
 	Skill      *daemon.SkillLoad
 	Speaker    string
@@ -80,6 +84,9 @@ const (
 
 func (e *HistoryEntry) ComputeSize() int64 {
 	size := int64(len(e.ID) + len(e.MessageID) + len(e.Source) + len(e.MailKind) + len(e.SenderSessionID) + len(e.Speaker) + len(e.Text) + len(e.ToolName) + len(e.ToolResult) + 64)
+	if e.ShellCommand != nil {
+		size += int64(len(e.ShellCommand.ID) + len(e.ShellCommand.Command) + len(e.ShellCommand.Output) + len(daemon.ShellCommandErrorText(*e.ShellCommand)) + 64)
+	}
 	for k, v := range e.ToolArgs {
 		size += int64(len(k) + 16)
 		switch val := v.(type) {

@@ -180,11 +180,22 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 			}
 			sequence = snapshot.wire.Cursor.Sequence
 			outputs = snapshot.wire.ActiveOutput
+			var shellSnapshot struct {
+				ShellCommands []ShellCommand `json:"shell_commands"`
+			}
+			if err := json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
+				return streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
+			}
+			for _, command := range shellSnapshot.ShellCommands {
+				if err := validShellCommand(command); err != nil || command.HistorySeq != nil {
+					return streamFailure(StreamProtocol, fieldError("shell command snapshot"))
+				}
+			}
 			before := int64(0)
 			if len(snapshot.wire.History.Items) > 0 {
 				before = snapshot.wire.History.Items[0].Position
 			}
-			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot}})
+			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands}})
 			decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
 			if err != nil {
 				return streamFailure(StreamProtocol, err)

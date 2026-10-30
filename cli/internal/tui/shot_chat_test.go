@@ -58,6 +58,25 @@ func init() {
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
+		shotState{name: "shell-running", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-1", Command: "printf output", Status: "running", Output: "first\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 38}, false, w, h)
+		}},
+		shotState{name: "shell-collapsed", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-2", Command: "echo foobar", Status: "completed", ExitCode: new(int64(0)), Output: "foobar\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 39}, false, w, h)
+		}},
+		shotState{name: "shell-expanded", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-3", Command: "cat report.txt", Status: "completed", ExitCode: new(int64(0)), Output: "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\n", OutputBytes: 48}, true, w, h)
+		}},
+		shotState{name: "shell-empty", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-4", Command: "true", Status: "completed", ExitCode: new(int64(0))}, false, w, h)
+		}},
+		shotState{name: "shell-error", view: func(w, h int) string {
+			msg := "permission denied"
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-5", Command: "./deploy.sh", Status: "failed", Error: &msg, Output: "could not execute command\n", OutputBytes: 23}, false, w, h)
+		}},
+		shotState{name: "shell-cancelled", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-6", Command: "sleep 60", Status: "cancelled", Output: "stopped after 3 seconds\n", OutputBytes: 24}, false, w, h)
+		}},
 	)
 	for index, animation := range fastAnimations {
 		for tick := range animation {
@@ -119,6 +138,24 @@ func renderFastChatShot(fast bool, width, height int) string {
 	session := &daemon.Session{ID: "s", Workspace: "/work", Model: "claude-opus-5-5", Effort: "high", Fast: fast}
 	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
 	m.SetSize(width, height)
+	return m.View()
+}
+
+func renderShellChatShot(command daemon.ShellCommand, expanded bool, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	entry := shellEntry(command)
+	entry.ShellOutputLoaded = expanded
+	if expanded {
+		entry.ShellExpandedOutput = command.Output
+	}
+	m.History.Append(entry)
+	if expanded {
+		m.Renderer.Open = map[string]bool{entryKey(entry): true}
+	}
+	m.SetSize(width, height)
+	m.refreshViewportContent()
 	return m.View()
 }
 

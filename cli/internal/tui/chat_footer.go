@@ -5,6 +5,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -173,6 +174,16 @@ func (m ChatModel) renderFooter() string {
 		{left: []hint{commands, {"ctrl+j", "diffs"}}, right: compact},
 		{left: []hint{commands}, right: compact},
 		{left: []hint{{"/", ""}}, right: compact},
+	}
+	if slices.ContainsFunc(m.History.Entries(), func(e HistoryEntry) bool { return e.Kind == EntryShell }) {
+		candidates = append([]struct {
+			right string
+			left  []hint
+		}{
+			{left: []hint{sessions, commands, {"ctrl+shift+o", "shell output"}, {"ctrl+shift+x", "stop shell"}}, right: right},
+			{left: []hint{commands, {"ctrl+shift+o", "output"}, {"ctrl+shift+x", "stop"}}, right: compact},
+			{left: []hint{commands, {"ctrl+shift+o", "output"}}, right: compact},
+		}, candidates...)
 	}
 	for _, c := range candidates {
 		left := keyHints(c.left...)

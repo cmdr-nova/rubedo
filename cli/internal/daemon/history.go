@@ -168,6 +168,15 @@ func historyEntryEvents(entry historyEntry) ([]StreamEvent, error) {
 				if json.Unmarshal(part.Value, &load) == nil && load.Name != "" {
 					event.Skill = &load
 				}
+			case "shell_command":
+				var command ShellCommand
+				if err := json.Unmarshal(part.Value, &command); err != nil {
+					return nil, fieldError("history shell command")
+				}
+				if err := validShellCommand(command); err != nil {
+					return nil, err
+				}
+				event.ShellCommand = &command
 			case "strategy":
 				_ = json.Unmarshal(part.Value, &event.Strategy)
 			case "evicted_entries":
@@ -194,6 +203,11 @@ func historyEntryEvents(entry historyEntry) ([]StreamEvent, error) {
 		event.SenderSessionID = value(wire.Mail.SenderSessionID)
 	}
 	switch wire.Kind {
+	case "shell_command":
+		if event.ShellCommand == nil || event.ShellCommand.HistorySeq == nil || *event.ShellCommand.HistorySeq != wire.Position {
+			return nil, fieldError("history shell command identity")
+		}
+		event.Type = EventShellCommand
 	case "user":
 		event.Type = EventUser
 		switch event.TurnType {

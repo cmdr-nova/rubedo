@@ -615,6 +615,8 @@ func (r TranscriptRenderer) RenderAfter(before prior, entry HistoryEntry, flags 
 			}
 			rows = append(rows, r.faintRows(render(entry.Text, width), width)...)
 		}
+	case EntryShell:
+		rows = r.shellCard(entry, width)
 	case EntryTool:
 		if flags.Tools {
 			rows = r.toolCard(entry, flags, width)
@@ -702,6 +704,8 @@ func Compact(entry HistoryEntry, flags DisplayFlags) bool {
 	switch entry.Kind {
 	case EntryTool:
 		return !flags.Tools
+	case EntryShell:
+		return false
 	case EntryThinking:
 		return !flags.Thinking
 	}
@@ -734,7 +738,7 @@ func laneOf(entry HistoryEntry) lane {
 		return laneYou
 	case EntryAssistant, EntryTurnEnd, EntryError:
 		return laneAgent
-	case EntryTool, EntryThinking:
+	case EntryTool, EntryThinking, EntryShell:
 		return laneBusy
 	}
 	return laneNone

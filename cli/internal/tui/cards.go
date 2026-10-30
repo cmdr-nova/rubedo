@@ -23,6 +23,67 @@ const (
 	cardOutputRows = 5
 )
 
+func (r TranscriptRenderer) shellCard(entry HistoryEntry, width int) []string {
+	command := entry.ShellCommand
+	if command == nil {
+		return nil
+	}
+	key := entryKey(entry)
+	open := r.Open[key]
+	inner := max(1, width-2)
+	panel := func(text string) string {
+		text = ansi.Truncate(text, inner, "…")
+		return diffPanel() + " " + keepBackground(text) + strings.Repeat(" ", max(0, inner-ansi.StringWidth(text))) + " " + ansiReset
+	}
+	head := DefaultStyles.Busy.Render("! " + oneLine(command.Command))
+	state := command.Status
+	if command.ExitCode != nil {
+		state += fmt.Sprintf(" · exit %d", *command.ExitCode)
+	}
+	rows := []string{markChrome + panel(fit(head, DefaultStyles.Faint.Render(" "+state), inner))}
+	if command.Status == "running" {
+		rows = append(rows, markChrome+rowAction{"cancel", command.ID}.mark()+panel(DefaultStyles.Faint.Render("running · click to cancel · ctrl+shift+x cancels latest")))
+	}
+	output := command.Output
+	if open && entry.ShellOutputLoaded {
+		output = entry.ShellExpandedOutput
+	}
+	lines := plainLines(strings.TrimRight(output, "\n"))
+	if command.Output == "" {
+		message := "(no output)"
+		if command.Status == "running" {
+			message = "(no output yet)"
+		}
+		lines = []string{message}
+	}
+	var body []string
+	for _, line := range wrapped(lines, inner) {
+		body = append(body, panel(DefaultStyles.Faint.Render(line)))
+	}
+	if open && entry.ShellOutputLoaded {
+		rows = append(rows, body...)
+	} else {
+		shown := min(cardOutputRows, len(body))
+		rows = append(rows, body[:shown]...)
+		if open && !entry.ShellOutputLoaded && command.OutputBytes > int64(len(command.Output)) {
+			rows = append(rows, panel(DefaultStyles.Faint.Render("loading full retained output…")))
+		} else if len(body) > shown || command.OutputBytes > int64(len(command.Output)) || command.Truncated {
+			label := fmt.Sprintf("%s%d more lines · click to expand", toggleClosed, max(0, len(body)-shown))
+			rows = append(rows, markChrome+rowAction{verbMore, key}.mark()+panel(DefaultStyles.Faint.Render(label)))
+		}
+	}
+	if command.Truncated {
+		rows = append(rows, panel(DefaultStyles.Error.Render("capture capped at 16 MiB; later output is unavailable")))
+	}
+	if message := daemon.ShellCommandErrorText(*command); message != "" {
+		rows = append(rows, panel(DefaultStyles.Error.Render(oneLine(message))))
+	}
+	if open && entry.ShellOutputLoaded {
+		rows = append(rows, markChrome+rowAction{verbMore, key}.mark()+panel(DefaultStyles.Faint.Render(toggleOpen+"show less")))
+	}
+	return rows
+}
+
 func (r TranscriptRenderer) toolCard(entry HistoryEntry, flags DisplayFlags, width int) []string {
 	key := entryKey(entry)
 	open := r.Open[key]

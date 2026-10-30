@@ -171,7 +171,8 @@ const (
 	EventGlances    EventType = "glances"
 	EventInvalidate EventType = "invalidate"
 	// EventCommitted says transcript rows up to Seq now cover what was shown.
-	EventCommitted EventType = "committed"
+	EventCommitted    EventType = "committed"
+	EventShellCommand EventType = "shell_command"
 )
 
 type Usage struct {
@@ -216,14 +217,16 @@ type StreamEvent struct {
 	Status          *AgentStatus
 	// Kernel is the kernel object a kernel event carried, and Glances the
 	// sidebar values a glances event carried.
-	Kernel      *protocol.Kernel
-	Glances     []PageGlance
-	Snapshot    *Session
-	Receipt     *InputReceipt
-	OperationID string
-	Images      []ImageMetadata
-	Usage       *Usage
-	ToolTrace   *ToolTrace
+	Kernel        *protocol.Kernel
+	Glances       []PageGlance
+	Snapshot      *Session
+	ShellCommand  *ShellCommand
+	ShellCommands []ShellCommand
+	Receipt       *InputReceipt
+	OperationID   string
+	Images        []ImageMetadata
+	Usage         *Usage
+	ToolTrace     *ToolTrace
 	// Skill is the skill a user's slash activation loaded.
 	Skill          *SkillLoad
 	Timestamp      *int64

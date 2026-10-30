@@ -84,6 +84,16 @@ each screen calls `registerShots("<screen>", states...)` from its `shot_<screen>
 
 cover every state a person would want to look at: the list, a filter typed, no match, each confirm, loading, empty, load failed, a notice, a form open. look at the sheets after a layout change; text dumps hid a patchwork selection and a collapsed footer that the pictures showed at once.
 
+## User shell commands
+
+A human composer input beginning with `!` is submitted to the daemon shell resource (`!echo "foobar"` runs the text after the prefix). This is an explicit user action, not a slash command or model tool: assistant replies, notes, mail, and replayed text are never dispatched. Other prompt and slash-command parsing is unchanged. A rejected or uncertain submission keeps the composer draft; its client UUIDv7 is reused for a retry, and the client queries that same resource after an ambiguous response.
+
+The Go client sends slash-prefixed `/sessions/.../shell-commands/...` paths through the shared HTTP transport. `cli/test/e2e/tui_shell_test.go` drives the actual composer, output-expansion and cancel shortcuts against a real daemon, covering URL construction as well as execution.
+
+The daemon owns execution. A shell command uses the workspace's default/login shell with no TTY, interactive stdin, or persistent cwd/environment. Only one user shell command may run at a time; it may run while an agent is active. Remote workspaces are rejected rather than executed locally. The stream and reset snapshot restore command status, and committed `shell_command` history entries deduplicate with their live event by command ID/history sequence.
+
+Shell cards appear even when verbose tool display is off. The collapsed card shows at most five output rows; click its expand row or use `ctrl+shift+o` to fetch the retained output pages, and `ctrl+shift+x` or the visible cancel action stops the newest running command. Output is bounded at 16 MiB; the card says when the cap was reached. The preview and expanded capture are plain terminal text: ANSI/control sequences are stripped or neutralized before rendering, never replayed as terminal escapes or markdown.
+
 ## markdown
 
 replies render through glamour, from our fork `tangled.org/okami.mom/glamour` (`replace` in `cli/go.mod`; v2.0.1 plus hooks). `glamour.WithExtensions` adds goldmark parsers and `glamour.WithElement(kind, fn)` renders a node kind, new or built in; `ansi.RenderContext.Width()` is the room left inside the current block. the fork also renders list items as blocks: every row after the marker's hangs under the item's text, so wrapped lines, paragraphs, code and display math stay inside the item (`style.List.LevelIndent` is 0 because the hang already indents nested lists). upstream glamour has neither hook, and prints a warning to stdout for a node kind it does not know, which corrupts the screen.

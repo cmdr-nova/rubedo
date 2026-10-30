@@ -133,6 +133,17 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 			return nil, err
 		}
 		event.Text, event.Source = data.Text, data.Origin
+	case "shell_command":
+		var data struct {
+			ShellCommand ShellCommand `json:"shell_command"`
+		}
+		if err := decodeRequired(envelope.Data, &data, "shell_command"); err != nil {
+			return nil, err
+		}
+		if err := validShellCommand(data.ShellCommand); err != nil {
+			return nil, err
+		}
+		event.Type, event.ShellCommand = EventShellCommand, &data.ShellCommand
 	case "tool_progress":
 		if wireBytes > 8192 {
 			return nil, errors.New("tool_progress exceeds 8 KiB")

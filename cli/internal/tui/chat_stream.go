@@ -125,6 +125,12 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 			m.transcript.resetStream()
 		}
 	}
+	if evt.Type == daemon.EventShellCommand {
+		if evt.ShellCommand != nil {
+			m.upsertShellCommand(*evt.ShellCommand)
+		}
+		return
+	}
 	if evt.Replayed {
 		// Replayed events do not describe current activity; preserve live status.
 		defer func(live daemon.AgentStatus) { m.Status = live }(m.Status)
@@ -161,6 +167,9 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 			}
 		}
 		m.History.Clear()
+		for _, command := range evt.ShellCommands {
+			m.History.Append(shellEntry(command))
+		}
 		m.burstEpoch++
 		m.settledLines = nil
 		m.settledSpans = nil
