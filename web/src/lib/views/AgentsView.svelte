@@ -218,6 +218,8 @@
 
   function grab(event: PointerEvent) {
     if (event.button !== 0 || (event.target as Element).closest('button')) return;
+    // Pointer capture alone still lets the browser extend a selection into other windows.
+    event.preventDefault();
     drag = { x: event.clientX, y: event.clientY, at: { x: view.x, y: view.y } };
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
   }
@@ -335,6 +337,7 @@
     background: var(--well);
     cursor: grab;
     touch-action: none;
+    user-select: none;
   }
   .tree.moving {
     cursor: grabbing;
