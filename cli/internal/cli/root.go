@@ -134,7 +134,7 @@ func NewRoot(deps Dependencies) *cobra.Command {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), result.Answer)
 		return err
 	}
-	root.AddCommand(newOpen(deps), newResume(deps), newSessions(deps), newModels(deps), newSend(deps), newStop(deps), newDaemon(deps), newStorage(deps), newLogin(deps), newWeb(deps))
+	root.AddCommand(newOpen(deps), newResume(deps), newSessions(deps), newModels(deps), newSend(deps), newStop(deps), newDaemon(deps), newStorage(deps), newLogin(deps), newWeb(deps), newProxy(deps))
 	return root
 }
 func open(cmd *cobra.Command, deps Dependencies, options app.OpenOptions) error {

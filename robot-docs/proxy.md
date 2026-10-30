@@ -2,6 +2,31 @@
 
 The `proxy` extension serves an OpenAI-compatible Chat Completions endpoint for every saved provider profile, so other tools can use albedo's providers (Codex, Antigravity, OpenAI-compatible endpoints) through one base url. It is installed and disabled; enable it globally in `/extensions` or with `{"enabled": {"proxy": true}}` in `$ALBEDO_HOME/extensions.json`. The change applies to the next request.
 
+## albedo proxy
+
+`albedo proxy` finds or starts the daemon, then starts a detached forwarder on `http://127.0.0.1:4318/v1` (`--port`, 0 for a free port). It prints the base URLs, its API key, and the providers grouped by extension, with model counts and up to three example `<profile>/<model>` IDs per group. The proxy extension must be on globally; otherwise the command prints how to turn it on and exits without creating a key or listener. It never enables the extension itself.
+
+The forwarder keeps running after the command returns, until `albedo proxy --stop`. Running `albedo proxy` again reuses it and prints its start time and the full summary. Different listen options require `--stop` first. `--foreground` serves in the calling terminal until Ctrl-C instead. The detached process is not supervised and does not restart after a crash or reboot.
+
+Clients use the printed proxy key, not the daemon token. It lives at `$ALBEDO_HOME/proxy-key`, mode `0600`, and survives stops and restarts. `albedo proxy --new-key` replaces it atomically and revokes the previous key, including on an already-running forwarder. Every forwarded request requires `Authorization: Bearer <proxy-key>`, even when the daemon allows anonymous loopback proxy access. The forwarder accepts only `GET /v1/models` and `POST /v1/chat/completions`; it adds the daemon token server-side. Other paths return 404 and other methods return 405. Streaming replies pass through without buffering. Chat request bodies are limited to 32,000,000 bytes.
+
+For example, configure an OpenAI-compatible client with:
+
+```sh
+export OPENAI_BASE_URL=http://127.0.0.1:4318/v1
+export OPENAI_API_KEY='the printed proxy key'
+```
+
+It listens on loopback only by default, unlike `albedo web`'s automatic tailnet sharing. To share explicitly, use the web command's `--allow <network>` syntax (repeatable; CIDR or an IPv4 address with trailing zero octets, such as `10.0.0.0` for `/8`). `--allow 100.64.0.0/10` shares the tailnet; the summary includes this machine's matching addresses and detected MagicDNS names. Only loopback clients and clients in an allowed network may connect; the proxy key is still required. Other hostnames and foreign browser origins are refused. These settings are separate from `ui.web_allow` and never change web sharing.
+
+`--public-url https://proxy.example` prints and accepts the origin of an existing reverse proxy. `--tailnet-https` claims the machine's Tailscale HTTPS root through the same guarded `tailscale serve` machinery as `albedo web`, and releases its own handler when stopped. It refuses a root already serving something else (including albedo web) or one opened through Funnel. The two flags are exclusive. Neither flag silently opens a LAN listener.
+
+Each request logs its model, HTTP status and duration to `$ALBEDO_HOME/proxy.log` in background mode, or stderr with `--foreground`. `--quiet` disables request logs. No prompt, response, or key is logged. The log is replaced on each background start and discards older lines when it reaches 8 MiB. `$ALBEDO_HOME/proxy.json` records the listener PID, start time, options and summary; it contains no keys and is removed on a clean stop.
+
+If the daemon stops, the forwarder stays up and answers 503 with a message explaining how to start it again. A failed connection or daemon 401 refreshes the saved daemon endpoint, so a subsequent request reaches the replacement. A chat POST is never replayed automatically: retry it explicitly. Stopping the forwarder does not stop the daemon, and stopping it does not require a running daemon.
+
+Ownership: `cli/internal/app/proxy.go` reads the extension choice and model catalog; `cli/internal/proxyserver` owns keys, authentication and forwarding; `cli/internal/cli/proxy*.go` owns command rendering and lifecycle. The listener reuses `webui.Access`, network parsing, tailnet discovery and HTTPS claims, and the CLI's shared detached-process helpers.
+
 ## endpoint
 
 The proxy is a [service](extensions.md) mounted at `http://127.0.0.1:<port>/extensions/proxy/v1`. Set `ALBEDO_PORT` in the daemon's environment to keep the port stable; otherwise it changes each time the daemon starts (see `$ALBEDO_HOME/daemon.json`).
