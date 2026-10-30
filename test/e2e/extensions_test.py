@@ -95,7 +95,7 @@ def assert_result_follows_call(test, request):
 
 def capability_notes(request):
     """The capability notes a request carries as inputs of their own; the
-    rolling recap may quote the newest one too."""
+    rolling recap may quote a summarized one too."""
     return [
         item["content"]
         for item in request["input"]
@@ -592,6 +592,16 @@ class ExtensionTests(unittest.TestCase):
         self.assertGreater(compacted["evicted_entries"], 0)
         self.assertIn("older conversation summary", compacted["summary"])
         self.assertIn("older conversation summary", self.section_text("history"))
+
+    def test_rolling_prefix_stays_cached_across_turns_after_compaction(self):
+        for prompt in ("first turn", "second turn", "third turn", "fourth turn"):
+            self.turn(prompt)
+        self.assertEqual(self.compact()["state"], "compacted")
+        (first,) = self.turn("fifth turn")
+        (second,) = self.turn("sixth turn")
+        sent = first["input"]
+        self.assertIn("[older conversation summary;", json.dumps(sent))
+        self.assertEqual(second["input"][: len(sent)], sent)
 
     def test_every_shipped_skill_loads(self):
         self.reload()

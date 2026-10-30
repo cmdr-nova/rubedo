@@ -80,10 +80,10 @@ All three settings are optional, and `triggerPercent` defaults to the window-siz
 
 1. the system prompt (including enabled extension context), which is never compacted
 2. one incremental summary of the older conversation it has already evicted
-3. a short recap built from recent user messages, quoted verbatim and bounded
+3. a short recap of the last user messages the summary covers, quoted verbatim and bounded
 4. the newest conversation tail, unchanged
 
-It compacts when the estimated request reaches `triggerPercent` of the configured context window, so roughly the last 20% stays free for work. The tail keeps about `tailPercent` of the window. A cut is only made between whole conversation units, so an assistant tool call always keeps its result.
+It compacts when the estimated request reaches `triggerPercent` of the configured context window, so roughly the last 20% stays free for work. The tail keeps about `tailPercent` of the window. A cut is only made between whole conversation units, so an assistant tool call always keeps its result. The summary and recap change only when compaction runs, so between compactions every request repeats the previous one's prefix and the provider cache covers everything before the newest messages.
 
 Each rolling compaction combines the previous summary with newly evicted history in a replacement summary. A long eviction is summarized in chunks of at most half the window, with the summary carried from chunk to chunk. The summarizer call has no tools. Rolling writes its summary and cut position only after a successful call. A provider failure leaves the previous projection and the transcript intact. A branch starts without rolling state.
 

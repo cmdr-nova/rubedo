@@ -307,14 +307,14 @@ fn compact(
     ),
     int.min(2048, int.max(128, capacity / 10)),
   ))
-  let next = view_of(summary, tail, history)
+  let evicted = list.append(evicted, newly_evicted)
+  let next = view_of(summary, tail, evicted)
   // The fit guarantee belongs to a real window; a forced compaction's
   // synthetic window is a tail budget, so the projection always saves.
   use _ <- result.try(compaction.require(
     pinned_tokens + compaction.estimate_inputs(next.inputs) < capacity || force,
     "summary, recap, and indivisible recent tail do not fit the context window",
   ))
-  let evicted = list.append(evicted, newly_evicted)
   use _ <- result.try(save_state(
     ledger,
     session,
@@ -405,16 +405,18 @@ fn summarize_chunks(
 fn projection(resumed: Option(Resumed), history: List(types.Input)) -> View {
   case resumed {
     None -> View([], [], history, history)
-    Some(Resumed(State(summary, _), _, tail)) -> view_of(summary, tail, history)
+    Some(Resumed(State(summary, _), evicted, tail)) ->
+      view_of(summary, tail, evicted)
   }
 }
 
-/// The saved summary as a model input, the recent user recap, and the
-/// verbatim tail they sit before.
+/// The saved summary as a model input, a recap of the last user messages it
+/// evicted, and the verbatim tail they sit before. Both change only when
+/// compaction runs, so the request prefix stays cached between compactions.
 fn view_of(
   summary: String,
   tail: List(types.Input),
-  history: List(types.Input),
+  evicted: List(types.Input),
 ) -> View {
   let folded = [
     types.User(
@@ -423,13 +425,13 @@ fn view_of(
       <> "\n[end older conversation summary]",
     ),
   ]
-  let recap = recap(history)
+  let recap = recap(evicted)
   View(folded, recap, tail, list.append(folded, list.append(recap, tail)))
 }
 
-fn recap(history: List(types.Input)) -> List(types.Input) {
+fn recap(evicted: List(types.Input)) -> List(types.Input) {
   let excerpts =
-    history
+    evicted
     |> list.filter_map(fn(input) {
       case input {
         types.User(text) -> Ok(tool.excerpt(text, recap_chars_per_message))
@@ -448,9 +450,9 @@ fn recap(history: List(types.Input)) -> List(types.Input) {
     [] -> []
     values -> [
       types.User(
-        "[recent user excerpts; verbatim and possibly truncated]\n--- user excerpt ---\n"
+        "[latest summarized user excerpts; verbatim and possibly truncated]\n--- user excerpt ---\n"
         <> string.join(values, "\n--- user excerpt ---\n")
-        <> "\n[end recent user excerpts]",
+        <> "\n[end latest summarized user excerpts]",
       ),
     ]
   }
