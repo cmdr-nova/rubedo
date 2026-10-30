@@ -121,12 +121,15 @@
   // Fetch the prepared context summary once per (session, model) once a turn has
   // run (`usage?.model`), rather than on every tool step (`observed_at`), because
   // `/sessions/{id}/context?view=summary` renders the history section on the daemon.
-  let summaryKey = $state<string | null>(null);
+  // A pending one (no request prepared yet) is read again only when a turn starts
+  // or ends: the answer itself must not rerun this, or it asks again at once, forever.
+  let summaryKey: string | null = null;
   $effect(() => {
     const usedModel = usage?.model;
     if (!usedModel) return;
+    void busy(session);
     const key = `${session.id}:${usedModel}`;
-    if (summaryKey === key && summary?.state === 'ready') return;
+    if (summaryKey === key && untrack(() => summary?.state) === 'ready') return;
     const controller = new AbortController();
     getContextSummary(session.id, controller.signal)
       .then((read) => {
