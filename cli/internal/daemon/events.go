@@ -8,7 +8,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-// ToolActivity records display-only execution evidence, not model-facing tool output.
+// ArtifactActivity identifies an artifact version shown by a tool.
 type ArtifactActivity struct {
 	ID      string `json:"id"`
 	Version int64  `json:"version"`
@@ -27,6 +27,7 @@ type SkillLoad struct {
 	Source string `json:"source"`
 }
 
+// ToolActivity records display-only execution evidence, not model-facing tool output.
 type ToolActivity struct {
 	Kind     string            `json:"kind"` // "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact" | "skill"
 	Target   string            `json:"target"`
@@ -41,12 +42,14 @@ type ToolActivity struct {
 }
 
 type FileChange struct {
-	Path    string `json:"path"`
-	Kind    string `json:"kind"` // "diff" | "unavailable"
-	Diff    string `json:"diff,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Added   int    `json:"added,omitempty"`
-	Removed int    `json:"removed,omitempty"`
+	OldText *string `json:"old_text,omitempty"`
+	NewText *string `json:"new_text,omitempty"`
+	Path    string  `json:"path"`
+	Kind    string  `json:"kind"` // "diff" | "unavailable"
+	Diff    string  `json:"diff,omitempty"`
+	Reason  string  `json:"reason,omitempty"`
+	Added   int     `json:"added,omitempty"`
+	Removed int     `json:"removed,omitempty"`
 }
 
 type ToolTrace struct {
@@ -90,7 +93,23 @@ func ParseToolTrace(data json.RawMessage) *ToolTrace {
 		}
 	}
 
+	snapshotBytes := 0
 	for _, ch := range trace.Changes {
+		if ch.OldText != nil {
+			if len(*ch.OldText) > 128*1024 {
+				return nil
+			}
+			snapshotBytes += len(*ch.OldText)
+		}
+		if ch.NewText != nil {
+			if len(*ch.NewText) > 128*1024 {
+				return nil
+			}
+			snapshotBytes += len(*ch.NewText)
+		}
+		if snapshotBytes > 256*1024 {
+			return nil
+		}
 		if utf8.RuneCountInString(ch.Path) > 1000 {
 			return nil
 		}
@@ -218,6 +237,7 @@ type StreamEvent struct {
 	Strategy       string
 	ToolName       string
 	ToolResult     string
+	ToolStatus     string
 	ToolTitle      string
 	ProgressCallID string
 	SubmissionIDs  []string
@@ -226,7 +246,8 @@ type StreamEvent struct {
 	ElapsedMs       int64
 	ElapsedObserved bool
 	// Seq is the newest transcript row an EventCommitted covers.
-	Seq int64
+	Seq      int64
+	Sequence int64
 	// Before and More describe the history a reset or page carried: Before is
 	// its first row (the cursor for the next older page), More whether one exists.
 	Before int64
@@ -236,7 +257,8 @@ type StreamEvent struct {
 	Reason string
 	// Replayed marks an event from the transcript snapshot that follows a
 	// reset: history, which says nothing about what the session does now.
-	Replayed bool
+	Replayed       bool
+	SnapshotOrigin bool
 }
 
 type ResourceInvalidation struct {

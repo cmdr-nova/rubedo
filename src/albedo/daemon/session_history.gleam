@@ -16,6 +16,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 fn raw_inputs(entries: List(transcript.Entry)) -> List(types.Input) {
   list.map(entries, fn(entry) { entry.input })
@@ -302,10 +303,11 @@ fn publish_committed(
   publish_rows: Bool,
 ) -> session_state.State(message) {
   let state = session_state.flush_output(state)
-  let ids = case replace_live {
-    True -> active_output.ids(state.active_output)
+  let live = case replace_live {
+    True -> active_output.kinds(state.active_output)
     False -> []
   }
+  let ids = list.map(live, fn(segment) { segment.0 })
   // This runs only after a durable commit; a failed projection read cannot
   // leave its provisional prefix beside the already committed history.
   let state = case replace_live {
@@ -324,7 +326,8 @@ fn publish_committed(
       )
     Ok(snapshot) -> {
       let state = case publish_rows {
-        True -> publish_range(state, snapshot, snapshot.upper - count, 0, True)
+        True ->
+          publish_range(state, snapshot, snapshot.upper - count, 0, True, live).0
         False -> state
       }
       session_state.emit(
@@ -335,13 +338,17 @@ fn publish_committed(
   }
 }
 
+/// `live` holds the provisional segments not yet claimed by a published
+/// entry. Text segment IDs end in output and content indexes, so each
+/// assistant entry claims one output item's content segments.
 fn publish_range(
   state: session_state.State(message),
   snapshot: conversation.Snapshot,
   after: Int,
   continuation_after: Int,
   include_rows: Bool,
-) -> session_state.State(message) {
+  live: List(#(String, String)),
+) -> #(session_state.State(message), List(#(String, String))) {
   case
     conversation.read_range(
       runtime.ledger(state.host),
@@ -353,17 +360,19 @@ fn publish_range(
       ),
     )
   {
-    Error(error) ->
+    Error(error) -> #(
       session_state.emit(
         state,
         view.Failure(None, "history_publication_failed", error),
-      )
+      ),
+      live,
+    )
     Ok(page) -> {
-      let state =
-        list.fold(http_history.project(page), state, fn(state, entry) {
+      let #(state, live) =
+        list.fold(http_history.project(page), #(state, live), fn(acc, entry) {
           case include_rows || entry.kind == "continuation" {
-            False -> state
-            True -> publish_entry(state, entry)
+            False -> acc
+            True -> publish_entry(acc.0, entry, acc.1)
           }
         })
       let marker =
@@ -373,8 +382,8 @@ fn publish_range(
       case page.more_continuations, page.has_more {
         True, _ ->
           case marker > continuation_after {
-            True -> publish_range(state, snapshot, after, marker, False)
-            False ->
+            True -> publish_range(state, snapshot, after, marker, False, live)
+            False -> #(
               session_state.emit(
                 state,
                 view.Failure(
@@ -382,7 +391,9 @@ fn publish_range(
                   "history_publication_failed",
                   "continuation page made no progress",
                 ),
-              )
+              ),
+              live,
+            )
           }
         False, True -> {
           let position =
@@ -390,11 +401,11 @@ fn publish_range(
             |> result.map(fn(row) { row.source.seq })
             |> result.unwrap(after)
           case position > after {
-            True -> publish_range(state, snapshot, position, marker, True)
-            False -> state
+            True -> publish_range(state, snapshot, position, marker, True, live)
+            False -> #(state, live)
           }
         }
-        False, False -> state
+        False, False -> #(state, live)
       }
     }
   }
@@ -403,9 +414,39 @@ fn publish_range(
 fn publish_entry(
   state: session_state.State(message),
   entry: http_history.Entry,
-) -> session_state.State(message) {
+  live: List(#(String, String)),
+) -> #(session_state.State(message), List(#(String, String))) {
+  let claims = case entry.kind {
+    "assistant" if entry.parts != [] -> "text"
+    "thinking" -> "thinking"
+    _ -> ""
+  }
+  let group =
+    list.find(live, fn(segment) { segment.1 == claims })
+    |> result.map(fn(segment) {
+      segment.0
+      |> string.split(":")
+      |> list.reverse
+      |> list.drop(1)
+      |> list.reverse
+      |> string.join(":")
+    })
+  let #(claimed, rest) =
+    list.partition(live, fn(segment) {
+      segment.1 == claims
+      && case group {
+        Ok(prefix) -> string.starts_with(segment.0, prefix <> ":")
+        Error(_) -> False
+      }
+    })
   case entry.kind {
-    "tool_call" | "tool_result" -> state
-    _ -> session_state.emit(state, view.Message(entry))
+    "tool_call" | "tool_result" -> #(state, live)
+    _ -> #(
+      session_state.emit(
+        state,
+        view.Message(entry, list.map(claimed, fn(segment) { segment.0 })),
+      ),
+      rest,
+    )
   }
 }

@@ -283,6 +283,7 @@ pub type Message {
     List(types.Input),
     conversation.Stage,
     Option(Int),
+    Option(conversation.ToolIdentity),
     Subject(Result(#(Int, Option(Int)), String)),
   )
   CommitFits(String, List(transcript.ImageFit), Subject(Result(Nil, String)))
@@ -1947,7 +1948,7 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
-    Commit(id, inputs, stage, thought_ms, reply) ->
+    Commit(id, inputs, stage, thought_ms, tool, reply) ->
       case turn.owner(state.activity, id) {
         Some(_) -> {
           // Completed tool results are saved even when cancellation was requested.
@@ -1960,6 +1961,7 @@ fn handle(
               Some(state.info.provider),
               thought_ms,
               id,
+              tool,
             )
           case written {
             Ok(#(timestamp, _)) ->

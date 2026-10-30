@@ -38,7 +38,7 @@ fn messages() -> session_run.Messages(Owner) {
     tool_progress_running: fn(_, _, _, _, _, _, reply) { Progress(reply) },
     tool_progress_reset: fn(_, _, _) { Unused },
     tool_progress_finish: fn(_, _, _) { Unused },
-    commit: fn(_, _, _, _, reply) { Commit(reply) },
+    commit: fn(_, _, _, _, _, reply) { Commit(reply) },
     fits: fn(_, _, _) { Unused },
     salvage: fn(_, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
@@ -120,6 +120,7 @@ fn commit(owner: Subject(Owner)) -> Result(#(Int, option.Option(Int)), String) {
   session_run.commit_fn(owner, "run", messages(), waiting: 20)(
     [],
     conversation.Tool,
+    None,
     None,
   )
 }

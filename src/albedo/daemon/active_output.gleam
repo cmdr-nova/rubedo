@@ -66,6 +66,13 @@ pub fn ids(projection: Projection) -> List(String) {
   list.map(projection.segments, fn(segment) { segment.message_id })
 }
 
+/// Each provisional segment's id with its kind, `text` or `thinking`.
+pub fn kinds(projection: Projection) -> List(#(String, String)) {
+  list.map(projection.segments, fn(segment) {
+    #(segment.message_id, segment.kind)
+  })
+}
+
 /// Storage failures make backfill unavailable; provider execution still commits.
 pub fn observe(
   projection: Projection,

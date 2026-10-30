@@ -68,6 +68,7 @@ pub fn commit(
           Some(state.info.provider),
           thought_ms,
           run.id,
+          None,
         )
       {
         Error(error) -> #(state, Error(error))

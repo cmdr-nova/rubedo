@@ -46,6 +46,7 @@ pub type Messages(message) {
       List(types.Input),
       conversation.Stage,
       Option(Int),
+      Option(conversation.ToolIdentity),
       Subject(Result(#(Int, Option(Int)), String)),
     ) -> message,
     fits: fn(String, List(transcript.ImageFit), Subject(Result(Nil, String))) ->
@@ -204,21 +205,25 @@ fn confirm(
 }
 
 /// The worker's commit answers the daemon time and the seq of the commit's
-/// first assistant row, so the loop can link a recorded provider call to the
-/// transcript row it produced.
+/// first assistant row, or the tool result when identity accompanies it.
 pub fn commit_fn(
   owner: Subject(message),
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
-) -> fn(List(types.Input), conversation.Stage, Option(Int)) ->
-  Result(#(Int, Option(Int)), String) {
-  fn(inputs, stage, thought_ms) {
+) -> fn(
+  List(types.Input),
+  conversation.Stage,
+  Option(Int),
+  Option(conversation.ToolIdentity),
+) -> Result(#(Int, Option(Int)), String) {
+  fn(inputs, stage, thought_ms, tool) {
     confirm(owner, "commit", waiting: timeout, sending: messages.commit(
       run_id,
       inputs,
       stage,
       thought_ms,
+      tool,
       _,
     ))
   }

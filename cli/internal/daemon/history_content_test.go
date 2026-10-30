@@ -1,6 +1,5 @@
-// The batched content walk shares one request among a history page, so its
-// cursor, its entry membership and its byte offsets are a contract the real
-// daemon cannot be made to violate.
+// These tests supply malformed content pages that a real daemon will not
+// produce, so they can check cursor, entry membership, and byte-offset handling.
 package daemon
 
 import (
@@ -10,8 +9,8 @@ import (
 	"testing"
 )
 
-// historyEntryFixture is one history entry as the daemon writes it, keyed by
-// the members the decoder requires.
+// historyEntryFixture returns a daemon-shaped history entry with the fields
+// required by the decoder.
 func historyEntryFixture(id, kind string, position int, tool map[string]any, content ...any) map[string]any {
 	return map[string]any{
 		"id": id, "kind": kind, "position": position, "created_at": nil,
@@ -32,8 +31,8 @@ func pagePart(entry, field string, offset int, text string, complete bool) map[s
 	return map[string]any{"entry_id": entry, "field": field, "offset_bytes": offset, "encoding": "utf8", "text": text, "complete": complete}
 }
 
-// batchedConnection serves one history page whose large fields are references,
-// and hands every content request to the test's handler.
+// batchedConnection serves a history page with referenced large fields and
+// passes content requests to the test handler.
 func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 	t.Helper()
 	return controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +43,7 @@ func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 				"items": []any{
 					historyEntryFixture("u", "user", 1, nil, textPart("inspect this image"), map[string]any{"kind": "image", "image": image}),
 					historyEntryFixture("a", "assistant", 2, nil, referencePart("a", "text", 6)),
-					historyEntryFixture("b", "tool_result", 3, map[string]any{"name": "python", "tool_call_id": "c1", "progress_call_id": nil}, map[string]any{"kind": "json", "field": "result", "value": `{"status":"ok"}`}, referencePart("b", "arguments", 15)),
+					historyEntryFixture("b", "tool_result", 3, map[string]any{"name": "python", "tool_call_id": "c1", "progress_call_id": nil, "status": "completed"}, map[string]any{"kind": "json", "field": "result", "value": `{"status":"ok"}`}, referencePart("b", "arguments", 15)),
 				},
 				"older": nil, "newer": nil, "high_water": 3,
 			})
@@ -57,7 +56,7 @@ func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 	})
 }
 
-// writeBatchPage writes one content page with its continuation.
+// writeBatchPage writes a content page and its optional continuation cursor.
 func writeBatchPage(t *testing.T, w http.ResponseWriter, parts []any, next *string) {
 	t.Helper()
 	var encoded any
@@ -106,7 +105,7 @@ func TestBatchedContentWalkReconstructsAWholePage(t *testing.T) {
 		t.Fatalf("a field split across pages did not rejoin: %+v", page.Events[2])
 	}
 	tool := page.Events[4]
-	if tool.Type != EventTool || tool.ToolName != "python" || tool.ToolResult != `{"status":"ok"}` || tool.ToolArgs["x"] == nil {
+	if tool.Type != EventTool || tool.ToolName != "python" || tool.ToolStatus != "completed" || tool.ProgressCallID != "c1" || tool.ToolResult != `{"status":"ok"}` || tool.ToolArgs["x"] == nil {
 		t.Fatalf("tool result kept a reference instead of its arguments: %+v", tool)
 	}
 }

@@ -96,7 +96,8 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 		}
 	case "message":
 		var data struct {
-			Entry protocol.HistoryEntry `json:"entry"`
+			Entry           protocol.HistoryEntry `json:"entry"`
+			ReplacesLiveIDs []string              `json:"replaces_live_ids"`
 		}
 		if err := decodeRequired(envelope.Data, &data, "entry"); err != nil {
 			return nil, err
@@ -120,6 +121,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 		}
 		event = entries[0]
 		event.Replayed = false
+		event.ReplacesLiveIDs = data.ReplacesLiveIDs
 	case "note":
 		var data struct {
 			Text    string                 `json:"text"`
@@ -160,6 +162,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 			}
 		}
 		event.ToolName, event.ProgressCallID = data.Name, data.ProgressCallID
+		event.ToolStatus = data.Status
 		event.ToolTitle = value(data.Title)
 		arguments, _ := dynamicValue(data.Arguments)
 		event.ToolArgs, _ = arguments.(map[string]any)
@@ -167,6 +170,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 			event.ToolResult = string(data.Result)
 		}
 		event.ToolTrace = ParseToolTrace(data.Trace)
+		event.Sequence = value(envelope.Sequence)
 		return &wireChatEvent{CallID: data.ToolCallID, StreamEvent: event}, nil
 	case "usage":
 		var data protocol.Usage
@@ -266,7 +270,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 		if data.Code == "history_publication_failed" {
 			return nil, &APIError{StatusCode: 503, Code: data.Code, Message: data.Message}
 		}
-		event.Text, event.TurnID = data.Message, value(data.RunID)
+		event.Text, event.TurnID, event.Reason = data.Message, value(data.RunID), data.Code
 	case "invalidate":
 		var data struct {
 			Kind string `json:"kind"`
@@ -299,10 +303,12 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 	default:
 		return nil, nil
 	}
+	event.Sequence = value(envelope.Sequence)
 	return &wireChatEvent{StreamEvent: event}, nil
 }
 
 type toolEventData struct {
+	Status          string                     `json:"status"`
 	Reference       *protocol.ContentReference `json:"reference"`
 	ToolCallID      string                     `json:"tool_call_id"`
 	ProgressCallID  string                     `json:"progress_call_id"`
