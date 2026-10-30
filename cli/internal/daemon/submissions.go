@@ -109,28 +109,10 @@ func (c *ChatClient) Send(ctx context.Context, content string, images []ImageAtt
 }
 
 func (c *ChatClient) CancelSubmission(ctx context.Context, submissionID string) (string, error) {
-	var result protocol.InputCancellation
-	err := executeMutation(ctx, c.conn, operation{Name: "cancel input", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCancelInputRequestWithBody(base, c.agentID, submissionID, nil, "application/json", body)
-	}, Body: struct{}{}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
-		if err := decodeRequired(data, &result); err != nil {
-			return err
-		}
-		if result.Input.ID != submissionID {
-			return fieldError("input identity")
-		}
-		return validInput(result.Input)
-	})
+	result, err := c.CancelInput(ctx, submissionID, "")
 	outcome := result.Result
 	if outcome == "cancelled" {
 		outcome = "cancelled_queued"
-	}
-	switch result.Result {
-	case "cancelled", "interrupt_requested", "shared_running", "not_pending":
-	default:
-		if err == nil {
-			err = fieldError("cancellation result")
-		}
 	}
 	return outcome, err
 }

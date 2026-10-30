@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,8 +40,12 @@ func run(args []string) error {
 	}
 	options := localdaemon.LocalOptions{HomeDir: home, ProjectRoot: findProjectRoot()}
 	var chosen *daemon.Connection
+	var connectMu sync.Mutex
+	acpMode := len(args) > 0 && args[0] == "acp"
 	application := &app.Service{
 		Connect: func(ctx context.Context) (*daemon.Connection, error) {
+			connectMu.Lock()
+			defer connectMu.Unlock()
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -66,10 +71,10 @@ func run(args []string) error {
 			// sameness attaches and keeps the running sessions warm.
 			selected := selectedBuild(options.ProjectRoot)
 			running := daemon.BuildIdentity{Build: found.Snapshot.Build, Digest: found.Snapshot.Digest}
-			if daemon.BuildMismatch(running, selected) {
-				restart, err := term.ConfirmRestart(ctx, found.Snapshot, selected)
-				if err != nil {
-					return nil, err
+			if !acpMode && daemon.BuildMismatch(running, selected) {
+				restart, confirmErr := term.ConfirmRestart(ctx, found.Snapshot, selected)
+				if confirmErr != nil {
+					return nil, confirmErr
 				}
 				if restart {
 					return localdaemon.Upgrade(ctx, options, found.Snapshot)

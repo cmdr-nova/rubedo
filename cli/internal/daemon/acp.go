@@ -1,0 +1,115 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"albedo/cli/internal/daemon/protocol"
+)
+
+func NewACPInput(session, token string, blocks []json.RawMessage) (*OperationHandle, error) {
+	id, err := operationID()
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(protocol.ACPPromptInputRequest{Kind: "acp_prompt", Blocks: blocks})
+	if err != nil {
+		return nil, err
+	}
+	handle := &OperationHandle{id: id, kind: "acp_prompt", sessionID: session}
+	handle.operation = operation{Name: "admit ACP input", Body: json.RawMessage(payload), Headers: http.Header{"Albedo-Attachment-Token": {token}}, Policy: receiptRecovery, Handle: handle, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPutInputRequestWithBody(base, session, id, &protocol.PutInputParams{AlbedoAttachmentToken: &token}, "application/json", body)
+	}}
+	return handle, nil
+}
+
+// CreateACPSession replays the exact creation request when its acknowledgement is lost.
+func CreateACPSession(ctx context.Context, conn *Connection, token string, request protocol.ACPSessionRequest) (string, error) {
+	id, err := operationID()
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return "", err
+	}
+	handle := &OperationHandle{id: id, kind: "creation", sessionID: id}
+	op := operation{Name: "create ACP session", Body: json.RawMessage(payload), Handle: handle, Headers: http.Header{"Albedo-Attachment-Token": {token}, "If-None-Match": {"*"}}, Policy: receiptRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewCreateSessionRequestWithBody(base, id, &protocol.CreateSessionParams{IfNoneMatch: "*", AlbedoAttachmentToken: &token}, "application/json", body)
+	}}
+	handle.operation = op
+	for range 2 {
+		err = executeMutation(ctx, conn, op, []int{200, 201}, func(_ []byte, _ int) error { return nil })
+		if err == nil {
+			return id, nil
+		}
+		if _, ok := err.(*UncertainOutcomeError); !ok {
+			return "", err
+		}
+	}
+	return "", err
+}
+func AttachACP(ctx context.Context, conn *Connection, id, token string, request protocol.ACPAttachRequest) (protocol.ACPAttachment, error) {
+	var result protocol.ACPAttachment
+	err := executeMutation(ctx, conn, operation{Name: "attach ACP", Body: request, Policy: noRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewAttachACPSessionRequestWithBody(base, id, &protocol.AttachACPSessionParams{AlbedoAttachmentToken: token}, "application/json", body)
+	}}, []int{200}, func(data []byte, _ int) error { return decodeRequired(data, &result) })
+	return result, err
+}
+func RenewACP(ctx context.Context, conn *Connection, id, token string) error {
+	return executeMutation(ctx, conn, operation{Name: "renew ACP", Body: struct{}{}, Policy: noRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewRenewACPSessionRequestWithBody(base, id, &protocol.RenewACPSessionParams{AlbedoAttachmentToken: token}, "application/json", body)
+	}}, []int{204}, func(_ []byte, _ int) error { return nil })
+}
+func ReleaseACP(ctx context.Context, conn *Connection, id, token string) error {
+	return executeMutation(ctx, conn, operation{Name: "release ACP", Policy: noRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewReleaseACPSessionRequest(base, id, &protocol.ReleaseACPSessionParams{AlbedoAttachmentToken: token})
+	}}, []int{204}, func(_ []byte, _ int) error { return nil })
+}
+
+func (c *ChatClient) SeedCursor(cursor protocol.Cursor) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.afterSeq = cursor.Sequence
+	c.afterGeneration = cursor.Generation
+}
+func (c *ChatClient) CancelInput(ctx context.Context, id, token string) (protocol.InputCancellation, error) {
+	var result protocol.InputCancellation
+	params := &protocol.CancelInputParams{}
+	if token != "" {
+		params.AlbedoAttachmentToken = &token
+	}
+	err := executeMutation(ctx, c.conn, operation{Name: "cancel input", Body: struct{}{}, Policy: noRecovery, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewCancelInputRequestWithBody(base, c.agentID, id, params, "application/json", body)
+	}}, []int{200}, func(data []byte, _ int) error {
+		if err := decodeRequired(data, &result); err != nil {
+			return err
+		}
+		if result.Input.ID != id {
+			return fieldError("input identity")
+		}
+		switch result.Result {
+		case "cancelled", "interrupt_requested", "shared_running", "not_pending":
+		default:
+			return fieldError("cancellation result")
+		}
+		return validInput(result.Input)
+	})
+	return result, err
+}
+
+// OutputBoundaries exposes byte counts for reset reconciliation, never content.
+func (s Session) OutputBoundaries() []protocol.ACPOutputBoundary {
+	boundaries := make([]protocol.ACPOutputBoundary, 0, len(s.wire.ActiveOutput))
+	for _, output := range s.wire.ActiveOutput {
+		boundaries = append(boundaries, protocol.ACPOutputBoundary{LiveID: output.MessageID, UTF8Bytes: output.Bytes})
+	}
+	return boundaries
+}
+
+// ListACPSessions reads one server-filtered page without acquiring attachments.
+
+// ACPHistory reads rows in ascending order and hydrates the returned page.
+// It excludes rows beyond the captured history cutoff and rejects invalid progress.

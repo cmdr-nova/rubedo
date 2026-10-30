@@ -2,12 +2,12 @@
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
 # ACP adapter: before the daemon and harness rules below, which would shadow it.
-"cli/internal/acp/**" = ["acp_daemon_test.py"]
-"cli/internal/app/**" = ["acp_daemon_test.py"]
-"cli/internal/cli/acp.go" = ["acp_daemon_test.py"]
-"cli/internal/daemon/*acp*" = ["acp_daemon_test.py"]
-"robot-docs/acp.md" = ["acp_daemon_test.py"]
-"src/albedo/daemon/*acp*" = ["acp_daemon_test.py"]
+"cli/internal/acp/**" = ["acp_test.py", "acp_daemon_test.py"]
+"cli/internal/app/**" = ["acp_test.py", "acp_daemon_test.py"]
+"cli/internal/cli/acp.go" = ["acp_test.py", "acp_daemon_test.py"]
+"cli/internal/daemon/*acp*" = ["acp_test.py", "acp_daemon_test.py"]
+"robot-docs/acp.md" = ["acp_test.py", "acp_daemon_test.py"]
+"src/albedo/daemon/*acp*" = ["acp_test.py", "acp_daemon_test.py"]
 "web/**" = ["web_test.py"]
 "cli/internal/webui/**" = ["web_test.py"]
 "src/albedo/harness/extensions/warm/**" = ["warm_test.py"]

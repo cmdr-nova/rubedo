@@ -100,6 +100,7 @@ func NewRoot(deps Dependencies) *cobra.Command {
 	var timeout time.Duration
 	root := &cobra.Command{Use: "albedo", Short: "persistent coding sessions", Args: cobra.NoArgs, SilenceErrors: true, SilenceUsage: true}
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.AddCommand(acpCommand(deps.Application))
 	root.Flags().StringVarP(&prompt, "prompt", "p", "", "create a session in cwd and wait for its reply")
 	root.Flags().StringVarP(&session, "session", "s", "", "send the prompt to an existing session")
 	root.Flags().StringVarP(&model, "model", "m", "", "model id or provider/model; requires --prompt")

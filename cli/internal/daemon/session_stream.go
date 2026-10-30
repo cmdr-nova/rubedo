@@ -60,6 +60,15 @@ func (c *ChatClient) Stream(ctx context.Context, tail int, onEvent func(StreamEv
 	return c.StreamWithProgress(ctx, tail, onEvent, nil)
 }
 func (c *ChatClient) StreamWithProgress(ctx context.Context, tail int, onEvent func(StreamEvent) error, onBatchConsumed func()) error {
+	return c.streamSubscribed(ctx, tail, onEvent, onBatchConsumed, nil)
+}
+
+// StreamSubscribed calls subscribed after the response is accepted and before
+// it consumes stream events.
+func (c *ChatClient) StreamSubscribed(ctx context.Context, onEvent func(StreamEvent) error, subscribed func()) error {
+	return c.streamSubscribed(ctx, 0, onEvent, nil, subscribed)
+}
+func (c *ChatClient) streamSubscribed(ctx context.Context, tail int, onEvent func(StreamEvent) error, onBatchConsumed, subscribed func()) error {
 	defer func() {
 		if ctx.Err() != nil {
 			c.ResetStream()
@@ -75,7 +84,12 @@ func (c *ChatClient) StreamWithProgress(ctx context.Context, tail int, onEvent f
 	}
 	err := scanEventStream(ctx, c.conn, operation{Name: "watch session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewGetSessionRequest(base, c.agentID, &params)
-	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577, errorBytes: 65536}, func(scanner *bufio.Scanner) error { return c.readStream(ctx, scanner, onBatchConsumed, onEvent) })
+	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577, errorBytes: 65536}, func(scanner *bufio.Scanner) error {
+		if subscribed != nil {
+			subscribed()
+		}
+		return c.readStream(ctx, scanner, onBatchConsumed, onEvent)
+	})
 	return classifyStreamFailure(err)
 }
 
@@ -104,7 +118,7 @@ func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]b
 			fragment := after
 			fragment = strings.TrimPrefix(fragment, " ")
 			if data.Len()+len(fragment)+1 > 1048577 {
-				return streamFailure(StreamProtocol, errors.New("SSE frame exceeds 1 MiB"))
+				return streamFailure(StreamProtocol, errors.New("SSE frame exceeds the byte limit"))
 			}
 			data.WriteString(fragment)
 			data.WriteByte('\n')
@@ -255,6 +269,7 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 				}
 				prefixDelivered = true
 			}
+			event.SnapshotOrigin = reset && index < restoredEvents
 			if err := onEvent(event.StreamEvent); err != nil {
 				stage.close()
 				return streamFailure(StreamTerminal, err)

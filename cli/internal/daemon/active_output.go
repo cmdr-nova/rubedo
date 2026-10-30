@@ -153,6 +153,7 @@ func (stage *activeOutputStage) deliver(ctx context.Context, onEvent func(Stream
 				event.ElapsedMs = *item.output.ElapsedMs
 				event.ElapsedObserved = true
 			}
+			event.SnapshotOrigin = true
 			if err := onEvent(event); err != nil {
 				return err
 			}
