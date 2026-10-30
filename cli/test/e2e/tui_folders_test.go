@@ -350,7 +350,12 @@ func TestTUIStartsASessionOnAHostPickedLikeAFolder(t *testing.T) {
 	waitIdle(t, session.ID, profile, 2)
 	requests := suite.provider.requests(profile)
 	answered, _ := json.Marshal(requests[len(requests)-1])
-	if !strings.Contains(string(answered), "cwd "+picked) {
+	// os.getcwd() names the real path: /var is /private/var on macOS.
+	resolved, err := filepath.EvalSymlinks(picked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(answered), "cwd "+resolved) {
 		t.Fatalf("the cell did not run in gohost:%s: %s", picked, answered)
 	}
 
