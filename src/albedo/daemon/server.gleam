@@ -711,6 +711,7 @@ pub fn main() -> Nil {
     | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) -> refuse_home(home)
     Error(error) -> panic as error.message
   }
+  preserve_code(home)
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case
     start(
@@ -726,7 +727,7 @@ pub fn main() -> Nil {
   inspect(home)
   watch_stalls()
   let assert Ok(_) = ready(home, port, webhook_port, token)
-  // After readiness, so loading every reachable module never delays a client.
+  // A failed disk snapshot falls back to background preloading.
   preload_code()
   watch_parent(env("ALBEDO_PARENT_PID"))
   process.sleep_forever()
@@ -796,6 +797,9 @@ fn inspect(home: String) -> Nil
 
 @external(erlang, "albedo_stalls", "start")
 fn watch_stalls() -> process.Pid
+
+@external(erlang, "albedo_code", "prepare")
+fn preserve_code(home: String) -> Nil
 
 @external(erlang, "albedo_code", "start")
 fn preload_code() -> Nil

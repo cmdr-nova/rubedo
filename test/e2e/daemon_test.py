@@ -742,17 +742,20 @@ class DaemonTest(unittest.TestCase):
                 str(install),
             )
             shutil.rmtree(install)
-            # Which module a run happens to leave unloaded depends on its
-            # history, so check them all: an application the daemon uses has
-            # every module it ships loaded.
-            partial = inspection.evaluate(
-                'io:format("~p", [Call(erlang, apply, [fun() -> '
-                "[A || {A, _, _} <- application:loaded_applications(), "
-                "{ok, Ms} <- [application:get_key(A, modules)], "
-                "Loaded <- [[M || M <- Ms, code:is_loaded(M) =/= false]], "
-                "Loaded =/= [], length(Loaded) < length(Ms)] end, []])])"
+            # An unused OTP module stays unloaded, but its boot-time beam is
+            # still available after the install disappears.
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(code, is_loaded, [snmp_pdus])])'
+                ),
+                "false",
             )
-            self.assertEqual(partial, "[]")
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(code, ensure_loaded, [snmp_pdus])])'
+                ),
+                "{module,snmp_pdus}",
+            )
 
             route = "/settings?group=ui"
             with app.api(route) as response:
@@ -771,6 +774,80 @@ class DaemonTest(unittest.TestCase):
                 "warning",
                 [n["kind"] for n in notices if n["id"].startswith("runtime-removed-")],
             )
+
+    @exclusive
+    def test_text_turns_fit_the_recorded_background_code_warm(self):
+        def prepare(app):
+            app.env.update(ALBEDO_INSPECT="1")
+
+        def loaded(app):
+            return set(
+                json.loads(
+                    Inspection(app).evaluate(
+                        "io:put_chars(json:encode([atom_to_binary(M) || {M,_} <- Call(code, all_loaded, [])]))"
+                    )
+                )
+            )
+
+        recorded = set(
+            (Path(__file__).resolve().parents[2] / "priv/boot-modules.txt")
+            .read_text()
+            .splitlines()
+        )
+        missed = set()
+        for protocol in ["chat_completions", "responses"]:
+            with Albedo(protocol=protocol, prepare=prepare) as app:
+                before = loaded(app)
+                session = app.session()
+                app.prompt(session, "hello").close()
+                app.idle(session)
+                missed.update(loaded(app) - before - recorded)
+        self.assertLessEqual(len(missed), 3, sorted(missed))
+
+    @exclusive
+    def test_lazy_code_uses_the_boot_copy_after_a_build_overwrites_its_beam(self):
+        def compile_probe(app, value):
+            source = app.root / "albedo_lazy_probe.erl"
+            source.write_text(
+                f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
+            )
+            compiled = app.root / "compiled"
+            compiled.mkdir(exist_ok=True)
+            subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
+            # Gleam 1.19 writes its compiled ETF forms to this same inode.
+            (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
+                (compiled / "albedo_lazy_probe.beam").read_bytes()
+            )
+
+        def prepare(app):
+            ebin = app.root / "probe/ebin"
+            ebin.mkdir(parents=True)
+            (ebin / "probe.app").write_text(
+                '{application, probe, [{vsn, "1"}, {modules, [albedo_lazy_probe]}]}.\n'
+            )
+            compile_probe(app, "before")
+            app.daemon.env.pop("ALBEDO_PRELOAD", None)
+            app.env.update(ALBEDO_INSPECT="1")
+            app.env["ERL_FLAGS"] += f" -pa {ebin}"
+
+        with Albedo(prepare=prepare) as app:
+            inspection = Inspection(app)
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(code, is_loaded, [albedo_lazy_probe])])'
+                ),
+                "false",
+            )
+            compile_probe(app, "updated")
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(albedo_lazy_probe, value, [])])'
+                ),
+                "before",
+            )
+            self.assertTrue((app.home / "code-cache").is_dir())
+            app.daemon.shutdown()
+            self.assertFalse((app.home / "code-cache").exists())
 
     def test_a_thoughts_duration_is_kept_with_the_transcript(self):
         # summarized thinking streams once it is written: here the response

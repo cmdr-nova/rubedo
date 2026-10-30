@@ -168,6 +168,7 @@ write_record(Home,Record) ->
 %% cpu_sup is stopped first, which tells its port program to quit: otherwise
 %% the program reports the VM's disappearance into the log.
 shutdown() ->
+    _ = albedo_code:cleanup(),
     _ = try supervisor:terminate_child(os_mon_sup, cpu_sup) catch exit:_ -> ok end,
     _ = [logger_std_h:filesync(Id)
          || #{id := Id, module := logger_std_h} <- logger:get_handler_config()],
@@ -185,7 +186,7 @@ watch_parent(Parent) ->
             Script = "while kill -0 " ++ integer_to_list(Pid) ++ " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done",
             spawn(fun() ->
                 Port = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", Script]}, exit_status, hide]),
-                receive {Port, {exit_status, _}} -> init:stop() end
+                receive {Port, {exit_status, _}} -> albedo_code:cleanup(), init:stop() end
             end),
             nil;
         _ -> nil

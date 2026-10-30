@@ -87,20 +87,36 @@ check that log before retrying. A child exit reports its startup log immediately
 
 ## code loading
 
-Erlang loads a module on its first call, and a package upgrade (Homebrew's
-cleanup, say) can delete the install a daemon is still running from; the
-first call into an unloaded OTP module then fails with `undef`. Right after
-readiness, `albedo_code:start/0` loads, in the background, every module of every
-application reachable from `albedo`: declared dependencies plus the owners of
-every module their code imports (inets is reached this way; build tools on the
-code path such as Elixir and Mix are not). The outcome is kept in the
-persistent term `{albedo_code, preloaded}`. Test daemons may set
-`ALBEDO_PRELOAD=0` to skip this product safety work; normal launches leave it
-unset. A runtime call that names a module
-only dynamically, in an application nothing imports, is not covered: import
-it, or declare its application. ERTS port programs and OTP priv files cannot
-be preloaded, so `GET /server` adds a `runtime-removed-<instance>` warning
-notice once the install's `lib` directory is gone.
+Erlang loads modules on their first call. Before readiness, `albedo_code:prepare/1`
+preserves each mutable application code path under `$ALBEDO_HOME/code-cache`.
+On macOS, one isolated Python process calls APFS `clonefile` for the code trees;
+the copies remain independent when Gleam rewrites a beam in place. If cloning
+is unavailable, OTP beams are hard-linked when possible, with raw copies across
+filesystems; checkout beams are always copied.
+Code paths under `/nix/store` stay where they are when the daemon can hold an
+open `.app` file for their store root. Nix discovers these descriptors as runtime
+GC roots; paths in argv alone are not enough. A root that cannot be pinned is
+copied instead. No module is loaded just to preserve it.
+The cache replaces the previous boot's cache after the home lock is acquired,
+and normal shutdown removes it. A crash may leave one boot's cache until the
+next start. Clones retain application files; the copy/link fallback leaves
+application `priv` directories symlinked to their originals.
+
+After readiness, a short-lived worker loads only the modules observed during a
+first text turn on Chat Completions and Responses. `priv/boot-modules.txt` is the
+union recorded by `test/manual/record_boot_modules.py`; the daemon E2E suite
+allows at most three newly loaded modules outside that list. This warm adds
+about 2.5 MiB of code, replacing the first turn's approximately 100 ms cold-load
+penalty. Other modules stay lazy. The worker runs at low priority and yields between
+two-module batches; readiness and requests never wait for it.
+
+If preservation fails, original code paths are restored and `albedo_code:start/0`
+falls back to the background preload of reachable applications. `ALBEDO_PRELOAD=1`
+forces that older eager mode; `ALBEDO_PRELOAD=0` skips both preservation and preload
+for test snapshots. The outcome remains in `{albedo_code, preloaded}` for inspection
+(`{ok, 0}` for lazy loading). ERTS port programs and OTP priv files are not preserved,
+so `GET /server` adds a `runtime-removed-<instance>` warning notice once the
+install's `lib` directory is gone.
 
 ## native boundaries
 
