@@ -1743,12 +1743,20 @@ fn handle(
     }
 
     ReloadData(reply) ->
-      transition(
-        reply,
-        session_extensions.reload(state, "session data reloaded"),
-      )
+      case replacing_kernel(state) {
+        True -> actor.continue(park(state, ReloadData(reply)))
+        False ->
+          transition(
+            reply,
+            session_extensions.reload(state, "session data reloaded"),
+          )
+      }
     RefreshRequested(reason) ->
-      actor.continue(session_extensions.refresh_requested(state, reason))
+      case replacing_kernel(state) {
+        True -> actor.continue(park(state, RefreshRequested(reason)))
+        False ->
+          actor.continue(session_extensions.refresh_requested(state, reason))
+      }
     Compact(strategy, reply) ->
       case busy(state) {
         True -> answer(state, reply, Error("session must be idle to compact"))
@@ -3030,7 +3038,14 @@ fn uses_kernel(state: State) -> Bool {
 }
 
 fn uses_kernel_transition(state: State) -> Bool {
-  state.workspace_reset != None || state.releasing != None || state.closing
+  replacing_kernel(state) || state.closing
+}
+
+/// Whether a release or workspace reset is replacing the kernel. Each ends by
+/// setting the kernel itself (a release keeps the handle it began with), which
+/// would undo a reload applied meanwhile, so reloads park until it ends.
+fn replacing_kernel(state: State) -> Bool {
+  state.workspace_reset != None || state.releasing != None
 }
 
 /// Running a turn, or about to once the kernel is up.

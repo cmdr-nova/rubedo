@@ -1,17 +1,19 @@
 """MCP stdio discovery, credentials, namespaced calls, and teardown through the daemon."""
 
 from typing import Any
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 import errno
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import time
 import unittest
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, operation_id, Reply, text
+from harness import Albedo, Provider, exclusive, operation_id, Reply, text, wait_until
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
@@ -22,6 +24,7 @@ class McpTests(unittest.TestCase):
     def setUp(self):
         self.message = "ping from albedo"
         self.python_mode = False
+        self.cell = None
 
         def script(request):
             tools = sorted(tool["name"] for tool in request.get("tools", []))
@@ -29,6 +32,8 @@ class McpTests(unittest.TestCase):
                 item.get("type") == "function_call_output" for item in request["input"]
             )
             mcp_tool = next((name for name in tools if name.startswith("mcp_")), None)
+            if self.cell and not answered:
+                return Reply("python", tool_arguments={"code": self.cell})
             if mcp_tool and not answered:
                 if self.python_mode:
                     code = (
@@ -450,9 +455,7 @@ class McpTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertTrue((self.app.root / "closed").exists())
 
-    def test_a_changed_catalogue_refreshes_the_session_after_its_turn(self):
-        self.set_mcp(True)
-        self.turn("learn the catalogue")
+    def add_shout(self):
         schema = {
             "type": "object",
             "required": ["message"],
@@ -463,6 +466,11 @@ class McpTests(unittest.TestCase):
             for name in ("echo", "shout")
         ]
         (self.app.root / "control" / "tools").write_text(json.dumps(tools))
+
+    def test_a_changed_catalogue_refreshes_the_session_after_its_turn(self):
+        self.set_mcp(True)
+        self.turn("learn the catalogue")
+        self.add_shout()
 
         session = self.app.session()
         self.select_mcp(session, True)
@@ -476,3 +484,56 @@ class McpTests(unittest.TestCase):
         advertised = self.tools(self.turn("now the new ones", session))
         self.assertEqual(len(advertised), 2)
         self.assertTrue(any(name.startswith("mcp_fake_shout_") for name in advertised))
+
+    def test_a_reload_during_a_kernel_release_survives_the_release(self):
+        # A release ends by storing the kernel handle it began with; a reload
+        # applied while its save ran used to be undone by it, and the next
+        # turn advertised the catalogue from before the reload. With no
+        # kernel budget a kernel is released as soon as its turn ends.
+        self.app.restart(
+            prepare=lambda app: app.env.update(ALBEDO_KERNEL_BUDGET_MB="0")
+        )
+        control = self.app.root / "control"
+        self.set_mcp(True)
+        self.turn("learn the catalogue")
+        # The second session advertises the saved catalogue and checks it in
+        # the background; `hold` keeps that check from seeing the new one.
+        (control / "hold").touch()
+        self.add_shout()
+        session = self.app.session()
+        self.select_mcp(session, True)
+        saving, go = control / "saving", control / "go"
+        # Saving this value, when the kernel is released, waits for `go`.
+        self.cell = (
+            "import pathlib, time\n"
+            "class Gate:\n"
+            "    def __reduce__(self):\n"
+            f"        pathlib.Path({str(saving)!r}).touch()\n"
+            f"        while not pathlib.Path({str(go)!r}).exists():\n"
+            "            time.sleep(0.05)\n"
+            "        return (int, ())\n"
+            "gate = Gate()"
+        )
+        self.assertEqual(len(self.tools(self.turn("hold the release", session))), 1)
+        self.cell = None
+        wait_until(saving.exists, 30, "the kernel was never released")
+        (control / "hold").unlink()
+
+        def saved_shout():
+            database = f"file:{self.app.home / 'albedo.sqlite'}?mode=ro"
+            with closing(sqlite3.connect(database, uri=True)) as db:
+                rows = db.execute("SELECT catalogue FROM mcp_catalogues").fetchall()
+            return any(b"shout" in row[0] for row in rows)
+
+        wait_until(saved_shout, 30, "the check never saved the new catalogue")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reloaded = pool.submit(
+                self.app.api, f"/sessions/{session}/reload", {"target": "session"}
+            )
+            # A reload parked behind the release answers only after `go`, so
+            # give it a moment to reach the session before letting the save end.
+            wait([reloaded], timeout=2)
+            go.touch()
+            reloaded.result(timeout=60).close()
+        advertised = self.tools(self.turn("now the new ones", session))
+        self.assertEqual(len(advertised), 2, advertised)

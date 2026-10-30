@@ -20,8 +20,9 @@ TOOLS = [
 ]
 
 
-# Optional test controls: `delay` holds the handshake for that many seconds
-# and `tools` replaces the catalogue, without changing the server's config.
+# Optional test controls: `delay` holds the handshake for that many seconds,
+# `hold` holds it while that file exists, and `tools` replaces the catalogue,
+# without changing the server's config.
 # `mode` is "modern" for a 2026-07-28 server (server/discover, `_meta` on
 # every request, no initialize), "silent" for an older server that ignores
 # methods it does not know, or "deaf" for one that ignores stdin EOF and
@@ -79,6 +80,8 @@ for line in sys.stdin:
         continue
     elif method == "initialize":
         time.sleep(float(control("delay") or 0))
+        while control("hold") is not None:
+            time.sleep(0.05)
         reply(
             id,
             {
