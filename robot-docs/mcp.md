@@ -5,7 +5,11 @@ Persisted preferences are owned by the daemon and changed through the [settings 
 
 Albedo's `mcp` extension connects one session to configured [Model Context Protocol](https://modelcontextprotocol.io) servers and advertises their discovered tools, resources, and prompts as ordinary model tools. It is installed but disabled by default: enable it from `/extensions`, for every session or (after `s`) just the current one.
 
-The client is [`barrel_mcp`](https://hex.pm/packages/barrel_mcp), so stdio and streamable HTTP transports, protocol negotiation, pagination, and cancellation come from a maintained MCP implementation. Albedo owns configuration, credential scope, naming, and lifecycle.
+The client is albedo's own (`mcp/client.gleam`, JSON-RPC framing in `mcp/jsonrpc.gleam`): one process per server connection numbers requests, matches responses, and answers the server's own requests. It offers protocol `2025-11-25` in `initialize` and accepts `2025-11-25`, `2025-06-18`, `2025-03-26`, or `2024-11-05` back, then sends `notifications/initialized` before any request (over HTTP it waits for the server to accept it). It declares no client capabilities, so a server's `ping` is answered and any other request it sends (`roots/list`, `sampling/createMessage`, `elicitation/create`) gets `Method not found`. List methods follow `nextCursor` for up to 100 pages. A request that times out is dropped and the server is sent `notifications/cancelled`. Server notifications, `list_changed` included, are ignored: a changed catalogue is found by the background discovery below.
+
+A stdio server runs behind an Erlang port (`albedo_mcp_stdio.erl`) as newline-delimited JSON; closing the port closes its stdin. A streamable HTTP server gets each message as its own POST from a worker process, through the provider transport (`openai_api/albedo_openai_transport.erl`: HTTP/1.1, pooled connections, TLS against `albedo_trust`), with `Accept: application/json, text/event-stream`. The worker reads a JSON body or an SSE stream (`openai_api/sse.gleam`) until its response arrives, passing on any request the server sends on that stream. The `Mcp-Session-Id` from `initialize` and the negotiated `MCP-Protocol-Version` go on every later request; a 404 for the session ends the client, so the next call dials again, and closing sends `DELETE` with the session id. The client does not open the optional GET stream. Messages are capped at 16 MiB.
+
+Albedo owns configuration, credential scope, naming, and lifecycle in `albedo_mcp.erl`.
 
 ## Add servers from albedo
 

@@ -2,7 +2,9 @@
 -export([check_candidate/3]).
 
 -export([prepare/5, definitions/1, context/1, offline/1, observe/3, only/2, observer/1, closer/1,
-         call/3, close/1, url_allowed/1, validate_settings/3, transport_spec/3]).
+         call/3, close/1, url_allowed/1, validate_settings/3]).
+
+-define(CLIENT, 'albedo@harness@extensions@mcp@client').
 
 -define(DEFAULT_STARTUP_MS, 20000).
 -define(DEFAULT_CALL_MS, 60000).
@@ -115,18 +117,11 @@ open_server_with_secrets(Name, Config, Secrets) ->
     try
         Startup = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)),
         Call = positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-        Spec = transport_spec(Config, Secrets, #{
-            client_info => #{name => <<"albedo">>, version => <<"1">>},
-            protocol_version => auto,
-            probe_timeout => min(Startup, 5000),
-            init_timeout => Startup,
-            request_timeout => Call,
-            ping_interval => infinity
-        }),
-        {ok, Pid} = barrel_mcp_client:start(Spec),
-        case await_ready(Pid, Startup) of
-            ok -> {ok, #{name => Name, pid => Pid, call_timeout => Call, config => Config}};
-            {error, _} -> close_client(Pid), {unavailable, Name}
+        case ?CLIENT:start(transport(Config, Secrets), Startup) of
+            {ok, Client} ->
+                {ok, #{name => Name, client => Client, pid => ?CLIENT:pid(Client),
+                       call_timeout => Call, config => Config}};
+            {error, _} -> {unavailable, Name}
         end
     catch
         _:_ -> {unavailable, Name}
@@ -158,31 +153,19 @@ saved({some, Encoded}) when is_binary(Encoded) ->
     end;
 saved(_) -> none.
 
-transport_spec(#{<<"type">> := <<"http">>, <<"url">> := Url} = Config, Secrets, Spec)
+%% The client's transport: an https server is reached through the provider
+%% transport, verified against albedo_trust's roots.
+transport(#{<<"type">> := <<"http">>, <<"url">> := Url} = Config, Secrets)
         when is_binary(Url), byte_size(Url) > 0 ->
     case url_allowed(Url) of true -> ok; false -> erlang:error(unsafe_url) end,
-    Spec#{transport => {http, Url}, auth => none, http_headers => http_headers(Config, Secrets),
-          ssl_options => tls_options()};
-transport_spec(#{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, Secrets, Spec)
+    {http, Url, http_headers(Config, Secrets)};
+transport(#{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, Secrets)
         when is_binary(Command), byte_size(Command) > 0 ->
     Args = string_list(maps:get(<<"args">>, Config, [])),
     Cwd = optional_binary(maps:get(<<"cwd">>, Config, null)),
-    Stdio = #{
-        command => binary_to_list(executable(<<"python3">>)),
-        args => lists:map(fun binary_to_list/1, [launcher(), Cwd, executable(Command) | Args]),
-        env => scoped_env(maps:get(<<"env">>, Config, #{}), maps:get(<<"env">>, Secrets, #{}))
-    },
-    Spec#{transport => {stdio, Stdio}, auth => none};
-transport_spec(_, _, _) -> erlang:error(invalid_transport).
-
-%% The roots albedo's own HTTP clients trust (albedo_trust), instead of the
-%% certifi bundle hackney ships: the bundle only changes with a hackney
-%% release, so a CA the platforms have distrusted (eMudhra, 2026-10) stays
-%% trusted until then.
-%% barrel_mcp merges these over hackney's defaults, so its peer and hostname
-%% checks stay on, and its OAuth requests use the same store.
-tls_options() ->
-    [{verify, verify_peer}, {cacerts, albedo_trust:cacerts()}].
+    {stdio, executable(<<"python3">>), [launcher(), Cwd, executable(Command) | Args],
+     scoped_env(maps:get(<<"env">>, Config, #{}), maps:get(<<"env">>, Secrets, #{}))};
+transport(_, _) -> erlang:error(invalid_transport).
 
 url_allowed(Url) ->
     try
@@ -277,38 +260,16 @@ executable(Command) ->
             end
     end.
 
-await_ready(Pid, Timeout) ->
-    Monitor = erlang:monitor(process, Pid),
-    Deadline = erlang:monotonic_time(millisecond) + Timeout,
-    Result = await_ready_loop(Pid, Monitor, Deadline),
-    erlang:demonitor(Monitor, [flush]),
-    Result.
-
-await_ready_loop(Pid, Monitor, Deadline) ->
-    case erlang:monotonic_time(millisecond) >= Deadline of
-        true -> {error, timeout};
-        false ->
-            try barrel_mcp_client:server_capabilities(Pid) of
-                {ok, _} -> ok;
-                {error, not_ready} ->
-                    receive {'DOWN', Monitor, process, Pid, Reason} -> {error, Reason}
-                    after 20 -> await_ready_loop(Pid, Monitor, Deadline)
-                    end;
-                Other -> {error, Other}
-            catch _:Caught -> {error, Caught}
-            end
-    end.
-
-discover(#{name := Name, pid := Pid, call_timeout := Timeout, config := Config}) ->
+discover(#{name := Name, client := Client, call_timeout := Timeout, config := Config}) ->
     Enabled = maps:get(<<"enabledTools">>, Config, null),
     Disabled = maps:get(<<"disabledTools">>, Config, []),
     try
-        {ok, Tools0} = pages(fun(Opts) -> barrel_mcp_client:list_tools(Pid, Opts) end, Timeout),
+        {ok, Tools0} = ?CLIENT:list(Client, <<"tools/list">>, <<"tools">>, Timeout),
         Tools = [T || T <- Tools0, allowed(maps:get(<<"name">>, T, <<>>), Enabled, Disabled)],
         true = length(Tools) =< 256,
-        Caps = case barrel_mcp_client:server_capabilities(Pid) of {ok, C} when is_map(C) -> C; _ -> #{} end,
-        {Resources, ResourceTemplates} = resources(Pid, Caps, Timeout),
-        Prompts = prompts(Pid, Caps, Timeout),
+        Caps = case ?CLIENT:capabilities(Client) of C when is_map(C) -> C; _ -> #{} end,
+        {Resources, ResourceTemplates} = resources(Client, Caps, Timeout),
+        Prompts = prompts(Client, Caps, Timeout),
         ToolOps = [tool_operation(Name, T, Timeout) || T <- Tools],
         ResourceOps = [resource_operation(Name, Timeout) || Resources =/= [] orelse ResourceTemplates =/= []],
         PromptOps = [prompt_operation(Name, Timeout) || Prompts =/= []],
@@ -317,30 +278,22 @@ discover(#{name := Name, pid := Pid, call_timeout := Timeout, config := Config})
     catch _:_ -> {error, discovery_failed}
     end.
 
-resources(Pid, Caps, Timeout) ->
+resources(Client, Caps, Timeout) ->
     case is_map_key(<<"resources">>, Caps) of
         true ->
-            {ok, Items} = pages(fun(Opts) -> barrel_mcp_client:list_resources(Pid, Opts) end, Timeout),
-            {Items, optional_pages(fun(Opts) -> barrel_mcp_client:list_resource_templates(Pid, Opts) end, Timeout)};
+            {ok, Items} = ?CLIENT:list(Client, <<"resources/list">>, <<"resources">>, Timeout),
+            {Items, optional_list(Client, <<"resources/templates/list">>, <<"resourceTemplates">>, Timeout)};
         false -> {[], []}
     end.
 
-prompts(Pid, Caps, Timeout) ->
+prompts(Client, Caps, Timeout) ->
     case is_map_key(<<"prompts">>, Caps) of
-        true -> optional_pages(fun(Opts) -> barrel_mcp_client:list_prompts(Pid, Opts) end, Timeout);
+        true -> optional_list(Client, <<"prompts/list">>, <<"prompts">>, Timeout);
         false -> []
     end.
 
-optional_pages(Fetch, Timeout) ->
-    case pages(Fetch, Timeout) of {ok, Items} -> Items; _ -> [] end.
-
-pages(Fetch, Timeout) -> pages(Fetch, #{want_cursor => true, timeout => Timeout}, []).
-pages(Fetch, Opts, Acc) ->
-    case Fetch(Opts) of
-        {ok, Items, undefined} -> {ok, lists:append(lists:reverse([Items | Acc]))};
-        {ok, Items, Next} -> pages(Fetch, Opts#{cursor => Next}, [Items | Acc]);
-        Error -> Error
-    end.
+optional_list(Client, Method, Key, Timeout) ->
+    case ?CLIENT:list(Client, Method, Key, Timeout) of {ok, Items} -> Items; _ -> [] end.
 
 allowed(Name, null, Disabled) -> not lists:member(Name, Disabled);
 allowed(Name, Enabled, Disabled) when is_list(Enabled) ->
@@ -453,7 +406,6 @@ call(#{servers := Servers, operations := Operations}, Advertised, ArgumentsJson)
                 case timed_dispatch(Operation, Server, Arguments) of
                     {ok, Value} -> encode_result(Value);
                     {error, timeout} -> {error, <<"MCP request timed out; outcome unknown. Inspect effects before any retry.">>};
-                    {error, cancelled} -> {error, <<"MCP request cancelled; outcome unknown. Inspect effects before any retry.">>};
                     {error, _} -> {error, <<"MCP request failed; outcome unknown. Inspect effects before any retry.">>}
                 end;
             unavailable -> {error, unavailable(maps:get(name, Link))}
@@ -470,7 +422,7 @@ encode_result(Value) ->
         false -> {error, <<"MCP result exceeded the safe output limit">>}
     end.
 
-timed_dispatch(#{timeout := Timeout} = Operation, #{pid := Pid} = Server, Arguments) ->
+timed_dispatch(#{timeout := Timeout} = Operation, Server, Arguments) ->
     Parent = self(),
     {Worker, Monitor} = spawn_monitor(fun() ->
         Result = try dispatch(Operation, Server, Arguments)
@@ -486,19 +438,22 @@ timed_dispatch(#{timeout := Timeout} = Operation, #{pid := Pid} = Server, Argume
     after Timeout + 250 ->
         exit(Worker, kill),
         receive {'DOWN', Monitor, process, Worker, _} -> ok after 100 -> ok end,
-        close_client(Pid),
+        close_client(Server),
         {error, timeout}
     end.
 
-dispatch(#{kind := tool, raw := Raw, timeout := Timeout}, #{pid := Pid}, Arguments) ->
-    barrel_mcp_client:call_tool(Pid, Raw, Arguments, #{timeout => Timeout});
-dispatch(#{kind := resource}, #{pid := Pid}, #{<<"uri">> := Uri}) when is_binary(Uri) ->
-    barrel_mcp_client:read_resource(Pid, Uri);
-dispatch(#{kind := prompt}, #{pid := Pid}, #{<<"name">> := Name} = Args) when is_binary(Name) ->
+dispatch(#{kind := tool, raw := Raw, timeout := Timeout}, Server, Arguments) ->
+    request(Server, <<"tools/call">>, #{<<"name">> => Raw, <<"arguments">> => Arguments}, Timeout);
+dispatch(#{kind := resource, timeout := Timeout}, Server, #{<<"uri">> := Uri}) when is_binary(Uri) ->
+    request(Server, <<"resources/read">>, #{<<"uri">> => Uri}, Timeout);
+dispatch(#{kind := prompt, timeout := Timeout}, Server, #{<<"name">> := Name} = Args) when is_binary(Name) ->
     PromptArgs = maps:get(<<"arguments">>, Args, #{}),
     true = is_map(PromptArgs),
-    barrel_mcp_client:get_prompt(Pid, Name, PromptArgs);
+    request(Server, <<"prompts/get">>, #{<<"name">> => Name, <<"arguments">> => PromptArgs}, Timeout);
 dispatch(_, _, _) -> {error, invalid_arguments}.
+
+request(#{client := Client}, Method, Params, Timeout) ->
+    ?CLIENT:request(Client, Method, iolist_to_binary(json:encode(Params)), Timeout).
 
 find(Key, Name, Items) ->
     case lists:search(fun(Item) -> maps:get(Key, Item) =:= Name end, Items) of
@@ -581,7 +536,7 @@ connector(#{client := Client, waiters := Waiters, dialler := Dialler} = State) -
         {'DOWN', Monitor, process, _, _} ->
             connector(State#{client => none});
         stop ->
-            case Client of {#{pid := Pid}, _} -> close_client(Pid); none -> ok end,
+            case Client of {Server, _} -> close_client(Server); none -> ok end,
             drain(Dialler)
     end.
 
@@ -590,15 +545,15 @@ connector(#{client := Client, waiters := Waiters, dialler := Dialler} = State) -
 drain(none) -> ok;
 drain(Dialler) ->
     receive
-        {dialled, Dialler, {ok, #{pid := Pid}}} -> close_client(Pid);
+        {dialled, Dialler, {ok, Server}} -> close_client(Server);
         {dialled, Dialler, _} -> ok
     end.
 
-close_servers(Servers) -> lists:foreach(fun(S) -> close_client(maps:get(pid, S)) end, Servers).
+close_servers(Servers) -> lists:foreach(fun close_client/1, Servers).
 
-close_client(Pid) when is_pid(Pid) ->
+close_client(#{client := Client, pid := Pid}) ->
     Monitor = erlang:monitor(process, Pid),
-    try barrel_mcp_client:close(Pid) catch _:_ -> ok end,
+    ?CLIENT:close(Client),
     receive {'DOWN', Monitor, process, Pid, _} -> ok
     after ?CLOSE_MS ->
         exit(Pid, kill),
