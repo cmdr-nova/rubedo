@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { copyText, interruptSession, uuidv7, type HistoryEntry, type Session } from '../api';
@@ -25,25 +25,32 @@
   import { headline } from '../jobs.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { catalogue, invoke, type Command } from '../commands';
+  import type { Panel } from './panel';
 
   // On the canvas a chat is a window, whose reviews, artifacts and notes open
   // beside it. `inline` is the phone's single chat: a review opens inside the
   // chat, under the line that asked for it, an artifact above the composer,
-  // and there are no notes.
+  // and there are no notes. `full` is the full-screen chat (FocusChat), inline
+  // too: the model, artifacts, jobs and a terminal sit in the composer, and
+  // reviews, artifacts and terminals go to `onopen`, beside the chat.
   let {
     sessionId,
     session,
     windowId,
     inline = false,
+    full = false,
     handle,
     onusage,
+    onopen,
   }: {
     sessionId: string;
     session: Session | undefined;
     windowId: string;
     inline?: boolean;
+    full?: boolean;
     handle?: Snippet;
     onusage?: (usage: Usage | null, entries: HistoryEntry[]) => void;
+    onopen?: (panel: Panel) => void;
   } = $props();
 
   let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
@@ -53,7 +60,8 @@
   let artifact = $state<Made | null>(null);
 
   function openArtifact(made: Made) {
-    if (inline) artifact = made;
+    if (onopen) onopen({ kind: 'artifact', ...made });
+    else if (inline) artifact = made;
     else boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
   }
 
@@ -61,6 +69,7 @@
   function review(at: string, turnId: string, from: number, path?: string) {
     if (!inline) return boards.board?.openReview(sessionId, turnId, from, windowId, path);
     const jump = path ? { path, at: Date.now() } : undefined;
+    if (onopen) return onopen({ kind: 'review', turnId, from, jump });
     shown = shown?.at === at && shown.turnId === turnId && !path ? null : { at, turnId, from, jump };
   }
 
@@ -72,8 +81,12 @@
   $effect(() => {
     transcript.running = running;
   });
+  // Untracked: what the callback reads must not rerun this, or two chats of
+  // one session (a window and the full-screen chat) overwrite each other forever.
   $effect(() => {
-    onusage?.(transcript.usage, transcript.entries);
+    const usage = transcript.usage;
+    const entries = transcript.entries;
+    untrack(() => onusage?.(usage, entries));
   });
   let copied = $state<string | null>(null);
 
@@ -116,10 +129,22 @@
   $effect(() => {
     const made = transcript.made;
     for (const item of made.slice(opened)) {
-      if (inline) artifact = item;
+      if (inline) openArtifact(item);
       else boards.board?.artifactMade(item.id, sessionId, item.version, windowId);
     }
     opened = made.length;
+  });
+
+  // Full screen: a turn that changed files puts its changes on the desk as
+  // it ends. The turn the chat opened on is only remembered.
+  let ended: string | null = null;
+  $effect(() => {
+    if (!full || !settled) return;
+    const end = transcript.groups.findLast((group) => group.kind === 'end');
+    if (!end || end.kind !== 'end' || end.key === ended) return;
+    const first = ended === null;
+    ended = end.key;
+    if (!first && end.changed.files && end.turnId) untrack(() => review(end.key, end.turnId!, end.from));
   });
 
   onMount(() => {
@@ -299,8 +324,8 @@
   }
 </script>
 
-<div class="chat" class:inline style:--dock={inline ? `${dockHeight}px` : undefined}>
-  {#if inline}
+<div class="chat" class:inline class:full style:--dock={inline ? `${dockHeight}px` : undefined}>
+  {#if inline && !full}
     <div class="top-chips" class:hidden={scrolling || selecting}>
       {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{:else}<span></span>{/if}
       <span class="top-tools">
@@ -472,9 +497,18 @@
         </section>
       {/if}
     {/if}
-    <Composer draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer tools={full ? tools : undefined} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
+
+{#snippet tools()}
+  {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} />{/if}
+  <ArtifactsButton {sessionId} busy={running} up onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
+  <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
+  <button type="button" class="shell" aria-label="open a terminal" title="open a terminal{session ? ` in ${session.workspace}` : ''}" onclick={() => onopen?.({ kind: 'terminal' })}>
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  </button>
+{/snippet}
 
 <style>
   /* The chat reads a size up from the rest of the canvas; everything in it,
@@ -498,6 +532,31 @@
     padding: 46px 16px calc(var(--dock, 0px) + 32px);
     font-size: calc(16px * var(--canvas-scale));
     line-height: 1.55;
+  }
+  /* Nothing floats over the top of the full-screen chat; the thread starts near it. */
+  .full .thread {
+    padding-top: 28px;
+  }
+  .full.inline .latest {
+    bottom: calc(100% + 10px);
+  }
+  /* As the menu icons beside it (MenuButton's .icon). */
+  .shell {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 26px;
+    padding: 0 7px;
+    color: var(--muted);
+    background: var(--well);
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .shell:hover {
+    color: var(--text);
+    background: var(--field);
   }
   .top-chips {
     position: absolute;

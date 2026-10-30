@@ -12,6 +12,7 @@
   import { layout } from './lib/layout.svelte';
   import Gesture, { drawn } from './lib/Gesture.svelte';
   import NewSession from './lib/NewSession.svelte';
+  import FocusChat from './lib/FocusChat.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
   import Settings from './lib/Settings.svelte';
@@ -283,7 +284,7 @@
       paletteOpen = !paletteOpen;
       return;
     }
-    if (paletteOpen || gallery || newOpen || typing(event) || event.metaKey || event.ctrlKey) return;
+    if (paletteOpen || gallery || newOpen || layout.focus || typing(event) || event.metaKey || event.ctrlKey) return;
     if (event.altKey) {
       if (event.key === 'ArrowRight') boards.board?.step(1);
       else if (event.key === 'ArrowLeft') boards.board?.step(-1);
@@ -407,6 +408,10 @@
   </main>
 </div>
 
+{/if}
+
+{#if layout.focus && !layout.phone}
+  {#key layout.focus}<FocusChat sessionId={layout.focus} />{/key}
 {/if}
 
 {#if settingsOpen}

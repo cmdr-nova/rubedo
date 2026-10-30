@@ -195,7 +195,9 @@
     prefs.resolved;
     prefs.fonts.code;
     JSON.stringify(prefs.palettes[prefs.resolved]);
-    applyTheme();
+    // After the client's own variables have changed, which applyTheme reads.
+    const frame = requestAnimationFrame(applyTheme);
+    return () => cancelAnimationFrame(frame);
   });
 </script>
 

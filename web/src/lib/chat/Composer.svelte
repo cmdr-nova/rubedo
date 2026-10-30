@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
   import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
   import type { Draft } from './drafts';
@@ -20,6 +20,7 @@
     oncommands,
     placeholder = 'message albedo…',
     attached = 0,
+    tools,
   }: {
     /** What was typed and not sent, kept by the chat so another board does not lose it. */
     draft: Draft;
@@ -37,6 +38,8 @@
     placeholder?: string;
     /** How many notes go with the next message besides the draft; with any, an empty draft can be sent. */
     attached?: number;
+    /** Chips in a row under the field, after the picture button (the full-screen chat's model, jobs and terminal). */
+    tools?: Snippet;
   } = $props();
   let stopping = $state(false);
 
@@ -374,6 +377,7 @@
 <form
   class="composer"
   class:compact
+  class:stacked={!!tools}
   class:dragging
   onsubmit={(event) => (event.preventDefault(), send())}
   ondragover={(event) => {
@@ -451,6 +455,7 @@
     <button type="button" class="tool" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
     </button>
+    {#if tools}<span class="tools">{@render tools()}</span>{/if}
     {#if onpopout}
       <button
         type="button"
@@ -766,6 +771,38 @@
     background: transparent;
     opacity: 0.45;
     cursor: default;
+  }
+  /* With tools: the field takes the whole width and the buttons sit in a row
+     under it, the chips after the picture and send at the far end. */
+  .composer.stacked {
+    padding: 10px 8px 8px 14px;
+    border-radius: 20px;
+  }
+  .stacked .editor {
+    min-height: 26px;
+    padding: 2px 6px 8px 0;
+  }
+  .stacked .editor::after {
+    display: none;
+  }
+  .stacked .actions {
+    position: static;
+    gap: 4px;
+    margin-left: -6px;
+  }
+  .tools {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    opacity: 0.6;
+    transition: opacity 260ms ease;
+  }
+  .composer:hover .tools,
+  .composer:focus-within .tools {
+    opacity: 1;
+    transition-duration: 120ms;
   }
   .hint {
     display: block;

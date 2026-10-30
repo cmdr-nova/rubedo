@@ -2,6 +2,7 @@
   import type { Session } from './api';
   import { boards } from './boards.svelte';
   import { ago, homePath, matches, place } from './format';
+  import { layout } from './layout.svelte';
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
   import { tick } from 'svelte';
@@ -72,6 +73,13 @@
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (visible[0]) boards.openSession(visible[0]);
+  }
+
+  // Full screen is the session as a plain chat over the canvas; the window
+  // opens on the board too, so it is there when the chat closes.
+  function focus(session: Session) {
+    boards.openSession(session);
+    layout.focusSession(session.id);
   }
 </script>
 
@@ -146,6 +154,9 @@
       <span class="where">{place(session.workspace)}</span>
     </button>
     <span class="actions">
+      <button aria-label="open full screen" title="open full screen" onclick={() => focus(session)}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2.5H3.5a1 1 0 0 0-1 1V6M10 2.5h2.5a1 1 0 0 1 1 1V6M6 13.5H3.5a1 1 0 0 1-1-1V10M10 13.5h2.5a1 1 0 0 0 1-1V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+      </button>
       {#if !session.preferences.archived}
         <button aria-label={session.preferences.pinned ? 'unpin' : 'pin'} title={session.preferences.pinned ? 'unpin' : 'pin'} onclick={() => sessions.mark(session.id, { pinned: !session.preferences.pinned })}>{session.preferences.pinned ? '★' : '☆'}</button>
       {/if}

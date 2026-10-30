@@ -1,0 +1,6 @@
+/** What the full-screen chat opens in the panel beside it. */
+export type Panel =
+  | { kind: 'artifact'; id: string; version: number; title: string }
+  | { kind: 'job'; job: string }
+  | { kind: 'review'; turnId: string; from: number; jump?: { path: string; at: number } }
+  | { kind: 'terminal' };

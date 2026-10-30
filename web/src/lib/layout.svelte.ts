@@ -10,6 +10,8 @@ class Layout {
   phone = $derived(this.#narrow && !prefs.canvasOnPhone);
   /** The session open on the phone, or none for the list. */
   session = $state<string | null>(history.state?.session ?? null);
+  /** The session open full-screen over the canvas, or none. */
+  focus = $state<string | null>(null);
 
   constructor() {
     matchMedia(NARROW).addEventListener('change', (event) => (this.#narrow = event.matches));
@@ -25,6 +27,14 @@ class Layout {
   back() {
     if (history.state?.session) history.back();
     else this.session = null;
+  }
+
+  focusSession(sessionId: string) {
+    this.focus = sessionId;
+  }
+
+  unfocus() {
+    this.focus = null;
   }
 }
 
