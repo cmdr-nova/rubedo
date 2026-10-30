@@ -9,6 +9,8 @@ import unittest
 from harness import Albedo, Provider, latest_user, python, text
 
 LEAD = """models = await agents.models()
+assert models[0] == 'alpha/fixture-alpha', models
+assert all('/' in model for model in models), models
 assert 'beta/fixture-beta' in models, models
 kid = await agents.self.spawn('count to three', name='scout', model=models[0])
 try:

@@ -31,6 +31,11 @@ await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
 - `verifier` is an optional shell command stored on the child's `session_family` row (up to 4096 characters). When set, normal `mail.submit` to the parent and `Stopping` while a reply is owed run the command in the child's workspace (in its own process group, 300 s timeout) and refuse with its exit status and output until it exits 0. To ask questions or clarify without completing, the child uses `await mail.request("parent", ...)`; to report an unavoidable blocker when the verifier fails, `await mail.submit("parent", ..., blocker=True)`. Mail to siblings or other sessions is unaffected.
 - names resolve inside the family (children, siblings, parent); anything else takes a session id.
 - any session may look up and read any other: `get`, `messages`, and `search_messages` resolve names and ids the way mail does, and closed agents stay readable. cancel and close work on your own children only. `cancel(tree=True)` and `cancel_all()` stop parents before their children, so a stopped agent cannot answer by spawning, and answer the sessions that were running; they never close or delete anything. the model cannot delete an agent; it asks the user.
+- `models()` names every entry's profile as `provider/model`, the caller's own
+  model first and its own profile's models included, so which profile a choice
+  runs on is always visible. spawn and switch still accept a bare model id: it
+  stays on the caller's profile when that lists it, else moves to the one other
+  profile that does.
 - `switch(model)` accepts a bare model id or `provider/model`, like spawn, but
   refuses any id no profile lists. It returns `{model: "provider/model", pending:
   bool}`: idle sessions change now; a running request and its tools finish on the

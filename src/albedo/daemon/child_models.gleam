@@ -48,7 +48,11 @@ pub fn resolve(
     })
   case qualified {
     Ok(#(profile, model)) ->
-      case offers(host, home, profile, model) {
+      case
+        profile.name == parent.provider
+        && model == parent.model
+        || offers(host, home, profile, model)
+      {
         True -> Ok(#(profile, model))
         False -> Error("model is not available from provider " <> profile.name)
       }
@@ -88,8 +92,8 @@ pub fn resolve_switch(
   }
 }
 
-/// What a session may hand a child: its own model and its provider's models
-/// bare, then every other provider's as "provider/model".
+/// What a session may hand a child, each as "provider/model": its own model,
+/// its own provider's models, then every other provider's.
 pub fn available(
   host: runtime.Runtime,
   home: String,
@@ -101,12 +105,13 @@ pub fn available(
     |> list.zip(profiles, _)
   let #(same, other) =
     list.partition(listings, fn(listing) { { listing.0 }.name == info.provider })
-  let same_models = list.flat_map(same, fn(listing) { listing.1 })
-  let other_models =
-    list.flat_map(other, fn(listing) {
-      list.map(listing.1, fn(model) { { listing.0 }.name <> "/" <> model })
-    })
-  list.unique([info.model, ..list.append(same_models, other_models)])
+  let qualified = fn(listing: #(configuration.Provider, List(String))) {
+    list.map(listing.1, fn(model) { { listing.0 }.name <> "/" <> model })
+  }
+  list.unique([
+    info.provider <> "/" <> info.model,
+    ..list.flat_map(list.append(same, other), qualified)
+  ])
 }
 
 /// The profiles other than `current` that offer `model`, in profile order. Each
