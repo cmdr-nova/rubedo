@@ -21,6 +21,17 @@
 -define(FRAME_EXIT, 2).
 -define(FRAME_STOP, 3).
 -define(FRAME_SIGNAL, 4).
+-define(FRAME_CREDIT, 5).
+%% Output frames the helper may send before the worker grants more. Sent in
+%% the spec, so a helper only waits for credit when its worker grants it.
+-define(OUTPUT_WINDOW, 8).
+
+%% A watcher whose mailbox holds more than this many messages is behind; its
+%% output is held (at most PENDING_LIMIT bytes, newest kept) and retried every
+%% FLUSH_MS instead of growing its mailbox.
+-define(WATCHER_BACKLOG, 32).
+-define(PENDING_LIMIT, 65536).
+-define(FLUSH_MS, 20).
 
 attach(Id, Cwd, Shell, Cols, Rows, Restart, Notify) ->
     Caller = self(),
@@ -260,7 +271,7 @@ start_worker(Id, Cwd, Shell, Cols, Rows) ->
             {ok, Port, ActualCwd, ActualShell} ->
                 Parent ! {Ref, {ok, self()}},
                 Timer = schedule_idle(running),
-                worker_loop(#{
+                run_worker(#{
                     id => Id,
                     port => Port,
                     cwd => ActualCwd,
@@ -270,7 +281,8 @@ start_worker(Id, Cwd, Shell, Cols, Rows) ->
                     status => running,
                     history => <<>>,
                     watchers => #{},
-                    idle_timer => Timer
+                    idle_timer => Timer,
+                    flush_timer => none
                 });
             {error, Reason} ->
                 logger:error("open_pty_port failed: ~p", [Reason]),
@@ -305,7 +317,7 @@ open_pty_port(Cwd, Shell, Cols, Rows) ->
                 {env, Env}
             ]) of
                 Port ->
-                    BaseMap = #{cwd => Cwd, cols => Cols, rows => Rows},
+                    BaseMap = #{cwd => Cwd, cols => Cols, rows => Rows, credit => ?OUTPUT_WINDOW},
                     Map = case Shell of
                         <<>> -> BaseMap;
                         _ -> BaseMap#{shell => Shell}
@@ -341,19 +353,35 @@ await_ready(Port, FallbackCwd) ->
         {error, <<"timed out waiting for pty">>}
     end.
 
-worker_loop(S) ->
-    try do_worker_loop(S) catch C:R:St -> logger:error("worker_loop crash: ~p:~p~n~p", [C, R, St]), exit(R) end.
+run_worker(S) ->
+    try worker_loop(S) catch C:R:St -> logger:error("worker_loop crash: ~p:~p~n~p", [C, R, St]), exit(R) end.
 
-do_worker_loop(S = #{port := Port, watchers := Watchers, history := History}) ->
+%% Control messages are served before PTY output, which the credit window
+%% already bounds, so attach, resize, input and stop never wait behind output.
+worker_loop(S) ->
     receive
+        {attach, _, _, _, _, _} = Message -> handle(Message, S);
+        {detach, _} = Message -> handle(Message, S);
+        {'DOWN', _, process, _, _} = Message -> handle(Message, S);
+        {input, _} = Message -> handle(Message, S);
+        {resize, _, _} = Message -> handle(Message, S);
+        {signal, _} = Message -> handle(Message, S);
+        {restart, _} = Message -> handle(Message, S);
+        stop = Message -> handle(Message, S)
+    after 0 ->
+        receive Message -> handle(Message, S) end
+    end.
+
+handle(Message, S = #{port := Port, watchers := Watchers, history := History}) ->
+    case Message of
         {attach, Caller, Notify, Cols, Rows, Ref} ->
             S1 = cancel_idle(S),
             Watchers1 = case maps:find(Caller, Watchers) of
-                {ok, {OldMon, _}} ->
+                {ok, {OldMon, _, _}} ->
                     erlang:demonitor(OldMon, [flush]),
-                    Watchers#{Caller => {erlang:monitor(process, Caller), Notify}};
+                    Watchers#{Caller => {erlang:monitor(process, Caller), Notify, none}};
                 error ->
-                    Watchers#{Caller => {erlang:monitor(process, Caller), Notify}}
+                    Watchers#{Caller => {erlang:monitor(process, Caller), Notify, none}}
             end,
             S2 = maybe_resize(S1#{watchers => Watchers1}, clamp_cols(Cols), clamp_rows(Rows)),
             Ready = build_ready(S2),
@@ -390,14 +418,18 @@ do_worker_loop(S = #{port := Port, watchers := Watchers, history := History}) ->
             worker_loop(S);
 
         {Port, {data, <<?FRAME_DATA:8, Chunk/binary>>}} ->
-            History1 = append_history(History, Chunk),
-            broadcast(Watchers, {terminal_output, Chunk}),
-            worker_loop(S#{history => History1});
+            send_port(Port, <<?FRAME_CREDIT:8, 1:16>>),
+            S1 = deliver_output(S#{history => append_history(History, Chunk)}, Chunk),
+            worker_loop(S1);
+
+        flush_output ->
+            worker_loop(flush_output(S#{flush_timer => none}, false));
 
         {Port, {data, <<?FRAME_EXIT:8, Code:32/big-signed-integer>>}} ->
             close_port(Port),
-            broadcast(Watchers, {terminal_exited, Code}),
-            S1 = S#{port => none, status => {exited, Code}},
+            S0 = flush_output(S, true),
+            broadcast(maps:get(watchers, S0), {terminal_exited, Code}),
+            S1 = S0#{port => none, status => {exited, Code}},
             S2 = case maps:size(Watchers) of
                 0 -> reset_idle(S1);
                 _ -> S1
@@ -407,8 +439,9 @@ do_worker_loop(S = #{port := Port, watchers := Watchers, history := History}) ->
         {Port, {exit_status, Status}} ->
             case maps:get(status, S) of
                 running ->
-                    broadcast(Watchers, {terminal_exited, Status}),
-                    S1 = S#{port => none, status => {exited, Status}},
+                    S0 = flush_output(S, true),
+                    broadcast(maps:get(watchers, S0), {terminal_exited, Status}),
+                    S1 = S0#{port => none, status => {exited, Status}},
                     S2 = case maps:size(Watchers) of
                         0 -> reset_idle(S1);
                         _ -> S1
@@ -464,7 +497,7 @@ build_ready(#{id := Id, cwd := Cwd, shell := Shell, cols := Cols, rows := Rows, 
 
 remove_watcher(Caller, S = #{watchers := Watchers}) ->
     case maps:take(Caller, Watchers) of
-        {{Mon, _}, Rest} ->
+        {{Mon, _, _}, Rest} ->
             erlang:demonitor(Mon, [flush]),
             S1 = S#{watchers => Rest},
             case maps:size(Rest) of
@@ -500,17 +533,72 @@ append_history(History, Chunk) ->
     end.
 
 broadcast(Watchers, Event) ->
-    maps:foreach(fun(_Pid, {_Mon, Notify}) ->
-        try Notify(Event) catch _:_ -> ok end
-    end, Watchers).
+    maps:foreach(fun(_Pid, {_Mon, Notify, _}) -> notify(Notify, Event) end, Watchers).
 
 broadcast_without(Watchers, Except, Event) ->
-    maps:foreach(fun(Pid, {_Mon, Notify}) ->
+    maps:foreach(fun(Pid, {_Mon, Notify, _}) ->
         case Pid =:= Except of
             true -> ok;
-            false -> try Notify(Event) catch _:_ -> ok end
+            false -> notify(Notify, Event)
         end
     end, Watchers).
+
+notify(Notify, Event) ->
+    try Notify(Event) catch _:_ -> ok end.
+
+%% Sends output to each watcher that keeps up, and holds it for one that is
+%% behind (or already holding some, so its bytes stay in order).
+deliver_output(S = #{watchers := Watchers}, Chunk) ->
+    Delivered = maps:map(fun
+        (Pid, {Mon, Notify, none}) ->
+            case behind(Pid) of
+                false -> notify(Notify, {terminal_output, Chunk}), {Mon, Notify, none};
+                true -> {Mon, Notify, hold(<<>>, 0, Chunk)}
+            end;
+        (_Pid, {Mon, Notify, {Held, Skipped}}) ->
+            {Mon, Notify, hold(Held, Skipped, Chunk)}
+    end, Watchers),
+    schedule_flush(S#{watchers => Delivered}).
+
+%% Sends held output to watchers that have caught up, or to all when Force.
+flush_output(S = #{watchers := Watchers}, Force) ->
+    Flushed = maps:map(fun
+        (Pid, {Mon, Notify, {Held, Skipped}} = Watcher) ->
+            case Force orelse not behind(Pid) of
+                true -> notify(Notify, {terminal_output, held_output(Held, Skipped)}), {Mon, Notify, none};
+                false -> Watcher
+            end;
+        (_Pid, Watcher) ->
+            Watcher
+    end, Watchers),
+    schedule_flush(S#{watchers => Flushed}).
+
+schedule_flush(S = #{flush_timer := none, watchers := Watchers}) ->
+    case lists:any(fun({_, _, Held}) -> Held =/= none end, maps:values(Watchers)) of
+        true -> S#{flush_timer => albedo_clock:send_after(?FLUSH_MS, self(), flush_output)};
+        false -> S
+    end;
+schedule_flush(S) ->
+    S.
+
+behind(Pid) ->
+    case erlang:process_info(Pid, message_queue_len) of
+        {message_queue_len, Length} -> Length > ?WATCHER_BACKLOG;
+        undefined -> false
+    end.
+
+hold(Held, Skipped, Chunk) ->
+    Combined = <<Held/binary, Chunk/binary>>,
+    case byte_size(Combined) - ?PENDING_LIMIT of
+        Excess when Excess > 0 -> {binary:part(Combined, Excess, ?PENDING_LIMIT), Skipped + Excess};
+        _ -> {Combined, Skipped}
+    end.
+
+held_output(Held, 0) ->
+    Held;
+held_output(Held, Skipped) ->
+    Marker = io_lib:format("\r\n\e[0m[albedo: skipped ~b bytes of output while this view was behind]\r\n", [Skipped]),
+    <<(iolist_to_binary(Marker))/binary, Held/binary>>.
 
 shutdown_port(none) ->
     ok;

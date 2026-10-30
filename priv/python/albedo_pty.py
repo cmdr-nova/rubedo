@@ -1,7 +1,7 @@
 """Run an interactive shell in a kernel pseudo-terminal over 4-byte-framed stdio.
 
 The first stdin frame is a UTF-8 JSON object:
-    {"cwd": "/path", "cols": 80, "rows": 24, "shell": "/bin/zsh"}
+    {"cwd": "/path", "cols": 80, "rows": 24, "shell": "/bin/zsh", "credit": 8}
 
 Outbound frames (stdout):
     0x00 + utf8-json: {"pid": int, "cwd": str, "shell": str}
@@ -13,6 +13,12 @@ Inbound frames (stdin):
     0x02 + uint16-be*2:        resize PTY to (cols, rows)
     0x03:                      terminate the PTY process group
     0x04 + uint8:              send signal number to foreground process group
+    0x05 + uint16-be:          allow that many more output frames
+
+With "credit": N in the spec, at most N output frames are sent before the
+daemon grants more, and while none are allowed the PTY is not read, so a fast
+producer blocks on the PTY instead of filling the daemon's mailbox. Without
+it (a daemon from before flow control) output is never held back.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ FRAME_RESIZE = 2
 FRAME_EXIT = 2
 FRAME_STOP = 3
 FRAME_SIGNAL = 4
+FRAME_CREDIT = 5
 
 STRIPPED_ENV = (
     "ALBEDO_DAEMON_TOKEN",
@@ -50,6 +57,36 @@ STRIPPED_ENV = (
 )
 
 write_lock = threading.Lock()
+
+
+class Credit:
+    """Output frames the daemon allows; None means unlimited."""
+
+    def __init__(self, frames: int | None) -> None:
+        self.frames = frames
+        self.closed = False
+        self.changed = threading.Condition()
+
+    def grant(self, frames: int) -> None:
+        with self.changed:
+            if self.frames is not None:
+                self.frames += frames
+            self.changed.notify()
+
+    def close(self) -> None:
+        with self.changed:
+            self.closed = True
+            self.changed.notify()
+
+    def take(self) -> bool:
+        with self.changed:
+            while self.frames == 0 and not self.closed:
+                self.changed.wait()
+            if self.closed:
+                return False
+            if self.frames is not None:
+                self.frames -= 1
+            return True
 
 
 def send_frame(kind: int, payload: bytes) -> bool:
@@ -178,26 +215,29 @@ def write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
-def pump_output(master_fd: int, proc: subprocess.Popen[bytes]) -> None:
+def read_output(master_fd: int, proc: subprocess.Popen[bytes]) -> bytes:
+    """Return the next PTY output, or b"" once the shell is gone."""
+    while True:
+        try:
+            ready, _, _ = select.select([master_fd], [], [], 0.5)
+        except (OSError, ValueError):
+            return b""
+        if not ready:
+            if proc.poll() is not None:
+                return b""
+            continue
+        try:
+            return os.read(master_fd, 16_384)
+        except OSError as error:
+            if error.errno != errno.EINTR:
+                return b""
+
+
+def pump_output(master_fd: int, proc: subprocess.Popen[bytes], credit: Credit) -> None:
     try:
-        while True:
-            try:
-                ready, _, _ = select.select([master_fd], [], [], 0.5)
-            except (OSError, ValueError):
-                break
-            if not ready:
-                if proc.poll() is not None:
-                    break
-                continue
-            try:
-                chunk = os.read(master_fd, 16_384)
-            except OSError as error:
-                if error.errno == errno.EINTR:
-                    continue
-                break
-            if not chunk:
-                break
-            if not send_frame(FRAME_DATA, chunk):
+        while credit.take():
+            chunk = read_output(master_fd, proc)
+            if not chunk or not send_frame(FRAME_DATA, chunk):
                 break
     finally:
         try:
@@ -260,7 +300,11 @@ def main() -> int:
         os.close(master_fd)
         return 1
 
-    reader = threading.Thread(target=pump_output, args=(master_fd, proc), daemon=True)
+    window = spec.get("credit")
+    credit = Credit(window if isinstance(window, int) and window > 0 else None)
+    reader = threading.Thread(
+        target=pump_output, args=(master_fd, proc, credit), daemon=True
+    )
     reader.start()
 
     try:
@@ -283,6 +327,8 @@ def main() -> int:
                 set_winsize(master_fd, new_cols, new_rows)
             elif kind == FRAME_STOP:
                 break
+            elif kind == FRAME_CREDIT and len(body) == 2:
+                credit.grant(struct.unpack("!H", body)[0])
             elif kind == FRAME_SIGNAL and len(body) == 1:
                 sig = body[0]
                 try:
@@ -292,6 +338,7 @@ def main() -> int:
                 with contextlib.suppress(OSError):
                     os.killpg(fg_pgid, sig)
     finally:
+        credit.close()
         terminate_group(proc.pid)
         with contextlib.suppress(OSError):
             os.close(master_fd)

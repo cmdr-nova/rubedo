@@ -11,13 +11,16 @@ import unittest
 import urllib.parse
 import urllib.request
 
-from harness import Albedo
+from harness import Albedo, exclusive
+from inspect_support import Inspection
 
 
 class TerminalWebSocket:
-    def __init__(self, app, terminal_id, **params):
+    def __init__(self, app, terminal_id, timeout=20, **params):
         address = urllib.parse.urlsplit(app.base)
-        self.socket = socket.create_connection((address.hostname, address.port), 20)
+        self.socket = socket.create_connection(
+            (address.hostname, address.port), timeout
+        )
         self.reader = self.socket.makefile("rb")
         key = base64.b64encode(secrets.token_bytes(16)).decode()
         query = urllib.parse.urlencode(params)
@@ -269,6 +272,100 @@ class TerminalsTest(unittest.TestCase):
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
+
+
+# exclusive: ALBEDO_INSPECT must be set before the daemon boots so the test can
+# read terminal mailbox lengths over erlang distribution (erlang:process_info)
+@exclusive
+class TerminalPressureTest(unittest.TestCase):
+    def setUp(self):
+        self.app = Albedo(
+            providers={},
+            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
+        ).__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+
+    def mailbox_lengths(self):
+        """Queue lengths of every terminal worker and the sockets watching it."""
+        return json.loads(
+            Inspection(self.app).evaluate(
+                timeout=10,
+                expression="Length = fun(P) -> case Call(erlang, process_info, "
+                "[P, message_queue_len]) of {message_queue_len, N} -> N; "
+                "_ -> 0 end end, "
+                "Monitored = fun(P) -> case Call(erlang, process_info, "
+                "[P, monitors]) of {monitors, Ms} -> "
+                "[Q || {process, Q} <- Ms, is_pid(Q)]; _ -> [] end end, "
+                "Manager = Call(erlang, whereis, [albedo_terminals_manager]), "
+                "Workers = Monitored(Manager), "
+                'io:format("~w", [[[Length(W) | [Length(P) || P <- Monitored(W)]]'
+                " || W <- Workers]])",
+            )
+        )
+
+    def test_a_flooding_terminal_stays_bounded_and_accepts_new_sockets(self):
+        tid = "term-pressure"
+        unread = TerminalWebSocket(self.app, tid, timeout=5, shell="/bin/sh")
+        self.addCleanup(unread.close)
+        self.assertEqual(unread.receive_frame(timeout=5)[0], 1)
+        unread.send_bytes(b"yes PRESSURE_OUTPUT\r\n")
+        self.assertEqual(unread.receive_frame(timeout=5)[0], 2)
+
+        # From here the unread socket stops reading. Its send buffer fills
+        # within a moment, after which an unbounded worker or socket mailbox
+        # only grows; the first sample already sees it.
+        for _ in range(3):
+            time.sleep(1)
+            lengths = self.mailbox_lengths()
+            self.assertTrue(lengths, "no terminal worker found")
+            self.assertLessEqual(
+                max(max(row) for row in lengths),
+                100,
+                f"terminal mailboxes [worker, watchers...] grew: {lengths}",
+            )
+
+        # Each new socket must get through Mist's 500 ms init window while
+        # the producer keeps writing.
+        deadline = time.monotonic() + 15
+        for attempt in range(16):
+            self.assertLess(time.monotonic(), deadline, f"attach {attempt} too slow")
+            ws = TerminalWebSocket(self.app, tid, timeout=3, shell="/bin/sh")
+            self.addCleanup(ws.close)
+            opcode, payload = ws.receive_frame(timeout=3)
+            self.assertEqual(opcode, 1, f"attach {attempt}: {payload[:80]!r}")
+            self.assertEqual(json.loads(payload)["type"], "ready")
+            ws.close()
+
+        # Resize and signal reach the PTY ahead of the flood: Ctrl-C stops
+        # the producer and the shell reports the new size.
+        control = TerminalWebSocket(self.app, tid, timeout=3, shell="/bin/sh")
+        self.addCleanup(control.close)
+        self.assertEqual(control.receive_frame(timeout=3)[0], 1)
+        control.send_text(type="resize", cols=100, rows=30)
+        control.send_text(type="signal", signal="SIGINT")
+        control.send_bytes(b"stty size\r\n")
+        self.assertIn(b"30 100", self.read_until(control, b"30 100"))
+
+        # Once the unread socket reads again it is told what it missed.
+        self.assertIn(b"[albedo: skipped", self.read_until(unread, b"[albedo: skipped"))
+
+        req = urllib.request.Request(
+            f"{self.app.base}/terminals/{tid}",
+            headers={"Authorization": f"Bearer {self.app.connection['token']}"},
+            method="DELETE",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+
+    def read_until(self, ws, marker, seconds=10):
+        """Read output frames until marker appears; return the last frames read."""
+        window = b""
+        deadline = time.monotonic() + seconds
+        while marker not in window and time.monotonic() < deadline:
+            opcode, payload = ws.receive_frame(timeout=3)
+            if opcode == 2:
+                window = window[-len(marker) :] + payload
+        return window
 
 
 if __name__ == "__main__":
