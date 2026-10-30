@@ -416,7 +416,7 @@ fn expire(state: State, id: Int) -> Result(State, String) {
       Error("the MCP server did not initialize in time")
     Ok(Pending(Caller(reply), _)) -> {
       process.send(reply, Error(Timeout))
-      let state = forget(state, id)
+      let state = abandon(forget(state, id), id)
       notify(
         state,
         "notifications/cancelled",
@@ -429,7 +429,8 @@ fn expire(state: State, id: Int) -> Result(State, String) {
   }
 }
 
-/// Drops a request that has its answer, stopping its timer and its worker.
+/// Drops a request that has its answer and stops its timer. Its HTTP worker
+/// ends by itself once it has read the answer.
 fn forget(state: State, id: Int) -> State {
   case dict.get(state.pending, id) {
     Ok(Pending(_, timer)) -> {
@@ -438,19 +439,23 @@ fn forget(state: State, id: Int) -> State {
     }
     Error(Nil) -> Nil
   }
-  let link = case state.link {
+  State(..state, pending: dict.delete(state.pending, id))
+}
+
+/// Stops the HTTP worker still waiting on a request that timed out.
+fn abandon(state: State, id: Int) -> State {
+  case state.link {
     Web(workers:, ..) as web ->
       case dict.get(workers, id) {
         Ok(worker) -> {
           process.unlink(worker)
           process.kill(worker)
-          Web(..web, workers: dict.delete(workers, id))
+          State(..state, link: Web(..web, workers: dict.delete(workers, id)))
         }
-        Error(Nil) -> web
+        Error(Nil) -> state
       }
-    pipe -> pipe
+    Pipe(..) -> state
   }
-  State(..state, link: link, pending: dict.delete(state.pending, id))
 }
 
 fn line(
