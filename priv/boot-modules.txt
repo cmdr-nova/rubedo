@@ -4,6 +4,7 @@ albedo@daemon@bus
 albedo@daemon@context_snapshot
 albedo@daemon@event_buffer
 albedo@daemon@events
+albedo@daemon@http_active_output
 albedo@daemon@http_configuration
 albedo@daemon@http_history
 albedo@daemon@http_session_resource
@@ -18,6 +19,7 @@ albedo@daemon@note
 albedo@daemon@notice
 albedo@daemon@pastes
 albedo@daemon@projection
+albedo@daemon@reaper
 albedo@daemon@requests
 albedo@daemon@session
 albedo@daemon@session@creation
@@ -30,6 +32,7 @@ albedo@daemon@session_run
 albedo@daemon@session_state
 albedo@daemon@session_submission
 albedo@daemon@session_switch
+albedo@daemon@state_expiry
 albedo@daemon@stream_trace
 albedo@daemon@tool_progress
 albedo@daemon@tool_results
@@ -53,6 +56,7 @@ albedo@harness@project_files
 albedo@harness@rotation
 albedo@harness@runtime@catalog
 albedo@harness@runtime@kernels
+albedo@harness@runtime@observation
 albedo@harness@runtime@preparation
 albedo@openai_api
 albedo@openai_api@chat
@@ -79,16 +83,19 @@ albedo_images
 albedo_key_accounts
 albedo_location
 albedo_memory
+albedo_mistral
 albedo_models
 albedo_native
 albedo_openai
 albedo_openai_json
 albedo_openai_pool
 albedo_openai_transport
+albedo_pastes
 albedo_runtime_catalog
 albedo_sessions
 albedo_settings_read
 albedo_sse_bytes
+base64
 dict
 gleam@crypto
 gleam@set
