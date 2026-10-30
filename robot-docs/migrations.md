@@ -46,12 +46,7 @@ or vacuum fails.
 The client invokes `albedo-daemon storage inspect <database> <scratch-directory>`
 and `albedo-daemon storage maintain <home>` through the same local executable
 selection as daemon startup. `daemon/storage_cli` owns both helper modes and
-dispatches before server startup. Inspection copies the database and WAL into
-the client's private scratch directory, compares native file identities before
-and after copying, then reads the snapshot without schema initialization or
-migrations. It supports older layouts independently of the live projection.
-The client removes scratch files and retains its filesystem accounting and
-cleanup revalidation. Helper metadata uses the native timestamp resolution.
+dispatches before server startup. Inspection opens an existing home lock read-only. A shared read transaction excludes daemon startup while the helper copies the database and WAL into the client's private scratch directory. A missing lock uses the same copy path for older homes. Both paths compare native file identities before and after copying; writers that bypass home ownership can still invalidate a copy. If another process owns the home, inspection reads the source through one read-only SQLite transaction instead, so ordinary commits and WAL checkpoints do not invalidate the report. Closing the connection releases the snapshot on success or failure. Inspection never initializes schemas or runs migrations and supports older layouts independently of the live projection. Offline copies create no sidecars in the source home. Cleanup revalidation uses `storage inspect-owned` to retain the copy path while its own maintenance helper holds exclusive home ownership. The client removes scratch files and retains its filesystem accounting and cleanup revalidation. Copy validation compares device, inode, size, and whole-second modification time; it does not serialize external writers that bypass home ownership.
 
 Maintenance exchanges newline-delimited JSON with the client. It captures
 candidate identities under the home lock, reports readiness, and waits for the

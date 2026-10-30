@@ -1,6 +1,7 @@
 """Offline cleanup and daemon startup must exclude each other, even without HTTP."""
 
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import quote
 import time
@@ -572,6 +574,73 @@ class StorageTests(unittest.TestCase):
                 record = json.loads((client_home / "daemon.json").read_text())
                 self.assertEqual(record, app.connection)
 
+    # exclusive: writes storage directly and asserts a complete session report.
+    @exclusive
+    def test_reports_read_one_snapshot_while_live_store_changes(self):
+        with Albedo() as app:
+            session = app.session()
+            database = app.home / "albedo.sqlite"
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("CREATE TABLE report_padding(data BLOB)")
+                db.execute("INSERT INTO report_padding VALUES(zeroblob(16777216))")
+                db.execute("DELETE FROM transcript WHERE session=?", (session,))
+                db.execute(
+                    "INSERT INTO transcript(session,payload) VALUES(?,?)",
+                    (session, b"b" * 2048),
+                )
+                db.execute(
+                    "UPDATE sessions SET pinned_context=? WHERE id=?",
+                    ("a" * 1024, session),
+                )
+                db.commit()
+            stop, ready = threading.Event(), threading.Event()
+
+            def write():
+                with (
+                    closing(sqlite3.connect(database)) as pinned,
+                    closing(sqlite3.connect(database)) as db,
+                ):
+                    # Pin an older snapshot so commits append rather than reuse WAL.
+                    pinned.execute("BEGIN")
+                    pinned.execute("SELECT count(*) FROM sessions").fetchone()
+                    db.execute("PRAGMA wal_autocheckpoint=0")
+                    commits = 0
+                    while not stop.is_set():
+                        size = 1024 if commits % 2 else 2048
+                        with db:
+                            db.execute(
+                                "UPDATE sessions SET pinned_context=? WHERE id=?",
+                                ("a" * size, session),
+                            )
+                            db.execute(
+                                "UPDATE transcript SET payload=? WHERE session=?",
+                                (b"b" * (3072 - size), session),
+                            )
+                        db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                        commits += 1
+                        ready.set()
+                        if commits % 256 == 0:
+                            pinned.rollback()
+                            db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                            pinned.execute("BEGIN")
+                            pinned.execute("SELECT count(*) FROM sessions").fetchone()
+                    return commits
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                writer = executor.submit(write)
+                try:
+                    self.assertTrue(ready.wait(10), "storage writer did not commit")
+                    for _ in range(5):
+                        for options in (("--offline",), ()):
+                            report = json.loads(app.cli("storage", *options, "--json"))
+                            self.assertEqual(
+                                report["db"]["sessions"],
+                                [{"id": session, "bytes": 3072}],
+                            )
+                finally:
+                    stop.set()
+                self.assertGreater(writer.result(), 0)
+
     # exclusive: pages the daemon-wide session list one session at a time
     @exclusive
     def test_storage_pages_survive_a_session_changing_between_them(self):
@@ -596,9 +665,14 @@ class StorageTests(unittest.TestCase):
         with Albedo(providers={}) as app, tempfile.TemporaryDirectory() as directory:
             home = Path(directory) / "missing"
 
-            def report(*options, path=None):
+            def report(*options, path=None, as_json=True):
                 return subprocess.run(
-                    [str(ROOT / "cli/bin/albedo"), "storage", *options, "--json"],
+                    [
+                        str(ROOT / "cli/bin/albedo"),
+                        "storage",
+                        *options,
+                        *(["--json"] if as_json else []),
+                    ],
                     env=dict(
                         app.env,
                         ALBEDO_HOME=str(home),
@@ -698,6 +772,16 @@ class StorageTests(unittest.TestCase):
             )
             self.assertEqual(
                 {path.name: path.read_bytes() for path in home.iterdir()}, originals
+            )
+            cleanup = report("prune", "--backups", "--yes", as_json=False)
+            self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
+            self.assertEqual(
+                {
+                    path.name: path.read_bytes()
+                    for path in home.iterdir()
+                    if path.name not in {"daemon.lock", "daemon.lock-journal"}
+                },
+                originals,
             )
 
     # Only the private client home changes; the daemon is not stopped or mutated.

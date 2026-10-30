@@ -30,6 +30,9 @@ fn copy(source: String, destination: String) -> Result(Nil, String)
 @external(erlang, "albedo_storage_cli", "remove")
 pub fn remove(path: String) -> Result(Nil, String)
 
+@external(erlang, "albedo_storage_cli", "lock_path")
+fn lock_path(database: String) -> String
+
 @external(erlang, "albedo_storage_cli", "database_uri")
 fn database_uri(path: String, mode: String) -> String
 
@@ -52,7 +55,10 @@ type Authorization {
 
 pub fn main(arguments: List(String)) -> Nil {
   let outcome = case arguments {
-    ["storage", "inspect", database, scratch] -> inspect(database, scratch)
+    ["storage", "inspect", database, scratch] ->
+      inspect(database, scratch, False)
+    ["storage", "inspect-owned", database, scratch] ->
+      inspect(database, scratch, True)
     ["storage", "maintain", home] -> maintain(home, remove, vacuum)
     _ ->
       Error(
@@ -80,7 +86,44 @@ fn required_identity(path: String) -> Result(FileIdentity, String) {
   }
 }
 
-fn inspect(path: String, scratch: String) -> Result(Nil, String) {
+fn inspect(path: String, scratch: String, owned: Bool) -> Result(Nil, String) {
+  let lock = lock_path(path)
+  use found <- result.try(case owned {
+    True -> Ok(None)
+    False -> identity(lock)
+  })
+  use report <- result.try(case found {
+    None -> copy_snapshot(path, scratch)
+    Some(_) ->
+      with_database(lock, "ro", fn(connection) {
+        // A shared home lock excludes startup without changing the lock file.
+        case
+          sqlight.exec(
+            "PRAGMA busy_timeout=0; BEGIN; SELECT name FROM sqlite_master",
+            connection,
+          )
+        {
+          Ok(_) -> copy_snapshot(path, scratch)
+          Error(sqlight.SqlightError(code: sqlight.Busy, ..))
+          | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) ->
+            read_snapshot(path)
+          Error(error) -> Error(error.message)
+        }
+      })
+  })
+  io.println(json.to_string(report))
+  Ok(Nil)
+}
+
+fn read_snapshot(path: String) -> Result(json.Json, String) {
+  with_database(path, "ro", fn(connection) {
+    use _ <- result.try(store.exec(connection, "PRAGMA query_only=ON; BEGIN"))
+    // Closing the connection ends this read transaction, including on failure.
+    projection(connection)
+  })
+}
+
+fn copy_snapshot(path: String, scratch: String) -> Result(json.Json, String) {
   let sources = [path, path <> "-wal"]
   use before <- result.try(list.try_map(sources, identity))
   use _ <- result.try(case before {
@@ -107,14 +150,7 @@ fn inspect(path: String, scratch: String) -> Result(Nil, String) {
         "storage changed while copying the offline snapshot; retry the report or query the running daemon",
       )
   })
-  use report <- result.try(
-    with_database(snapshot, "ro", fn(connection) {
-      use _ <- result.try(store.exec(connection, "PRAGMA query_only=ON"))
-      projection(connection)
-    }),
-  )
-  io.println(json.to_string(report))
-  Ok(Nil)
+  read_snapshot(snapshot)
 }
 
 fn with_database(

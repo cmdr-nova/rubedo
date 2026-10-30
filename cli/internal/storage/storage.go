@@ -21,7 +21,7 @@ func (s *Service) command(ctx context.Context, args ...string) (*exec.Cmd, error
 	return s.Command(ctx, args...)
 }
 
-func (s *Service) sqliteStorage(ctx context.Context, path string) (daemon.StorageDatabase, error) {
+func (s *Service) sqliteStorage(ctx context.Context, path string, owned bool) (daemon.StorageDatabase, error) {
 	db := daemon.StorageDatabase{Sessions: []daemon.StorageSession{}}
 	if err := ctx.Err(); err != nil {
 		return db, err
@@ -31,7 +31,11 @@ func (s *Service) sqliteStorage(ctx context.Context, path string) (daemon.Storag
 		return db, fmt.Errorf("create private offline storage snapshot: %w", err)
 	}
 	defer os.RemoveAll(scratch)
-	command, err := s.command(ctx, "storage", "inspect", path, scratch)
+	mode := "inspect"
+	if owned {
+		mode = "inspect-owned"
+	}
+	command, err := s.command(ctx, "storage", mode, path, scratch)
 	if err != nil {
 		return db, err
 	}
@@ -101,6 +105,10 @@ func storageFiles(ctx context.Context, dir string, eligible func(string, os.File
 }
 
 func (s *Service) OfflineReport(ctx context.Context) (daemon.StorageReport, error) {
+	return s.offlineReport(ctx, false)
+}
+
+func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.StorageReport, error) {
 	home, now := s.Home, s.Now()
 	if err := ctx.Err(); err != nil {
 		return daemon.StorageReport{}, err
@@ -136,7 +144,7 @@ func (s *Service) OfflineReport(ctx context.Context) (daemon.StorageReport, erro
 		p.WAL += size
 	}
 	if databaseExists {
-		if p.DB, err = s.sqliteStorage(ctx, dbPath); err != nil {
+		if p.DB, err = s.sqliteStorage(ctx, dbPath, owned); err != nil {
 			return p, err
 		}
 	}

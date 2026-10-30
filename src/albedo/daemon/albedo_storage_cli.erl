@@ -1,7 +1,7 @@
 %% OS and standard-IO bindings for the standalone storage helpers.
 -module(albedo_storage_cli).
 -include_lib("kernel/include/file.hrl").
--export([arguments/0, identity/1, bytes/1, copy/2, remove/1, database_uri/2,
+-export([arguments/0, identity/1, bytes/1, copy/2, remove/1, lock_path/1, database_uri/2,
          read_line/0, watch_owner/0, halt/1]).
 
 arguments() -> [unicode:characters_to_binary(Arg) || Arg <- init:get_plain_arguments()].
@@ -29,6 +29,8 @@ remove(Path) ->
         ok -> {ok, nil};
         {error, Reason} -> failure(Path, Reason)
     end.
+
+lock_path(Database) -> filename:join(filename:dirname(Database), <<"daemon.lock">>).
 
 database_uri(Path, Mode) ->
     Absolute = filename:absname(Path),

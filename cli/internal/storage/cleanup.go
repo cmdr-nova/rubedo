@@ -161,7 +161,7 @@ func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupRe
 		return result, err
 	}
 	defer helper.close()
-	fresh, err := s.OfflineReport(ctx)
+	fresh, err := s.offlineReport(ctx, true)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
