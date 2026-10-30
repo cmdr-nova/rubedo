@@ -28,7 +28,7 @@ in
     src = tuiSource;
     modRoot = "cli";
     subPackages = ["cmd/albedo"];
-    vendorHash = "sha256-8uCvCPBeYmXR+Y7ABQY+NIh4niDWW9edqRjKTTyH4Tw=";
+    vendorHash = "sha256-cJ8XAVYtp1DIW4shqRfimqg9MOjw7P+gqGq3qH9MVZ0=";
     nativeBuildInputs = [python311 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
