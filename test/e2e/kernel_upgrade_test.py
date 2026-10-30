@@ -20,7 +20,7 @@ import urllib.error
 import harness
 from harness import alive
 from harness import Albedo, Provider, exclusive, python, text
-from kernel_support import MARKER, ModelCells, editable_daemon
+from kernel_support import MARKER, ModelCells, editable_daemon, linked_daemon
 
 
 class Swaps(ModelCells, unittest.TestCase):
@@ -337,6 +337,48 @@ class ProtocolSkewTests(Swaps):
         self.assertIn("Not carried: namespace", prompt)
         self.assertFalse(self.stale())
         self.assert_gone(marker, kernel, job)
+
+
+# exclusive: boots its own daemon copy and deletes its priv link
+@exclusive
+class KernelRebuildTests(ModelCells, unittest.TestCase):
+    priv: Path
+
+    def setUp(self):
+        self.cells = []
+
+        def script(request):
+            if request["input"][-1].get("role") == "user" and self.cells:
+                return python(self.cells.pop(0))
+            return text("ok")
+
+        def prepare(app):
+            launcher, self.priv = linked_daemon(app.root)
+            app.env["ALBEDO_DAEMON"] = str(launcher)
+
+        self.provider = Provider(script)
+        self.addCleanup(self.provider.close)
+        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+        self.session = self.app.session()
+
+    def test_a_rebuild_that_deletes_the_priv_link_leaves_kernels_starting(self):
+        """`gleam build` by another toolchain deletes the build tree, priv
+        link included, under a daemon running from it: a kernel started then
+        still boots from the bundle the link pointed at, which is also the one
+        the daemon hashes, so it is current."""
+        first, _ = self.cell("import os\nos.getpid()")
+        self.assertEqual(first.get("status"), "ok", first)
+        target = self.priv.resolve()
+        self.priv.unlink()
+        self.addCleanup(self.priv.symlink_to, target)
+        self.session = self.app.session()
+        after, _ = self.cell("import os\nos.getpid()")
+        self.assertEqual(after.get("status"), "ok", after)
+        self.assertNotEqual(after["value"], first["value"])
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            self.assertFalse(json.load(response)["kernel"]["stale"])
 
 
 if __name__ == "__main__":

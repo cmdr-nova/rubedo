@@ -48,7 +48,7 @@ table() ->
 %% extensions, then file order.
 load() ->
     _ = application:ensure_all_started(yamerl),
-    Dir = case code:priv_dir(albedo) of
+    Dir = case albedo_code:priv_dir() of
         {error, _} -> "";
         Priv -> filename:join(Priv, "linguist")
     end,

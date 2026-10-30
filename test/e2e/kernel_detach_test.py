@@ -9,6 +9,7 @@ all survive. A kernel found dead after a restart has its jobs ended.
 import ast
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -102,6 +103,24 @@ class KernelDetachTests(unittest.TestCase):
             if part["kind"] == "text"
         ]
         self.assertFalse([note for note in notes if "variables are gone" in note])
+
+    @exclusive
+    def test_a_kernel_working_in_an_albedo_checkout_reattaches_after_a_restart(self):
+        """A workspace with its own, different priv/python (another albedo
+        checkout) is not the bundle the kernel runs or is checked against."""
+        checkout = Path(self.app.workspace) / "checkout"
+        shutil.copytree(
+            Path(__file__).resolve().parents[2] / "priv" / "python",
+            checkout / "priv" / "python",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        with (checkout / "priv" / "python" / "albedo_bundle.py").open("a") as file:
+            file.write("# another checkout's edit\n")
+        self.session = self.app.session(checkout)
+        first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
+        self.app.restart()
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        self.assertEqual(after["value"], f"(42, {first['value']})")
 
     def test_stopping_with_kernels_ends_them_instead_of_leaving_them(self):
         kernel = int(self.cell("import os\nsurvivor = 41\nos.getpid()")["value"])

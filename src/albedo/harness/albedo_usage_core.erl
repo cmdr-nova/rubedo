@@ -94,7 +94,7 @@ resolve() ->
                 false -> on_path(Override)
             end;
         _ ->
-            Bin = case code:priv_dir(albedo) of
+            Bin = case albedo_code:priv_dir() of
                 {error, _} -> false;
                 Priv -> filename:join(Priv, "bin/usage")
             end,

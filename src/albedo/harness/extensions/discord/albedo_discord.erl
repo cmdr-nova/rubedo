@@ -43,7 +43,7 @@ start(Parent, Env, OnLine) ->
     end.
 
 paths() ->
-    case {os:find_executable("python3"), code:priv_dir(albedo)} of
+    case {os:find_executable("python3"), albedo_code:priv_dir()} of
         {false, _} -> {error, <<"python3 not found on PATH">>};
         {_, {error, _}} -> {error, <<"albedo priv directory not found">>};
         {Python, Priv} -> {ok, Python, filename:absname(filename:join([Priv, "python", "albedo_discord.py"]))}

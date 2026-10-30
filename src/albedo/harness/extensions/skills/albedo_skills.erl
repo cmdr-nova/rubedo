@@ -40,7 +40,7 @@ home() -> albedo_daemon:env(<<"HOME">>).
 
 %% Skills shipped with albedo live in priv/skills; the empty string disables them.
 builtin_root() ->
-    case code:priv_dir(albedo) of
+    case albedo_code:priv_dir() of
         {error, _} -> <<>>;
         Priv -> unicode:characters_to_binary(filename:join(Priv, "skills"))
     end.

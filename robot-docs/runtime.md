@@ -101,6 +101,11 @@ The cache replaces the previous boot's cache after the home lock is acquired,
 and normal shutdown removes it. A crash may leave one boot's cache until the
 next start. Clones retain application files; the copy/link fallback leaves
 application `priv` directories symlinked to their originals.
+A checkout's build tree links albedo's `priv` to the source `priv`, and a
+rebuild by another Gleam toolchain deletes that link under a running daemon
+until it relinks it; a kernel booted meanwhile found no bundle. `prepare/1`
+reads the link once, first, and `albedo_code:priv_dir/0` answers its target:
+daemon code reads priv through it, never through `code:priv_dir(albedo)`.
 
 After readiness, a short-lived worker loads only the modules observed during a
 first text turn on Chat Completions and Responses. `priv/boot-modules.txt` is the

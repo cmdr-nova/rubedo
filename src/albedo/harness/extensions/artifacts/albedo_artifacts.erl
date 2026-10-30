@@ -7,7 +7,7 @@
 bridge() ->
     case persistent_term:get({?MODULE, bridge}, undefined) of
         undefined ->
-            Path = case code:priv_dir(albedo) of
+            Path = case albedo_code:priv_dir() of
                 {error, _} -> "priv/artifacts/bridge.js";
                 Dir -> filename:join([Dir, "artifacts", "bridge.js"])
             end,

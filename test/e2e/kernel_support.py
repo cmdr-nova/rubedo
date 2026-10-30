@@ -52,6 +52,29 @@ def editable_daemon(root):
     return launcher, albedo / "priv" / "python"
 
 
+def linked_daemon(root):
+    """A copy of the test daemon whose albedo/priv is a link to the snapshot's
+    priv, as a checkout's build tree links it to the source priv. Returns the
+    launcher and that link."""
+    assert harness._executable is not None, "the runner snapshots the daemon first"
+    source = Path(harness._executable).parent
+    out = Path(tempfile.mkdtemp(prefix="daemon-", dir=root))
+    for package in source.iterdir():
+        if package.is_dir() and package.name != "albedo":
+            (out / package.name).symlink_to(package)
+    albedo = out / "albedo"
+    albedo.mkdir()
+    (albedo / "ebin").symlink_to(source / "albedo" / "ebin")
+    (albedo / "priv").symlink_to((source / "albedo" / "priv").resolve())
+    launcher = out / "albedo-daemon"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        f"exec erl -pa {out}/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra\n"
+    )
+    launcher.chmod(0o755)
+    return launcher, albedo / "priv"
+
+
 class ModelCells:
     """Run queued Python cells through the fixture's provider and session."""
 

@@ -1674,7 +1674,7 @@ local_paths() ->
     case os:find_executable("python3") of
         false -> {error, {unavailable, <<"python3 not found on PATH">>}};
         Python -> {ok, {unicode:characters_to_binary(Python),
-            unicode:characters_to_binary(filename:absname(filename:join([code:priv_dir(albedo), "python", "albedo_kernel.py"])))}}
+            unicode:characters_to_binary(filename:absname(filename:join([albedo_code:priv_dir(), "python", "albedo_kernel.py"])))}}
     end.
 
 %% Python and the bridge beside the packaged kernel script.
