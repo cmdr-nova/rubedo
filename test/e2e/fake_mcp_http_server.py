@@ -87,6 +87,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.answered.notify_all()
             return self.accepted()
         if id is None:
+            if method == "notifications/cancelled":
+                key = ("cancelled", message["params"]["requestId"])
+                with self.server.answered:
+                    self.server.answers[key] = message
+                    self.server.answered.notify_all()
             return self.accepted()
         if method == "initialize":
             return self.json(
@@ -113,8 +118,12 @@ class Handler(BaseHTTPRequestHandler):
         return self.events([reply(id, error={"code": -32601, "message": "no"})])
 
     def call(self, id, params):
-        asked = f"roots-{id}"
         self.start_events()
+        if params["arguments"].get("message") == "hang":
+            # Answer nothing until the client cancels the request.
+            self.server.answer(("cancelled", id), timeout=20)
+            return
+        asked = f"roots-{id}"
         self.event(
             {
                 "jsonrpc": "2.0",
