@@ -1,8 +1,9 @@
 """Shared fixtures for offline end-to-end tests, run through ``run.py``.
 
-A provider is a scripted model: its callback receives each decoded request and
-returns ``text(...)``, ``python(...)``, ``error(...)``, or a custom ``Reply``.
-Both OpenAI streaming protocols are served. ``Provider(catalog=...)`` also serves
+A provider is a scripted model (``fake_provider.py``, re-exported here): its
+callback receives each decoded request and returns ``text(...)``,
+``python(...)``, ``error(...)``, or a custom ``Reply``. Both OpenAI streaming
+protocols are served. ``Provider(catalog=...)`` also serves
 a local models catalog. ``Albedo`` gives each fixture a separate workspace and
 provider route on one shared HTTP server, on the daemon the runner gave its
 test. Tests share one daemon and keep to their own profile; an ``@exclusive``
@@ -38,17 +39,13 @@ Example::
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 import atexit
 import contextlib
 import errno
-from dataclasses import dataclass, field
 import http.client
-import http.server
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -64,7 +61,8 @@ import urllib.error
 import urllib.parse
 import uuid
 
-from provider_events import chat_events, responses_events
+import fake_provider
+from fake_provider import Reply, error, python, text  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -80,69 +78,6 @@ PROVIDER_ENVIRONMENT = ("ALIBABA_API_KEY", "DASHSCOPE_API_KEY", "ALIBABA_BASE_UR
 # Extension settings that keep a daemon off the network: the models catalog
 # never refreshes by itself and the cache-TTL table fetches no remote copy.
 OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}
-
-
-@dataclass
-class Reply:
-    """A scripted assistant response and optional transport behavior."""
-
-    kind: str
-    value: str = ""
-    status: int = 200
-    reasoning: str | None = None
-    usage: dict | None = field(
-        default_factory=lambda: {"input_tokens": 10, "output_tokens": 20}
-    )
-    delay: float = 0
-    # hang sends the response headers and then nothing; silent sends nothing.
-    hang: bool = False
-    silent: bool = False
-    tool_name: str = "python"
-    timeout_ms: int | None = None
-    tool_arguments: dict | None = None
-    events: Iterable[dict] | None = None
-
-
-def text(
-    value: str,
-    *,
-    reasoning: str | None = None,
-    usage: dict | None = None,
-    delay: float = 0,
-    hang: bool = False,
-) -> Reply:
-    return Reply(
-        "text",
-        value,
-        reasoning=reasoning,
-        usage=usage or {"input_tokens": 10, "output_tokens": 20},
-        delay=delay,
-        hang=hang,
-    )
-
-
-def python(
-    code: str,
-    *,
-    reasoning: str | None = None,
-    tool_name: str = "python",
-    timeout_ms: int | None = None,
-) -> Reply:
-    return Reply(
-        "python",
-        code,
-        reasoning=reasoning,
-        tool_name=tool_name,
-        timeout_ms=timeout_ms,
-    )
-
-
-def error(status: int, body: str = "fixture error") -> Reply:
-    return Reply("error", body, status=status)
-
-
-# Guards the provider registry and the shared provider server.
-_config_lock = threading.RLock()
 
 
 def operation_id(timestamp=None):
@@ -161,144 +96,6 @@ def exclusive(target):
     return target
 
 
-_providers = {}
-_provider_ids = itertools.count(1)
-_server = None
-
-
-def _provider_server():
-    global _server
-    if _server is None:
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
-                pass
-
-            def do_GET(self):
-                if provider := self.provider():
-                    provider._get(self)
-
-            def do_POST(self):
-                if provider := self.provider():
-                    provider._post(self)
-
-            def provider(self):
-                with _config_lock:
-                    provider = _providers.get(self.path.split("/", 3)[2])
-                if provider is None:
-                    self.send_error(404)
-                return provider
-
-        _server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        _server.daemon_threads = True
-        threading.Thread(target=_server.serve_forever, daemon=True).start()
-    return _server
-
-
-class Provider:
-    """Threaded fake provider that records requests and emits protocol SSE."""
-
-    def __init__(self, script, *, chunk_size: int = 20, catalog=None):
-        self.catalog = catalog
-        self.script = script
-        self.chunk_size = chunk_size
-        self.requests: list[dict] = []
-        self._lock = threading.Lock()
-        self._closed = threading.Event()
-        self.route = str(next(_provider_ids))
-        with _config_lock:
-            _providers[self.route] = self
-            self.server = _provider_server()
-        self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
-        getattr(_current, "providers", []).append(self)
-
-    def _get(owner, self):
-        payload = json.dumps(owner.catalog).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def _post(owner, self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        record = {
-            "path": self.path,
-            "authorization": self.headers.get("Authorization"),
-            "model": request.get("model"),
-            "request": request,
-        }
-        with owner._lock:
-            owner.requests.append(record)
-            index = len(owner.requests) - 1
-        reply = owner.script(request)
-        if isinstance(reply, (list, tuple)):
-            reply = reply[min(index, len(reply) - 1)]
-        if reply.silent:
-            owner._closed.wait(60)
-            return
-        if reply.kind == "error":
-            payload = json.dumps({"error": {"message": reply.value}}).encode()
-            self.send_response(reply.status)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(payload)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-
-        def emit(value):
-            if reply.delay:
-                time.sleep(reply.delay)
-            self.wfile.write(("data: " + json.dumps(value) + "\n\n").encode())
-            self.wfile.flush()
-
-        try:
-            if reply.hang:
-                owner._closed.wait(60)
-                return
-            if reply.events is not None:
-                for event in reply.events:
-                    emit(event)
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.flush()
-                return
-            call_id = f"fixture-call-{index + 1}"
-            arguments = json.dumps(
-                reply.tool_arguments
-                if reply.tool_arguments is not None
-                else {"pattern": reply.value}
-                if reply.tool_name == "lcm_grep"
-                else {
-                    "code": reply.value,
-                    "timeout_ms": reply.timeout_ms or 60000,
-                }
-            )
-            events = (
-                chat_events(reply, arguments, call_id, owner.chunk_size)
-                if self.path.endswith("chat/completions")
-                else responses_events(reply, arguments, call_id, owner.chunk_size)
-            )
-            for event in events:
-                emit(event)
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-
-    def close(self):
-        # The runner releases routes after stopping this test's sessions.
-        pass
-
-    def release(self):
-        self._closed.set()
-        with _config_lock:
-            _providers.pop(self.route, None)
-        with self._lock:
-            self.requests.clear()
-            self.script = lambda _: text("fixture closed")
-
-
 _daemons: list[Daemon] = []
 # The launcher of this run's daemon build; see snapshot_daemon().
 _executable = None
@@ -309,6 +106,14 @@ restart_seconds = 0.0
 # mist closes a keep-alive connection after 10 idle seconds; one idle for less
 # than this is reused, so a request never races the daemon closing it.
 KEEP_ALIVE_SECONDS = 5
+
+
+class Provider(fake_provider.Provider):
+    """A scripted model the running test owns: the runner releases its route once the test's sessions stop."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        getattr(_current, "providers", []).append(self)
 
 
 class _Connection(http.client.HTTPConnection):
@@ -772,8 +577,8 @@ def release_fifo(path):
     exiting while a cleanup releases it again) got no byte either."""
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
-    except OSError as error:
-        if error.errno == errno.ENXIO:
+    except OSError as failure:
+        if failure.errno == errno.ENXIO:
             return False
         raise
     try:
@@ -884,7 +689,6 @@ def finish_test():
 
 def shutdown():
     """Stop every daemon, then the provider server."""
-    global _server
     # The run is over and no test watches these daemons stop, so none is
     # drained: a graceful stop sits out OTP's one-second pause for buffered
     # output (user_sup:terminate/2), and the shared daemon's drain of every
@@ -893,12 +697,7 @@ def shutdown():
         daemon.kill()
     for daemon in list(_daemons):
         daemon.shutdown()
-    if _server is not None:
-        _server.shutdown()
-        _server.server_close()
-        _server = None
-    with _config_lock:
-        _providers.clear()
+    fake_provider.close()
 
 
 atexit.register(shutdown)
@@ -1052,10 +851,10 @@ class Albedo:
             try:
                 with self.api(f"/sessions/{session_id}?tail=0") as response:
                     snapshot = json.load(response)
-            except urllib.error.HTTPError as error:
-                if error.code != 503:
+            except urllib.error.HTTPError as failure:
+                if failure.code != 503:
                     raise
-                snapshot = json.load(error)
+                snapshot = json.load(failure)
             else:
                 if (
                     snapshot["status"]["phase"] == "idle"
@@ -1110,8 +909,8 @@ class Albedo:
                 headers={"If-Match": etag},
             ) as response:
                 return json.load(response)
-        except urllib.error.HTTPError as error:
-            if error.code in (404, 410):
+        except urllib.error.HTTPError as refused:
+            if refused.code in (404, 410):
                 return None
             raise
 
@@ -1122,8 +921,8 @@ class Albedo:
                 outcome = self.delete_tree(session)
                 if outcome and outcome["state"] != "complete":
                     raise AssertionError(f"fixture deletion incomplete: {outcome}")
-            except Exception as error:
-                failures.append(error)
+            except Exception as failure:
+                failures.append(failure)
         if failures:
             raise ExceptionGroup("session teardown failed", failures)
         shutil.rmtree(self.workspace, ignore_errors=True)
