@@ -61,7 +61,7 @@ func parse(line []byte) (request, *rpcError) {
 	return message, nil
 }
 func initialize(version string) any {
-	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": false, "promptCapabilities": map[string]bool{"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": map[string]bool{"http": false, "sse": false}, "sessionCapabilities": map[string]any{"resume": map[string]any{}}}, "authMethods": []any{}, "agentInfo": map[string]string{"name": "albedo", "title": "albedo", "version": version}}
+	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": map[string]bool{"http": false, "sse": false}, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "list": map[string]any{}}}, "authMethods": []any{}, "agentInfo": map[string]string{"name": "albedo", "title": "albedo", "version": version}}
 }
 func decodeParams(raw json.RawMessage, target any) error {
 	if len(raw) == 0 || string(raw) == "null" {

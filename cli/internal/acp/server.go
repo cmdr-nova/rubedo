@@ -19,6 +19,8 @@ import (
 )
 
 type Backend interface {
+	List(context.Context, *string, *string) (protocol.SessionPage, error)
+	History(context.Context, string, int64, int64) ([]daemon.StreamEvent, int64, error)
 	Cancel(context.Context, string, string) (protocol.InputCancellation, error)
 	New(context.Context, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)
 	Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)
@@ -139,7 +141,9 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 			switch message.Method {
 			case "authenticate":
 				adapter.respond(message.ID, nil, problem(-32602, "invalid_params", "No authentication methods are available"))
-			case "session/new", "session/resume":
+			case "session/list":
+				adapter.workers.Go(func() { adapter.list(message) })
+			case "session/new", "session/resume", "session/load":
 				adapter.workers.Go(adapter.setupRequest(message))
 			case "session/prompt":
 				adapter.prompt(message)
@@ -244,6 +248,28 @@ func (a *adapter) setup(message request) {
 	a.stopPrior(attachment.SessionID)
 	a.mu.Lock()
 	current := newSession(a, attachment)
+	if message.Method == "session/load" {
+		current.pauseObservation()
+		for id := range current.boundaries {
+			current.withheld[id] = true
+		}
+		current.start()
+		a.sessions[attachment.SessionID] = current
+		a.mu.Unlock()
+		if err := current.load(message); err != nil {
+			current.stop()
+			a.mu.Lock()
+			if a.sessions[current.id] == current {
+				delete(a.sessions, current.id)
+			}
+			a.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = a.backend.Release(ctx, current.id)
+			a.respond(message.ID, nil, err)
+		}
+		return
+	}
 	result := map[string]any{}
 	if message.Method == "session/new" {
 		result["sessionId"] = attachment.SessionID

@@ -110,6 +110,50 @@ func (s Session) OutputBoundaries() []protocol.ACPOutputBoundary {
 }
 
 // ListACPSessions reads one server-filtered page without acquiring attachments.
+func ListACPSessions(ctx context.Context, conn *Connection, cwd, cursor *string) (protocol.SessionPage, error) {
+	params := protocol.ListSessionsParams{Acp: new(true), Workspace: cwd, Limit: new(int64(50)), Next: cursor}
+	var page protocol.SessionPage
+	err := executeRead(ctx, conn, operation{Name: "list ACP sessions", Policy: readRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewListSessionsRequest(base, &params)
+	}}, func(data []byte) error { return decodeRequired(data, &page) })
+	return page, err
+}
 
 // ACPHistory reads rows in ascending order and hydrates the returned page.
 // It excludes rows beyond the captured history cutoff and rejects invalid progress.
+func ACPHistory(ctx context.Context, conn *Connection, session string, after, cutoff int64) ([]StreamEvent, int64, error) {
+	wire, err := readHistory(ctx, conn, session, protocol.GetHistoryParams{After: &after, Limit: new(int64(100))})
+	if err != nil {
+		return nil, after, err
+	}
+	rows := []protocol.HistoryEntry{}
+	position := after
+	seen := map[string]bool{}
+	for _, row := range wire.Items {
+		if row.Position <= after || row.Position < position || seen[row.ID] {
+			return nil, after, fieldError("ascending history position")
+		}
+		if row.Position > cutoff {
+			break
+		}
+		seen[row.ID] = true
+		rows = append(rows, row)
+		position = row.Position
+	}
+	if wire.Newer == nil && wire.HighWater >= cutoff {
+		position = cutoff
+	}
+	if position == after && after < cutoff {
+		return nil, after, fieldError("history cutoff unavailable")
+	}
+	entries, err := decodeHistoryEntries(rows)
+	if err != nil {
+		return nil, after, err
+	}
+	entries, err = hydrateHistory(ctx, conn, session, entries)
+	if err != nil {
+		return nil, after, err
+	}
+	events, err := historyEvents(entries)
+	return events, position, err
+}

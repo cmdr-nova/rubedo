@@ -72,3 +72,10 @@ func (a *ACPConnection) Observer(id string, cursor protocol.Cursor) *daemon.Chat
 func (a *ACPConnection) Cancel(ctx context.Context, session, id string) (protocol.InputCancellation, error) {
 	return daemon.NewChatClient(a.connection, session).CancelInput(ctx, id, a.token)
 }
+
+func (a *ACPConnection) List(ctx context.Context, cwd, cursor *string) (protocol.SessionPage, error) {
+	return daemon.ListACPSessions(ctx, a.connection, cwd, cursor)
+}
+func (a *ACPConnection) History(ctx context.Context, id string, after, cutoff int64) ([]daemon.StreamEvent, int64, error) {
+	return daemon.ACPHistory(ctx, a.connection, id, after, cutoff)
+}

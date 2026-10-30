@@ -1,10 +1,47 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 
 	"albedo/cli/internal/daemon"
 )
+
+func (a *adapter) list(message request) {
+	var params struct {
+		Cwd    *string `json:"cwd"`
+		Cursor *string `json:"cursor"`
+	}
+	if decodeParams(message.Params, &params) != nil || params.Cwd != nil && !filepath.IsAbs(*params.Cwd) {
+		a.respond(message.ID, nil, problem(-32602, "invalid_params", "cwd must be absolute"))
+		return
+	}
+	if err := a.connectBackend(); err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
+	backend := a.backend
+	page, err := backend.List(a.ctx, params.Cwd, params.Cursor)
+	if err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
+	sessions := []map[string]any{}
+	for _, row := range page.Items {
+		item := map[string]any{"sessionId": row.ID, "cwd": row.Workspace, "title": row.Name}
+		if row.ActivityAt != nil {
+			item["updatedAt"] = *row.ActivityAt
+		}
+		sessions = append(sessions, item)
+	}
+	result := map[string]any{"sessions": sessions}
+	if page.Next != nil {
+		result["nextCursor"] = *page.Next
+	}
+	a.respond(message.ID, result, nil)
+}
 
 // consumeLocked routes live events into the bounded observation buffer during
 // history replay or attachment validation. The caller holds the session lock.
@@ -43,8 +80,116 @@ func (s *session) failBufferingLocked(err error) {
 	}
 }
 
+func (s *session) load(message request) (failure error) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.mu.Lock()
+	s.replayCancel = cancel
+	if s.bufferFailure != nil {
+		cancel()
+	}
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		if s.bufferFailure != nil {
+			failure = s.bufferFailure
+		}
+		s.mu.Unlock()
+	}()
+
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	after := int64(0)
+	for after < s.historyCutoff {
+		events, next, err := s.adapter.backend.History(ctx, s.id, after, s.historyCutoff)
+		if err != nil {
+			return err
+		}
+		if next <= after || next > s.historyCutoff {
+			return errors.New("invalid history replay progress")
+		}
+		if err = s.replayPage(ctx, events); err != nil {
+			return err
+		}
+
+		after = next
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bufferFailure != nil {
+		return s.bufferFailure
+	}
+	s.adapter.respond(message.ID, map[string]any{}, nil)
+	return s.drainBufferedLocked()
+}
+
+func (s *session) replay(event daemon.StreamEvent) error {
+	switch event.Type {
+	case daemon.EventUser:
+		if event.Source == "chat" {
+			s.chunk("user_message_chunk", event.EntryID, event.Text)
+		}
+	case daemon.EventMessage, daemon.EventText:
+		s.chunk("agent_message_chunk", event.EntryID, event.Text)
+	case daemon.EventThinking:
+		s.chunk("agent_thought_chunk", event.EntryID, event.Text)
+	case daemon.EventTool:
+		if event.ProgressCallID == "" || event.ToolStatus != "completed" && event.ToolStatus != "failed" {
+			return errors.New("invalid history tool identity or outcome")
+		}
+		s.finishTool(event)
+		// Only the captured active turn can also arrive after the live cursor.
+		// Historical calls need no session-lifetime deduplication records.
+		if s.turn == "" || event.TurnID != s.turn {
+			delete(s.tools, event.ProgressCallID)
+		}
+	}
+	s.limitReconciliation()
+	if s.uncertain {
+		return s.failure
+	}
+	return s.adapter.writer.failure()
+}
+
 // Drain the writer within each page because one hydrated page can exceed its
 // queue limit. Live events continue to buffer while replay waits.
+func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) error {
+	for _, event := range events {
+		for {
+			piece := event
+			switch event.Type {
+			case daemon.EventUser, daemon.EventMessage, daemon.EventText, daemon.EventThinking:
+				piece.Text = boundedToolText(event.Text, 128*1024)
+				event.Text = event.Text[len(piece.Text):]
+			default:
+				event.Text = ""
+			}
+			s.mu.Lock()
+			err := s.bufferFailure
+			if err == nil {
+				err = s.replay(piece)
+			}
+			s.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			select {
+			case <-s.adapter.writer.flush():
+			case <-s.adapter.writer.done:
+				return errors.Join(errors.New("stdout writer stopped during load"), s.adapter.writer.failure())
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if event.Text == "" {
+				break
+			}
+		}
+	}
+	return nil
+}
 
 func (s *session) pauseObservation() {
 	s.mu.Lock()
