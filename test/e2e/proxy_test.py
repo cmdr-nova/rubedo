@@ -216,7 +216,6 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 400)
 
     def test_sdk_history_and_provider_extras(self):
-        self.enable()
         with self.post(
             {
                 "model": self.chat,
