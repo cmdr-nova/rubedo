@@ -17,6 +17,8 @@ files.write("notes/plan.md", "...")
 
 `read(path, start_line=1, end_line=None, *, limit=None, max_chars=16000)` returns numbered lines. `limit` is a number of lines; `max_chars` is a separate character budget that keeps a huge window out of the context. A window stopped by either ends with which one stopped it and the line to resume from, so a large file is read in explicit steps rather than truncated silently. Lines are never shortened, and the numbers are the ones `edit(line_hint=)` accepts.
 
+`read` and `find` refuse `$ALBEDO_HOME/creds.json` however the path is spelled (relative, `~`, through a symlink), and a `find` over a directory holding it skips it, because its OAuth refresh tokens would land in the transcript; `commands.accounts()` lists the accounts without secrets. `edit` and `write` still reach it, since an exact edit never echoes the file.
+
 Reads decode UTF-8 with replacement and recognize Python line boundaries, including CRLF and Unicode separators. Scanning uses 64 KiB chunks and bounds memory by the chunk size and `max_chars`, even for giant lines. An open-ended read scans to EOF to report exact remaining line counts; an explicit `end_line` can stop scanning after that line.
 
 ## edit

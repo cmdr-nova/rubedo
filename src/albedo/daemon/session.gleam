@@ -45,6 +45,7 @@ import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/run/extension as run
 import albedo/harness/location
 import albedo/harness/loop
+import albedo/harness/oauth
 import albedo/harness/protect
 import albedo/harness/runtime
 import albedo/harness/ssh
@@ -507,7 +508,9 @@ pub fn start(
         ),
       )
     })
-    commands_register(info.id, fn(op) { command_op(self, host, info.id, op) })
+    commands_register(info.id, fn(op) {
+      command_op(self, host, home, info.id, op)
+    })
     bus.register_progress(info.id, process.self(), fn(text) {
       process.send(self, AgentProgress(text))
     })
@@ -2519,6 +2522,7 @@ fn forget(state: State) -> Nil {
 fn command_op(
   session: Session,
   host: runtime.Runtime,
+  home: String,
   id: String,
   op: command.StateOp,
 ) -> Result(json.Json, String) {
@@ -2565,6 +2569,7 @@ fn command_op(
     // Catalog fetches read no session state, so they stay off the actor.
     command.ReloadCatalogs ->
       runtime.reload_catalogs(host, id) |> result.map(catalogs_json)
+    command.Accounts -> oauth.account_overview(home, runtime.logins(host))
     command.ContextPage(section, page) -> context_page(session, section, page)
     command.Submit(display, text, client) ->
       submitted(

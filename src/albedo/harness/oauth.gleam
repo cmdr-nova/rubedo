@@ -4,6 +4,7 @@
 
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/json
 import gleam/option.{type Option}
 import gleam/uri
 
@@ -116,6 +117,14 @@ pub fn auth_snapshot(
   home: String,
   logins: List(Login),
 ) -> Result(String, #(Int, String, String))
+
+/// Every account `GET /auth` describes, with its Google project and
+/// per-meter limit marks. Secret values are never part of it.
+@external(erlang, "albedo_oauth", "account_overview")
+pub fn account_overview(
+  home: String,
+  logins: List(Login),
+) -> Result(json.Json, String)
 
 @external(erlang, "albedo_oauth", "remove_account")
 pub fn remove_account(

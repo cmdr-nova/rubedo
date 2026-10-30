@@ -6,7 +6,7 @@
 
 -export([put_key/6, rename_account/4, accounts/2,
          parse_input/1, start_identified/5, get_identified/3, input_identified/5,
-         cancel_identified/3, auth_snapshot/2, remove_account/3]).
+         cancel_identified/3, auth_snapshot/2, account_overview/2, remove_account/3]).
 
 -define(OWNER, albedo_oauth).
 -define(FLOW_TIMEOUT_MS, 300000).
@@ -626,6 +626,27 @@ auth_snapshot(Home, Logins) ->
             end, <<"fields">> => []} || Login <- Logins],
         {ok, iolist_to_binary(json:encode(#{<<"providers">> => Providers, <<"accounts">> => account_projection(Home, Logins)}))}
     end) catch throw:{http, S, C, D} -> {error, {S,C,D}}; _:_ -> {error, {503, <<"auth_unavailable">>, <<"Provider account storage is unavailable.">>}} end.
+
+%% The /auth descriptors plus each account's Google project and per-meter
+%% limits, for the model's /accounts; no secret value leaves this module.
+account_overview(Home, Logins) ->
+    try locked(Home, fun() ->
+        Accounts = account_projection(Home, Logins),
+        Stored = albedo_settings_store:object(<<"accounts">>, albedo_settings_store:read(Home, <<"creds.json">>)),
+        Credentials = maps:from_list([{Id, Credential} || Store <- maps:keys(Stored),
+            Credential <- albedo_credentials:values(Stored, Store),
+            #{<<"_albedo_account_id">> := Id} <- [Credential]]),
+        {ok, json:encode([overview(Account, maps:get(maps:get(<<"id">>, Account), Credentials, #{})) || Account <- Accounts])}
+    end) catch throw:{http, _, _, Detail} -> {error, Detail}; _:_ -> {error, <<"Provider account storage is unavailable.">>} end.
+
+overview(Account, Credential) ->
+    Meters = case maps:get(<<"limitedMeters">>, Credential, #{}) of Map when is_map(Map) -> Map; _ -> #{} end,
+    Account#{<<"project">> => case maps:get(<<"projectId">>, Credential, null) of
+            Project when is_binary(Project), Project =/= <<>> -> Project;
+            _ -> null
+        end,
+        <<"limited_meters">> => maps:from_list([{Meter, albedo_http_api:timestamp(Until)}
+            || {Meter, Until} <- maps:to_list(Meters), is_integer(Until), Until > 0])}.
 
 account_projection(Home, Logins) ->
     Creds = albedo_settings_store:read(Home, <<"creds.json">>), Accounts = albedo_settings_store:object(<<"accounts">>, Creds),

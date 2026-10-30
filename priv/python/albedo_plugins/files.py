@@ -280,7 +280,8 @@ class Files:
         most 200000) that keeps a huge window from flooding the context; when it
         stops a read early, the result says so and names the line to resume
         from. Lines are never shortened. The numbers are what `edit(line_hint=)`
-        takes.
+        takes. `$ALBEDO_HOME/creds.json` is refused: `commands.accounts()`
+        lists its accounts without secrets.
         """
         if (
             start_line < 1
@@ -293,6 +294,7 @@ class Files:
                 "0 < max_chars <= 200000"
             )
         target = Path(path).expanduser()
+        _refuse_secrets([target])
         if not target.is_file():
             if target.is_dir():
                 raise IsADirectoryError(
@@ -414,6 +416,7 @@ class Files:
     ) -> Rows:
         targets = _targets(path)
         _require_roots(targets)
+        _refuse_secrets(targets)
         if not _which("rg"):
             return _fallback_find(
                 pattern,
@@ -464,9 +467,11 @@ class Files:
                 searched = event["data"]["stats"]["searches"]
             if kind not in ("match", "context"):
                 continue
+            data = event["data"]
+            if _secret(data["path"]["text"]):
+                continue
             if kind == "match" and matched >= max_results:
                 return Rows(results, truncated=True)
-            data = event["data"]
             results.append(
                 Match(
                     data["path"]["text"],
@@ -645,6 +650,20 @@ def _which(name: str) -> str | None:
     return None
 
 
+def _secret(path: str | Path) -> bool:
+    """Whether a path is the daemon's secret store, however it is spelled."""
+    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
+    return Path(path).expanduser().resolve() == (Path(home) / "creds.json").resolve()
+
+
+def _refuse_secrets(targets: list[Path]) -> None:
+    if any(_secret(target) for target in targets):
+        raise PermissionError(
+            "creds.json holds long-lived OAuth refresh tokens and API keys; "
+            "await commands.accounts() lists accounts without secrets."
+        )
+
+
 def _require_roots(targets: list[Path]) -> None:
     for target in targets:
         if not target.exists():
@@ -728,7 +747,7 @@ def _fallback_scan(
     results, matched, searched = [], 0, 0
     for target in targets:
         for file in _walk(target, hidden, ignored):
-            if not _globbed(file, globs):
+            if not _globbed(file, globs) or _secret(file):
                 continue
             try:
                 lines = file.read_text(encoding="utf-8", errors="replace").splitlines()

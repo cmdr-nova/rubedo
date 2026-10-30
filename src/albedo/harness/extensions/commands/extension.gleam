@@ -2,7 +2,7 @@
 
 import albedo/harness/cache_ttl
 import albedo/harness/command.{
-  type Command, type Context, Argument, Command, Compact, CompactAtGet,
+  type Command, type Context, Accounts, Argument, Command, Compact, CompactAtGet,
   CompactAtSet, ContextPage, ContextSummary, Data, EffortGet, EffortSelect,
   ModelCall, ModelGet, ModelSelect, NameGet, NameSelect, NameSuggest, Refresh,
   ReloadCatalogs, UserCall,
@@ -35,6 +35,7 @@ pub fn extension() -> extension.Extension {
         raise_cap(),
         effort(),
         rename(),
+        accounts(),
       ]),
       extension.ClientPlugin(client.commands()),
       extension.ToolPlugin(naming_instructions, [], ["commands"], []),
@@ -74,6 +75,19 @@ fn rename() -> Command {
       })
       Ok(Data(value))
     },
+  )
+}
+
+fn accounts() -> Command {
+  Command(
+    "/accounts",
+    "List provider accounts with their labels, projects, limits, and the profiles that use them; secret values are never returned.",
+    [],
+    True,
+    False,
+    False,
+    None,
+    fn(ctx: Context, _caller, _args) { ctx.state(Accounts) |> result.map(Data) },
   )
 }
 
