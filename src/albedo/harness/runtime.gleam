@@ -1860,3 +1860,8 @@ fn env(name: String) -> String
 pub fn live_work(session: Session) -> Result(Int, Nil) {
   python.live_work(session.kernel)
 }
+
+/// Whether the kernel reports holding more than its memory cap.
+pub fn bloated(session: Session) -> Bool {
+  python.bloated(session.kernel)
+}

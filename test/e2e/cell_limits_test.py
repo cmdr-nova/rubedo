@@ -5,7 +5,16 @@ import json
 import os
 import unittest
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text
+from harness import (
+    Albedo,
+    Provider,
+    alive,
+    exclusive,
+    latest_user,
+    python,
+    text,
+    wait_until,
+)
 
 
 LINES = 3000  # ~200 KiB, past the 64 KiB preview and the ascii shortcut
@@ -52,6 +61,63 @@ print(job.tail().strip())
 """
 
 
+# 110 MB of text past the cap in one statement; the kernel moves it to disk.
+BIG_TEXT = 'text = "0123456789\\n" * 10_000_000\nprint("built")\n'
+
+PAGE_TEXT = """
+import pickle
+print("type", type(text).__name__, len(text))
+print("read", repr(text.read(0, 11)), repr(text.read(55, 11)))
+print("head", repr(text.head(lines=2)))
+print("tail", repr(text.tail(lines=1)))
+print("iter", repr(next(iter(text))))
+try:
+    text.load()
+except MemoryError as error:
+    print("load refused:", "memory cap" in str(error))
+again = pickle.loads(pickle.dumps(text))
+print("pickled", again.path == text.path, again.read(0, 4))
+"""
+
+# A list of lines that grows until the sampled guard stops the cell; the
+# partial list is already bound, so it is moved too.
+GROW_ROWS = (
+    "import time\n"
+    "rows = []\n"
+    "while True:\n"
+    '    rows.extend("row %d" % i for i in range(len(rows), len(rows) + 200_000))\n'
+    "    time.sleep(0.05)\n"
+)
+
+PAGE_ROWS = """
+print("type", type(rows).__name__, len(rows) > 0)
+print("head", repr(rows.head(lines=2)))
+print("iter", next(iter(rows)), sum(1 for _ in zip(range(5), rows)))
+print("load refused:", rows.size > 96 * 1024 * 1024 and "refused" or "small")
+"""
+
+
+# A chain of rows grows until the cap stops the cell and is dropped; the few
+# rows `keep` holds pin every allocator arena, so the process stays above the
+# cap with nothing left to move to disk.
+BLOAT = """
+import os
+print("pid", os.getpid())
+keep = []
+chain = None
+try:
+    for i in range(3_000_000):
+        row = "row %d" % i
+        chain = (row, chain)
+        if i % 500 == 0:
+            keep.append(row)
+finally:
+    chain = None
+"""
+
+PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
+
+
 # exclusive: the memory cap is daemon environment
 @exclusive
 class CellLimitsTests(unittest.TestCase):
@@ -93,6 +159,18 @@ class CellLimitsTests(unittest.TestCase):
                 return python(BIG_READ)
             if "children" in user:
                 return python(CHILDREN)
+            if "bigtext" in user:
+                return python(BIG_TEXT)
+            if "pagetext" in user:
+                return python(PAGE_TEXT)
+            if "growrows" in user:
+                return python(GROW_ROWS)
+            if "pagerows" in user:
+                return python(PAGE_ROWS)
+            if "bloatkernel" in user:
+                return python(BLOAT)
+            if "pidnow" in user:
+                return python(PID)
             if "alive" in user:
                 return python("print('alive', len(bytearray(1024)))")
             if "free" in user:
@@ -101,6 +179,8 @@ class CellLimitsTests(unittest.TestCase):
 
         def prepare(app):
             app.env["ALBEDO_KERNEL_MEMORY_BYTES"] = str(CAP)
+            # No spares: the pool is never healthy, so only a bloated kernel is released.
+            app.env["ALBEDO_KERNEL_SPARES"] = "0"
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
@@ -189,3 +269,47 @@ class CellLimitsTests(unittest.TestCase):
         again = self.cell("allocate")
         self.assertEqual(again["status"], "error", again)
         self.assertIn("MemoryError", again["output"])
+
+    def test_large_values_move_to_disk_behind_handles_that_page(self):
+        built = self.cell("bigtext")
+        self.assertIn("moved to disk", built["output"], built)
+        self.assertIn("text (", built["output"])
+        self.assertIn("name.read(offset, limit)", built["output"])
+        paged = self.cell("pagetext")
+        self.assertEqual(paged["status"], "ok", paged)
+        out = paged["output"]
+        self.assertIn("type Paged 110000000", out)
+        self.assertIn("read '0123456789\\n' '0123456789\\n'", out)
+        self.assertIn("head '0123456789\\n0123456789\\n'", out)
+        self.assertIn("tail '0123456789\\n'", out)
+        self.assertIn("iter '0123456789\\n'", out)
+        self.assertIn("load refused: True", out)
+        self.assertIn("pickled True 0123", out)
+
+    def test_a_cell_stopped_by_the_cap_has_its_partial_list_moved_to_disk(self):
+        grown = self.cell("growrows")
+        self.assertEqual(grown["status"], "interrupted", grown)
+        self.assertIn("kernel memory passed its cap", grown["output"])
+        self.assertIn("rows (", grown["output"])
+        self.assertIn("moved to disk", grown["output"])
+        paged = self.cell("pagerows")
+        self.assertEqual(paged["status"], "ok", paged)
+        self.assertIn("type Paged True", paged["output"])
+        self.assertIn("head 'row 0\\nrow 1\\n'", paged["output"])
+        self.assertIn("iter row 0 5", paged["output"])
+
+    def pid(self, prompt):
+        out = self.cell(prompt)["output"]
+        return int(out.split("pid ", 1)[1].split()[0]), out
+
+    def test_a_kernel_still_over_the_cap_is_recycled_when_its_session_rests(self):
+        before, _ = self.pid("bloatkernel")
+        wait_until(lambda: not alive(before), 20, "the bloated kernel was not released")
+        after, out = self.pid("pidnow")
+        self.assertNotEqual(before, after)
+        self.assertIn("True", out)  # the namespace came back in the new process
+
+    def test_a_kernel_under_the_cap_stays_resident_without_spares(self):
+        first, _ = self.pid("pidnow")
+        second, _ = self.pid("pidnow")
+        self.assertEqual(first, second)

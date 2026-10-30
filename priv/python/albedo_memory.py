@@ -63,6 +63,12 @@ def darwin_footprint(pid: int) -> int | None:
     return struct.unpack_from("=Q", buffer.raw, 72)[0]
 
 
+def bloated() -> bool:
+    """Whether the kernel holds more than its cap right now."""
+    used = footprint()
+    return used is not None and used > LIMIT
+
+
 def threshold(start: int) -> int:
     """The footprint past which a cell that started at `start` is interrupted."""
     return max(LIMIT, start + SLACK)

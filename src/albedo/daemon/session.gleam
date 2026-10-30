@@ -1441,7 +1441,7 @@ fn handle(
         True ->
           case restable(state, id, token) {
             True ->
-              runtime.when_pool_healthy(state.host, fn(available) {
+              when_release_allowed(state, fn(available) {
                 case available {
                   True -> process.send(self, RestHealthy(id, token))
                   False -> rest_later(self, id, token)
@@ -3907,6 +3907,15 @@ fn finish_turn(
   actor.continue(state)
 }
 
+/// Early release is allowed while the pool is healthy, and always for a kernel
+/// that holds more than its memory cap: only a new process gives that back.
+fn when_release_allowed(state: State, answer: fn(Bool) -> Nil) -> Nil {
+  case option.map(state.kernel, runtime.bloated) {
+    Some(True) -> answer(True)
+    _ -> runtime.when_pool_healthy(state.host, answer)
+  }
+}
+
 /// Asks the runtime whether the pool allows releasing this resting session's
 /// kernel, and sends `ReleaseResting` when it does. Runs when a turn ends and
 /// when the kernel reports changed facts (a thread that was still unwinding at
@@ -3922,7 +3931,7 @@ fn request_resting_release(state: State) -> Nil {
   {
     Some(_), None, True -> {
       let self = state.self
-      runtime.when_pool_healthy(state.host, fn(available) {
+      when_release_allowed(state, fn(available) {
         case available {
           True -> process.send(self, ReleaseResting)
           False -> Nil

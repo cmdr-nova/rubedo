@@ -23,7 +23,7 @@
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
 -export([loop/1, relay_loop/3]). %% hibernate continuations
--export([start_spare/1, stop_spare/1, spare_current/1, live_work/1]).
+-export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1]).
 
 
 
@@ -600,7 +600,8 @@ publish_observation(S) ->
          {live_work, case maps:get(quiescent, S, false) of
              true -> {ok, job_count_value(S)};
              false -> {error, nil}
-         end}]),
+         end},
+         {bloated, maps:get(bloated, S, false)}]),
     S.
 
 os_pid_value(#{target := #{pid := KernelPid}, remote := none}) -> {ok, KernelPid};
@@ -639,6 +640,11 @@ execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 %% cells. A released kernel would end them, so the idle sweep keeps it alive.
 live_work(Pid) ->
     cached_call(Pid, live_work, fun() -> {error, nil} end).
+
+%% Whether the kernel holds more than its memory cap: the session recycles
+%% such a kernel when it rests, even where the pool would keep it resident.
+bloated(Pid) ->
+    cached_call(Pid, bloated, fun() -> false end).
 
 job_count(Pid) ->
     case cached_call(Pid, job_count, fun() -> call(Pid, job_count) end) of
@@ -1040,7 +1046,7 @@ hello(Hello, S0) ->
     link_record(S, #{<<"pid">> => maps:get(pid, Target), <<"pgid">> => maps:get(pgid, Target),
                      <<"leader">> => maps:get(leader, Target), <<"epoch">> => maps:get(<<"epoch">>, Hello, 0)}),
     Jobs = [Job || Job <- maps:get(<<"jobs">>, Hello, []), is_map(Job)],
-    S1 = lists:foldl(fun track/2, S#{target => Target, quiescent => maps:get(<<"quiescent">>, Hello, false) =:= true}, Jobs),
+    S1 = lists:foldl(fun track/2, S#{target => Target, quiescent => maps:get(<<"quiescent">>, Hello, false) =:= true, bloated => maps:get(<<"bloated">>, Hello, false) =:= true}, Jobs),
     Cells = case maps:get(<<"cells">>, Hello, 0) of
         N when is_integer(N), N >= 0 -> N;
         _ -> 0
@@ -1137,7 +1143,9 @@ handle_frame(#{<<"type">> := <<"job">>} = Message, S) ->
     journal(Message, track(Message, S));
 handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
-    S#{cells => Live, quiescent => maps:get(<<"quiescent">>, Message, false) =:= true};
+    S#{cells => Live,
+       quiescent => maps:get(<<"quiescent">>, Message, false) =:= true,
+       bloated => maps:get(<<"bloated">>, Message, false) =:= true};
 handle_frame(#{<<"type">> := <<"jobs">>, <<"live">> := Live} = Message, S)
         when is_integer(Live), Live >= 0 ->
     case maps:get(<<"awaited">>, Message, 0) of
@@ -1173,6 +1181,7 @@ facts(S) ->
      maps:get(external_jobs, S, []),
      maps:get(cells, S, 0),
      maps:get(quiescent, S, false),
+     maps:get(bloated, S, false),
      maps:get(target, S, none)}.
 
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->

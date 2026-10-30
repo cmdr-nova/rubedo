@@ -27,6 +27,10 @@ pub type Spare
 @external(erlang, "albedo_python", "live_work")
 pub fn live_work(kernel: Kernel) -> Result(Int, Nil)
 
+/// Whether the kernel holds more than its memory cap.
+@external(erlang, "albedo_python", "bloated")
+pub fn bloated(kernel: Kernel) -> Bool
+
 @external(erlang, "albedo_python", "start_spare")
 pub fn start_spare(owner: process.Pid) -> Result(Spare, Error)
 

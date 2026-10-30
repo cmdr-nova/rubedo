@@ -349,6 +349,20 @@ later large allocations fail until the process is recycled: on the Mac it is a
 fuse, not a soft cap. Children inherit the soft limit, so `subprocess.Popen`,
 `os.posix_spawn(p)` and `os.system` lift it for the duration of the call.
 
+After a cell ends with the kernel above its cap (`albedo_spill.relieve`), each
+large top-level value (8 MiB or more, the size saved state would skip) is
+written to the output directory and its name is rebound to a `Paged` handle: a
+str as text, bytes raw, a list of single-line strings as lines, anything else
+pickled. The handle pages like job output (`read(offset, limit)` by byte
+offset, `head()`, `tail(lines=)`), iterates a text or line value, and
+`load()` brings it back unless it is past the cap. It is small and pickles, so
+it survives a release. The cell's output gets one note naming the values moved
+and what the kernel holds now. A kernel still above the cap after that reports
+`bloated` in its work frames (`runtime.bloated`); the session then releases it
+when it rests even where the pool would not (no spares), under the same keep
+rules: a live cell or job, a watcher, or a name the save could not keep retain
+the kernel, and the note says the process stays above the cap.
+
 `open()` (and `io.open`, so `Path.read_text`) returns a thin wrapper for a file
 larger than the cap opened for reading: `read()` without a bounded size and
 `readlines()` raise `MemoryError` naming the file and pointing at `files.read`,

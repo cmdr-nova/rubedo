@@ -10,6 +10,7 @@ import albedo_capture
 from albedo_capture import Capture, PREVIEW
 import albedo_link
 import albedo_memory
+import albedo_spill
 from albedo_protocol import parse_incoming
 import albedo_proc
 import albedo_quiescence
@@ -100,7 +101,7 @@ QUIESCENCE: albedo_quiescence.Quiescence | None = None
 RESOURCE_OWNERS: list[Callable[[], bool]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
 STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
-LAST_WORK: tuple[int, bool] | None = None
+LAST_WORK: tuple[int, bool, bool] | None = None
 READY = threading.Event()
 NAMESPACE: dict[str, object] = {"__name__": "__main__"}
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
@@ -260,6 +261,7 @@ def hello() -> dict[str, object]:
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
         "quiescent": LAST_WORK[1] if LAST_WORK is not None else False,
+        "bloated": LAST_WORK[2] if LAST_WORK is not None else False,
     }
 
 
@@ -1500,6 +1502,9 @@ async def execute_cell(
         _ = drain()
         _ = swap_sink(None)
         CELL.reset(token)
+    moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+    if moved:
+        capture.write("\n" + moved)
     deliver_trace(capture)
     result = {
         "type": "done",
@@ -1563,14 +1568,21 @@ def recheck_work() -> None:
 def publish_work() -> None:
     global LAST_WORK, RECHECK
     quiet = QUIESCENCE is not None and QUIESCENCE.ready()
-    observation = (len(CELL_TASKS), quiet)
+    observation = (len(CELL_TASKS), quiet, albedo_memory.bloated())
     if not quiet and not CELL_TASKS and RECHECK is None:
         # A finishing cell's own task and timer thread are still unwinding;
         # sample again soon instead of waiting for the periodic refresh.
         RECHECK = LOOP.call_later(0.05, recheck_work)
     if observation != LAST_WORK:
         LAST_WORK = observation
-        send({"type": "cells", "live": observation[0], "quiescent": quiet})
+        send(
+            {
+                "type": "cells",
+                "live": observation[0],
+                "quiescent": quiet,
+                "bloated": observation[2],
+            }
+        )
 
 
 def refresh_work() -> None:
