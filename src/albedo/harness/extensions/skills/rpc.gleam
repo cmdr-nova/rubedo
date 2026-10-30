@@ -5,17 +5,21 @@ import albedo/harness/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/result
 
+/// `loaded` hears of each skill the model loads: a read of its `SKILL.md`
+/// from the start. Other resources and later pages are not loads.
 pub fn handle(
   snapshot: catalog.Catalog,
+  loaded: fn(catalog.Load) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(snapshot, method, args) },
+    fn(method, args) { dispatch(snapshot, loaded, method, args) },
     fn(message) { #("skills", message) },
   )
 }
@@ -29,6 +33,7 @@ fn parse(
 
 fn dispatch(
   snapshot: catalog.Catalog,
+  loaded: fn(catalog.Load) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -53,8 +58,20 @@ fn dispatch(
         decode.success(#(name, resource, offset, limit))
       }
       use #(name, resource, offset, limit) <- result.try(parse(args, decoder))
-      catalog.read(snapshot, name, resource, offset, limit)
-      |> result.map(page_json)
+      use page <- result.try(catalog.read(
+        snapshot,
+        name,
+        resource,
+        offset,
+        limit,
+      ))
+      case resource, offset, catalog.find_load(snapshot, name) {
+        "SKILL.md", 0, Ok(load) -> {
+          loaded(load)
+          Ok(page_json(page, [#("skill", catalog.load_json(load))]))
+        }
+        _, _, _ -> Ok(page_json(page, []))
+      }
     }
     _ -> Error("unknown skills host operation")
   }
@@ -65,6 +82,7 @@ pub fn activation_json(activation: catalog.Activation) -> json.Json {
     #("name", json.string(activation.name)),
     #("description", json.string(activation.description)),
     #("source", json.string(activation.source)),
+    #("scope", json.string(activation.scope)),
     #("arguments", json.string(activation.arguments)),
     #("instructions", json.string(activation.instructions)),
   ])
@@ -78,13 +96,19 @@ fn resources_json(resources: catalog.Resources) -> json.Json {
   ])
 }
 
-fn page_json(page: catalog.Page) -> json.Json {
-  json.object([
-    #("path", json.string(page.path)),
-    #("encoding", json.string(page.encoding)),
-    #("content", json.string(page.content)),
-    #("next_offset", json.int(page.next_offset)),
-    #("truncated", json.bool(page.truncated)),
-    #("size", json.int(page.size)),
-  ])
+/// `extra` leads with what the kernel takes off before the model sees the page.
+fn page_json(
+  page: catalog.Page,
+  extra: List(#(String, json.Json)),
+) -> json.Json {
+  json.object(
+    list.append(extra, [
+      #("path", json.string(page.path)),
+      #("encoding", json.string(page.encoding)),
+      #("content", json.string(page.content)),
+      #("next_offset", json.int(page.next_offset)),
+      #("truncated", json.bool(page.truncated)),
+      #("size", json.int(page.size)),
+    ]),
+  )
 }

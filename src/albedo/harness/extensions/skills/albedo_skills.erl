@@ -265,7 +265,7 @@ read_selected(_Skill, _Relative0, _Offset, _Limit) ->
     {error, <<"offset must be nonnegative and limit must be 1..65536">>}.
 
 valid_selected_skill({skill, SelectedName, SelectedDescription, Source,
-                      Directory, Instruction, SelectedIdentity}) ->
+                      Directory, Instruction, SelectedIdentity, _Scope}) ->
     Selected = text_list(Source),
     case {realpath(filename:dirname(Selected)), realpath(Selected)} of
         {{ok, ActualDirectory}, {ok, Canonical}} ->

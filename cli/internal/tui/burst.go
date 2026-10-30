@@ -107,6 +107,7 @@ type entryFacts struct {
 	made      []string
 	updated   []string
 	artifacts []daemon.ToolActivity
+	skills    []string
 	py        []string
 	used      []string
 	changes   []daemon.FileChange
@@ -136,6 +137,10 @@ func factsOf(entry HistoryEntry) entryFacts {
 		return f
 	}
 	f.failed = toolFailed(entry)
+	arg := func(key string) string {
+		s, _ := entry.ToolArgs[key].(string)
+		return s
+	}
 	if trace := entry.ToolTrace; trace != nil && (len(trace.Activities) > 0 || len(trace.Changes) > 0) {
 		for _, change := range trace.Changes {
 			f.edited = append(f.edited, prepareTarget(change.Path))
@@ -169,13 +174,16 @@ func factsOf(entry HistoryEntry) entryFacts {
 				} else {
 					f.made = append(f.made, oneLine(activity.Target))
 				}
+			case "skill":
+				f.skills = append(f.skills, oneLine(activity.Target))
 			}
 		}
+		// a skill shows as a row under the burst; a cell that did nothing
+		// else reads in the summary as the cell it was
+		if len(f.skills) == len(trace.Activities) && len(trace.Changes) == 0 {
+			f.py = append(f.py, cmp.Or(pyLabel(entry.ToolTitle, arg("code")), "cell"))
+		}
 		return f
-	}
-	arg := func(key string) string {
-		s, _ := entry.ToolArgs[key].(string)
-		return s
 	}
 	switch entry.ToolName {
 	case "python":
@@ -202,6 +210,7 @@ type burst struct {
 	made      tally
 	updated   tally
 	artifacts []daemon.ToolActivity
+	skills    tally
 	py        tally
 	used      tally
 	changes   []daemon.FileChange
@@ -231,6 +240,7 @@ func (b *burst) merge(f entryFacts, entry HistoryEntry) {
 	b.made.addAll(f.made)
 	b.updated.addAll(f.updated)
 	b.artifacts = append(b.artifacts, f.artifacts...)
+	b.skills.addAll(f.skills)
 	b.added += f.added
 	b.removed += f.removed
 	b.changes = append(b.changes, f.changes...)
@@ -493,6 +503,9 @@ func (r TranscriptRenderer) RenderBurst(entries []HistoryEntry, flags DisplayFla
 	// what the burst made stays one press away, open or not
 	for _, act := range newestArtifacts(b.artifacts) {
 		rows = append(rows, markChrome+artifactRow(act, width))
+	}
+	for _, name := range b.skills.keys {
+		rows = append(rows, markChrome+DefaultStyles.Faint.Render(skillRow(name, width)))
 	}
 	if flags.Diffs {
 		for _, change := range b.changes {

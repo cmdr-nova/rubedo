@@ -163,6 +163,11 @@ func historyEntryEvents(entry historyEntry) ([]StreamEvent, error) {
 				if err := json.Unmarshal(part.Value, &event.Source); err != nil {
 					return nil, fieldError("history origin")
 				}
+			case "skill":
+				var load SkillLoad
+				if json.Unmarshal(part.Value, &load) == nil && load.Name != "" {
+					event.Skill = &load
+				}
 			case "strategy":
 				_ = json.Unmarshal(part.Value, &event.Strategy)
 			case "evicted_entries":

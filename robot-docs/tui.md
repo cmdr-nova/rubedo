@@ -160,3 +160,7 @@ unit tests here catch what the daemon e2e cannot drive: key routing, stale repli
 ## artifacts
 
 Each artifact a burst made or revised gets a row under it, open or closed, at the newest version the burst wrote: `↗ open artifact albedo made for you: <title> · ⧉`, or `↗ open artifact albedo updated: <title> · v<n> · ⧉` after the first version (`artifactRow`, `newestArtifacts`; the summary says `made <title>` or `updated <title>`, as the web client does). A click opens that version in the browser without blocking the screen, or copies its URL when clicking `⧉`: the TUI reads the artifact's key from `GET /extensions/artifacts/items/{id}`, finds `albedo web` through `$ALBEDO_HOME/web.json` (`webui.ManifestAlive`: its pid lives and its url answers) or starts `albedo web --no-open` detached, logging to `$ALBEDO_HOME/web.log`, and waits up to 8 s for it, then opens or copies `<url>/frame/{id}.{key}/{version}/`. A deleted artifact says so.
+
+## skills
+
+A loaded skill gets a faint `skill · <name>` row: under the user's message for a slash activation (`HistoryEntry.Skill`, from the entry's `skill` JSON part), and under the burst whose cell loaded it, open or closed, once per name (`skillRow`). The burst's summary leaves skills to those rows; a cell that did nothing but load one reads as the python cell it was. The sidebar's `skills` glance lists every skill the session loaded; a glance row whose id is its own text shows no `#id`. See [skills](skills.md#loaded-skills). Gallery states: `chat/transcript-skills`, `chat/transcript-skill-only`.

@@ -127,7 +127,9 @@ export function summarize(steps: Step[], workspace: string): Summary {
     }
     if (step.failed) failed++;
     const { activities = [], changes = [] } = step.trace ?? {};
-    if (activities.length || changes.length) {
+    // a skill shows as its own line under the summary; a cell that did
+    // nothing else reads as the cell it was
+    if (changes.length || activities.some((activity) => activity.kind !== 'skill')) {
       for (const change of changes) {
         edited.add(name(change.path));
         if (change.kind === 'diff') {

@@ -14,10 +14,24 @@ type ArtifactActivity struct {
 	Version int64  `json:"version"`
 }
 
+// SkillActivity is where the skill a "skill" activity loaded was found.
+type SkillActivity struct {
+	Scope  string `json:"scope"` // "workspace" | "user" | "built-in"
+	Source string `json:"source"`
+}
+
+// SkillLoad is the skill a user's slash activation loaded.
+type SkillLoad struct {
+	Name   string `json:"name"`
+	Scope  string `json:"scope"`
+	Source string `json:"source"`
+}
+
 type ToolActivity struct {
-	Kind     string            `json:"kind"` // "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact"
+	Kind     string            `json:"kind"` // "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact" | "skill"
 	Target   string            `json:"target"`
 	Artifact *ArtifactActivity `json:"artifact,omitempty"`
+	Skill    *SkillActivity    `json:"skill,omitempty"`
 	// Detail is the markdown a web search answered with or display() showed; empty otherwise.
 	Detail string `json:"detail,omitempty"`
 	// MS and OK are how long the call took and whether it worked, when it
@@ -61,6 +75,10 @@ func ParseToolTrace(data json.RawMessage) *ToolTrace {
 		case "read", "search", "list", "run", "web", "display", "mcp", "cua":
 		case "artifact":
 			if act.Artifact == nil || act.Artifact.ID == "" || act.Artifact.Version < 1 {
+				return nil
+			}
+		case "skill":
+			if act.Skill == nil || act.Target == "" {
 				return nil
 			}
 		default:
@@ -179,14 +197,16 @@ type StreamEvent struct {
 	Status          *AgentStatus
 	// Kernel is the kernel object a kernel event carried, and Glances the
 	// sidebar values a glances event carried.
-	Kernel         *protocol.Kernel
-	Glances        []PageGlance
-	Snapshot       *Session
-	Receipt        *InputReceipt
-	OperationID    string
-	Images         []ImageMetadata
-	Usage          *Usage
-	ToolTrace      *ToolTrace
+	Kernel      *protocol.Kernel
+	Glances     []PageGlance
+	Snapshot    *Session
+	Receipt     *InputReceipt
+	OperationID string
+	Images      []ImageMetadata
+	Usage       *Usage
+	ToolTrace   *ToolTrace
+	// Skill is the skill a user's slash activation loaded.
+	Skill          *SkillLoad
 	Timestamp      *int64
 	ToolArgs       map[string]any
 	Progress       *ToolProgress

@@ -20,6 +20,7 @@
   import ReviewView from '../views/ReviewView.svelte';
   import TerminalView from '../views/TerminalView.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
+  import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
   import ModelPicker from './ModelPicker.svelte';
@@ -304,6 +305,7 @@
       {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{:else}<span></span>{/if}
       <span class="top-tools">
         <ArtifactsButton {sessionId} busy={running} onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
+        <SkillsButton {sessionId} busy={running} />
         <JobsButton {sessionId} onopen={(job) => (terminal = { job, command: '' })} />
       </span>
     </div>
@@ -352,8 +354,9 @@
             {#if group.text.trim()}
               <div class="bubble" class:unseen>{group.text}</div>
             {/if}
-            {#if group.at || (transcript.receipt === group.key && group.state !== 'failed')}
+            {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
               <span class="user-foot">
+                {#if group.skill}<span class="skill" title="loaded the {group.skill} skill">skill · {group.skill}</span>{/if}
                 {#if group.at}
                   <time class="stamp" datetime={new Date(group.at).toISOString()} title={new Date(group.at).toLocaleString()}>{stamp(group.at)}</time>
                 {/if}
@@ -679,6 +682,10 @@
     gap: 5px;
     color: var(--muted);
     font-size: calc(11.5px * var(--canvas-scale));
+  }
+  .user-foot .skill {
+    color: var(--muted);
+    white-space: nowrap;
   }
   .stamp {
     color: var(--faint);

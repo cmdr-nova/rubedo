@@ -51,7 +51,17 @@ await skills.read("demo", "references/formats.md", offset=0, limit=16384)
 
 `skills.read(name, resource, offset, limit)` reads one bounded byte range. `resource` defaults to `SKILL.md`, `offset` to `0`, and `limit` to `16384`; the maximum page is `65536` bytes. The result includes `next_offset`, `truncated`, total `size`, and `encoding`. UTF-8 pages are returned directly. Other bytes are base64. A readable resource cannot exceed 16 MiB.
 
-Activation returns the installed `SKILL.md` path as `source`. Relative paths in skill instructions use its containing directory. Resource links resolve when listed or read, so changing a resource link does not require reload.
+Activation returns the installed `SKILL.md` path as `source`, and `scope`, the discovery root it came from: `workspace`, `user`, or `built-in`. Relative paths in skill instructions use its containing directory. Resource links resolve when listed or read, so changing a resource link does not require reload.
+
+## Loaded skills
+
+A skill is loaded when the model reads its `SKILL.md` from offset 0 (`skills.read(name)`), when the model runs its command (`commands.<skill>()`), or when the user runs its slash command. Other resources and later pages of `SKILL.md` are not loads. Each load is a durable fact of the session, seen in three places:
+
+- The cell that loaded it names it in its trace: an activity `{"kind": "skill", "target": name, "skill": {"scope", "source"}}`, once per skill per cell. The daemon decides what counts as a load: `skills.read` answers a load with an extra `skill` record, which the kernel's `skills` module takes off the page before the model sees it, and `commands` notes a command whose catalog entry has `skill: true`. The trace is stored with the cell, so it survives a restart and reaches both clients through history like any other activity.
+- A user's slash activation carries a `skill` JSON part (`{name, scope, source}`) on its user history entry. The history projection reads it back from the activation prompt the turn stored (`catalog.activation_load`), so it needs no extra storage and old activations show it too, with an empty scope.
+- The skills extension keeps `skill_loads` (`skills/loads.gleam`): one row per session and skill name with its newest scope and source, how many times it was loaded, and when first and last. A session's catalog bounds its names, so the table stays small; it goes with the session. `GET /extensions/skills/loads?session_id=` lists it first loaded first, and the session's `skills` glance shows the same in the TUI sidebar. A load that fails to record still loads; only the list misses it. A user activation is recorded when its turn is prepared.
+
+The TUI marks a load with a faint `skill · <name>` row under the user's message or under the burst whose cell loaded it; the web client does the same in the chat and lists the session's loads under the book icon in the chat's title bar.
 
 ## Slash commands
 

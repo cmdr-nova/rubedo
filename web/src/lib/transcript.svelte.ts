@@ -1,4 +1,4 @@
-import { readEntryContent, readHistory, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase } from './api';
+import { readEntryContent, readHistory, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -10,7 +10,7 @@ import { formatGap, outcome, type Mood } from './moods';
 // fetched when it is needed: message text at once, tool output on opening.
 
 export type Block =
-  | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; at: number; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string }
+  | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; at: number; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string; skill?: string }
   | { kind: 'assistant'; key: string; text: string; plate: boolean }
   | { kind: 'thinking'; key: string; text: string; ms: number | null }
   | { kind: 'tool'; key: string; name: string; entry: HistoryEntry; done: boolean; trace?: Trace; failed: boolean }
@@ -31,6 +31,11 @@ export function madeIn(trace: Trace | undefined): Made[] {
   return (trace?.activities ?? []).flatMap((activity) =>
     activity.kind === 'artifact' && activity.artifact ? [{ id: activity.artifact.id, version: activity.artifact.version, title: activity.target }] : [],
   );
+}
+
+/** The skills a trace says its cell loaded, by name. */
+export function loadedIn(trace: Trace | undefined): string[] {
+  return (trace?.activities ?? []).flatMap((activity) => (activity.kind === 'skill' ? [activity.target] : []));
 }
 
 /** Output the session is writing now, before it commits: one message of thinking or reply. */
@@ -424,7 +429,8 @@ export class Transcript {
         case 'user': {
           const gap = previous && at(entry) - previous >= AWAY_MS ? formatGap(at(entry) - previous) : null;
           const from = entry.mail?.sender_label?.toLowerCase() ?? (entry.turn_type && !['user', 'chat'].includes(entry.turn_type) ? entry.turn_type : null);
-          blocks.push({ kind: 'user', key: entry.id, text, images: picturesOf(entry), from, gap, at: at(entry), state: 'seen' });
+          const skill = jsonField(entry, 'skill') as SkillLoad | undefined;
+          blocks.push({ kind: 'user', key: entry.id, text, images: picturesOf(entry), from, gap, at: at(entry), state: 'seen', skill: skill?.name });
           speaker = 'you';
           break;
         }

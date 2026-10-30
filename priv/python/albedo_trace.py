@@ -151,6 +151,18 @@ class Trace:
         }
         self.activities[(f"artifact:{len(self.activities)}", id)] = entry
 
+    def skill(self, name: str, scope: str, source: str) -> None:
+        if self.sealed or ("skill", name) in self.activities:
+            return
+        if len(self.activities) >= 64:
+            self.truncated = True
+            return
+        self.activities[("skill", name)] = {
+            "kind": "skill",
+            "target": name[:1000],
+            "skill": {"scope": scope[:64], "source": source[:1000]},
+        }
+
     def finish(self) -> dict[str, object]:
         if self.sealed:
             raise RuntimeError("trace is already sealed")
@@ -258,6 +270,14 @@ def artifact(id: str, version: int, title: str) -> bool:
         return False
     capture.trace.artifact(id, version, title)
     return True
+
+
+def skill(load: dict[str, str]) -> None:
+    """Record that the running cell loaded a skill, as the daemon named it:
+    `name`, `scope`, and its installed `SKILL.md` as `source`."""
+    capture = current()
+    if capture is not None:
+        capture.trace.skill(load["name"], load["scope"], load["source"])
 
 
 Result = TypeVar("Result")

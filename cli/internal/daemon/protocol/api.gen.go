@@ -1454,6 +1454,7 @@ type JJFacts struct {
 
 // JSONContent defines model for JSONContent.
 type JSONContent struct {
+	// Field What the value is. A user entry's `skill` value is the SkillLoad its slash activation loaded.
 	Field string `json:"field"`
 	Kind  string `json:"kind"`
 
@@ -3180,6 +3181,44 @@ type SkillInputRequest struct {
 	Kind            string  `json:"kind"`
 }
 
+// SkillLoad A skill a user's slash activation loaded, as the `skill` JSON part of that user entry.
+type SkillLoad struct {
+	Name string `json:"name"`
+
+	// Scope The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+	Scope SkillScope `json:"scope"`
+
+	// Source The installed SKILL.md path.
+	Source string `json:"source"`
+}
+
+// SkillLoadList defines model for SkillLoadList.
+type SkillLoadList struct {
+	// Items First loaded first.
+	Items []SkillLoadSummary `json:"items"`
+}
+
+// SkillLoadSummary One skill a session loaded, by the model or the user, with how often and when.
+type SkillLoadSummary struct {
+	Count int64 `json:"count"`
+
+	// FirstLoadedAt Unix seconds.
+	FirstLoadedAt int64 `json:"first_loaded_at"`
+
+	// LastLoadedAt Unix seconds.
+	LastLoadedAt int64  `json:"last_loaded_at"`
+	Name         string `json:"name"`
+
+	// Scope The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+	Scope SkillScope `json:"scope"`
+
+	// Source The installed SKILL.md path the newest load used.
+	Source string `json:"source"`
+}
+
+// SkillScope The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+type SkillScope = string
+
 // StorageFile defines model for StorageFile.
 type StorageFile struct {
 	Bytes            Counter    `json:"bytes"`
@@ -3292,7 +3331,16 @@ type ToolActivity struct {
 	Ms *int64 `json:"ms,omitempty"`
 
 	// Ok Whether the call worked, when it ended while its cell's trace was open.
-	Ok     *bool  `json:"ok,omitempty"`
+	Ok *bool `json:"ok,omitempty"`
+
+	// Skill Where the skill a `skill` activity loaded was found; its name is the target. A cell notes each skill once, when it reads the skill's SKILL.md from the start or runs its command.
+	Skill *struct {
+		// Scope The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+		Scope SkillScope `json:"scope"`
+
+		// Source The installed SKILL.md path.
+		Source string `json:"source"`
+	} `json:"skill,omitempty"`
 	Target string `json:"target"`
 }
 
@@ -3765,6 +3813,11 @@ type DeleteScheduleParams struct {
 type PatchScheduleParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
 	IfMatch IfMatch `json:"If-Match"`
+}
+
+// ListSkillLoadsParams defines parameters for ListSkillLoads.
+type ListSkillLoadsParams struct {
+	SessionID ID `form:"session_id" json:"session_id"`
 }
 
 // ListHooksParams defines parameters for ListHooks.
@@ -4731,6 +4784,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /extensions/schedule/jobs/{job_id} (the `PatchSchedule` operationId).
 	PatchScheduleWithApplicationMergePatchPlusJSONBody(ctx context.Context, jobID ID, params *PatchScheduleParams, body PatchScheduleApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSkillLoads List the skills a session loaded
+	//
+	// Requires enabled extension skills. Each skill the session's model or user loaded, once, first loaded first; the session's sidebar glance lists the same.
+	//
+	// Corresponds with GET /extensions/skills/loads (the `ListSkillLoads` operationId).
+	ListSkillLoads(ctx context.Context, params *ListSkillLoadsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListWebSearchProviders List web search providers in the order a search tries them
 	//
@@ -6434,6 +6494,23 @@ func (c *Client) PatchScheduleWithBody(ctx context.Context, jobID ID, params *Pa
 // Corresponds with PATCH /extensions/schedule/jobs/{job_id} (the `PatchSchedule` operationId).
 func (c *Client) PatchScheduleWithApplicationMergePatchPlusJSONBody(ctx context.Context, jobID ID, params *PatchScheduleParams, body PatchScheduleApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPatchScheduleRequestWithApplicationMergePatchPlusJSONBody(c.Server, jobID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSkillLoads List the skills a session loaded
+//
+// Requires enabled extension skills. Each skill the session's model or user loaded, once, first loaded first; the session's sidebar glance lists the same.
+//
+// Corresponds with GET /extensions/skills/loads (the `ListSkillLoads` operationId).
+func (c *Client) ListSkillLoads(ctx context.Context, params *ListSkillLoadsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSkillLoadsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -9951,6 +10028,56 @@ func NewPatchScheduleRequestWithBody(server string, jobID ID, params *PatchSched
 
 		req.Header.Set("If-Match", headerParam0)
 
+	}
+
+	return req, nil
+}
+
+// NewListSkillLoadsRequest constructs an http.Request for the ListSkillLoads method
+func NewListSkillLoadsRequest(server string, params *ListSkillLoadsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/skills/loads")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "session_id", params.SessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil

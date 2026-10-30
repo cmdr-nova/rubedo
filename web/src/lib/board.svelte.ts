@@ -33,7 +33,7 @@ export type AgentsWindow = Node<{ sessionId: string; parent?: string; fit?: { wi
  * this board has heard of, so a window learns of the next one without asking.
  */
 export type ArtifactWindow = Node<{ artifact: string; sessionId: string; version: number | null; latest: number; parent?: string; zoom?: number }, 'artifact'>;
-export type ChipKind = 'model' | 'artifacts' | 'agents' | 'jobs';
+export type ChipKind = 'model' | 'artifacts' | 'skills' | 'agents' | 'jobs';
 /** A title-bar chip dragged out of a chat window onto the canvas, tied to that window; closing it docks it back into the title bar. */
 export type ChipWindow = Node<{ sessionId: string; chip: ChipKind; parent: string; zoom?: number }, 'chip'>;
 /**

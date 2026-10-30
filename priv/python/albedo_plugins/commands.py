@@ -17,6 +17,7 @@ import keyword
 from typing import TypedDict, cast
 
 from albedo_api import Host, PythonApi
+import albedo_trace
 
 RESERVED = frozenset({"catalog", "invoke", "help", "__init__"})
 
@@ -35,6 +36,7 @@ class CommandSummary(TypedDict):
     arguments: list[CommandArgument]
     modelCallable: bool
     userTurn: bool
+    skill: bool
 
 
 def _wire_value(value: object) -> str:
@@ -60,6 +62,14 @@ def _bind(
         if value is not None:
             supplied[name] = _wire_value(value)
     return supplied
+
+
+async def _run(host: Host, summary: CommandSummary, wire: dict[str, object]) -> object:
+    """Runs one command; a skill's activation is noted in the cell's trace."""
+    result = await host("commands.run", wire)
+    if summary.get("skill") and isinstance(result, dict):
+        albedo_trace.skill(cast(dict[str, str], result))
+    return result
 
 
 def _docstring(summary: CommandSummary) -> str:
@@ -107,7 +117,7 @@ def _method(
 
     async def run(*args: object, **kwargs: object) -> object:
         supplied = _bind(spec, args, kwargs)
-        return await host("commands.run", {"name": summary["name"], "args": supplied})
+        return await _run(host, summary, {"name": summary["name"], "args": supplied})
 
     run.__name__ = summary["method"]
     run.__qualname__ = "Commands." + summary["method"]
@@ -159,7 +169,7 @@ class Commands:
                     if value is not None
                 },
             }
-        return await self._host("commands.run", wire)
+        return await _run(self._host, summary, wire)
 
 
 async def setup(api: PythonApi) -> dict[str, object]:

@@ -219,7 +219,7 @@
   type Chip = { kind: string; verb: string; target: string; ms?: number; text: string; title: string; failed: boolean; path?: string };
   /** A path's last part, which is what tells files apart in a chip; the title has the rest. */
   const leaf = (path: string) => path.replace(/\/+$/, '').split('/').pop() + (path.endsWith('/') ? '/' : '');
-  const VERBS: Record<string, string> = { read: 'read', list: 'list', search: 'find', run: 'ran', web: 'web', display: 'showed', mcp: 'mcp', cua: 'computer', artifact: 'made' };
+  const VERBS: Record<string, string> = { read: 'read', list: 'list', search: 'find', run: 'ran', web: 'web', display: 'showed', mcp: 'mcp', cua: 'computer', artifact: 'made', skill: 'loaded' };
   function chipsOf(step: Step): Chip[] {
     const did = step.did ?? fetched.get(step.id)?.did;
     const chips: Chip[] = (did?.activities ?? []).map((activity) => {
@@ -236,7 +236,7 @@
     return chips;
   }
   // A call's chip names the most telling thing it did; the rest are counted.
-  const RANK = ['web', 'mcp', 'cua', 'artifact', 'edit', 'run', 'search', 'read', 'list', 'display', 'code'];
+  const RANK = ['web', 'mcp', 'cua', 'artifact', 'skill', 'edit', 'run', 'search', 'read', 'list', 'display', 'code'];
   function chipOf(step: Step) {
     const chips = chipsOf(step);
     if (!chips.length) return null;
@@ -992,6 +992,8 @@
       <path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" />
     {:else if kind === 'artifact'}
       <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path d="M2.5 6.5h11" />
+    {:else if kind === 'skill'}
+      <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3" />
     {:else if kind === 'display'}
       <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="1.8" />
     {:else if kind === 'cua'}

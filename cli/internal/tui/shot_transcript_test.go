@@ -41,6 +41,19 @@ func init() {
 				HistoryEntry{Kind: EntryTurnEnd, Mood: moodStopped, ElapsedMs: 900, Timestamp: 8},
 			)
 		}},
+		shotState{name: "transcript-skills", view: func(w, h int) string {
+			glances := append([]PageGlance{{Title: "skills", Rows: []PageRow{
+				{ID: "research", Text: "research", Badge: "built-in", Tone: ToneMuted},
+				{ID: "gleam-design", Text: "gleam-design", Badge: "workspace", Tone: ToneMuted},
+			}}}, shotGlances()[:1]...)
+			return renderTranscriptShot(w, h, glances, shotSkillConversation()...)
+		}},
+		shotState{name: "transcript-skill-only", view: func(w, h int) string {
+			return renderTranscriptShot(w, h, nil, shotSkillConversation()[0], HistoryEntry{
+				Kind: EntryTool, ToolName: "python", ToolTitle: "load the complexity review skill", ToolArgs: map[string]any{"code": "# load the complexity review skill\nprint(1)"}, ToolResult: `{"status":"ok","output":"ok"}`, Timestamp: 2,
+				ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{{Kind: "skill", Target: "complexity-review", Skill: &daemon.SkillActivity{Scope: "built-in", Source: "/nix/store/albedo/priv/skills/complexity-review/SKILL.md"}}}},
+			})
+		}},
 		shotState{name: "empty", view: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil)
 		}},
@@ -109,6 +122,23 @@ func shotConversation() []HistoryEntry {
 		{Kind: EntryTool, ToolName: "python", ToolTitle: "vet and test the tui package", ToolArgs: map[string]any{"code": "# vet and test the tui package\nprint(1)"}, ToolResult: `{"status":"ok","output":"ok"}`, ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{{Kind: "artifact", Target: "quota footer mockup", Artifact: &daemon.ArtifactActivity{ID: "a1", Version: 1}}}}, Timestamp: 4},
 		{Kind: EntryAssistant, Speaker: "albedo", Text: shotReply, Timestamp: 5},
 		{Kind: EntryTurnEnd, Mood: moodDone, ElapsedMs: 48000, Tools: 2, TokensPerSecond: 61, Timestamp: 6},
+	}
+}
+
+// shotSkillConversation loads one skill by slash command and another from
+// a cell that also read a file.
+func shotSkillConversation() []HistoryEntry {
+	skill := func(name, scope string) daemon.ToolActivity {
+		return daemon.ToolActivity{Kind: "skill", Target: name, Skill: &daemon.SkillActivity{Scope: scope, Source: "/Users/dawn/proj/albedo/.agents/skills/" + name + "/SKILL.md"}}
+	}
+	return []HistoryEntry{
+		{Kind: EntryUser, Speaker: "You", Text: "/research how other daemons stream zstd", Skill: &daemon.SkillLoad{Name: "research", Scope: "built-in", Source: "/nix/store/albedo/priv/skills/research/SKILL.md"}, Timestamp: 1},
+		{Kind: EntryTool, ToolName: "python", ToolTitle: "load the gleam design skill and read the encoder", ToolArgs: map[string]any{"code": "# load the gleam design skill and read the encoder\nprint(1)"}, ToolResult: `{"status":"ok","output":"ok"}`, ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{
+			skill("gleam-design", "workspace"),
+			{Kind: "read", Target: "/Users/dawn/proj/albedo/src/albedo/daemon/http_api.gleam"},
+		}}, Timestamp: 2},
+		{Kind: EntryAssistant, Speaker: "albedo", Text: "both stream through `zstd:flush` after each event; the encoder already does.", Timestamp: 3},
+		{Kind: EntryTurnEnd, Mood: moodDone, ElapsedMs: 21000, Tools: 1, TokensPerSecond: 58, Timestamp: 4},
 	}
 }
 

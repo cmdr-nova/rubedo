@@ -976,6 +976,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/skills/loads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the skills a session loaded
+         * @description Requires enabled extension skills. Each skill the session's model or user loaded, once, first loaded first; the session's sidebar glance lists the same.
+         */
+        get: operations["listSkillLoads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/schedule/jobs": {
         parameters: {
             query?: never;
@@ -2991,7 +3011,7 @@ export interface components {
         };
         ToolActivity: {
             /** @enum {string} */
-            kind: "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact";
+            kind: "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact" | "skill";
             target: string;
             /** @description What the person watching sees of the result, as markdown; a web search's answer and sources, or displayed content. */
             detail?: string;
@@ -3004,6 +3024,40 @@ export interface components {
                 id: components["schemas"]["ArtifactID"];
                 version: number;
             };
+            /** @description Where the skill a `skill` activity loaded was found; its name is the target. A cell notes each skill once, when it reads the skill's SKILL.md from the start or runs its command. */
+            skill?: {
+                scope: components["schemas"]["SkillScope"];
+                /** @description The installed SKILL.md path. */
+                source: string;
+            };
+        };
+        /**
+         * @description The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+         * @enum {string}
+         */
+        SkillScope: "workspace" | "user" | "built-in" | "";
+        /** @description A skill a user's slash activation loaded, as the `skill` JSON part of that user entry. */
+        SkillLoad: {
+            name: string;
+            scope: components["schemas"]["SkillScope"];
+            /** @description The installed SKILL.md path. */
+            source: string;
+        };
+        /** @description One skill a session loaded, by the model or the user, with how often and when. */
+        SkillLoadSummary: {
+            name: string;
+            scope: components["schemas"]["SkillScope"];
+            /** @description The installed SKILL.md path the newest load used. */
+            source: string;
+            count: number;
+            /** @description Unix seconds. */
+            first_loaded_at: number;
+            /** @description Unix seconds. */
+            last_loaded_at: number;
+        };
+        SkillLoadList: {
+            /** @description First loaded first. */
+            items: components["schemas"]["SkillLoadSummary"][];
         };
         FileDiff: {
             path: string;
@@ -3056,6 +3110,7 @@ export interface components {
         JSONContent: {
             /** @constant */
             kind: "json";
+            /** @description What the value is. A user entry's `skill` value is the SkillLoad its slash activation loaded. */
             field: string;
             value: components["schemas"]["DynamicJSON"];
         };
@@ -7383,6 +7438,33 @@ export interface operations {
             405: components["responses"]["Problem405"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listSkillLoads: {
+        parameters: {
+            query: {
+                session_id: components["schemas"]["ID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillLoadList"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
             503: components["responses"]["Problem503"];
         };
     };

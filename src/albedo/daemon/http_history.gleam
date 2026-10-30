@@ -8,6 +8,7 @@ import albedo/daemon/note
 import albedo/daemon/notice
 import albedo/daemon/tool_progress as progress
 import albedo/daemon/transcript
+import albedo/harness/extensions/skills/catalog as skills
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dynamic/decode
@@ -135,16 +136,25 @@ fn project_row(
         types.User(text) ->
           case user_view(text, ownership) {
             None -> []
-            Some(#(kind, text, origin)) -> {
+            Some(#(kind, shown, origin)) -> {
               let metadata = case origin {
                 Some(origin) -> [Value("origin", json.string(origin))]
                 None -> []
+              }
+              // a user's slash activation reads as its command; the prompt
+              // it submitted names the skill it loaded
+              let metadata = case kind, skills.activation_load(text) {
+                "user", Some(load) -> [
+                  Value("skill", skills.load_json(load)),
+                  ..metadata
+                ]
+                _, _ -> metadata
               }
               [
                 entry(
                   "",
                   kind,
-                  [Text("text", text), ..metadata],
+                  [Text("text", shown), ..metadata],
                   case kind {
                     "user" -> Some(id)
                     _ -> None

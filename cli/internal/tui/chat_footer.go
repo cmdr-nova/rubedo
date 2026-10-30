@@ -145,7 +145,8 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 			mark = "✓"
 		}
 		label := oneLine(item.Text)
-		if item.ID != "" {
+		// a row whose id is its own text (a skill's name) needs no number
+		if item.ID != "" && item.ID != item.Text {
 			label = "#" + item.ID + " " + label
 		}
 		rows = append(rows, style.Render(mark)+" "+ansi.Truncate(label, max(1, m.sidebarWidth()-2), "…"))

@@ -34,6 +34,7 @@ tags:
 - name: paperclips
 - name: artifacts
 - name: web-search
+- name: skills
 - name: schedule
 - name: links
 - name: webhooks
@@ -3534,6 +3535,36 @@ paths:
             schema:
               $ref: '#/components/schemas/WebSearchProviderChangeRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /extensions/skills/loads:
+    get:
+      operationId: listSkillLoads
+      summary: List the skills a session loaded
+      tags:
+      - skills
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillLoadList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description: Requires enabled extension skills. Each skill the session's model or user loaded, once, first loaded first; the session's sidebar glance lists the same.
+      parameters:
+      - name: session_id
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
   /extensions/schedule/jobs:
     get:
       operationId: listSchedule
@@ -8644,7 +8675,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [read, search, list, run, web, display, mcp, cua, artifact]
+          enum: [read, search, list, run, web, display, mcp, cua, artifact, skill]
         target:
           type: string
           maxLength: 1000
@@ -8670,7 +8701,69 @@ components:
               minimum: 1
           required: [id, version]
           additionalProperties: false
+        skill:
+          type: object
+          description: Where the skill a `skill` activity loaded was found; its name is the target. A cell notes each skill once, when it reads the skill's SKILL.md from the start or runs its command.
+          properties:
+            scope:
+              $ref: '#/components/schemas/SkillScope'
+            source:
+              type: string
+              maxLength: 1000
+              description: The installed SKILL.md path.
+          required: [scope, source]
+          additionalProperties: false
       required: [kind, target]
+      additionalProperties: false
+    SkillScope:
+      type: string
+      description: The discovery root a skill came from. Empty for a user activation recorded before scopes were.
+      enum: [workspace, user, built-in, '']
+    SkillLoad:
+      type: object
+      description: A skill a user's slash activation loaded, as the `skill` JSON part of that user entry.
+      properties:
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/SkillScope'
+        source:
+          type: string
+          description: The installed SKILL.md path.
+      required: [name, scope, source]
+      additionalProperties: false
+    SkillLoadSummary:
+      type: object
+      description: One skill a session loaded, by the model or the user, with how often and when.
+      properties:
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/SkillScope'
+        source:
+          type: string
+          description: The installed SKILL.md path the newest load used.
+        count:
+          type: integer
+          minimum: 1
+        first_loaded_at:
+          type: integer
+          description: Unix seconds.
+        last_loaded_at:
+          type: integer
+          description: Unix seconds.
+      required: [name, scope, source, count, first_loaded_at, last_loaded_at]
+      additionalProperties: false
+    SkillLoadList:
+      type: object
+      properties:
+        items:
+          type: array
+          maxItems: 256
+          description: First loaded first.
+          items:
+            $ref: '#/components/schemas/SkillLoadSummary'
+      required: [items]
       additionalProperties: false
     FileDiff:
       type: object
@@ -8797,6 +8890,7 @@ components:
         field:
           type: string
           maxLength: 256
+          description: What the value is. A user entry's `skill` value is the SkillLoad its slash activation loaded.
         value:
           $ref: '#/components/schemas/DynamicJSON'
       required: [kind, field, value]

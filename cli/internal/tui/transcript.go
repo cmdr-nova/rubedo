@@ -438,6 +438,12 @@ func (r TranscriptRenderer) traceLine(verb, target string, path bool, width int)
 	return fit(verb+" "+r.shortTarget(target, path, width-ansi.StringWidth(verb)-1), "", width)
 }
 
+// skillRow marks where a skill was loaded, by the model's cell or the
+// user's slash command.
+func skillRow(name string, width int) string {
+	return fit("skill · "+oneLine(name), "", width)
+}
+
 func isPath(activity daemon.ToolActivity) bool {
 	return activity.Kind == "read" || activity.Kind == "list"
 }
@@ -499,8 +505,12 @@ func (r TranscriptRenderer) RenderToolTrace(trace *daemon.ToolTrace, flags Displ
 		if act.Kind == "read" && edits(act.Target) {
 			continue
 		}
-		if act.Kind == "artifact" {
+		switch act.Kind {
+		case "artifact":
 			rows = append(rows, DefaultStyles.Faint.Render(artifactRow(act, width)))
+			continue
+		case "skill":
+			rows = append(rows, DefaultStyles.Faint.Render(skillRow(act.Target, width)))
 			continue
 		}
 		rows = append(rows, DefaultStyles.Faint.Render(r.traceLine(act.Kind, act.Target, isPath(act), width)))
@@ -593,6 +603,9 @@ func (r TranscriptRenderer) RenderAfter(before prior, entry HistoryEntry, flags 
 			body = r.foldTall(entry, body)
 		}
 		rows = append(rows, body)
+		if entry.Skill != nil {
+			rows = append(rows, markChrome+DefaultStyles.Faint.Render(skillRow(entry.Skill.Name, width)))
+		}
 	case EntryThinking:
 		rows = []string{markChrome + DefaultStyles.Faint.Render("thinking")}
 		if flags.Thinking {

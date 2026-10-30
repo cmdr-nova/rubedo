@@ -8,6 +8,7 @@
   import { busy } from '../live.svelte';
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
+  import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { sessions } from '../sessions.svelte';
   import WindowFrame from './WindowFrame.svelte';
@@ -95,6 +96,11 @@
     {#if docked('artifacts')}
       <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('artifacts', e)}>
         <ArtifactsButton sessionId={data.sessionId} busy={working} onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, id)} />
+      </span>
+    {/if}
+    {#if docked('skills')}
+      <span class="chip-slot nodrag" role="presentation" onpointerdown={(e) => grabChip('skills', e)}>
+        <SkillsButton sessionId={data.sessionId} busy={working} />
       </span>
     {/if}
     {#if docked('agents')}

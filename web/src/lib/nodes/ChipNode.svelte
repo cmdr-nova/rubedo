@@ -6,6 +6,7 @@
   import { boards } from '../boards.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import JobsButton from '../JobsButton.svelte';
+  import SkillsButton from '../SkillsButton.svelte';
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
   import WindowFrame from './WindowFrame.svelte';
@@ -37,6 +38,8 @@
       inline
       onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, data.parent)}
     />
+  {:else if data.chip === 'skills'}
+    <SkillsButton sessionId={data.sessionId} busy={working} inline />
   {:else if data.chip === 'agents'}
     <AgentsButton
       sessionId={data.sessionId}

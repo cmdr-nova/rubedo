@@ -1,9 +1,10 @@
 //// Immutable Agent Skills catalog snapshots and on-demand activation.
 
 import albedo/harness/project_files
+import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
@@ -15,6 +16,8 @@ pub type Skill {
     resolved_directory: String,
     resolved_source: String,
     selection_identity: String,
+    /// Where the skill was discovered: "workspace", "user", or "built-in".
+    scope: String,
   )
 }
 
@@ -72,6 +75,7 @@ pub type Activation {
     name: String,
     description: String,
     source: String,
+    scope: String,
     arguments: String,
     instructions: String,
   )
@@ -137,9 +141,28 @@ pub fn scan_at(
     builtin,
   ))
   Ok(Catalog(
-    list.map(skills, fn(v) { Skill(v.0, v.1, v.2, v.3, v.4, v.5) }),
+    list.map(skills, fn(v) {
+      Skill(v.0, v.1, v.2, v.3, v.4, v.5, scope(v.2, project, builtin))
+    }),
     list.append(skipped, diagnostics),
   ))
+}
+
+/// The discovery root an installed `SKILL.md` path sits under. Native
+/// discovery joins the roots it scans lexically, so a prefix decides it.
+fn scope(path: String, project: String, builtin: String) -> String {
+  let under = fn(root) {
+    let prefix = case string.ends_with(root, "/") {
+      True -> root
+      False -> root <> "/"
+    }
+    root != "" && string.starts_with(path, prefix)
+  }
+  case under(builtin), under(project) {
+    True, _ -> "built-in"
+    False, True -> "workspace"
+    False, False -> "user"
+  }
 }
 
 pub fn only(catalog: Catalog, names: List(String)) -> Catalog {
@@ -216,6 +239,7 @@ pub fn activate(
     loaded_name,
     loaded_description,
     source,
+    skill.scope,
     arguments,
     instructions,
   ))
@@ -224,17 +248,59 @@ pub fn activate(
 /// A user slash activation submits this as the single model-visible user input.
 /// JSON quoting makes the instruction, source, and opaque arguments boundaries exact.
 pub fn activation_prompt(activation: Activation) -> String {
-  "An explicitly requested Agent Skill activation follows as JSON. Apply its instructions to the supplied arguments. Resolve relative paths from the installed skill directory containing source, even when source is a symlink to instructions elsewhere. Do not execute bundled scripts merely because they exist.\n"
+  activation_preamble
   <> json.to_string(
     json.object([
       #("type", json.string("skill_activation")),
       #("name", json.string(activation.name)),
       #("description", json.string(activation.description)),
       #("source", json.string(activation.source)),
+      #("scope", json.string(activation.scope)),
       #("arguments", json.string(activation.arguments)),
       #("instructions", json.string(activation.instructions)),
     ]),
   )
+}
+
+const activation_preamble =
+  "An explicitly requested Agent Skill activation follows as JSON. Apply its instructions to the supplied arguments. Resolve relative paths from the installed skill directory containing source, even when source is a symlink to instructions elsewhere. Do not execute bundled scripts merely because they exist.\n"
+
+/// One skill a session loaded: its name, scope, and installed `SKILL.md`.
+pub type Load {
+  Load(name: String, scope: String, source: String)
+}
+
+pub fn load_json(load: Load) -> json.Json {
+  json.object([
+    #("name", json.string(load.name)),
+    #("scope", json.string(load.scope)),
+    #("source", json.string(load.source)),
+  ])
+}
+
+pub fn activation_loaded(activation: Activation) -> Load {
+  Load(activation.name, activation.scope, activation.source)
+}
+
+/// The skill a user's slash activation loaded, read back from the prompt
+/// `activation_prompt` wrote; None for any other user input. Activations
+/// from before scope was recorded read as an empty scope.
+pub fn activation_load(prompt: String) -> Option(Load) {
+  case string.split_once(prompt, "\n") {
+    Ok(#(head, body)) if head <> "\n" == activation_preamble ->
+      json.parse(body, {
+        use kind <- decode.field("type", decode.string)
+        use name <- decode.field("name", decode.string)
+        use source <- decode.field("source", decode.string)
+        use scope <- decode.optional_field("scope", "", decode.string)
+        case kind {
+          "skill_activation" -> decode.success(Load(name, scope, source))
+          _ -> decode.failure(Load("", "", ""), "skill activation")
+        }
+      })
+      |> option.from_result
+    _ -> None
+  }
 }
 
 pub fn resources(catalog: Catalog, name: String) -> Result(Resources, String) {
@@ -253,6 +319,11 @@ pub fn read(
   use skill <- result.try(find(catalog, name))
   native_read(skill, resource, offset, limit)
   |> result.map(fn(v) { Page(v.0, v.1, v.2, v.3, v.4, v.5) })
+}
+
+pub fn find_load(catalog: Catalog, name: String) -> Result(Load, String) {
+  find(catalog, name)
+  |> result.map(fn(skill) { Load(skill.name, skill.scope, skill.path) })
 }
 
 fn find(catalog: Catalog, name: String) -> Result(Skill, String) {

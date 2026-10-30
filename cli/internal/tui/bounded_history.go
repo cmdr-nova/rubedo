@@ -30,8 +30,10 @@ type HistoryEntry struct {
 	ToolArgs        map[string]any
 	// facts is what this entry contributes to a grouped row, computed once
 	// when the entry settles. Targets stay as recorded; naming is at render.
-	facts      *entryFacts
-	ToolTrace  *daemon.ToolTrace
+	facts     *entryFacts
+	ToolTrace *daemon.ToolTrace
+	// Skill is the skill a user's slash activation loaded.
+	Skill      *daemon.SkillLoad
 	Speaker    string
 	Mood       mood
 	Text       string
@@ -87,6 +89,9 @@ func (e *HistoryEntry) ComputeSize() int64 {
 			data, _ := json.Marshal(val)
 			size += int64(len(data))
 		}
+	}
+	if e.Skill != nil {
+		size += int64(len(e.Skill.Name) + len(e.Skill.Scope) + len(e.Skill.Source) + 16)
 	}
 	if e.ToolTrace != nil {
 		for _, act := range e.ToolTrace.Activities {

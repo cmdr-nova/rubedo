@@ -293,6 +293,14 @@ export function sendMessage(sessionId: string, inputId: string, text: string, im
   return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body });
 }
 
+export type SkillLoad = components['schemas']['SkillLoad'];
+export type SkillLoadSummary = components['schemas']['SkillLoadSummary'];
+
+/** The skills a session loaded, by its model or its person, first loaded first. */
+export function listSkillLoads(sessionId: string, signal?: AbortSignal): Promise<SkillLoadSummary[]> {
+  return get<components['schemas']['SkillLoadList']>(`/extensions/skills/loads?session_id=${encodeURIComponent(sessionId)}`, signal).then((page) => page.items);
+}
+
 export type Artifact = components['schemas']['Artifact'];
 export type ArtifactDetail = components['schemas']['ArtifactDetail'];
 export type ArtifactVersion = components['schemas']['ArtifactVersion'];
