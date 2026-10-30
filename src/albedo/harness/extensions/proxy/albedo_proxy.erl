@@ -1,7 +1,12 @@
 -module(albedo_proxy).
--export([conversation/1, unique/0, pack/1, unpack/1, allow_anonymous/0]).
+-export([conversation/1, unique/0, pack/1, unpack/1, allow_anonymous/0, log_unknown_fields/1]).
 
 allow_anonymous() -> os:getenv("ALBEDO_PROXY_ALLOW_ANONYMOUS") =:= "1".
+
+log_unknown_fields([]) -> nil;
+log_unknown_fields(Names) ->
+    logger:debug("proxy ignored request fields: ~p", [Names]),
+    nil.
 
 -define(MAX_STATE, 4194304).
 

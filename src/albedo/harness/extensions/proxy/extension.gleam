@@ -78,7 +78,19 @@ fn dispatch(
         Error(message) -> respond(503, chat.error(message))
       }
     Post, ["v1", "chat", "completions"] ->
-      case http_api.body(req, chat.request_fields(), chat.request_decoder()) {
+      case
+        http_api.json_body(req)
+        |> result.try(fn(raw) {
+          decode.run(raw, chat.request_decoder())
+          |> result.map_error(fn(errors) {
+            let fields =
+              list.map(errors, fn(error) { string.join(error.path, ".") })
+            http_api.invalid(
+              "invalid request fields: " <> string.join(fields, ", "),
+            )
+          })
+        })
+      {
         Error(failure) -> respond(failure.status, chat.error(failure.detail))
         Ok(fields) ->
           case chat.from_fields(fields) {

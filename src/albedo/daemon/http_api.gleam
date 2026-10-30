@@ -382,6 +382,14 @@ pub fn body(
   allowed: List(String),
   decoder: decode.Decoder(value),
 ) -> Result(value, Failure) {
+  use value <- result.try(json_body(req))
+  use _ <- result.try(object_fields(value, allowed))
+  decode.run(value, decoder)
+  |> result.replace_error(invalid("request fields have invalid values"))
+}
+
+/// Read JSON with strict syntax and duplicate-key checks, leaving field policy to the caller.
+pub fn json_body(req: request.Request(BitArray)) -> Result(Dynamic, Failure) {
   let expected = case req.method {
     Patch -> "application/merge-patch+json"
     _ -> "application/json"
@@ -408,7 +416,7 @@ pub fn body(
         "a JSON content type is required",
       ))
   })
-  decode_json(req.body, allowed, decoder)
+  strict_json(req.body) |> result.map_error(invalid)
 }
 
 /// Decode a request object, rejecting duplicate and unknown fields.

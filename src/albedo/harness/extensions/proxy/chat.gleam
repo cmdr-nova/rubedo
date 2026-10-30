@@ -8,6 +8,7 @@ import albedo/daemon/message_content as events
 import albedo/daemon/transcript
 import albedo/openai_api/replay
 import albedo/openai_api/types
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -131,8 +132,16 @@ pub fn request_decoder() -> decode.Decoder(
     types.Options,
   ),
 ) {
-  api.object(request_fields(), decode_request())
+  use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
+  let unknown =
+    dict.keys(fields)
+    |> list.filter(fn(name) { !list.contains(request_fields(), name) })
+  log_unknown_fields(unknown)
+  decode_request()
 }
+
+@external(erlang, "albedo_proxy", "log_unknown_fields")
+fn log_unknown_fields(fields: List(String)) -> Nil
 
 fn decode_request() -> decode.Decoder(
   #(
@@ -288,15 +297,10 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     "reasoning_effort",
     api.bounded_string(100, False),
   ))
-  use nested_effort <- decode.optional_field(
-    "reasoning",
-    None,
-    api.object(
-      ["effort"],
-      decode.field("effort", api.bounded_string(100, False), decode.success),
-    )
-      |> decode.map(Some),
-  )
+  use nested_effort <- decode.optional_field("reasoning", None, {
+    use _ <- decode.then(decode.dict(decode.string, decode.dynamic))
+    maybe("effort", api.bounded_string(100, False))
+  })
   use format <- decode.optional_field("response_format", None, format)
   decode.success(types.Options(
     temperature,
@@ -370,6 +374,8 @@ fn message_decoder() -> decode.Decoder(Message) {
       "tool_call_id",
       "tool_calls",
       "reasoning_content",
+      "reasoning",
+      "refusal",
     ],
     {
       use role <- decode.field(
@@ -389,8 +395,24 @@ fn message_decoder() -> decode.Decoder(Message) {
         None,
         decode.optional(decode.string),
       )
+      use reasoning <- decode.optional_field(
+        "reasoning",
+        None,
+        decode.optional(decode.string),
+      )
+      use _ <- decode.optional_field(
+        "refusal",
+        None,
+        decode.optional(decode.string),
+      )
       let message =
-        Message(role, parts, calls, call_id, option.unwrap(thinking, ""))
+        Message(
+          role,
+          parts,
+          calls,
+          call_id,
+          option.unwrap(option.or(thinking, reasoning), ""),
+        )
       let has_image =
         list.any(parts, fn(part) {
           case part {

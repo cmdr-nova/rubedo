@@ -215,6 +215,34 @@ class ProxyTests(unittest.TestCase):
             self.post({"model": "missing/x", "messages": OPENING})
         self.assertEqual(rejected.exception.code, 400)
 
+    def test_sdk_history_and_provider_extras(self):
+        self.enable()
+        with self.post(
+            {
+                "model": self.chat,
+                "messages": OPENING
+                + [
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "refusal": None,
+                        "reasoning_content": "checking",
+                        "tool_calls": [CALL],
+                    },
+                    {"role": "tool", "tool_call_id": "call-1", "content": "a.txt"},
+                ],
+                "stream": True,
+                "tools": TOOLS,
+                "include_reasoning": True,
+                "enable_thinking": True,
+                "chat_template_kwargs": {"enable_thinking": True},
+                "provider": {"order": ["z-ai"]},
+                "prompt_cache_key": "conversation",
+                "reasoning": {"enabled": True},
+            }
+        ) as response:
+            self.assertIn(b"ran it", response.read())
+
     def test_ingress_limits_and_origin_refuse_before_provider_work(self):
         path = "/extensions/proxy/v1/chat/completions"
         for framing, expected_status, code in (
