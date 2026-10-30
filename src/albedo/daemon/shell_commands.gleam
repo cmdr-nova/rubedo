@@ -1,0 +1,473 @@
+//// Human shell commands are durable resources, independent of model tools/kernels.
+//// The session actor serializes admission and transcript commitment. This owner
+//// persists bounded sanitized output on the core writer, never whole job results.
+
+import albedo/daemon/operations
+import albedo/daemon/store
+import albedo/daemon/usage
+import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import sqlight
+
+pub const output_limit = 16_777_216
+
+pub const preview_limit = 65_536
+
+pub type Command {
+  Command(
+    id: String,
+    command: String,
+    status: String,
+    exit_code: Option(Int),
+    output: String,
+    output_bytes: Int,
+    truncated: Bool,
+    error: Option(String),
+    history_seq: Option(Int),
+  )
+}
+
+pub type Frame {
+  Output(String, Bool)
+  Ended(String, Option(Int), Option(String))
+}
+
+pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
+  use _ <- result.try(store.exec(
+    db,
+    "CREATE TABLE IF NOT EXISTS shell_commands(session TEXT NOT NULL REFERENCES sessions(id),id TEXT NOT NULL,command TEXT NOT NULL,status TEXT NOT NULL,exit_code INTEGER,output TEXT NOT NULL DEFAULT '',output_bytes INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,error TEXT,history_seq INTEGER,PRIMARY KEY(session,id)); CREATE INDEX IF NOT EXISTS shell_commands_pending ON shell_commands(session,history_seq); CREATE TABLE IF NOT EXISTS shell_command_output(session TEXT NOT NULL,id TEXT NOT NULL,offset INTEGER NOT NULL,content BLOB NOT NULL,PRIMARY KEY(session,id,offset),FOREIGN KEY(session,id) REFERENCES shell_commands(session,id) ON DELETE CASCADE);",
+  ))
+  store.exec(
+    db,
+    "UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
+  )
+}
+
+fn decoder() -> decode.Decoder(Command) {
+  use id <- decode.field(0, decode.string)
+  use command <- decode.field(1, decode.string)
+  use status <- decode.field(2, decode.string)
+  use exit_code <- decode.field(3, decode.optional(decode.int))
+  use output <- decode.field(4, decode.string)
+  use output_bytes <- decode.field(5, decode.int)
+  use truncated <- decode.field(6, decode.int)
+  use error <- decode.field(7, decode.optional(decode.string))
+  use history_seq <- decode.field(8, decode.optional(decode.int))
+  decode.success(Command(
+    id,
+    command,
+    status,
+    exit_code,
+    output,
+    output_bytes,
+    truncated != 0,
+    error,
+    history_seq,
+  ))
+}
+
+const columns =
+  "id,command,status,exit_code,output,output_bytes,truncated,error,history_seq"
+
+pub fn read_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+) -> Result(Command, String) {
+  store.one(
+    db,
+    "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
+    [sqlight.text(session), sqlight.text(id)],
+    decoder(),
+    "shell_command_not_found",
+  )
+}
+
+pub fn read(
+  ledger: store.Store,
+  session: String,
+  id: String,
+) -> Result(Command, String) {
+  store.snapshot(ledger, read_in(_, session, id))
+}
+
+pub fn pending_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(List(Command), String) {
+  store.rows(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM shell_commands WHERE session=? AND history_seq IS NULL ORDER BY id LIMIT 32",
+    [sqlight.text(session)],
+    decoder(),
+  )
+}
+
+pub fn pending(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(Command), String) {
+  store.snapshot(ledger, pending_in(_, session))
+}
+
+pub fn history_in(
+  db: sqlight.Connection,
+  session: String,
+  first: Int,
+  last: Int,
+) -> Result(List(Command), String) {
+  store.rows(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM shell_commands WHERE session=? AND history_seq>=? AND history_seq<=?",
+    [sqlight.text(session), sqlight.int(first), sqlight.int(last)],
+    decoder(),
+  )
+}
+
+/// Duplicate lookup precedes every mutable admission check, including the UUID age.
+pub fn admit(
+  ledger: store.Store,
+  session: String,
+  id: String,
+  command: String,
+  available: fn(sqlight.Connection) -> Result(Nil, String),
+) -> Result(#(Command, Bool), String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use prior <- result.try(store.rows(
+        db,
+        "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
+        [sqlight.text(session), sqlight.text(id)],
+        decoder(),
+      ))
+      case prior {
+        [prior, ..] if prior.command == command -> Ok(#(prior, False))
+        [_, ..] -> Error("shell_command_conflict")
+        [] -> {
+          use _ <- result.try(operations.validate_id(id, usage.now()))
+          use _ <- result.try(
+            case
+              command != ""
+              && string.byte_size(command) <= 16_384
+              && !string.contains(command, "\u{0000}")
+            {
+              True -> Ok(Nil)
+              False -> Error("invalid_shell_command")
+            },
+          )
+          use _ <- result.try(available(db))
+          use pending <- result.try(pending_in(db, session))
+          // Reserve JSON-escaped command bytes and worst-case 4 KiB preview
+          // plus metadata for every future outcome, not only today's preview.
+          let reserved =
+            list.fold(
+              pending,
+              string.byte_size(json.to_string(json.string(command))) + 12_288,
+              fn(total, c) {
+                total
+                + string.byte_size(json.to_string(json.string(c.command)))
+                + 12_288
+              },
+            )
+          use _ <- result.try(
+            case
+              list.any(pending, fn(c) { c.status == "running" })
+              || list.length(pending) >= 32
+              || reserved > 524_288
+            {
+              True -> Error("shell_command_busy")
+              False -> Ok(Nil)
+            },
+          )
+          use _ <- result.try(
+            store.run(
+              db,
+              "INSERT INTO shell_commands(session,id,command,status) VALUES(?,?,?,'running')",
+              [sqlight.text(session), sqlight.text(id), sqlight.text(command)],
+            ),
+          )
+          read_in(db, session, id) |> result.map(fn(c) { #(c, True) })
+        }
+      }
+    })
+  })
+}
+
+/// Strings reaching storage have already passed the helper's incremental sanitizer.
+pub fn append(
+  ledger: store.Store,
+  session: String,
+  id: String,
+  text: String,
+  truncated: Bool,
+) -> Result(Command, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use c <- result.try(read_in(db, session, id))
+      case c.status {
+        "running" -> {
+          let text = prefix(text, int.max(0, output_limit - c.output_bytes))
+          let preview = case c.output_bytes == string.byte_size(c.output) {
+            True ->
+              c.output
+              <> prefix(
+                text,
+                int.max(0, preview_limit - string.byte_size(c.output)),
+              )
+            False -> c.output
+          }
+          use _ <- result.try(case text {
+            "" -> Ok(Nil)
+            _ ->
+              store.run(
+                db,
+                "INSERT INTO shell_command_output(session,id,offset,content) VALUES(?,?,?,?)",
+                [
+                  sqlight.text(session),
+                  sqlight.text(id),
+                  sqlight.int(c.output_bytes),
+                  sqlight.blob(<<text:utf8>>),
+                ],
+              )
+          })
+          use _ <- result.try(
+            store.run(
+              db,
+              "UPDATE shell_commands SET output=?,output_bytes=?,truncated=? WHERE session=? AND id=?",
+              [
+                sqlight.text(preview),
+                sqlight.int(c.output_bytes + string.byte_size(text)),
+                sqlight.int(case truncated || c.truncated {
+                  True -> 1
+                  False -> 0
+                }),
+                sqlight.text(session),
+                sqlight.text(id),
+              ],
+            ),
+          )
+          read_in(db, session, id)
+        }
+        _ -> Ok(c)
+      }
+    })
+  })
+}
+
+pub fn finish(
+  ledger: store.Store,
+  session: String,
+  id: String,
+  status: String,
+  exit_code: Option(Int),
+  error: Option(String),
+) -> Result(Command, String) {
+  store.query(ledger, fn(db) {
+    use _ <- result.try(
+      store.run(
+        db,
+        "UPDATE shell_commands SET status=?,exit_code=?,error=? WHERE session=? AND id=? AND status='running'",
+        [
+          sqlight.text(status),
+          sqlight.nullable(sqlight.int, exit_code),
+          sqlight.nullable(sqlight.text, error),
+          sqlight.text(session),
+          sqlight.text(id),
+        ],
+      ),
+    )
+    read_in(db, session, id)
+  })
+}
+
+/// Native binary slices preserve UTF-8 boundaries without allocating codepoint lists.
+@external(erlang, "albedo_shell_commands", "prefix")
+pub fn prefix(text: String, bytes: Int) -> String
+
+@external(erlang, "albedo_shell_commands", "page")
+fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, String)
+
+pub fn output(
+  ledger: store.Store,
+  session: String,
+  id: String,
+  offset: Int,
+  limit: Int,
+) -> Result(#(String, Option(Int)), String) {
+  store.snapshot(ledger, fn(db) {
+    use c <- result.try(read_in(db, session, id))
+    use _ <- result.try(
+      case
+        offset >= 0
+        && offset <= c.output_bytes
+        && limit >= 4
+        && limit <= preview_limit
+      {
+        True -> Ok(Nil)
+        False -> Error("invalid_shell_output_range")
+      },
+    )
+    use chunks <- result.try(
+      store.rows(
+        db,
+        "SELECT content,offset FROM shell_command_output WHERE session=? AND id=? AND offset>=COALESCE((SELECT MAX(offset) FROM shell_command_output WHERE session=? AND id=? AND offset<=?),0) AND offset<? AND offset+length(content)>? ORDER BY offset",
+        [
+          sqlight.text(session),
+          sqlight.text(id),
+          sqlight.text(session),
+          sqlight.text(id),
+          sqlight.int(offset),
+          sqlight.int(offset + limit + 4),
+          sqlight.int(offset),
+        ],
+        {
+          use content <- decode.field(0, decode.bit_array)
+          use start <- decode.field(1, decode.int)
+          decode.success(#(content, start))
+        },
+      ),
+    )
+    // At most a page plus two 48 KiB sanitized edge chunks are assembled.
+    // Invalid raw UTF-8 can expand 16 KiB input into 48 KiB replacement text.
+    let bytes =
+      list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.0:bits>> })
+    let start =
+      list.first(chunks) |> result.map(fn(c) { c.1 }) |> result.unwrap(offset)
+    use text <- result.try(slice(bytes, offset - start, limit))
+    let next = offset + string.byte_size(text)
+    Ok(
+      #(text, case next < c.output_bytes {
+        True -> Some(next)
+        False -> None
+      }),
+    )
+  })
+}
+
+pub fn encode(c: Command) -> json.Json {
+  json.object([
+    #("id", json.string(c.id)),
+    #("command", json.string(c.command)),
+    #("status", json.string(c.status)),
+    #("exit_code", json.nullable(c.exit_code, json.int)),
+    #("output", json.string(c.output)),
+    #("output_bytes", json.int(c.output_bytes)),
+    #("truncated", json.bool(c.truncated)),
+    #("error", json.nullable(c.error, json.string)),
+    #(
+      "history_seq",
+      json.nullable(
+        case c.history_seq {
+          Some(0) -> None
+          other -> other
+        },
+        json.int,
+      ),
+    ),
+  ])
+}
+
+pub fn model_text(session: String, c: Command) -> String {
+  "[Human shell command; not a model tool call]\n$ "
+  <> c.command
+  <> "\nStatus: "
+  <> c.status
+  <> case c.exit_code {
+    Some(code) -> " (exit " <> int.to_string(code) <> ")"
+    None -> ""
+  }
+  <> "\n"
+  <> prefix(c.output, 16_384)
+  <> "\nRead full retained output with await output.read_shell(\""
+  <> c.id
+  <> "\", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/"
+  <> session
+  <> "/shell-commands/"
+  <> c.id
+  <> "/output"
+  <> case c.truncated {
+    True -> "\n[Output truncated at the 16 MiB capture limit.]"
+    False -> ""
+  }
+}
+
+pub fn decode_frame(text: String) -> Result(Frame, String) {
+  json.parse(text, {
+    use kind <- decode.field("type", decode.string)
+    case kind {
+      "output" -> {
+        use text <- decode.field("text", decode.string)
+        use truncated <- decode.field("truncated", decode.bool)
+        decode.success(Output(text, truncated))
+      }
+      "ended" -> {
+        use status <- decode.field("status", decode.string)
+        use exit_code <- decode.field("exit_code", decode.optional(decode.int))
+        use error <- decode.field("error", decode.optional(decode.string))
+        decode.success(Ended(status, exit_code, error))
+      }
+      _ -> decode.failure(Output("", False), "shell frame")
+    }
+  })
+  |> result.replace_error("invalid shell helper frame")
+}
+
+@external(erlang, "albedo_shell_commands", "start")
+pub fn start(
+  cwd: String,
+  command: String,
+  receive: fn(String) -> Result(Nil, String),
+  failed: fn(String) -> Nil,
+) -> process.Pid
+
+@external(erlang, "albedo_shell_commands", "stop")
+pub fn stop(worker: process.Pid) -> Nil
+
+/// A fork owns an independent retained copy, mapped by canonical row position.
+pub fn copy_in(
+  db: sqlight.Connection,
+  source: String,
+  branch: String,
+  old: Int,
+  new: Int,
+) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.run(
+      db,
+      "INSERT INTO shell_commands(session,id,command,status,exit_code,output,output_bytes,truncated,error,history_seq) SELECT ?,id,command,status,exit_code,output,output_bytes,truncated,error,? FROM shell_commands WHERE session=? AND history_seq=?",
+      [
+        sqlight.text(branch),
+        sqlight.int(new),
+        sqlight.text(source),
+        sqlight.int(old),
+      ],
+    ),
+  )
+  store.run(
+    db,
+    "INSERT INTO shell_command_output(session,id,offset,content) SELECT ?,o.id,o.offset,o.content FROM shell_command_output o JOIN shell_commands c ON c.session=o.session AND c.id=o.id WHERE c.session=? AND c.history_seq=?",
+    [sqlight.text(branch), sqlight.text(source), sqlight.int(old)],
+  )
+}
+
+/// A newly loaded actor has no live helper handle. Never rerun an orphan.
+pub fn interrupt_orphans(
+  ledger: store.Store,
+  session: String,
+) -> Result(Nil, String) {
+  store.write(
+    ledger,
+    "UPDATE shell_commands SET status='interrupted',error='session owner stopped before command completion' WHERE session=? AND status='running'",
+    [sqlight.text(session)],
+  )
+}

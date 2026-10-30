@@ -305,3 +305,56 @@ When the cut succeeds the actor stops like an idle `Unload`, but ignoring its ow
 
 With `summary`, the handler first asks the actor to start a summary run (`StartSummary`, work `turn.Summary`). It holds the session like a background call, sends the tail to the model through the compaction summarizer (`loop.summarize_branch`, instructions in `compaction.branch_summary_instructions`), and the worker answers the waiting handler directly with the text and the last row it covered. Only then does `rewind` run, with the summary stored after the cut as a `rewind` system note, and it refuses (`history_changed`, 409) if the session has grown past that row. A summary that fails or comes back empty is a 502 `rewind_summary_failed` and nothing has changed, not even the archive.
 
+
+## Human shell commands
+
+A composer-leading `!` is a human action, not model syntax. The clients remove
+that prefix and submit one immutable command to
+`PUT /sessions/{session_id}/shell-commands/{command_id}` (UUIDv7). No request on
+this resource submits a model turn or boots a Python kernel. Literal bang text
+in ordinary inputs, pastes and model replies is never executed by the daemon.
+Remote workspaces are explicitly unsupported in v1.
+
+The session actor owns admission, one-running-command exclusivity, lifetime and
+idle transcript serialization. `daemon/shell_commands.gleam` owns durable
+identity, outcome and bounded output chunks through the existing store writer.
+Admission is durable before spawning; same ID and command returns that original
+resource before mutable checks, while changed intent conflicts. Up to 32
+uncommitted records can wait during an active model turn. Admission also reserves
+at most 512 KiB of aggregate encoded snapshot space: each command reserves its
+JSON-escaped command bytes plus 12 KiB for preview and metadata. Large commands
+can therefore fill this budget before the 32-record cap. Completion is visible
+immediately as `shell_command` events with `{shell_command: ShellCommand}`;
+reset/session captures include `shell_commands`, only uncommitted records.
+Snapshot previews are at most 4096 UTF-8 bytes per command; direct reads retain
+at most 65536 preview bytes. `output_bytes` always describes retained capture.
+
+At idle, one writer transaction appends a labeled ordinary user context row and
+anchors its typed metadata to that transcript position. Canonical history shows
+kind `shell_command`, content `{kind:"json",field:"shell_command",value:...}`.
+Clients reconcile by command ID and `history_seq`; there are no fabricated tool
+calls. A null `history_seq` means the result is not attached to the current
+transcript: it may be waiting for the idle boundary or detached by a rewind.
+Only results awaiting insertion appear in the snapshot's `shell_commands` list;
+detached receipts remain readable for retry recovery without being reinserted. The model reads an at-most-16-KiB output excerpt, with
+`await output.read_shell("command-id", offset=0, limit=4000)` for full capture.
+A completion never starts generation, and an active turn's commits precede any
+shell completion waiting for the idle boundary.
+
+A fresh noninteractive login shell is chosen from `$SHELL`, the passwd login
+shell, then `/bin/sh`. It runs from the captured session workspace with stdin
+`DEVNULL`, merged stdout/stderr, no PTY and no persistent shell state. The
+standalone `priv/python/albedo_user_shell.py` is a process supervisor, not the
+session kernel. Its port has one acknowledged output frame in flight, applying
+backpressure through persistence and actor publication. It strips terminal
+controls and replaces invalid UTF-8 incrementally before storing any output.
+Capture retains a head prefix of at most 16 MiB, continuing to drain after the
+cap. Byte pages never split codepoints and stop at their captured cutoff.
+
+Stop targets only that command's process group and can answer `running` while
+the checked TERM/KILL cleanup finishes. Shell exit also ends background children;
+EOF on output alone is not completion. Session closure/deletion and daemon port
+EOF end the whole owned group. Cold boot marks any durable `running` record
+`interrupted`; it is never rerun. Session deletion removes records and chunks;
+forks copy committed typed metadata/chunks to the new row positions, and rewind
+keeps old operation identities as detached outcomes rather than re-admitting them.

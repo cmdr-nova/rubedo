@@ -273,3 +273,12 @@ checkpoint belong to the fork. Forks copy no admission receipts or live runs.
 Acceptance guarantees stored input or its committed or cancelled outcome.
 Commit means the input reached the transcript. Neither guarantee promises that
 assistant generation, tools, or external effects occur exactly once.
+
+### Human shell commands
+
+`daemon/shell_commands.initialise_in` owns the core `shell_commands` and
+`shell_command_output` schemas. Core conversation startup invokes it on the
+writer transaction after sessions/transcript exist. Its cold-boot data recovery
+marks unfinished running resources interrupted without spawning anything.
+Output chunks are session-owned and removed before session rows; forks and
+rewind maintain typed history references through the history owner.

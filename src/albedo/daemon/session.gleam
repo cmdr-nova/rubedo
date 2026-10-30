@@ -14,6 +14,7 @@ import albedo/daemon/event_buffer
 import albedo/daemon/events as view
 import albedo/daemon/family
 import albedo/daemon/history
+import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/mail
 import albedo/daemon/message_content
@@ -35,6 +36,7 @@ import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/session_switch
 import albedo/daemon/session_workspace
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/tool_progress as tool_progress_state
 import albedo/daemon/transcript
@@ -123,6 +125,7 @@ pub type Capture {
     workspace_change: Option(session_workspace.Pending),
     preview: conversation.Preview,
     active_output: List(active_output.Snapshot),
+    shell_commands: List(shell_commands.Command),
   )
 }
 
@@ -201,6 +204,17 @@ pub fn submission_error(error: SubmissionError) -> String {
 }
 
 pub type Message {
+  StartShell(String, String, Subject(Result(shell_commands.Command, String)))
+  StopShell(String, Subject(Result(shell_commands.Command, String)))
+  ShellChanged(shell_commands.Command, Subject(Nil))
+  ShellEnded(
+    String,
+    String,
+    Option(Int),
+    Option(String),
+    Subject(Result(Nil, String)),
+  )
+  FlushShell
   Resume
   /// An idle session started after a daemon restart because it waits on
   /// work that will wake it: its extensions hear its last turn call again.
@@ -452,6 +466,15 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
+    use _ <- result.try(shell_commands.interrupt_orphans(
+      runtime.ledger(host),
+      info.id,
+    ))
+    use shells <- result.try(shell_commands.pending(
+      runtime.ledger(host),
+      info.id,
+    ))
+    process.send(self, FlushShell)
     case conversation.resumable(info.stage) {
       True -> process.send(self, Resume)
       False -> Nil
@@ -471,6 +494,8 @@ pub fn start(
     let state =
       session_state.State(
         active_output: active_output.new(home, info.id, generation),
+        shell_commands: shells,
+        shell_worker: None,
         info: info,
         acp: option.is_some(marker),
         host: host,
@@ -1323,6 +1348,10 @@ fn capture_in(
     None -> conversation.capture(runtime.ledger(state.host), state.info.id)
   })
   let summary = summary_state(state)
+  let shells =
+    list.map(state.shell_commands, fn(c) {
+      shell_commands.Command(..c, output: shell_commands.prefix(c.output, 4096))
+    })
   use active_output <- result.try(active_output.capture(state.active_output))
   let kernel = session_namespace.kernel_observer(state)
   let #(host, home, id) = #(state.host, state.home, state.info.id)
@@ -1351,6 +1380,7 @@ fn capture_in(
       durable.workspace_change,
       durable.preview,
       active_output,
+      shells,
     ))
   })
 }
@@ -1414,6 +1444,69 @@ fn handle(
     False -> settle(state)
   }
   case message {
+    StartShell(id, command, reply) -> start_shell(state, id, command, reply)
+    StopShell(id, reply) -> {
+      case state.shell_worker {
+        Some(#(running, worker)) if running == id -> shell_commands.stop(worker)
+        _ -> Nil
+      }
+      answer(
+        state,
+        reply,
+        shell_commands.read(runtime.ledger(state.host), state.info.id, id),
+      )
+    }
+    ShellEnded(id, status, code, error, reply) -> {
+      case
+        shell_commands.finish(
+          runtime.ledger(state.host),
+          state.info.id,
+          id,
+          status,
+          code,
+          error,
+        )
+      {
+        Error(error) ->
+          answer(
+            session_state.emit(state, view.error(error)),
+            reply,
+            Error(error),
+          )
+        Ok(command) -> {
+          let state =
+            session_state.State(
+              ..state,
+              shell_worker: case state.shell_worker {
+                Some(#(running, _)) if running == id -> None
+                other -> other
+              },
+              shell_commands: [
+                command,
+                ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
+              ],
+            )
+            |> session_state.emit(view.ShellCommand(command))
+            |> flush_shell
+          answer(state, reply, Ok(Nil))
+        }
+      }
+    }
+    ShellChanged(command, reply) -> {
+      let worker = case state.shell_worker {
+        Some(#(id, _)) if id == command.id && command.status != "running" -> None
+        other -> other
+      }
+      let state =
+        session_state.State(..state, shell_worker: worker, shell_commands: [
+          command,
+          ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
+        ])
+        |> session_state.emit(view.ShellCommand(command))
+        |> flush_shell
+      answer(state, reply, Nil)
+    }
+    FlushShell -> actor.continue(flush_shell(state))
     ReadCapture(reply) -> answer(state, reply, capture_state(state))
     CaptureIn(db, reply) -> answer(state, reply, capture_in(state, db))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
@@ -2426,6 +2519,7 @@ fn handle(
       answer(state, reply, claimed)
     }
     CloseForDeletion(reply) -> {
+      stop_shell_worker(state)
       let state =
         session_state.State(
           ..state,
@@ -2465,6 +2559,7 @@ fn handle(
       }
     }
     Close(reply) -> {
+      stop_shell_worker(state)
       case turn.running(state.activity) {
         Some(run) -> {
           interrupt_kernel(state)
@@ -2481,6 +2576,171 @@ fn handle(
       check_children(state, message)
     ChildrenObserved(work, children_busy) ->
       finish_idle_work(state, work, children_busy)
+  }
+}
+
+pub fn start_shell_command(
+  worker: Session,
+  id: String,
+  command: String,
+) -> Result(shell_commands.Command, String) {
+  actor_call.try_call(worker, 5000, StartShell(id, command, _))
+  |> result.replace_error("shell_command_unavailable")
+  |> result.flatten
+}
+
+pub fn stop_shell_command(
+  worker: Session,
+  id: String,
+) -> Result(shell_commands.Command, String) {
+  actor_call.try_call(worker, 5000, StopShell(id, _))
+  |> result.replace_error("shell_command_unavailable")
+  |> result.flatten
+}
+
+fn stop_shell_worker(state: State) -> Nil {
+  case state.shell_worker {
+    Some(#(_, worker)) -> shell_commands.stop(worker)
+    None -> Nil
+  }
+}
+
+fn start_shell(
+  state: State,
+  id: String,
+  command: String,
+  reply: Subject(Result(shell_commands.Command, String)),
+) -> actor.Next(State, Message) {
+  let #(closing, resetting, cwd, session_id) = #(
+    state.closing,
+    state.workspace_reset != None,
+    state.info.cwd,
+    state.info.id,
+  )
+  let admitted =
+    shell_commands.admit(
+      runtime.ledger(state.host),
+      state.info.id,
+      id,
+      command,
+      fn(db) {
+        use _ <- result.try(family.available_in(db, session_id))
+        case closing || resetting || cwd == "" {
+          True -> Error("shell_command_unavailable")
+          False ->
+            case location.parse(cwd) {
+              Ok(location.Local(_)) -> Ok(Nil)
+              _ -> Error("shell_command_remote_unsupported")
+            }
+        }
+      },
+    )
+  case admitted {
+    Error(error) -> answer(state, reply, Error(error))
+    Ok(#(command, False)) -> answer(state, reply, Ok(command))
+    Ok(#(command, True)) -> {
+      let #(ledger, session, self) = #(
+        runtime.ledger(state.host),
+        state.info.id,
+        state.self,
+      )
+      let notify = fn(command) {
+        actor_call.try_call(self, 5000, ShellChanged(command, _))
+        |> result.replace_error("session did not acknowledge shell output")
+      }
+      let ended = fn(status, code, error) {
+        actor_call.try_call(self, 5000, ShellEnded(id, status, code, error, _))
+      }
+      let failed = fn(error) {
+        case ended("failed", None, Some(error)) {
+          // No actor is left to own the outcome. A replacement actor also
+          // reconciles running records before admitting any new command.
+          Error(actor_call.CalleeDown) -> {
+            let _ =
+              shell_commands.finish(
+                ledger,
+                session,
+                id,
+                "interrupted",
+                None,
+                Some(error),
+              )
+            Nil
+          }
+          _ -> Nil
+        }
+      }
+      let receive = fn(text) {
+        use frame <- result.try(shell_commands.decode_frame(text))
+        case frame {
+          shell_commands.Output(text, truncated) -> {
+            use command <- result.try(shell_commands.append(
+              ledger,
+              session,
+              id,
+              text,
+              truncated,
+            ))
+            notify(command)
+          }
+          shell_commands.Ended(status, code, error) ->
+            ended(status, code, error)
+            |> result.replace_error(
+              "session did not acknowledge shell completion",
+            )
+            |> result.flatten
+        }
+      }
+      let worker =
+        shell_commands.start(state.info.cwd, command.command, receive, failed)
+      answer(
+        session_state.State(
+          ..state,
+          shell_commands: [command, ..state.shell_commands],
+          shell_worker: Some(#(id, worker)),
+        )
+          |> session_state.emit(view.ShellCommand(command)),
+        reply,
+        Ok(command),
+      )
+    }
+  }
+}
+
+/// Publication is immediate, but model history only changes outside a run.
+/// This function never submits input or starts a model turn.
+fn flush_shell(state: State) -> State {
+  case turn.running(state.activity), state.closing {
+    None, False ->
+      list.fold(list.reverse(state.shell_commands), state, fn(state, command) {
+        case command.status {
+          "running" -> state
+          _ ->
+            case
+              conversation.commit_shell(
+                runtime.ledger(state.host),
+                state.info.id,
+                command,
+                state.info.provider,
+              )
+            {
+              Error(error) -> session_state.emit(state, view.error(error))
+              Ok(committed) ->
+                session_state.State(
+                  ..state,
+                  history: None,
+                  shell_commands: list.filter(state.shell_commands, fn(c) {
+                    c.id != committed.id
+                  }),
+                )
+                |> session_state.emit(
+                  view.Message(http_history.shell_entry(committed, None), []),
+                )
+                |> session_state.emit(view.ShellCommand(committed))
+            }
+        }
+      })
+    _, _ -> state
   }
 }
 
@@ -2572,6 +2832,8 @@ fn finish_idle_work(
 fn occupied(state: State) -> Bool {
   let jobs = option.map(state.kernel, runtime.job_count) |> option.unwrap(0)
   busy(state)
+  || state.shell_commands != []
+  || state.shell_worker != None
   || state.booting != None
   || uses_kernel_transition(state)
   || state.steering != []
@@ -4387,6 +4649,7 @@ fn children_working(host: runtime.Runtime, id: String) -> Bool {
 }
 
 fn start_queued(state: State) -> State {
+  let state = flush_shell(state)
   case turn.running(state.activity) {
     Some(_) -> state
     None ->
@@ -4772,6 +5035,11 @@ fn finish_workspace(
 fn read_only(message: Message) -> Bool {
   case message {
     CollectQuiet
+    | ShellEnded(_, _, _, _, _)
+    | ShellChanged(_, _)
+    | StopShell(_, _)
+    | StartShell(_, _, _)
+    | FlushShell
     | ReadCapture(_)
     | CaptureIn(_, _)
     | Released(_, _, _)

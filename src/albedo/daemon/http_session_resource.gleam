@@ -11,6 +11,7 @@ import albedo/daemon/http_wire
 import albedo/daemon/operations
 import albedo/daemon/session
 import albedo/daemon/session_submission
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/harness/extension/selection
 import albedo/harness/runtime
@@ -288,6 +289,10 @@ pub fn encode(
         ),
         #("composition", composition_value(capture.composition)),
         #("kernel", http_wire.kernel(capture.kernel)),
+        #(
+          "shell_commands",
+          json.array(capture.shell_commands, shell_commands.encode),
+        ),
         #("pending_inputs", json.array(capture.pending_inputs, pending_input)),
         #("input_order", json.int(capture.input_order)),
         #("usage", http_wire.usage(capture.usage)),

@@ -10,6 +10,7 @@ import albedo/daemon/operations
 import albedo/daemon/requests
 import albedo/daemon/session_configuration
 import albedo/daemon/session_workspace
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/tool_results
 import albedo/daemon/transcript
@@ -542,6 +543,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
           db,
           "DROP INDEX IF EXISTS transcript_calls_pending; DROP INDEX IF EXISTS transcript_summary_pending; CREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0",
         ))
+        use _ <- result.try(shell_commands.initialise_in(db))
         use _ <- result.try(operations.initialise(db))
         use _ <- result.try(operations.abandon_unfinished(db))
         use _ <- result.try(operations.cancel_acp_pending_in(db))
@@ -1247,6 +1249,8 @@ fn delete_in(
   use _ <- result.try(
     list.try_each(
       [
+        "shell_command_output",
+        "shell_commands",
         "transcript_calls",
         "transcript_traces",
         "transcript_quarantine",
@@ -1920,6 +1924,7 @@ pub type SourcePage {
   SourcePage(
     entries: List(transcript.SourcedEntry),
     ownership: List(TranscriptOwnership),
+    shell_commands: List(shell_commands.Command),
     has_more: Bool,
     has_older: Bool,
     has_newer: Bool,
@@ -2241,9 +2246,20 @@ pub fn read_range(
         )
       }
     })
+    use shell_records <- result.try(shell_commands.history_in(
+      db,
+      range.snapshot.session,
+      list.first(entries)
+        |> result.map(fn(e) { e.source.seq })
+        |> result.unwrap(0),
+      list.last(entries)
+        |> result.map(fn(e) { e.source.seq })
+        |> result.unwrap(0),
+    ))
     Ok(SourcePage(
       entries,
       list.map(selected, fn(row) { row.1 }),
+      shell_records,
       more_entries,
       directions.0,
       directions.1,
@@ -2529,6 +2545,53 @@ pub fn append_note_in(
     "note sequence",
   ))
   index_entry_in(db, id, position, input)
+}
+
+/// A human command becomes model-visible only at an idle transcript boundary.
+/// The outcome reference and transcript row commit together on the core writer.
+pub fn commit_shell(
+  ledger: store.Store,
+  session: String,
+  command: shell_commands.Command,
+  provider: String,
+) -> Result(shell_commands.Command, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use current <- result.try(shell_commands.read_in(db, session, command.id))
+      case current.history_seq, current.status {
+        Some(_), _ -> Ok(current)
+        _, "running" -> Error("shell command is still running")
+        None, _ -> {
+          use _ <- result.try(append_note_in(
+            db,
+            session,
+            shell_commands.model_text(session, current),
+            usage.now(),
+            provider,
+          ))
+          use seq <- result.try(store.one(
+            db,
+            "SELECT last_insert_rowid()",
+            [],
+            decode.field(0, decode.int, decode.success),
+            "shell transcript sequence",
+          ))
+          use _ <- result.try(
+            store.run(
+              db,
+              "UPDATE shell_commands SET history_seq=? WHERE session=? AND id=?",
+              [
+                sqlight.int(seq),
+                sqlight.text(session),
+                sqlight.text(current.id),
+              ],
+            ),
+          )
+          shell_commands.read_in(db, session, current.id)
+        }
+      }
+    })
+  })
 }
 
 /// Atomically appends transcript inputs and returns their shared daemon time.

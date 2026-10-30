@@ -6,6 +6,7 @@ import albedo/daemon/mail
 import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/notice
+import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
 import albedo/daemon/transcript
 import albedo/harness/extensions/skills/catalog as skills
@@ -61,7 +62,14 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
           None,
           None,
         ))
-      project_row(row, ownership, page.tools, page.traces)
+      case
+        list.find(page.shell_commands, fn(c) {
+          c.history_seq == Some(row.source.seq)
+        })
+      {
+        Ok(command) -> [shell_entry(command, row.entry.timestamp)]
+        Error(_) -> project_row(row, ownership, page.tools, page.traces)
+      }
     })
   let continuations =
     list.map(page.continuations, fn(marker) {
@@ -85,6 +93,30 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
     })
   list.append(entries, continuations)
   |> list.sort(fn(a, b) { int.compare(a.position, b.position) })
+}
+
+pub fn shell_entry(
+  command: shell_commands.Command,
+  timestamp: Option(Int),
+) -> Entry {
+  let position = option.unwrap(command.history_seq, 0)
+  Entry(
+    int.to_string(position),
+    position,
+    "shell_command",
+    None,
+    None,
+    timestamp,
+    [Value("shell_command", shell_commands.encode(command))],
+    None,
+    None,
+    None,
+    None,
+    False,
+    None,
+    "user",
+    None,
+  )
 }
 
 fn project_row(

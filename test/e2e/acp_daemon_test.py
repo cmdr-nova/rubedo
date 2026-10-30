@@ -238,6 +238,23 @@ class AcpAttachmentTest(unittest.TestCase):
             409,
             "acp_owned",
         )
+        shell_id = operation_id()
+        refused(
+            self,
+            lambda: self.app.api(
+                f"/sessions/{session_id}/shell-commands/{shell_id}",
+                {"command": "printf not-allowed"},
+                method="PUT",
+            ),
+            409,
+            "acp_owned",
+        )
+        refused(
+            self,
+            lambda: self.app.api(f"/sessions/{session_id}/shell-commands/{shell_id}"),
+            404,
+            "shell_command_not_found",
+        )
         stranger = AcpClient(self.app)
         refused(
             self,

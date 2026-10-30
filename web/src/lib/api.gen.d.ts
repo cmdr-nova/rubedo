@@ -254,6 +254,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/shell-commands/{command_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a human shell command */
+        get: operations["getShellCommand"];
+        /**
+         * Admit one immutable human shell command
+         * @description Durable admission precedes process spawn. Same identity and command returns the original resource before mutable checks; changed intent conflicts. One running command and at most 32 uncommitted outcomes per session. No automatic model turn. Remote workspaces are refused.
+         */
+        put: operations["putShellCommand"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/shell-commands/{command_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request termination of one human shell command
+         * @description Stops this command process group only. Response can remain running until cleanup is confirmed; read the same resource for its terminal outcome.
+         */
+        post: operations["stopShellCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/shell-commands/{command_id}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read retained sanitized shell output
+         * @description UTF-8 byte offsets, complete-codepoint pages, next_offset null at the current captured cutoff. Retained output is at most 16 MiB; no terminal controls are stored.
+         */
+        get: operations["getShellCommandOutput"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/inputs/{input_id}": {
         parameters: {
             query?: never;
@@ -2797,6 +2858,7 @@ export interface components {
          *       },
          *       "current_progress": [],
          *       "active_output": [],
+         *       "shell_commands": [],
          *       "activity": {
          *         "lines": [],
          *         "output_scalars": 0,
@@ -2919,6 +2981,7 @@ export interface components {
             selection: components["schemas"]["SessionSelection"];
             composition: components["schemas"]["Composition"];
             kernel: components["schemas"]["Kernel"];
+            shell_commands: components["schemas"]["ShellCommand"][];
             pending_inputs: components["schemas"]["PendingInput"][];
             input_order: components["schemas"]["Counter"];
             usage: components["schemas"]["Usage"];
@@ -3352,7 +3415,7 @@ export interface components {
             id: components["schemas"]["ID"];
             position: components["schemas"]["Counter"];
             /** @enum {string} */
-            kind: "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "note" | "continuation" | "compaction" | "image_fit";
+            kind: "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "note" | "continuation" | "compaction" | "image_fit" | "shell_command";
             /** @enum {string} */
             turn_type?: "user" | "agent" | "webhook" | "event" | "scheduled" | "continue";
             mail?: components["schemas"]["HistoryMail"] | null;
@@ -4071,6 +4134,34 @@ export interface components {
             sequence: components["schemas"]["Counter"];
             data: components["schemas"]["SessionStatus"];
         };
+        ShellCommandRequest: {
+            command: string;
+        };
+        ShellCommand: {
+            id: components["schemas"]["UUIDv7"];
+            command: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "cancelled" | "interrupted" | "failed";
+            exit_code: number | null;
+            output: string;
+            output_bytes: number;
+            truncated: boolean;
+            error: string | null;
+            history_seq: number | null;
+        };
+        ShellCommandResponse: {
+            shell_command: components["schemas"]["ShellCommand"];
+        };
+        ShellCommandOutput: {
+            text: string;
+            next_offset: number | null;
+        };
+        SessionShellCommandEvent: {
+            /** @constant */
+            type: "shell_command";
+            sequence: components["schemas"]["Counter"];
+            data: components["schemas"]["ShellCommandResponse"];
+        };
         SessionInputEvent: {
             /** @constant */
             type: "input";
@@ -4218,7 +4309,7 @@ export interface components {
                 url: components["schemas"]["ResourceURL"];
             };
         };
-        SessionEvent: components["schemas"]["SessionStatusEvent"] | components["schemas"]["SessionInputEvent"] | components["schemas"]["SessionTextEvent"] | components["schemas"]["SessionThinkingEvent"] | components["schemas"]["SessionMessageEvent"] | components["schemas"]["SessionToolProgressEvent"] | components["schemas"]["SessionToolEvent"] | components["schemas"]["SessionNoteEvent"] | components["schemas"]["SessionRetryEvent"] | components["schemas"]["SessionUsageEvent"] | components["schemas"]["SessionCommittedEvent"] | components["schemas"]["SessionTurnCompletedEvent"] | components["schemas"]["SessionCompactedEvent"] | components["schemas"]["SessionErrorEvent"] | components["schemas"]["SessionInvalidateEvent"] | components["schemas"]["SessionKernelEvent"] | components["schemas"]["SessionGlancesEvent"];
+        SessionEvent: components["schemas"]["SessionStatusEvent"] | components["schemas"]["SessionInputEvent"] | components["schemas"]["SessionShellCommandEvent"] | components["schemas"]["SessionTextEvent"] | components["schemas"]["SessionThinkingEvent"] | components["schemas"]["SessionMessageEvent"] | components["schemas"]["SessionToolProgressEvent"] | components["schemas"]["SessionToolEvent"] | components["schemas"]["SessionNoteEvent"] | components["schemas"]["SessionRetryEvent"] | components["schemas"]["SessionUsageEvent"] | components["schemas"]["SessionCommittedEvent"] | components["schemas"]["SessionTurnCompletedEvent"] | components["schemas"]["SessionCompactedEvent"] | components["schemas"]["SessionErrorEvent"] | components["schemas"]["SessionInvalidateEvent"] | components["schemas"]["SessionKernelEvent"] | components["schemas"]["SessionGlancesEvent"];
         ResetEvent: {
             /** @constant */
             type: "reset";
@@ -4320,6 +4411,7 @@ export interface components {
          *         },
          *         "current_progress": [],
          *         "active_output": [],
+         *         "shell_commands": [],
          *         "activity": {
          *           "lines": [],
          *           "output_scalars": 0,
@@ -6018,6 +6110,137 @@ export interface operations {
             410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getShellCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                command_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current durable shell command resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellCommandResponse"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    putShellCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                command_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShellCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Current durable shell command resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellCommandResponse"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    stopShellCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                command_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current durable shell command resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellCommandResponse"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getShellCommandOutput: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                command_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current durable shell command resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellCommandOutput"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

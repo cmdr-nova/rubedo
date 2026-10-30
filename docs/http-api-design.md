@@ -1728,3 +1728,36 @@ experiments and their results belong outside the repository.
 
 Server and clients use the same contract. Durable history and supported storage
 migrations remain supported; old API wire formats do not.
+
+## Human shell commands
+
+The shell resource is separate from inputs and never starts a model turn.
+`PUT /sessions/{session_id}/shell-commands/{command_id}` accepts
+`{"command":"..."}` with a client-generated UUIDv7. Admission precedes spawn;
+replay of the exact same command returns its original resource before mutable
+checks, different bytes conflict (409). A session permits one running command and
+32 uncommitted outcomes. Admission also caps aggregate pending snapshot
+reservations at 512 KiB (JSON-escaped command bytes plus 12 KiB per record for
+preview and metadata), so large commands can reach capacity sooner.
+Commands contain 1–16384 UTF-8 bytes without NUL.
+Remote workspaces are refused explicitly.
+
+PUT, GET on the same URI and POST on its `/stop` return
+`{"shell_command":{id,command,status,exit_code,output,output_bytes,truncated,error,history_seq}}`.
+Statuses are `running`, `completed` (including nonzero exits), `cancelled`,
+`interrupted` and `failed`. Exit code, error and history sequence are nullable.
+Stop requests group cleanup; its answer can still be running until confirmation.
+Direct output previews contain a sanitized head prefix of at most 64 KiB;
+retention is a head prefix of at most 16 MiB with `truncated` set at the cap.
+`GET .../output?offset=N&limit=N` returns `{text,next_offset}`, using UTF-8 byte
+positions, complete codepoints, limits 4–65536 bytes (default4000), and null at
+the current captured cutoff. Offsets inside a codepoint or outside capture fail400.
+
+Live `shell_command` events carry the same resource envelope. Session/reset
+`shell_commands` holds up to32 uncommitted records with at-most4096-byte previews.
+After idle commitment, canonical history kind `shell_command` has one
+`{kind:"json",field:"shell_command",value:ShellCommand}` content part. Reconcile
+by command identity/history position; completion does not start generation.
+The durable model context is a labeled human command/outcome plus at-most16-KiB
+output excerpt, not a fabricated tool invocation; the read-only
+`output.read_shell` binding pages the rest in that session.

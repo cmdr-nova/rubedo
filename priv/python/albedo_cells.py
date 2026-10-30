@@ -515,6 +515,25 @@ def watch_output(id: str, notify: Callable[[], None]) -> None:
 
 
 class Output:
+    async def read_shell(
+        self, id: str, offset: int = 0, limit: int = 4000
+    ) -> albedo_api.Record:
+        """Read this session's retained human shell output, without running a command.
+
+        Offsets count sanitized UTF-8 bytes. Follow next_offset until it is None;
+        each page has text and next_offset and never splits a codepoint.
+        """
+        if not isinstance(id, str) or not id:
+            raise ValueError("id must identify a user shell command in this session")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a nonnegative byte offset")
+        if type(limit) is not int or not 4 <= limit <= PREVIEW:
+            raise ValueError(f"limit must be between 4 and {PREVIEW} bytes")
+        page = await host(
+            "user_shell_output.read", {"id": id, "offset": offset, "limit": limit}
+        )
+        return albedo_api.Record(cast(dict[str, object], page))
+
     def read(self, id: str, offset: int = 0, limit: int = 4000) -> albedo_api.Text:
         """Read retained output by cell or job id, at most 64 KiB per call.
         The 16 most recent cells and 64 most recent jobs keep up to 1 MiB

@@ -152,6 +152,15 @@ selection. An absent shell falls back to Chrome/Chromium; a selected browser's
 startup failure is reported, not retried with another executable. Dock settings
 and the user's normal Chrome profile are never changed.
 
+## Human shell output
+
+`await output.read_shell(command_id, offset=0, limit=4000)` is a read-only host
+call scoped to this session. It returns `{text, next_offset}` for a human's `!`
+command without executing or stopping anything. Follow `next_offset` until null;
+offsets count retained sanitized UTF-8 bytes, pages do not split codepoints, and
+limits are 4–65536 bytes. The daemon retains at most 16 MiB per command. This is
+separate from the kernel cell/job channels read by `output.read`.
+
 ## background job observations
 
 `GET /sessions/{id}` exposes `kernel.live_job_count` and `kernel.running_jobs`

@@ -7,6 +7,7 @@ import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/operations
 import albedo/daemon/session_configuration
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/transcript
 import albedo/daemon/usage
@@ -293,6 +294,7 @@ fn remove_tail(
   use _ <- result.try(
     list.try_each(
       [
+        "UPDATE shell_commands SET history_seq=0 WHERE session=? AND history_seq>=?",
         "DELETE FROM transcript_calls WHERE session=? AND seq>=?",
         "DELETE FROM transcript_quarantine WHERE session=? AND seq>=?",
         "DELETE FROM submission_events WHERE session=? AND seq>=?",
@@ -426,6 +428,13 @@ fn copy_prefix(
       branch_id,
       pair.1,
       pair.0.input,
+    ))
+    use _ <- result.try(shell_commands.copy_in(
+      db,
+      source_id,
+      branch_id,
+      pair.0.seq,
+      pair.1,
     ))
     use _ <- result.try(copy_input_metadata(
       db,

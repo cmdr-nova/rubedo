@@ -11,6 +11,7 @@ import albedo/daemon/http_events
 import albedo/daemon/http_resources
 import albedo/daemon/http_session_collection
 import albedo/daemon/http_sessions
+import albedo/daemon/http_shell_commands
 import albedo/daemon/http_terminals
 import albedo/daemon/http_transcript
 import albedo/daemon/http_wire
@@ -639,6 +640,14 @@ fn daemon_route(
     Get, ["sessions", id] -> http_sessions.read(config, registry, id, req, live)
     Patch, ["sessions", id] -> http_sessions.patch(config, registry, id, req)
     Delete, ["sessions", id] -> http_sessions.delete(config, registry, id, req)
+    Put, ["sessions", id, "shell-commands", command_id] ->
+      http_shell_commands.put(registry, id, command_id, req)
+    Get, ["sessions", id, "shell-commands", command_id] ->
+      http_shell_commands.read(registry, id, command_id, req)
+    Post, ["sessions", id, "shell-commands", command_id, "stop"] ->
+      http_shell_commands.stop(registry, id, command_id, req)
+    Get, ["sessions", id, "shell-commands", command_id, "output"] ->
+      http_shell_commands.output(registry, id, command_id, req)
     Put, ["sessions", id, "inputs", input_id] ->
       http_sessions.input(config, registry, id, input_id, req)
     Get, ["sessions", id, "inputs", input_id] ->
@@ -880,6 +889,9 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["terminals", _] -> Some("GET, DELETE")
     ["settings"] -> Some("GET, PATCH")
     ["sessions", _] -> Some("GET, PUT, PATCH, DELETE")
+    ["sessions", _, "shell-commands", _] -> Some("GET, PUT")
+    ["sessions", _, "shell-commands", _, "output"] -> Some("GET")
+    ["sessions", _, "shell-commands", _, "stop"] -> Some("POST")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")
     ["sessions", _, "visits", _] -> Some("PUT")
     ["sessions", _, "history"]

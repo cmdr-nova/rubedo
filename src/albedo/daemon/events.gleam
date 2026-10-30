@@ -8,6 +8,7 @@ import albedo/daemon/http_history
 import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_activity
+import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
 import albedo/daemon/transcript
 import albedo/daemon/usage
@@ -50,6 +51,7 @@ pub type Event {
   /// `replaces` names the live segments whose streamed text this durable
   /// entry represents, as an exact ordered prefix.
   Message(entry: http_history.Entry, replaces: List(String))
+  ShellCommand(shell_commands.Command)
   ToolProgress(Option(progress.Snapshot))
   Tool(
     call: types.ToolCall,
@@ -138,6 +140,10 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
     Thinking(run_id, message_id, text, elapsed) -> #(
       "thinking",
       delta(run_id, message_id, text, elapsed),
+    )
+    ShellCommand(command) -> #(
+      "shell_command",
+      json.object([#("shell_command", shell_commands.encode(command))]),
     )
     Message(entry, replaces) -> #(
       "message",

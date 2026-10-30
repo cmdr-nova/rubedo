@@ -1,6 +1,7 @@
 //// The single model-facing tool. Host capabilities are ordinary Python functions.
 
 import albedo/daemon/conversation
+import albedo/daemon/shell_commands
 import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
@@ -28,7 +29,7 @@ const default_timeout_ms = 300_000
 fn definition() -> types.Tool {
   types.Tool(
     "python",
-    "Execute Python in your persistent session. Provide code (string); timeout_ms (integer, 1–3600000) is optional and defaults to 300000. Cells still running after 60 seconds return status=backgrounded and keep running under their cell id, with the original timeout_ms deadline. The session wakes automatically when they finish: do not poll or sleep. Do other useful work without changing variables the running cell uses, or give the user a short status report and end your turn. await cells.cancel(id) cancels a running cell and suppresses its wake. Read finished results with output.read(id) and await cells.info(id); reading output, source, status, or trace after completion suppresses its wake. Top-level await works. Variables stay alive. asyncio, base64, collections, datetime, functools, hashlib, itertools, json, math, os, pathlib.Path, re, shutil, sys, textwrap and time are already imported, and `from albedo import files` reaches any injected helper. A time.sleep of a second or more is refused because it blocks the whole kernel: start the work with run() and do other useful work while it runs, and if nothing else is left, give the user a status report first, then wait with await asyncio.sleep(n). If you shadow an injected helper (files, run, cells, etc.), delete that variable with del files to recover the original binding. Only printed output and the final expression return; duration is the cell's wall seconds; truncated=true means the output passed the 64 KiB preview: the whole output (up to 16 MiB) is then in the file the result names, under $ALBEDO_HOME/output, kept 14 days, and output.read(cell_id, offset=65536, limit=65536) pages the retained output, including its spill file up to 16 MiB, while the cell is among the 16 most recent; offsets are bytes, and reads crossing discarded output raise. The kernel's memory is capped at 256 MiB: a cell that pushes it past the cap is interrupted and told so, the namespace stays, so del what you no longer need or work in smaller pieces. Failed cells are retained: await cells.read(id) for bounded source, await cells.info(id) for its status (ok, error, interrupted, started, saved) without source, await cells.trace(id) for what the cell read, ran and changed.",
+    "Execute Python in your persistent session. Provide code (string); timeout_ms (integer, 1–3600000) is optional and defaults to 300000. Cells still running after 60 seconds return status=backgrounded and keep running under their cell id, with the original timeout_ms deadline. The session wakes automatically when they finish: do not poll or sleep. Do other useful work without changing variables the running cell uses, or give the user a short status report and end your turn. await cells.cancel(id) cancels a running cell and suppresses its wake. Read finished results with output.read(id) and await cells.info(id); reading output, source, status, or trace after completion suppresses its wake. Top-level await works. Variables stay alive. asyncio, base64, collections, datetime, functools, hashlib, itertools, json, math, os, pathlib.Path, re, shutil, sys, textwrap and time are already imported, and `from albedo import files` reaches any injected helper. A time.sleep of a second or more is refused because it blocks the whole kernel: start the work with run() and do other useful work while it runs, and if nothing else is left, give the user a status report first, then wait with await asyncio.sleep(n). If you shadow an injected helper (files, run, cells, etc.), delete that variable with del files to recover the original binding. Only printed output and the final expression return; duration is the cell's wall seconds; truncated=true means the output passed the 64 KiB preview: the whole output (up to 16 MiB) is then in the file the result names, under $ALBEDO_HOME/output, kept 14 days, and output.read(cell_id, offset=65536, limit=65536) pages the retained output, including its spill file up to 16 MiB, while the cell is among the 16 most recent; offsets are bytes, and reads crossing discarded output raise. The kernel's memory is capped at 256 MiB: a cell that pushes it past the cap is interrupted and told so, the namespace stays, so del what you no longer need or work in smaller pieces. Failed cells are retained: await cells.read(id) for bounded source, await cells.info(id) for its status (ok, error, interrupted, started, saved) without source, await cells.trace(id) for what the cell read, ran and changed. await output.read_shell(command_id, offset=0, limit=4000) reads retained output from a human's ! shell command in this session without executing anything. It returns {text, next_offset}; follow next_offset until null. Offsets are sanitized UTF-8 bytes; limit is 4–65536, pages never split a codepoint, and capture retains at most 16 MiB. This differs from output.read for kernel cells/jobs.",
     json.object([
       #("type", json.string("object")),
       #("additionalProperties", json.bool(False)),
@@ -50,6 +51,42 @@ fn definition() -> types.Tool {
     ]),
     True,
   )
+}
+
+/// A model can inspect only its session's user-command capture, never launch one.
+fn read_shell_output(
+  context: host.Context,
+  method: String,
+  args: decode.Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  case method {
+    "user_shell_output.read" -> {
+      let decoder = {
+        use id <- decode.field("id", decode.string)
+        use offset <- decode.field("offset", decode.int)
+        use limit <- decode.field("limit", decode.int)
+        decode.success(#(id, offset, limit))
+      }
+      use #(id, offset, limit) <- result.try(
+        decode.run(args, decoder)
+        |> result.replace_error(#(
+          "invalid",
+          "expected command id, byte offset and limit",
+        )),
+      )
+      use #(text, next) <- result.try(
+        shell_commands.output(context.store, context.session, id, offset, limit)
+        |> result.map_error(fn(reason) { #("shell_output", reason) }),
+      )
+      Ok(
+        json.object([
+          #("text", json.string(text)),
+          #("next_offset", json.nullable(next, json.int)),
+        ]),
+      )
+    }
+    _ -> Error(#("invalid", "unknown user shell output operation"))
+  }
 }
 
 /// An unusable `timeout_ms` still saves the code, so the model reruns it with
@@ -204,6 +241,7 @@ pub fn extension() -> extension.Extension {
           #("cells", fn(context: host.Context, method, args) {
             cells.handle(context.store, context.session, method, args)
           }),
+          #("user_shell_output", read_shell_output),
         ],
       ),
       extension.ManagedPlugin(fn(_, _, workspace) {

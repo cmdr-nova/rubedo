@@ -10,6 +10,7 @@ import albedo/daemon/events as view
 import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_activity
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/tool_progress
 import albedo/daemon/transcript
@@ -43,6 +44,8 @@ pub type PendingSwitch {
 pub type State(message) {
   State(
     active_output: active_output.Projection,
+    shell_commands: List(shell_commands.Command),
+    shell_worker: Option(#(String, process.Pid)),
     info: conversation.Info,
     acp: Bool,
     host: runtime.Runtime,

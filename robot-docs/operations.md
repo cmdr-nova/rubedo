@@ -46,3 +46,14 @@ encoded request. Recovery stays within the caller's deadline and uses the same
 identity. Canceling a client request stops waiting, rather than undoing accepted
 work. Targeted input cancellation is a separate operation. Uncertain UI rows
 remain until a matching receipt or durable event resolves them.
+
+## Human shell identity
+
+Shell commands use their own UUIDv7 resource, not the input queue. The session
+actor calls `shell_commands.admit` on the core writer before starting a helper.
+New shell commands are refused in ACP-owned sessions (`409 acp_owned`).
+Repeated immutable intent returns the durable original; changed command bytes
+conflict. Status/output may settle during a model turn, but `history_seq` and the
+bounded model-facing transcript row are committed together only after that turn
+ends. Durable running records become interrupted on cold boot, never restarted.
+See [session shell commands](sessions.md#human-shell-commands) for limits and lifetime.

@@ -742,6 +742,7 @@ paths:
                       opens: 0
                     current_progress: []
                     active_output: []
+                    shell_commands: []
                     activity:
                       lines: []
                       output_scalars: 0
@@ -944,6 +945,7 @@ paths:
                       opens: 0
                     current_progress: []
                     active_output: []
+                    shell_commands: []
                     activity:
                       lines: []
                       output_scalars: 0
@@ -1273,6 +1275,184 @@ paths:
             schema:
               $ref: '#/components/schemas/EmptyRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /sessions/{session_id}/shell-commands/{command_id}:
+    put:
+      operationId: putShellCommand
+      summary: Admit one immutable human shell command
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: command_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      description: Durable admission precedes process spawn. Same identity and command returns the original resource before mutable checks; changed intent conflicts. One running command and at most 32 uncommitted outcomes per session. No automatic model turn. Remote workspaces are refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShellCommandRequest'
+      responses:
+        '200':
+          description: Current durable shell command resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShellCommandResponse'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    get:
+      operationId: getShellCommand
+      summary: Read a human shell command
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: command_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      responses:
+        '200':
+          description: Current durable shell command resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShellCommandResponse'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /sessions/{session_id}/shell-commands/{command_id}/stop:
+    post:
+      operationId: stopShellCommand
+      summary: Request termination of one human shell command
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: command_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      description: Stops this command process group only. Response can remain running until cleanup is confirmed; read the same resource for its terminal outcome.
+      responses:
+        '200':
+          description: Current durable shell command resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShellCommandResponse'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /sessions/{session_id}/shell-commands/{command_id}/output:
+    get:
+      operationId: getShellCommandOutput
+      summary: Read retained sanitized shell output
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: command_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 16777216
+          default: 0
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 4
+          maximum: 65536
+          default: 4000
+      description: UTF-8 byte offsets, complete-codepoint pages, next_offset null at the current captured cutoff. Retained output is at most 16 MiB; no terminal controls are stored.
+      responses:
+        '200':
+          description: Current durable shell command resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShellCommandOutput'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /sessions/{session_id}/inputs/{input_id}:
     put:
       operationId: putInput
@@ -8377,6 +8557,11 @@ components:
             $ref: '#/components/schemas/Composition'
           kernel:
             $ref: '#/components/schemas/Kernel'
+          shell_commands:
+            type: array
+            items:
+              $ref: '#/components/schemas/ShellCommand'
+            maxItems: 32
           pending_inputs:
             type: array
             items:
@@ -8399,7 +8584,7 @@ components:
               $ref: '#/components/schemas/Glance'
             maxItems: 16
         required: [creation, revision, family_revision, configuration_resource, workspace_change, selection,
-          composition, kernel, pending_inputs, input_order, usage, history, glances, active_output]
+          composition, kernel, pending_inputs, input_order, usage, history, glances, active_output, shell_commands]
       unevaluatedProperties: false
       x-max-encoded-bytes: 1048576
       examples:
@@ -8438,6 +8623,7 @@ components:
           opens: 0
         current_progress: []
         active_output: []
+        shell_commands: []
         activity:
           lines: []
           output_scalars: 0
@@ -9572,7 +9758,7 @@ components:
           $ref: '#/components/schemas/Counter'
         kind:
           type: string
-          enum: [user, assistant, thinking, tool_call, tool_result, note, continuation, compaction, image_fit]
+          enum: [user, assistant, thinking, tool_call, tool_result, note, continuation, compaction, image_fit, shell_command]
         turn_type:
           type: string
           enum: [user, agent, webhook, event, scheduled, continue]
@@ -11646,6 +11832,77 @@ components:
           $ref: '#/components/schemas/SessionStatus'
       required: [type, sequence, data]
       additionalProperties: false
+    ShellCommandRequest:
+      type: object
+      properties:
+        command:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          x-max-utf8-bytes: 16384
+      required: [command]
+      additionalProperties: false
+    ShellCommand:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/UUIDv7'
+        command:
+          type: string
+          maxLength: 16384
+          x-max-utf8-bytes: 16384
+        status:
+          type: string
+          enum: [running, completed, cancelled, interrupted, failed]
+        exit_code:
+          type: [integer, 'null']
+        output:
+          type: string
+          maxLength: 65536
+          x-max-utf8-bytes: 65536
+        output_bytes:
+          type: integer
+          minimum: 0
+          maximum: 16777216
+        truncated:
+          type: boolean
+        error:
+          type: [string, 'null']
+        history_seq:
+          type: [integer, 'null']
+          minimum: 1
+      required: [id, command, status, exit_code, output, output_bytes, truncated, error, history_seq]
+      additionalProperties: false
+    ShellCommandResponse:
+      type: object
+      properties:
+        shell_command:
+          $ref: '#/components/schemas/ShellCommand'
+      required: [shell_command]
+      additionalProperties: false
+    ShellCommandOutput:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 65536
+          x-max-utf8-bytes: 65536
+        next_offset:
+          type: [integer, 'null']
+          minimum: 0
+      required: [text, next_offset]
+      additionalProperties: false
+    SessionShellCommandEvent:
+      type: object
+      properties:
+        type:
+          const: shell_command
+        sequence:
+          $ref: '#/components/schemas/Counter'
+        data:
+          $ref: '#/components/schemas/ShellCommandResponse'
+      required: [type, sequence, data]
+      additionalProperties: false
     SessionInputEvent:
       type: object
       properties:
@@ -11968,6 +12225,7 @@ components:
       oneOf:
       - $ref: '#/components/schemas/SessionStatusEvent'
       - $ref: '#/components/schemas/SessionInputEvent'
+      - $ref: '#/components/schemas/SessionShellCommandEvent'
       - $ref: '#/components/schemas/SessionTextEvent'
       - $ref: '#/components/schemas/SessionThinkingEvent'
       - $ref: '#/components/schemas/SessionMessageEvent'
@@ -12108,6 +12366,7 @@ components:
             opens: 0
           current_progress: []
           active_output: []
+          shell_commands: []
           activity:
             lines: []
             output_scalars: 0
