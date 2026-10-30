@@ -19,6 +19,7 @@ from typing import cast
 from types import CodeType, FrameType, ModuleType
 import albedo_trace
 import asyncio
+import contextlib
 import builtins
 import codecs
 import collections
@@ -1465,6 +1466,7 @@ async def execute_cell(
 ) -> dict[str, object]:
     token = CELL.set(capture)
     status, value, failed = "ok", "", None
+    tail = contextlib.ExitStack()
     began = LOOP.time()
     _ = swap_sink(capture)
     try:
@@ -1489,13 +1491,17 @@ async def execute_cell(
     except BaseException as error:
         status = "error"
         failed = getattr(error, "_albedo_cell_id", capture.id)
+        if isinstance(error, MemoryError):
+            # The kernel must still be able to report: room above the limit
+            # until the result is built.
+            _ = tail.enter_context(albedo_memory.headroom())
         capture.write(traceback.format_exc())
     finally:
         _ = drain()
         _ = swap_sink(None)
         CELL.reset(token)
     deliver_trace(capture)
-    return {
+    result = {
         "type": "done",
         "id": capture.id,
         "status": status,
@@ -1506,6 +1512,8 @@ async def execute_cell(
         "images": capture.encoded_images(),
         "failed": failed,
     }
+    tail.close()
+    return result
 
 
 async def finish_background(
@@ -1818,6 +1826,7 @@ def main():
     if RUN_DIR is not None:
         threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=guard_memory, daemon=True).start()
+    _ = albedo_memory.install()
     _ = signal.signal(signal.SIGINT, interrupt)
     albedo_shell.install()  # refusals precede observational audit hooks
     albedo_trace.install(CELL.get)

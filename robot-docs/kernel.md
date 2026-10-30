@@ -314,10 +314,26 @@ ends `interrupted` with a note naming what is held and the cap, and the
 namespace stays. A cell's threshold is the cap, or 8 MiB over the footprint it
 started at when the kernel was already past the cap (a large variable left
 behind), so `del big; gc.collect()` runs instead of being interrupted at once.
-It is a sampled guard, not an allocator limit: one allocation larger than the
-cap succeeds and is caught by the next sample, and a cell that catches
-`KeyboardInterrupt` is told once. Jobs are separate processes and are not
-counted.
+A cell that catches `KeyboardInterrupt` is told once. Jobs are separate
+processes and are not counted.
+
+One allocation can jump past a sample, so the kernel also sets a soft limit at
+start (`albedo_memory.enforce`): an allocation past it raises `MemoryError`
+inside the cell, and the kernel keeps answering (a cell that hit it gets 64 MiB
+of room while its result is built). On Linux it is `RLIMIT_DATA` (private
+writable mappings, thread stacks included) at the address space the kernel
+started with plus the cap plus half the cap. A shared anonymous `mmap` is not
+counted. macOS cannot set `RLIMIT_DATA`; there it is `RLIMIT_AS` relative to the
+virtual size `task_info` reports, plus the cap plus twice the cap. That counts
+file mappings, and the allocator keeps freed regions mapped, so after a spike
+later large allocations fail until the process is recycled: on the Mac it is a
+fuse, not a soft cap. Children inherit the soft limit, so `subprocess.Popen`,
+`os.posix_spawn(p)` and `os.system` lift it for the duration of the call.
+
+`open()` (and `io.open`, so `Path.read_text`) returns a thin wrapper for a file
+larger than the cap opened for reading: `read()` without a bounded size and
+`readlines()` raise `MemoryError` naming the file and pointing at `files.read`,
+line iteration or `read(n)`. Smaller files and write modes are untouched.
 
 Finished results are kept by cell id (the newest 16) for execute replays.
 Their base64 image text is capped at 8 MiB across all of them, newest first;

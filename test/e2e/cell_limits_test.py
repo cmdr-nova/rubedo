@@ -21,6 +21,37 @@ HOG = (
 )
 
 
+CAP = 96 * 1024 * 1024
+
+# A file twice the cap, sparse so it costs nothing, read whole and in chunks.
+BIG_READ = f"""
+import os, tempfile
+path = os.path.join(tempfile.mkdtemp(), "big.log")
+with open(path, "wb") as f:
+    f.truncate({2 * CAP})
+for read in (lambda: open(path).read(), lambda: open(path, "rb").read(), lambda: open(path).readlines()):
+    try:
+        read()
+    except MemoryError as error:
+        print("refused:", error)
+with open(path, "rb") as f:
+    print("chunk", len(f.read(1 << 20)))
+small = os.path.join(os.path.dirname(path), "small.txt")
+with open(small, "w") as f:
+    f.write("hello")
+print("small", open(small).read())
+"""
+
+# A job and a subprocess a cell starts are not the kernel: the limit is not theirs.
+CHILDREN = f"""
+import subprocess, sys
+code = "x = bytearray({4 * CAP}); x[::4096] = bytes(len(x[::4096])); print('child', len(x))"
+print(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip())
+job = await run(sys.executable, "-c", code)
+print(job.tail().strip())
+"""
+
+
 # exclusive: the memory cap is daemon environment
 @exclusive
 class CellLimitsTests(unittest.TestCase):
@@ -55,12 +86,21 @@ class CellLimitsTests(unittest.TestCase):
                 )
             if "hog" in user:
                 return python(HOG)
+            if "allocate" in user:
+                # Untouched zero pages: the sampled footprint never sees them.
+                return python(f"x = bytearray({4 * CAP})")
+            if "bigread" in user:
+                return python(BIG_READ)
+            if "children" in user:
+                return python(CHILDREN)
+            if "alive" in user:
+                return python("print('alive', len(bytearray(1024)))")
             if "free" in user:
                 return python("import gc\ndel chunks\ngc.collect()\nprint('freed')")
             return text("done")
 
         def prepare(app):
-            app.env["ALBEDO_KERNEL_MEMORY_BYTES"] = str(96 * 1024 * 1024)
+            app.env["ALBEDO_KERNEL_MEMORY_BYTES"] = str(CAP)
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
@@ -117,3 +157,35 @@ class CellLimitsTests(unittest.TestCase):
         again = self.cell("hog")
         self.assertEqual(again["status"], "interrupted", again)
         self.assertIn("kernel memory passed its cap", again["output"])
+
+    def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(self):
+        # A single allocation sails past the 100 ms sample; the limit stops it.
+        failed = self.cell("allocate")
+        self.assertEqual(failed["status"], "error", failed)
+        self.assertIn("MemoryError", failed["output"])
+        alive = self.cell("alive")
+        self.assertEqual(alive["status"], "ok", alive)
+        self.assertEqual(alive["output"].strip(), "alive 1024")
+
+    def test_reading_a_file_past_the_cap_whole_is_refused_with_a_way_out(self):
+        result = self.cell("bigread")
+        self.assertEqual(result["status"], "ok", result)
+        refusals = [
+            line
+            for line in result["output"].splitlines()
+            if line.startswith("refused:")
+        ]
+        self.assertEqual(len(refusals), 3, result["output"])
+        for line in refusals:
+            self.assertIn("files.read", line)
+            self.assertIn("192 MiB", line)
+        self.assertIn("chunk 1048576", result["output"])
+        self.assertIn("small hello", result["output"])
+
+    def test_children_a_cell_starts_are_not_limited_like_the_kernel(self):
+        result = self.cell("children")
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["output"].count("child 402653184"), 2, result["output"])
+        again = self.cell("allocate")
+        self.assertEqual(again["status"], "error", again)
+        self.assertIn("MemoryError", again["output"])
