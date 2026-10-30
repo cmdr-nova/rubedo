@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyText } from './api';
+  import McpServers from './McpServers.svelte';
   import { notifications } from './notifications.svelte';
   import { ACCENTS, DEFAULTS, FONT_FALLBACK, fontStack, prefs, readPalette, SEASONS, type Mode, type Palette, type Theme } from './prefs.svelte';
   import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from './type';
@@ -312,6 +313,11 @@
       </span>
       <input type="checkbox" role="switch" bind:checked={prefs.canvasOnPhone} />
     </label>
+  </div>
+
+  <div class="group">
+    <h3>MCP sign-ins</h3>
+    <McpServers />
   </div>
 
   <p class="credit">

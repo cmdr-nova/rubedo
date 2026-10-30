@@ -281,6 +281,41 @@ export function sessionChoice(sessionId: string): Promise<Choice> {
   return get<Choice>(`/sessions/${sessionId}?view=configuration`);
 }
 
+/** An MCP server and its OAuth sign-in, as the mcp settings group reports them; tokens never reach the page. */
+export type McpServer = components['schemas']['MCPDefinition'] & { name: string };
+export type McpAuth = components['schemas']['MCPAuth'];
+export type Login = components['schemas']['Login'];
+
+export async function mcpServers(): Promise<McpServer[]> {
+  const group = await get<components['schemas']['MCPSettings']>('/settings?group=mcp');
+  return Object.entries(group.definitions)
+    .map(([name, server]) => ({ ...server, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Starts the daemon's browser sign-in for one MCP server; the login carries the authorize URL. */
+export function signInToMcp(server: string): Promise<Login> {
+  return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider: `mcp:${server}`, flow: 'browser', values: {} } });
+}
+
+export function readLogin(id: string, signal?: AbortSignal): Promise<Login> {
+  return get(`/auth/logins/${id}`, signal);
+}
+
+export function cancelLogin(id: string): Promise<void> {
+  return request('DELETE', `/auth/logins/${id}`);
+}
+
+/** Drops an MCP server's OAuth tokens against a fresh read of the group; the server stays saved. */
+export async function signOutOfMcp(server: string): Promise<void> {
+  const response = await fetch('/api/settings?group=mcp', { headers: { accept: 'application/json' } });
+  if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);
+  await request('PATCH', '/settings?group=mcp', {
+    body: { definitions: { [server]: { secrets: { oauth: null } } }, validate_connection: false },
+    headers: { 'content-type': 'application/merge-patch+json', 'if-match': response.headers.get('etag') ?? '' },
+  });
+}
+
 export type ImageUpload = components['schemas']['ImageUpload'];
 
 /** Sends a slash command or skill as an input, with its arguments as a form. */
