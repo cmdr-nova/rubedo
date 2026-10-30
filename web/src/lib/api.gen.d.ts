@@ -1889,6 +1889,8 @@ export interface components {
             dismissed_notices: components["schemas"]["ID"][];
             /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
             web_allow?: string[];
+            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            proxy_allow?: string[];
         };
         UISettingsPatch: {
             thinking?: boolean;
@@ -1896,6 +1898,8 @@ export interface components {
             dismissed_notices?: components["schemas"]["ID"][];
             /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
             web_allow?: string[];
+            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            proxy_allow?: string[];
         };
         DeclaredSetting: {
             /** @description The key in the section of extensions.json. */

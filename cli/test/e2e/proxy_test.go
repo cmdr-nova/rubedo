@@ -8,9 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -196,5 +199,91 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	proxyCall(t, quietRecord.URL, "GET", "/v1/models", newKey, "")
 	if log, err := os.ReadFile(filepath.Join(suite.home, "proxy.log")); err != nil || len(log) != 0 {
 		t.Fatalf("quiet request logged: %q %v", log, err)
+	}
+}
+
+func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
+	providerRoute(t, echoReply)
+	addresses, err := webui.NetworkAddresses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(addresses) == 0 {
+		t.Skip("no non-loopback IPv4 address")
+	}
+	networks := []string{addresses[0] + "/32", "127.0.0.0/8"}
+	session := newSession(t, t.TempDir())
+	proxyExtension(t, session, true)
+	settings, err := daemon.GetSettings(t.Context(), conn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webNetworks := []string{"192.0.2.0/24"}
+	if err := daemon.SaveWebAllow(t.Context(), conn(t), settings.UI.ETag, webNetworks); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cli(t, "proxy", "--stop")
+		ctx := context.Background()
+		current, err := daemon.GetSettings(ctx, conn(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.SaveProxyAllow(ctx, conn(t), current.UI.ETag, settings.UI.ProxyAllow); err != nil {
+			t.Fatal(err)
+		}
+		current, err = daemon.GetSettings(ctx, conn(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.SaveWebAllow(ctx, conn(t), current.UI.ETag, settings.UI.WebAllow); err != nil {
+			t.Fatal(err)
+		}
+		proxyExtension(t, session, false)
+	})
+	checkSaved := func(want []string) {
+		t.Helper()
+		current, err := daemon.GetSettings(t.Context(), conn(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(current.UI.ProxyAllow, want) || !slices.Equal(current.UI.WebAllow, webNetworks) {
+			t.Fatalf("saved proxy %v, web %v; want proxy %v, web %v", current.UI.ProxyAllow, current.UI.WebAllow, want, webNetworks)
+		}
+	}
+	cli(t, "proxy", "--port", "0", "--allow", networks[0], "--allow", networks[1], "--save")
+	checkSaved(networks)
+	// Saving the same running listener works; a different or invalid one must not change settings.
+	cli(t, "proxy", "--allow", networks[0], "--allow", networks[1], "--save")
+	for _, args := range [][]string{{"proxy", "--allow", "invalid", "--save"}, {"proxy", "--save"}} {
+		if _, _, err := runCLI(args...); err == nil {
+			t.Fatalf("accepted conflicting or invalid save: %v", args)
+		}
+		checkSaved(networks)
+	}
+	cli(t, "proxy", "--stop")
+	cli(t, "proxy")
+	record := proxyRecord(t)
+	if !slices.Equal(record.Allow, networks) || !slices.Contains(record.Addresses, addresses[0]) {
+		t.Fatalf("bare start ignored saved networks: %+v", record)
+	}
+	key, err := os.ReadFile(filepath.Join(suite.home, "proxy-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := "http://" + net.JoinHostPort(addresses[0], strconv.Itoa(record.Port))
+	if code, body := proxyCall(t, shared, "GET", "/v1/models", string(key), ""); code != http.StatusOK {
+		t.Fatalf("shared listener: %d %s", code, body)
+	}
+	cli(t, "proxy", "--stop")
+	cli(t, "proxy", "--save")
+	checkSaved(nil)
+	if record := proxyRecord(t); len(record.Allow) != 0 || len(record.Addresses) != 0 {
+		t.Fatalf("forget kept sharing: %+v", record)
+	}
+	cli(t, "proxy", "--stop")
+	cli(t, "proxy")
+	if record := proxyRecord(t); len(record.Allow) != 0 || len(record.Addresses) != 0 {
+		t.Fatalf("bare start restored forgotten networks: %+v", record)
 	}
 }

@@ -165,11 +165,12 @@ candidate(_, <<"models">>, Patch, Docs, _, _, _) ->
     end,
     {Docs#{<<"extensions.json">> => Next#{<<"raisedCaps">> => Raised}}, <<"not_applicable">>};
 candidate(_, <<"ui">>, Patch, Docs, _, _, _) ->
-    fields(Patch, [<<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>]),
+    fields(Patch, [<<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>, <<"proxy_allow">>]),
     maps:foreach(
         fun
             (<<"dismissed_notices">>, Value) -> strings(Value, 1000, 512);
             (<<"web_allow">>, Value) -> strings(Value, 64, 64);
+            (<<"proxy_allow">>, Value) -> strings(Value, 64, 64);
             (_, Value) -> true = is_boolean(Value)
         end,
         Patch

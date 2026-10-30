@@ -148,6 +148,12 @@ func SaveWebAllow(ctx context.Context, conn *Connection, etag string, networks [
 	return patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"web_allow": append([]string{}, networks...)}, &change)
 }
 
+// SaveProxyAllow keeps the networks `albedo proxy` serves to, for its next start.
+func SaveProxyAllow(ctx context.Context, conn *Connection, etag string, networks []string) error {
+	var change protocol.UISettingsChange
+	return patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"proxy_allow": append([]string{}, networks...)}, &change)
+}
+
 // BuildIdentity identifies daemon code by its label and content digest.
 type BuildIdentity struct {
 	Build  string

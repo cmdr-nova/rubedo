@@ -38,6 +38,7 @@ type UI {
     tools: Bool,
     dismissed_notices: List(String),
     web_allow: List(String),
+    proxy_allow: List(String),
   )
 }
 
@@ -110,13 +111,20 @@ pub fn ui_group(picker: Dynamic) -> Result(Dynamic, Error) {
       decode.list(text),
     )
     use web_allow <- decode.optional_field("web_allow", [], decode.list(text))
-    decode.success(UI(thinking, tools, notices, web_allow))
+    use proxy_allow <- decode.optional_field(
+      "proxy_allow",
+      [],
+      decode.list(text),
+    )
+    decode.success(UI(thinking, tools, notices, web_allow, proxy_allow))
   }
   use ui <- result.try(
     decode.run(picker, decoder) |> result.replace_error(InvalidValue),
   )
   case
-    list.length(ui.dismissed_notices) <= 1000 && list.length(ui.web_allow) <= 64
+    list.length(ui.dismissed_notices) <= 1000
+    && list.length(ui.web_allow) <= 64
+    && list.length(ui.proxy_allow) <= 64
   {
     False -> Error(InvalidValue)
     True ->
@@ -129,6 +137,10 @@ pub fn ui_group(picker: Dynamic) -> Result(Dynamic, Error) {
             dynamic.list(list.map(ui.dismissed_notices, dynamic.string)),
           ),
           #("web_allow", dynamic.list(list.map(ui.web_allow, dynamic.string))),
+          #(
+            "proxy_allow",
+            dynamic.list(list.map(ui.proxy_allow, dynamic.string)),
+          ),
         ]),
       )
   }

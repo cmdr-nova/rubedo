@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
 	"github.com/spf13/cobra"
@@ -24,7 +25,7 @@ func newProxy(deps Dependencies) *cobra.Command {
 	var port int
 	var allow []string
 	var publicURL string
-	var quiet, newKey, tailnetHTTPS, foreground, serve, stopServer bool
+	var quiet, newKey, tailnetHTTPS, foreground, serve, stopServer, save bool
 	command := &cobra.Command{Use: "proxy", Short: "serve your model providers through an OpenAI-compatible endpoint", Args: cobra.NoArgs, Long: `Serve the enabled proxy extension in the background; --stop stops it.
 Use --foreground to serve in this terminal until Ctrl-C.
 The daemon is found or started as for the terminal client. The API key printed
@@ -33,17 +34,16 @@ here grants access only to proxy models and chat completions, not the daemon.
 It serves this machine only unless --allow opens a network (same syntax as
 albedo web). --allow 100.64.0.0/10 shares your tailnet; --tailnet-https also
 publishes it through tailscale serve. --public-url names an existing reverse
-proxy's origin. Keep the printed key private.`, RunE: func(cmd *cobra.Command, _ []string) error {
+proxy's origin. Keep the printed key private.
+
+--save remembers the networks given, in the daemon's settings, for every later
+albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []string) error {
 		if port < 0 || port > 65535 {
 			return errors.New("port must be between 0 and 65535")
 		}
-		var networks []*net.IPNet
-		for _, text := range allow {
-			network, err := webui.ParseNetwork(text)
-			if err != nil {
-				return err
-			}
-			networks = append(networks, network)
+		networks, parseErr := proxyNetworks(allow)
+		if parseErr != nil {
+			return parseErr
 		}
 		var public string
 		if publicURL != "" {
@@ -54,7 +54,7 @@ proxy's origin. Keep the printed key private.`, RunE: func(cmd *cobra.Command, _
 			public = origin.String()
 		}
 		if !foreground && !serve {
-			return backgroundProxy(cmd, deps, webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, quiet, newKey, stopServer)
+			return backgroundProxy(cmd, deps, webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, quiet, newKey, stopServer, save)
 		}
 		if current, err := readProxyManifest(); err == nil && webui.ManifestAlive(current.Manifest) {
 			return errors.New("albedo proxy is already running; run albedo proxy --stop first")
@@ -66,6 +66,21 @@ proxy's origin. Keep the printed key private.`, RunE: func(cmd *cobra.Command, _
 		if !prepared.Enabled {
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.")
 			return err
+		}
+		settings, err := daemon.GetSettings(cmd.Context(), prepared.Connection)
+		if err != nil {
+			return err
+		}
+		if save {
+			if err := daemon.SaveProxyAllow(cmd.Context(), prepared.Connection, settings.UI.ETag, allow); err != nil {
+				return fmt.Errorf("cannot save the allowed networks: %w", err)
+			}
+		} else if len(allow) == 0 {
+			allow = settings.UI.ProxyAllow
+			networks, err = proxyNetworks(allow)
+			if err != nil {
+				return err
+			}
 		}
 		key, err := proxyserver.LoadKey(newKey)
 		if err != nil {
@@ -181,6 +196,7 @@ proxy's origin. Keep the printed key private.`, RunE: func(cmd *cobra.Command, _
 	command.MarkFlagsMutuallyExclusive("foreground", "serve", "stop")
 	command.Flags().IntVar(&port, "port", 4318, "port to serve on; 0 picks a free one")
 	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
+	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks for later runs (alone, forget them)")
 	command.Flags().StringVar(&publicURL, "public-url", "", "origin a proxy in front serves this through (https://host), for links and requests")
 	command.Flags().BoolVar(&tailnetHTTPS, "tailnet-https", false, "serve https on your tailnet through tailscale serve, printing its https link")
 	command.MarkFlagsMutuallyExclusive("public-url", "tailnet-https")
@@ -188,4 +204,16 @@ proxy's origin. Keep the printed key private.`, RunE: func(cmd *cobra.Command, _
 	command.Flags().BoolVar(&newKey, "new-key", false, "replace the proxy API key, revoking the previous key")
 	command.MarkFlagsMutuallyExclusive("stop", "new-key")
 	return command
+}
+
+func proxyNetworks(allow []string) ([]*net.IPNet, error) {
+	var networks []*net.IPNet
+	for _, text := range allow {
+		network, err := webui.ParseNetwork(text)
+		if err != nil {
+			return nil, err
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
 }

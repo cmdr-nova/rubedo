@@ -73,7 +73,13 @@ pub fn settings(
             "choices",
           ]
           "models" -> ["raised_caps", "compact_at"]
-          _ -> ["thinking", "tools", "dismissed_notices", "web_allow"]
+          _ -> [
+            "thinking",
+            "tools",
+            "dismissed_notices",
+            "web_allow",
+            "proxy_allow",
+          ]
         }
         use patch <- result.try(http_api.body(req, allowed, decode.dynamic))
         use host <- result.try(
