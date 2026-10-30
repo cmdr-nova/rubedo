@@ -31,6 +31,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -148,18 +149,32 @@ def _local(base: str) -> bool:
 
 
 def _step(argv: list[str], cwd: Path | None, what: str) -> str:
-    """One program the shim needs the output of, or a NixError with it."""
+    """Return a helper's output; a timeout kills its whole process group."""
     try:
-        done = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=STEP_TIMEOUT
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
+        with subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
+            try:
+                output, errors = process.communicate(timeout=STEP_TIMEOUT)
+            except subprocess.TimeoutExpired as error:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                raise NixError(f"{what} failed: {error}") from error
+            if process.returncode != 0:
+                raise NixError(
+                    f"{what} failed (exit {process.returncode}):\n{errors[-4000:]}"
+                )
+            return output
+    except OSError as error:
         raise NixError(f"{what} failed: {error}") from error
-    if done.returncode != 0:
-        raise NixError(
-            f"{what} failed (exit {done.returncode}):\n{done.stderr[-4000:]}"
-        )
-    return done.stdout
 
 
 def _home() -> Path:

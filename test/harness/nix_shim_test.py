@@ -112,6 +112,40 @@ class RewriteTest(unittest.TestCase):
                 self.read(line)
 
 
+class ShimProcessTest(unittest.TestCase):
+    def test_a_timed_out_helper_does_not_leave_its_child_running(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            pidfile = Path(temporary) / "pids"
+            script = (
+                "import os,subprocess,sys,time; from pathlib import Path; "
+                "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+                f"Path({str(pidfile)!r}).write_text(str(os.getpid())+' '+str(child.pid)); "
+                "time.sleep(60)"
+            )
+            try:
+                with mock.patch.object(albedo_nix, "STEP_TIMEOUT", 0.5):
+                    with self.assertRaises(albedo_nix.NixError):
+                        albedo_nix._step(
+                            [sys.executable, "-c", script], None, "test helper"
+                        )
+                parent, child = map(int, pidfile.read_text().split())
+                for pid in (parent, child):
+                    status = subprocess.run(
+                        ["ps", "-o", "stat=", "-p", str(pid)],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    ).stdout.strip()
+                    self.assertTrue(not status or status.startswith("Z"), (pid, status))
+            finally:
+                if pidfile.exists():
+                    for pid in map(int, pidfile.read_text().split()):
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
+
 class ExportTest(unittest.TestCase):
     def test_exports_are_the_scripts_own(self):
         script = (
