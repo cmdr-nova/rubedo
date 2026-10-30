@@ -762,6 +762,15 @@ func (p *Program) eventLoop(model Model, cmds chan Cmd) (Model, error) {
 		case msg := <-p.msgs:
 			msg = p.translateInputEvent(msg)
 
+			// A command that takes the terminal runs here (NB: this blocks),
+			// and its result is handled as this message, so input read once
+			// the terminal is back cannot overtake it.
+			if exec, ok := msg.(execMsg); ok {
+				if result := p.exec(exec.cmd, exec.fn); result != nil {
+					msg = result
+				}
+			}
+
 			// Filter messages.
 			if p.filter != nil {
 				msg = p.filter(model, msg)
@@ -837,10 +846,6 @@ func (p *Program) eventLoop(model Model, cmds chan Cmd) (Model, error) {
 
 			case cursorColorMsg:
 				p.executeQuery(ansi.RequestCursorColor)
-
-			case execMsg:
-				// NB: this blocks.
-				p.exec(msg.cmd, msg.fn)
 
 			case terminalVersion:
 				p.executeQuery(ansi.RequestNameVersion)

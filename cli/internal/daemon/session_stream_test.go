@@ -130,14 +130,22 @@ func TestResetProgressPrecedesLaterTerminalEvent(t *testing.T) {
 		writeBatch(w, map[string]any{"generation": generationA, "cursor": 1, "snapshot": snapshot, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, canonicalEvent("tool_progress", 1, map[string]any{"progress": nil})}})
 	})
 	var progress []bool
+	var reason string
 	err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {
-		if event.Type == EventToolProgress {
+		switch event.Type {
+		case EventReset:
+			reason = event.Reason
+		case EventToolProgress:
 			progress = append(progress, event.Progress != nil)
 		}
 		return nil
 	})
 	if err != nil || fmt.Sprint(progress) != "[true false]" {
 		t.Fatalf("reset restored stale progress: %v %v", progress, err)
+	}
+	// the chat keeps its notices across a subscription's first reset
+	if reason != "initial" {
+		t.Fatalf("reset reason %q, want initial", reason)
 	}
 }
 

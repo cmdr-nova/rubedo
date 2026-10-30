@@ -44,6 +44,7 @@ func decodeChatEnvelope(envelope sessionEventEnvelope, wireBytes int, content *e
 		}
 		switch data.Reason {
 		case "initial", "generation_changed", "replay_unavailable", "recovery":
+			event.Reason = data.Reason
 		default:
 			return nil, fieldError("reset reason")
 		}

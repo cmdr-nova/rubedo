@@ -167,7 +167,12 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 		m.settledLinesBytes, m.droppedSettledLines = 0, 0
 		m.clearAction()
 		m.Usage = nil
-		m.ClearNotices()
+		// A first subscription has shown nothing the notices could be about,
+		// so they report what happened here meanwhile: an editor that failed,
+		// a paste, a session the app recovered.
+		if evt.Reason != "initial" {
+			m.ClearNotices()
+		}
 		m.TurnFailed, m.Stopping, m.Stopped = false, false, false
 		m.Follow, m.scrollOffset = true, 0
 		m.olderBefore, m.olderMore, m.loadingOlder = evt.Before, evt.More, false

@@ -98,14 +98,20 @@ func (c *osExecCommand) SetStderr(w io.Writer) {
 	}
 }
 
-// exec runs an ExecCommand and delivers the results to the program as a Msg.
-func (p *Program) exec(c ExecCommand, fn ExecCallback) {
+// exec runs an ExecCommand and returns its callback's Msg, or nil without a
+// callback. The event loop handles that Msg before any input read after the
+// terminal comes back: sent through the queue instead, a key typed right after
+// the command could reach the model ahead of the command's result.
+func (p *Program) exec(c ExecCommand, fn ExecCallback) Msg {
+	result := func(err error) Msg {
+		if fn == nil {
+			return nil
+		}
+		return fn(err)
+	}
 	if err := p.releaseTerminal(false); err != nil {
 		// If we can't release input, abort.
-		if fn != nil {
-			go p.Send(fn(err))
-		}
-		return
+		return result(err)
 	}
 
 	c.SetStdin(p.input)
@@ -115,15 +121,9 @@ func (p *Program) exec(c ExecCommand, fn ExecCallback) {
 	// Execute system command.
 	if err := c.Run(); err != nil {
 		_ = p.RestoreTerminal() // also try to restore the terminal.
-		if fn != nil {
-			go p.Send(fn(err))
-		}
-		return
+		return result(err)
 	}
 
 	// Have the program re-capture input.
-	err := p.RestoreTerminal()
-	if fn != nil {
-		go p.Send(fn(err))
-	}
+	return result(p.RestoreTerminal())
 }

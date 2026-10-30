@@ -103,6 +103,9 @@ class EditorTest(unittest.TestCase):
                 # A failed editor must retain the previous draft.
                 os.write(master, b"\x07")
                 until(b'EDITOR_READY:"edited <esc>[Dprompt"')
+                # The frame drawn as the key opened the editor names the
+                # footer too; the composer is back only once a new one does.
+                output = b""
                 os.write(master, b"recovered\r")
                 until(b"EDITOR_DONE")
                 until(b"your messages")
