@@ -1,5 +1,5 @@
 -module(albedo_openai_json).
--export([encode/1, replay_item/2, null/0, flatten/1, data_url/2, base64_string/1, semantically_empty/1, object_fields/1]).
+-export([encode/1, replay_item/2, prepend_field/3, null/0, flatten/1, data_url/2, base64_string/1, semantically_empty/1, object_fields/1]).
 -export([event/1, string_field/2, optional_string_field/2, int_field/2,
          optional_int_field/2, int_field_or/3, list_field/2, object_field/2,
          missing/2, empty_except/2, string_at/2, field_or/4, present/3, absent/2]).
@@ -11,6 +11,9 @@ encode(Value) -> json:encode(Value).
 replay_item(Protocol, Value) ->
     Json = iolist_to_binary(json:encode(Value)),
     {replay_item, Protocol, json:decode(Json), Json}.
+
+prepend_field({replay_item, _, _, <<"{", Rest/binary>>}, Key, Value) ->
+    [<<"{">>, json:encode(Key), <<":">>, Value, <<",">>, Rest].
 
 null() -> null.
 

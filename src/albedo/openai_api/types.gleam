@@ -310,6 +310,16 @@ pub fn replay_json(item: ReplayItem) -> Json {
   preencoded(item.json)
 }
 
+/// Whether the item's object has `field`.
+pub fn replay_has(item: ReplayItem, field: String) -> Bool {
+  decode.run(item.value, decode.at([field], decode.dynamic)) |> result.is_ok
+}
+
+/// The item's JSON with `field` added first, which the item must lack. The
+/// stored JSON is spliced in, not copied.
+@external(erlang, "albedo_openai_json", "prepend_field")
+pub fn replay_json_with(item: ReplayItem, field: String, value: Json) -> Json
+
 /// The size of the item's JSON in bytes.
 pub fn replay_bytes(item: ReplayItem) -> Int {
   string.byte_size(item.json)

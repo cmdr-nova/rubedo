@@ -1,9 +1,10 @@
-"""Chat finish trailers retain usage without admitting late response data."""
+"""Chat finish trailers retain usage without admitting late response data, and
+replayed assistant messages keep the reasoning field the provider speaks."""
 
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply
+from harness import Albedo, Provider, Reply, python, text
 
 
 def chunk(delta, finish=None):
@@ -87,3 +88,23 @@ class ChatStreamTest(unittest.TestCase):
                         if entry["kind"] == "assistant"
                     ]
                     self.assertEqual(answers, [[{"kind": "text", "text": "answer"}]])
+
+    def test_every_assistant_message_echoes_reasoning_once_the_provider_speaks_it(self):
+        # DeepSeek's thinking mode rejects a tools request whose assistant
+        # messages lack reasoning_content, even one that never reasoned.
+        self.provider.script = lambda _: [
+            python("x = 1", reasoning="weigh it"),
+            python("x = 2"),
+            text("done"),
+        ]
+        with Albedo(self.provider, protocol="chat_completions") as app:
+            session = app.session()
+            app.prompt(session, "two steps").close()
+            app.idle(session)
+            last = self.provider.requests[-1]["request"]["messages"]
+            echoed = [
+                message.get("reasoning_content")
+                for message in last
+                if message["role"] == "assistant"
+            ]
+            self.assertEqual(echoed, ["weigh it", ""])

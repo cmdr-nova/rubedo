@@ -26,7 +26,8 @@ pub fn encode_with_policy(
   request: Request,
 ) -> Result(StringTree, Error) {
   use _ <- result.try(validate(request))
-  use input <- result.try(encode_inputs(protocol, request.input, []))
+  let reasoning = echoes_reasoning(protocol, request.input)
+  use input <- result.try(encode_inputs(protocol, reasoning, request.input, []))
   let fields = [
     #("model", json.string(request.model)),
     #("stream", json.bool(True)),
@@ -160,8 +161,22 @@ fn validate_tools(tools: List(Tool)) -> Result(Nil, Error) {
   |> result.replace(Nil)
 }
 
+/// DeepSeek's thinking mode refuses a tools request whose assistant messages
+/// lack `reasoning_content`, even one that never reasoned, so once the history
+/// carries the field every assistant message does.
+fn echoes_reasoning(protocol: Protocol, inputs: List(Input)) -> Bool {
+  protocol == ChatCompletions
+  && list.any(inputs, fn(input) {
+    case input {
+      Replay(item) -> types.replay_has(item, "reasoning_content")
+      _ -> False
+    }
+  })
+}
+
 fn encode_inputs(
   protocol: Protocol,
+  reasoning: Bool,
   inputs: List(Input),
   encoded: List(Json),
 ) -> Result(List(Json), Error) {
@@ -184,11 +199,11 @@ fn encode_inputs(
           ..encoded
         ]
       }
-      encode_inputs(protocol, rest, encoded)
+      encode_inputs(protocol, reasoning, rest, encoded)
     }
     _, [input, ..rest] -> {
-      use json <- result.try(encode_input(protocol, input))
-      encode_inputs(protocol, rest, [flatten(json), ..encoded])
+      use json <- result.try(encode_input(protocol, reasoning, input))
+      encode_inputs(protocol, reasoning, rest, [flatten(json), ..encoded])
     }
   }
 }
@@ -236,10 +251,22 @@ fn tool_text(text: String, images: List(types.Image)) -> String {
   }
 }
 
-fn encode_input(protocol: Protocol, input: Input) -> Result(Json, Error) {
+fn encode_input(
+  protocol: Protocol,
+  reasoning: Bool,
+  input: Input,
+) -> Result(Json, Error) {
   case input {
     User(text) -> Ok(message("user", text))
     UserImage(text, images) -> Ok(image_message(protocol, text, images))
+    Assistant(text) if reasoning ->
+      Ok(
+        json.object([
+          #("role", json.string("assistant")),
+          #("content", json.string(text)),
+          #("reasoning_content", json.string("")),
+        ]),
+      )
     Assistant(text) -> Ok(message("assistant", text))
     ToolOutput(id, text, images) ->
       Ok(case protocol {
@@ -262,6 +289,12 @@ fn encode_input(protocol: Protocol, input: Input) -> Result(Json, Error) {
       })
     Replay(item) ->
       case types.replay_protocol(item) == protocol {
+        True if reasoning ->
+          Ok(case types.replay_has(item, "reasoning_content") {
+            True -> types.replay_json(item)
+            False ->
+              types.replay_json_with(item, "reasoning_content", json.string(""))
+          })
         True -> Ok(types.replay_json(item))
         False -> Error(InvalidRequest("cannot replay output across protocols"))
       }
