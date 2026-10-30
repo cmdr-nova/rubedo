@@ -7,13 +7,23 @@ the schema, so it covers a table nobody has listed yet.
 
 from contextlib import closing
 import json
+from pathlib import Path
 import sqlite3
 import threading
 import unittest
 import urllib.parse
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    alive,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    wait_until,
+)
 
 # Paperclip provenance and retained input outcomes outlive the session.
 KEPT = {"paperclips", "input_turns"}
@@ -219,6 +229,106 @@ class SessionDeleteTests(unittest.TestCase):
         self.assertTrue(selected()["rolling"])
         self.assertFalse(selected()["snapcompact"])
         self.assertEqual(archive(), saved)
+
+
+# Holds a cold-booted kernel at interpreter startup while the gate file exists.
+BOOT_GATE = """import os, sys, time
+gate = os.environ.get("TEST_KERNEL_BOOT_GATE")
+argv = " ".join(getattr(sys, "orig_argv", sys.argv))
+if gate and "albedo_kernel.py" in argv:
+    with open(gate + ".pid", "w") as out:
+        out.write(str(os.getpid()))
+    while os.path.exists(gate):
+        time.sleep(0.02)
+"""
+
+STUBBORN = (
+    "from pathlib import Path\nimport time\n"
+    "Path('stubborn-started').write_text('x')\n"
+    "end = time.monotonic() + 4\n"
+    "while time.monotonic() < end:\n"
+    "    try:\n        time.sleep(0.05)\n"
+    "    except KeyboardInterrupt:\n        pass"
+)
+
+
+# exclusive: cold boots without spares or the zygote, through a user site hook
+@exclusive
+class KernelDeleteTests(unittest.TestCase):
+    gate: Path
+    code: str
+
+    def setUp(self):
+        self.provider = Provider(
+            lambda request: (
+                text("done")
+                if request["messages"][-1].get("role") == "tool"
+                else python(self.code)
+            )
+        )
+        self.addCleanup(self.provider.close)
+
+        def prepare(app):
+            base = app.root / "userbase"
+            for site in ["lib/python/site-packages"] + [
+                f"lib/python3.{minor}/site-packages" for minor in range(9, 16)
+            ]:
+                (base / site).mkdir(parents=True)
+                (base / site / "usercustomize.py").write_text(BOOT_GATE)
+            self.gate = app.root / "boot-gate"
+            self.gate.write_text("held")
+            # The nix dev shell turns the user site off.
+            app.env.pop("PYTHONNOUSERSITE", None)
+            app.env.update(
+                PYTHONUSERBASE=str(base),
+                TEST_KERNEL_BOOT_GATE=str(self.gate),
+                ALBEDO_KERNEL_SPARES="0",
+                ALBEDO_KERNEL_ZYGOTE="0",
+            )
+
+        self.app = Albedo(self.provider, prepare=prepare)
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+
+    def test_deleting_a_session_whose_kernel_is_booting_waits_for_the_boot(self):
+        self.code = "print('never needed')"
+        session = self.app.session()
+        self.app.prompt(session, "start the kernel").close()
+        pidfile = self.gate.with_suffix(".pid")
+        wait_until(pidfile.exists, 30, "the kernel never started booting")
+        outcome = {}
+        deleting = threading.Thread(
+            target=lambda: outcome.update(self.app.delete_tree(session))
+        )
+        deleting.start()
+        deleting.join(1)
+        self.assertTrue(deleting.is_alive(), f"delete did not wait: {outcome}")
+        self.gate.unlink()
+        deleting.join(30)
+        self.assertEqual(outcome.get("state"), "complete", outcome)
+        kernel = int(pidfile.read_text())
+        wait_until(lambda: not alive(kernel), 15, "the booted kernel survived")
+
+    def test_deleting_right_after_a_forced_cell_stop_succeeds(self):
+        self.gate.unlink()
+        self.code = STUBBORN
+        session = self.app.session()
+        self.app.prompt(session, "run a stubborn cell").close()
+        wait_until(
+            (self.app.workspace / "stubborn-started").exists, 30, "cell never ran"
+        )
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            state = json.load(response)
+        self.app.api(
+            f"/sessions/{session}/interrupt",
+            {
+                "run_id": state["status"]["run_id"],
+                "through_input_order": state["input_order"],
+            },
+        ).close()
+        self.app.idle(session)
+        outcome = self.app.delete_tree(session)
+        self.assertEqual(outcome["state"], "complete", outcome)
 
 
 if __name__ == "__main__":

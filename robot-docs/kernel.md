@@ -617,9 +617,12 @@ Kernel stops, detach, and orphan cleanup queue as `StopKernel` requests through
 boot or observation slots. A monitored worker reports both its result and an
 abnormal exit. The runtime reserves the session in `stopping` until completion;
 opens, resets, forgets, attaches, upgrades and reloads for that session wait there.
-Reset and forget also wait for an existing boot rather than abandoning its
-identity: a replacement cannot restore saved state or attach while the old
-kernel is still stopping. Completion replies follow bookkeeping updates. A failed
+Reset, forget and delete also wait for an existing boot rather than abandoning
+its identity: a replacement cannot restore saved state or attach while the old
+kernel is still stopping, and deleting a session whose kernel is booting stops
+that kernel once it is up. A stop whose kernel owner exits during the call (a
+cell's forced stop ends the owner) supervises the recorded processes directly,
+as for an owner that was already gone. Completion replies follow bookkeeping updates. A failed
 stop retains the held kernel and composition and fences further boots, attaches,
 upgrades, and reloads until an explicit reset, forget, or delete confirms cleanup.
 Delete returns the failure, while reset and forget (whose public replies are

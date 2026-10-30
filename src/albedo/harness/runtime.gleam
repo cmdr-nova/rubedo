@@ -770,8 +770,9 @@ fn settling(
         dict.has_key(state.stopping, id)
         || dict.has_key(state.deferred, id)
         || case message {
-          runtime_state.Reset(..) | runtime_state.Forget(..) ->
-            dict.has_key(state.booting, id)
+          runtime_state.Reset(..)
+          | runtime_state.Forget(..)
+          | runtime_state.Delete(..) -> dict.has_key(state.booting, id)
           _ -> False
         }
       {
@@ -1162,19 +1163,11 @@ fn serve(
         kernels.begin_stop(state, id, runtime_state.ForgetKernel(reply))
         |> boot.boot_next,
       )
-    runtime_state.Delete(id, reply) -> {
-      case dict.has_key(state.booting, id) {
-        True -> {
-          process.send(reply, Error("runtime preparation is still in progress"))
-          continue(state)
-        }
-        False ->
-          continue(
-            kernels.begin_stop(state, id, runtime_state.DeleteKernel(reply))
-            |> boot.boot_next,
-          )
-      }
-    }
+    runtime_state.Delete(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.DeleteKernel(reply))
+        |> boot.boot_next,
+      )
     runtime_state.Stopped(id, generation, outcome) ->
       continue(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,

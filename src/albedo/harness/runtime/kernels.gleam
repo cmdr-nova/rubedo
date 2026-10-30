@@ -205,7 +205,17 @@ pub fn begin_stop(
       }
       Some(session) ->
         case python.alive(session.kernel) {
-          True -> python.stop(session.kernel)
+          True ->
+            case python.stop(session.kernel) {
+              Ok(_) -> Ok(Nil)
+              // The owner can exit during the call (a cell's forced stop ends
+              // it); its recorded processes are then supervised directly.
+              Error(reason) ->
+                case python.alive(session.kernel) {
+                  True -> Error(reason)
+                  False -> python.stop_recorded(owner, id)
+                }
+            }
           False -> python.stop_recorded(owner, id)
         }
       None ->

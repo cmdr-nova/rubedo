@@ -13,8 +13,9 @@ Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
 daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
 validate readiness without listing or formatting every stored session; scenarios
 that exercise session listing do so explicitly.
-``write_extensions(settings)`` replaces extensions.json without letting the
-daemon reach the network, and ``store_secrets(section, value)`` writes a
+``app.delete_tree(session)`` deletes a session and its descendants and returns
+the outcome. ``write_extensions(settings)`` replaces extensions.json without
+letting the daemon reach the network, and ``store_secrets(section, value)`` writes a
 creds.json section such as the OAuth ``accounts`` or ``mcp`` server secrets.
 A response ``Reply(..., usage=None)`` omits provider usage.
 A ``python(...)`` cell that starts with ``LOOPBACK_REMOTE`` has ``rem`` bound to
@@ -1046,6 +1047,26 @@ class Albedo:
         representation does."""
         with self.api(f"/sessions/{session_id}?tail=0") as response:
             return json.load(response)["family_revision"]
+
+    def delete_tree(self, session):
+        """Delete a session and its descendants; the outcome, or None when the
+        session is already gone."""
+        try:
+            with self.api(f"/sessions/{session}?view=configuration") as response:
+                response.read()
+                etag = response.headers["ETag"]
+            family = self.family_revision(session)
+            with self.api(
+                f"/sessions/{session}?view=configuration&scope=subtree"
+                f"&family_revision={family}",
+                method="DELETE",
+                headers={"If-Match": etag},
+            ) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code in (404, 410):
+                return None
+            raise
 
     def __exit__(self, *_exc):
         if self._owns_provider:
