@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
@@ -25,7 +27,7 @@ func newProxy(deps Dependencies) *cobra.Command {
 	var port int
 	var allow []string
 	var publicURL string
-	var quiet, newKey, tailnetHTTPS, foreground, serve, stopServer, save bool
+	var quiet, newKey, tailnetHTTPS, foreground, serve, stopServer, save, service bool
 	command := &cobra.Command{Use: "proxy", Short: "serve your model providers through an OpenAI-compatible endpoint", Args: cobra.NoArgs, Long: `Serve the enabled proxy extension in the background; --stop stops it.
 Use --foreground to serve in this terminal until Ctrl-C.
 The daemon is found or started as for the terminal client. The API key printed
@@ -36,8 +38,8 @@ albedo web). --allow 100.64.0.0/10 shares your tailnet; --tailnet-https also
 publishes it through tailscale serve. --public-url names an existing reverse
 proxy's origin. Keep the printed key private.
 
---save remembers the networks given, in the daemon's settings, for every later
-albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []string) error {
+--save remembers the networks and installs a login service.
+--save alone forgets them and removes the service.`, RunE: func(cmd *cobra.Command, _ []string) error {
 		if port < 0 || port > 65535 {
 			return errors.New("port must be between 0 and 65535")
 		}
@@ -56,6 +58,17 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 		if !foreground && !serve {
 			return backgroundProxy(cmd, deps, webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, quiet, newKey, stopServer, save)
 		}
+		if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
+			return err
+		}
+		lock, lockErr := os.OpenFile(filepath.Join(config.HomeDir(), "proxy.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		if lockErr != nil {
+			return lockErr
+		}
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return errors.New("albedo proxy is already running")
+		}
 		if current, err := readProxyManifest(); err == nil && webui.ManifestAlive(current.Manifest) {
 			return errors.New("albedo proxy is already running; run albedo proxy --stop first")
 		}
@@ -71,11 +84,7 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 		if err != nil {
 			return err
 		}
-		if save {
-			if err := daemon.SaveProxyAllow(cmd.Context(), prepared.Connection, settings.UI.ETag, allow); err != nil {
-				return fmt.Errorf("cannot save the allowed networks: %w", err)
-			}
-		} else if len(allow) == 0 {
+		if len(allow) == 0 {
 			allow = settings.UI.ProxyAllow
 			networks, err = proxyNetworks(allow)
 			if err != nil {
@@ -89,7 +98,7 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 		var logs io.Writer
 		if !quiet {
 			logs = cmd.ErrOrStderr()
-			if serve {
+			if serve || service {
 				output, err := proxyserver.OpenLog()
 				if err != nil {
 					return err
@@ -164,7 +173,7 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 				_ = os.Remove(proxyManifestPath())
 			}
 		}()
-		if !serve {
+		if !serve && !service {
 			printProxySummary(cmd.OutOrStdout(), key, manifest)
 			fmt.Fprintln(cmd.OutOrStdout(), "\nserving until ctrl-c")
 		}
@@ -189,6 +198,8 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 		}
 		return nil
 	}}
+	command.Flags().BoolVar(&service, "service", false, "supervised proxy server")
+	_ = command.Flags().MarkHidden("service")
 	command.Flags().BoolVar(&foreground, "foreground", false, "serve in this terminal until interrupted")
 	command.Flags().BoolVar(&serve, "serve", false, "background proxy server")
 	_ = command.Flags().MarkHidden("serve")
@@ -196,13 +207,14 @@ albedo proxy; --save alone forgets them.`, RunE: func(cmd *cobra.Command, _ []st
 	command.MarkFlagsMutuallyExclusive("foreground", "serve", "stop")
 	command.Flags().IntVar(&port, "port", 4318, "port to serve on; 0 picks a free one")
 	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
-	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks for later runs (alone, forget them)")
+	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks and run at login (alone, forget them)")
 	command.Flags().StringVar(&publicURL, "public-url", "", "origin a proxy in front serves this through (https://host), for links and requests")
 	command.Flags().BoolVar(&tailnetHTTPS, "tailnet-https", false, "serve https on your tailnet through tailscale serve, printing its https link")
 	command.MarkFlagsMutuallyExclusive("public-url", "tailnet-https")
 	command.Flags().BoolVar(&quiet, "quiet", false, "omit per-request logs")
 	command.Flags().BoolVar(&newKey, "new-key", false, "replace the proxy API key, revoking the previous key")
 	command.MarkFlagsMutuallyExclusive("stop", "new-key")
+	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
 	return command
 }
 

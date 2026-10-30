@@ -14,7 +14,6 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
 	"github.com/spf13/cobra"
@@ -61,6 +60,19 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
 		return err
 	}
+	service, serviceErr := userProxyService()
+	if serviceErr != nil && save {
+		return serviceErr
+	}
+	if serviceErr == nil {
+		installed, err := service.installed()
+		if err != nil {
+			return err
+		}
+		if save || installed {
+			return managedProxy(cmd, deps, service, options, quiet, rotate, stop, save, installed)
+		}
+	}
 	manifest, readErr := readProxyManifest()
 	alive := readErr == nil && webui.ManifestAlive(manifest.Manifest)
 	out := cmd.OutOrStdout()
@@ -80,7 +92,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	}
 	if alive {
 		if cmd.Flags().Changed("port") && options.Port != manifest.Port ||
-			(cmd.Flags().Changed("allow") || save) && !options.SameAllow(manifest.Options) ||
+			cmd.Flags().Changed("allow") && !options.SameAllow(manifest.Options) ||
 			cmd.Flags().Changed("public-url") && options.Public != manifest.Public ||
 			cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != manifest.TailnetHTTPS ||
 			cmd.Flags().Changed("quiet") && quiet != manifest.Quiet {
@@ -95,24 +107,12 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		_, err := fmt.Fprintln(out, "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.")
 		return err
 	}
-	if alive && save {
-		settings, err := daemon.GetSettings(cmd.Context(), prepared.Connection)
-		if err != nil {
-			return err
-		}
-		if err := daemon.SaveProxyAllow(cmd.Context(), prepared.Connection, settings.UI.ETag, options.Allow); err != nil {
-			return fmt.Errorf("cannot save the allowed networks: %w", err)
-		}
-	}
 	key, err := proxyserver.LoadKey(rotate)
 	if err != nil {
 		return err
 	}
 	if !alive {
 		args := []string{"proxy", "--serve", "--port", strconv.Itoa(options.Port)}
-		if save {
-			args = append(args, "--save")
-		}
 		for _, network := range options.Allow {
 			args = append(args, "--allow", network)
 		}

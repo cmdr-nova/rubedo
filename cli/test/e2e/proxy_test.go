@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -203,6 +204,14 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 }
 
 func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
+	stub := filepath.Join(suite.root, "cli", "test", "e2e", "proxy_service_stub.py")
+	if err := os.Chmod(stub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	originalEnv := suite.env
+	suite.env = append(slices.Clone(suite.env), "ALBEDO_LAUNCHCTL="+stub, "ALBEDO_SYSTEMCTL="+stub)
+	t.Cleanup(func() { suite.env = originalEnv })
+
 	providerRoute(t, echoReply)
 	addresses, err := webui.NetworkAddresses()
 	if err != nil {
@@ -223,7 +232,7 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cli(t, "proxy", "--stop")
+		cli(t, "proxy", "--save")
 		ctx := context.Background()
 		current, err := daemon.GetSettings(ctx, conn(t))
 		if err != nil {
@@ -253,14 +262,30 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	}
 	cli(t, "proxy", "--port", "0", "--allow", networks[0], "--allow", networks[1], "--save")
 	checkSaved(networks)
-	// Saving the same running listener works; a different or invalid one must not change settings.
-	cli(t, "proxy", "--allow", networks[0], "--allow", networks[1], "--save")
-	for _, args := range [][]string{{"proxy", "--allow", "invalid", "--save"}, {"proxy", "--save"}} {
-		if _, _, err := runCLI(args...); err == nil {
-			t.Fatalf("accepted conflicting or invalid save: %v", args)
-		}
-		checkSaved(networks)
+	first := proxyRecord(t)
+	failure := filepath.Join(suite.home, "service-stub-fail")
+	if err := os.WriteFile(failure, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	if _, _, err := runCLI("proxy", "--stop"); err == nil {
+		t.Fatal("manager failure reported a successful stop")
+	}
+	if err := os.Remove(failure); err != nil {
+		t.Fatal(err)
+	}
+	if !webui.ManifestAlive(first) {
+		t.Fatal("manager failure killed listener outside the manager")
+	}
+	cli(t, "proxy")
+	if second := proxyRecord(t); second.PID != first.PID {
+		t.Fatal("bare start duplicated the managed listener")
+	}
+	// Updating the service works; invalid input must not change its saved networks.
+	cli(t, "proxy", "--port", "0", "--allow", networks[0], "--allow", networks[1], "--save")
+	if _, _, err := runCLI("proxy", "--allow", "invalid", "--save"); err == nil {
+		t.Fatal("accepted invalid save")
+	}
+	checkSaved(networks)
 	cli(t, "proxy", "--stop")
 	cli(t, "proxy")
 	record := proxyRecord(t)
@@ -278,10 +303,25 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	cli(t, "proxy", "--stop")
 	cli(t, "proxy", "--save")
 	checkSaved(nil)
-	if record := proxyRecord(t); len(record.Allow) != 0 || len(record.Addresses) != 0 {
-		t.Fatalf("forget kept sharing: %+v", record)
+	if _, err := os.Stat(filepath.Join(suite.home, "proxy.json")); !os.IsNotExist(err) {
+		t.Fatalf("forget left listener: %v", err)
 	}
-	cli(t, "proxy", "--stop")
+	raw, err := os.ReadFile(filepath.Join(suite.home, "service-stub.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"start", "stop"} {
+		if runtime.GOOS == "darwin" {
+			operation = map[string]string{"start": "bootstrap", "stop": "bootout"}[operation]
+		}
+		if !strings.Contains(string(raw), operation) {
+			t.Fatalf("manager never received %s: %s", operation, raw)
+		}
+	}
+	state, err := os.ReadFile(filepath.Join(suite.home, "service-stub.json"))
+	if err == nil {
+		t.Fatalf("forget left managed process: %s", state)
+	}
 	cli(t, "proxy")
 	if record := proxyRecord(t); len(record.Allow) != 0 || len(record.Addresses) != 0 {
 		t.Fatalf("bare start restored forgotten networks: %+v", record)
