@@ -30,7 +30,7 @@ start(Parent, Env, OnLine) ->
                           [binary, exit_status, use_stdio, hide, {line, ?MAX_LINE},
                            {args, ["-u", Script]},
                            {cd, filename:dirname(Script)},
-                           {env, [{binary_to_list(K), binary_to_list(V)} || {K, V} <- Env]}]) of
+                           {env, albedo_trust:environment() ++ [{binary_to_list(K), binary_to_list(V)} || {K, V} <- Env]}]) of
                 Port ->
                     Parent ! {self(), opened},
                     loop(#{port => Port, owner => Owner, on_line => OnLine, next => 1,

@@ -175,13 +175,14 @@ transport_spec(#{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, 
     Spec#{transport => {stdio, Stdio}, auth => none};
 transport_spec(_, _, _) -> erlang:error(invalid_transport).
 
-%% The OS trust store, as albedo's own HTTP clients use, instead of the certifi
-%% bundle hackney ships: the bundle only changes with a hackney release, so a CA
-%% the platforms have distrusted (eMudhra, 2026-10) stays trusted until then.
+%% The roots albedo's own HTTP clients trust (albedo_trust), instead of the
+%% certifi bundle hackney ships: the bundle only changes with a hackney
+%% release, so a CA the platforms have distrusted (eMudhra, 2026-10) stays
+%% trusted until then.
 %% barrel_mcp merges these over hackney's defaults, so its peer and hostname
 %% checks stay on, and its OAuth requests use the same store.
 tls_options() ->
-    [{verify, verify_peer}, {cacerts, public_key:cacerts_get()}].
+    [{verify, verify_peer}, {cacerts, albedo_trust:cacerts()}].
 
 url_allowed(Url) ->
     try

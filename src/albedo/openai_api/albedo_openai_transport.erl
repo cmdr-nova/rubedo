@@ -131,7 +131,7 @@ keepalive(Timeout) ->
     [{keepalive, true} | [{raw, Protocol, Option, <<Value:32/native>>}
                           || {Protocol, Option, Value} <- Raw]].
 
-%% Verified against the OTP system CAs with HTTPS hostname matching; SNI
+%% Verified against albedo_trust's CAs with HTTPS hostname matching; SNI
 %% names the host unless it is an IP address.
 tls_options(Address) ->
     SNI = case is_tuple(Address) of
@@ -139,7 +139,7 @@ tls_options(Address) ->
         false -> [{server_name_indication, Address}]
     end,
     Match = public_key:pkix_verify_hostname_match_fun(https),
-    [{verify, verify_peer}, {cacerts, public_key:cacerts_get()},
+    [{verify, verify_peer}, {cacerts, albedo_trust:cacerts()},
      {customize_hostname_check, [{match_fun, Match}]},
      {alpn_advertised_protocols, [<<"http/1.1">>]} | SNI].
 

@@ -1,6 +1,6 @@
-// An https MCP server is verified against the OS trust store albedo's other
-// HTTP clients use, not the certifi bundle hackney ships. E2E cannot tell the
-// two apart without a CA that one trusts and the other does not.
+// An https MCP server is verified against the roots albedo's other HTTP
+// clients trust (albedo_trust), not the certifi bundle hackney ships. E2E
+// cannot tell the two apart without a CA that one trusts and the other does not.
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -20,16 +20,16 @@ fn map_get(key: Atom, map: Dynamic) -> Dynamic
 @external(erlang, "proplists", "get_value")
 fn property(key: Atom, list: Dynamic) -> Dynamic
 
-@external(erlang, "public_key", "cacerts_get")
-fn system_store() -> Dynamic
+@external(erlang, "albedo_trust", "cacerts")
+fn trusted_roots() -> Dynamic
 
-pub fn mcp_https_uses_the_system_trust_store_test() -> Nil {
+pub fn mcp_https_uses_the_trusted_roots_test() -> Nil {
   let config =
     dict.from_list([#("type", "http"), #("url", "https://mcp.example.com/mcp")])
   let tls =
     transport_spec(config, dict.new(), dict.new())
     |> map_get(atom.create("ssl_options"), _)
-  property(atom.create("cacerts"), tls) |> should.equal(system_store())
+  property(atom.create("cacerts"), tls) |> should.equal(trusted_roots())
   property(atom.create("verify"), tls)
   |> decode.run(atom.decoder())
   |> should.equal(Ok(atom.create("verify_peer")))

@@ -208,13 +208,14 @@ spare_cleanup(Chan, Target) ->
         Error -> Error
     end.
 
-%% The one line a spare adopts: the session's identity and the daemon's
-%% environment without its secrets.
+%% The one line a spare adopts: the session's identity and the environment a
+%% launched kernel gets, the daemon's with clean_environment/0 applied.
 adoption(Spec) ->
-    Blocked = [Name || {Name, false} <- clean_environment()],
+    Changes = clean_environment(),
+    Inherited = [{Name, Value} || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
+                                  not lists:keymember(Name, 1, Changes)],
     Environment = maps:from_list([{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
-        || Entry <- os:getenv(), [Name, Value] <- [string:split(Entry, "=")],
-           not lists:member(Name, Blocked)]),
+        || {Name, Value} <- Inherited ++ Changes, Value =/= false]),
     [json:encode(Spec#{environment => Environment}), $\n].
 
 %% A cold open with no spare in hand forks one from a zygote that is already
@@ -1571,7 +1572,8 @@ grace() ->
         _ -> ?GRACE_SECONDS
     end.
 
-%% Model tools must not inherit provider credentials or the daemon's client token.
+%% Model tools must not inherit provider credentials or the daemon's client token,
+%% and their OpenSSL trusts the roots the daemon does.
 clean_environment() ->
     %% Strip daemon internal tokens (e.g. ALBEDO_TOKEN, ALBEDO_API_KEY) and
     %% provider keys, keeping the user's shell/tool environment intact.
@@ -1584,7 +1586,7 @@ clean_environment() ->
             false -> lists:any(fun(Suffix) -> lists:suffix(Suffix, Name) end, SecretSuffixes)
         end
     end,
-    [{Name, false} || Entry <- os:getenv(), Name <- [hd(string:split(Entry, "="))], IsBlocked(Name)].
+    albedo_trust:environment() ++ [{Name, false} || Entry <- os:getenv(), Name <- [hd(string:split(Entry, "="))], IsBlocked(Name)].
 
 %% Local job groups and the remote jobs the remote plugin lists, by id.
 job_summaries(Groups, Remote) ->

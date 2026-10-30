@@ -73,7 +73,7 @@ transport(Url) ->
     end.
 
 tls_options(Host) ->
-    [{verify, verify_peer}, {cacerts, public_key:cacerts_get()}, {depth, 5},
+    [{verify, verify_peer}, {cacerts, albedo_trust:cacerts()}, {depth, 5},
      {server_name_indication, unicode:characters_to_list(Host)},
      {customize_hostname_check, [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]}].
 
