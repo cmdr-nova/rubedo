@@ -115,6 +115,27 @@ class WebTest(unittest.TestCase):
         restarted = self.web("--port", "0")
         self.assertEqual(restarted.split("key=")[1], link.split("key=")[1])
 
+    def test_stop_stops_a_server_too_busy_to_answer(self):
+        # Orphaned, so init reaps it and --stop sees it go.
+        pid = int(
+            subprocess.check_output(["sh", "-c", "sleep 60 >/dev/null & echo $!"])
+        )
+        self.addCleanup(
+            lambda: subprocess.run(["kill", "-9", str(pid)], capture_output=True)
+        )
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            (self.app.home / "web.json").write_text(
+                json.dumps(
+                    {"pid": pid, "port": port, "url": f"http://127.0.0.1:{port}"}
+                )
+            )
+            self.app.cli("web", "--stop")
+        with self.assertRaises(ProcessLookupError, msg="--stop left a busy server"):
+            os.kill(pid, 0)
+
     def test_html_revalidation_tracks_content_not_packaged_mtime(self):
         index = self.app.workspace / "index.html"
         first = b"<!doctype html><p>web fixture one</p>"

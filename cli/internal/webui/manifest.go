@@ -2,6 +2,8 @@ package webui
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -116,7 +118,8 @@ func WriteManifest(path string, manifest Manifest) error {
 	return os.Rename(name, path)
 }
 
-// ManifestAlive reports whether the recorded process exists and answers its URL.
+// ManifestAlive reports whether the recorded process exists and listens on its
+// URL. A server that takes its connection but answers late is busy, not dead.
 func ManifestAlive(manifest Manifest) bool {
 	if manifest.PID <= 0 || manifest.URL == "" {
 		return false
@@ -128,7 +131,8 @@ func ManifestAlive(manifest Manifest) bool {
 	client := &http.Client{Timeout: 250 * time.Millisecond}
 	response, err := client.Get(manifest.URL)
 	if err != nil {
-		return false
+		var netErr net.Error
+		return errors.As(err, &netErr) && netErr.Timeout()
 	}
 	response.Body.Close()
 	return true
