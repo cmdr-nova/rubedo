@@ -656,7 +656,13 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
     def test_a_remote_sessions_memory_is_the_daemons_and_links_with_a_local_one(self):
         remote = f"fakehost:{self.project}"
         session = self.create(remote)["id"]
-        self.cell(session, "memory.append('the gate runs on fakehost')")
+        result = self.cell(
+            session,
+            "memory.append('the gate runs on fakehost')\nimport sys\nsys.executable",
+        )
+        alias = self.remote_home / ".albedo-remote" / "bin" / "albedo-kernel"
+        self.assertEqual(result["value"], repr(str(alias)))
+        self.assertTrue(alias.is_symlink())
         slug = re.sub(r"[^A-Za-z0-9]", "-", remote)
         written = self.app.home / "memories" / slug / "memory.md"
         self.assertEqual(written.read_text(), "the gate runs on fakehost\n")

@@ -16,6 +16,9 @@ kernel), `albedo-zygote` (fork parent), `albedo-signal` (process-group stops),
 `albedo-verifier` (agent gate), `albedo-hook` (hook commands), `albedo-watchdog`
 (browser cleanup), and `albedo-colab` (websocket proxy).
 
+Remote bridges put kernel aliases in `~/.albedo-remote/bin`, beside the staged
+bundles and run directories, without setting `ALBEDO_HOME` on the remote host.
+
 Aliases are atomically refreshed when Python changes. If they cannot be written,
 launch uses the original interpreter. Arguments and script paths are unchanged.
 Linux forks rename themselves to `albedo-spare`, then `albedo-kernel` on adoption.

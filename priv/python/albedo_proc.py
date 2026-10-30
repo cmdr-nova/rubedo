@@ -26,7 +26,7 @@ PROBE_INTERVAL = 0.02
 LIBC = ctypes.CDLL(None)
 
 
-def named_python(role: str) -> str:
+def named_python(role: str, home: str | None = None) -> str:
     """Return a role alias for this interpreter, or its path if linking fails."""
     executable = sys.executable
     if os.path.basename(executable).startswith("albedo-"):
@@ -34,7 +34,8 @@ def named_python(role: str) -> str:
             executable = os.readlink(executable)
         except OSError:
             pass
-    home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
+    if home is None:
+        home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
     path = os.path.abspath(os.path.join(home, "bin", "albedo-" + role))
     temporary = None
     try:

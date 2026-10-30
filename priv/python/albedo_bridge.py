@@ -70,7 +70,9 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
     with open(os.path.join(run_dir, "kernel.log"), "ab") as log:
         kernel = subprocess.Popen(
             [
-                albedo_proc.named_python("kernel"),
+                albedo_proc.named_python(
+                    "kernel", os.path.dirname(os.path.dirname(os.path.abspath(run_dir)))
+                ),
                 "-u",
                 KERNEL,
                 "--run",
