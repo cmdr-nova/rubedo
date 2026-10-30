@@ -79,7 +79,15 @@ def thinking(text):
 THOUGHTFUL = Reply(
     "text",
     events=[
-        chunk({"role": "assistant", "content": [thinking("six sevens")]}),
+        # Mistral's delta also carries fields the shared reducer does not read.
+        chunk(
+            {
+                "role": "assistant",
+                "content": [thinking("six sevens")],
+                "index": 0,
+                "tool_call_id": None,
+            }
+        ),
         chunk({"content": [thinking(" are 42"), {"type": "text", "text": "It is "}]}),
         chunk({"content": "42."}),
         chunk(
