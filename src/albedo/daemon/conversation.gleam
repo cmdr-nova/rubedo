@@ -17,6 +17,7 @@ import albedo/daemon/usage
 import albedo/harness/cache_fade
 import albedo/harness/extensions/python/cell_storage
 import albedo/harness/extensions/python/cells as journal
+import albedo/harness/extensions/skills/catalog as skills
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
@@ -1300,14 +1301,17 @@ fn is_assistant_row(input: types.Input) -> Bool {
 }
 
 /// The newest message a person wrote. Notes are the daemon talking and mail
-/// comes from other agents or outside, so neither names a session.
+/// comes from other agents or outside, so neither names a session. A slash
+/// activation of a skill reads as the command the person typed, not the
+/// prompt it submitted.
 pub fn latest_user(inputs: List(types.Input)) -> Option(String) {
   list.fold(inputs, None, fn(latest, input) {
     case input {
       types.User(text) | types.UserImage(text, _) -> {
         let text = note.without_trailing(text)
         case notice.is_notice(text), note.parse(text), mail.is_mail(text) {
-          False, None, False -> Some(text)
+          False, None, False ->
+            Some(skills.activation_line(text) |> option.unwrap(text))
           _, _, _ -> latest
         }
       }

@@ -286,6 +286,23 @@ pub fn activation_loaded(activation: Activation) -> Load {
 /// `activation_prompt` wrote; None for any other user input. Activations
 /// from before scope was recorded read as an empty scope.
 pub fn activation_load(prompt: String) -> Option(Load) {
+  activation_fields(prompt) |> option.map(fn(fields) { fields.0 })
+}
+
+/// What the user typed for a slash activation, `/<command> <arguments>`, read
+/// back from its prompt: the text that names the session and previews it.
+pub fn activation_line(prompt: String) -> Option(String) {
+  activation_fields(prompt)
+  |> option.map(fn(fields) {
+    let #(load, arguments) = fields
+    case arguments {
+      "" -> command_name(load.name)
+      _ -> command_name(load.name) <> " " <> arguments
+    }
+  })
+}
+
+fn activation_fields(prompt: String) -> Option(#(Load, String)) {
   case string.split_once(prompt, "\n") {
     Ok(#(head, body)) if head <> "\n" == activation_preamble ->
       json.parse(body, {
@@ -293,9 +310,11 @@ pub fn activation_load(prompt: String) -> Option(Load) {
         use name <- decode.field("name", decode.string)
         use source <- decode.field("source", decode.string)
         use scope <- decode.optional_field("scope", "", decode.string)
+        use arguments <- decode.optional_field("arguments", "", decode.string)
+        let fields = #(Load(name, scope, source), arguments)
         case kind {
-          "skill_activation" -> decode.success(Load(name, scope, source))
-          _ -> decode.failure(Load("", "", ""), "skill activation")
+          "skill_activation" -> decode.success(fields)
+          _ -> decode.failure(fields, "skill activation")
         }
       })
       |> option.from_result

@@ -254,6 +254,24 @@ class SkillLoadTests(unittest.TestCase):
         self.app.prompt(self.session, "use the demo skill").close()
         self.app.idle(self.session)
 
+    def activate(self, arguments):
+        """Runs /demo as the person would, through a skill input."""
+        with self.app.api(f"/sessions/{self.session}/catalog?kind=skills") as response:
+            discovery = json.load(response)["discovery"]
+        candidate = next(r for r in discovery["candidates"] if r["title"] == "demo")
+        with self.app.api(
+            f"/sessions/{self.session}/inputs/{operation_id()}",
+            {
+                "kind": "skill",
+                "candidate_id": candidate["id"],
+                "catalog_revision": discovery["revision"],
+                "arguments": arguments,
+            },
+            method="PUT",
+        ):
+            pass
+        self.app.idle(self.session)
+
     def traces(self):
         return [
             part["trace"]
@@ -305,21 +323,7 @@ class SkillLoadTests(unittest.TestCase):
             [{"kind": "skill", "target": "demo", "skill": expected}],
         )
         # a user's slash activation names the skill in its own entry
-        with self.app.api(f"/sessions/{self.session}/catalog?kind=skills") as response:
-            discovery = json.load(response)["discovery"]
-        candidate = next(r for r in discovery["candidates"] if r["title"] == "demo")
-        with self.app.api(
-            f"/sessions/{self.session}/inputs/{operation_id()}",
-            {
-                "kind": "skill",
-                "candidate_id": candidate["id"],
-                "catalog_revision": discovery["revision"],
-                "arguments": "go",
-            },
-            method="PUT",
-        ):
-            pass
-        self.app.idle(self.session)
+        self.activate("go")
 
         def user_skill():
             return [
@@ -344,3 +348,9 @@ class SkillLoadTests(unittest.TestCase):
         self.assertEqual(len(self.skill_activities(self.traces()[1])), 1)
         self.assertEqual(user_skill(), [{"name": "demo", **expected}])
         self.assertEqual([row["name"] for row in self.loads()], ["demo"])
+
+    def test_a_slash_activation_names_the_session_by_its_command(self):
+        self.activate("how other daemons stream zstd")
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            session = json.load(response)
+        self.assertEqual(session["name"], "/demo how other daemons stream zstd")
