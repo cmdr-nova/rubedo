@@ -8,6 +8,7 @@
   import { shortcut, typing } from './keys';
   import { layout } from './layout.svelte';
   import { busy } from './live.svelte';
+  import { prefs } from './prefs.svelte';
   import { sessions } from './sessions.svelte';
   import { deleteTerminal } from './terminals.svelte';
   import ArtifactView from './views/ArtifactView.svelte';
@@ -18,8 +19,8 @@
   // A session opened full-screen from the rail: zen mode. The chat is the one
   // thing fully lit; the header and the composer's chips rest dim until
   // reached for. What the work makes (a page, a turn's changes, a job's
-  // output, a shell) lands on a desk on the left, kept as quiet tabs for the
-  // sitting. Escape only hides: the desk, then the chat; a tab goes by its ×.
+  // output, a shell) lands on a desk beside it (right of the chat unless
+  // `prefs.deskLeft`), kept as quiet tabs for the sitting. Escape only hides: the desk, then the chat; a tab goes by its ×.
   let { sessionId }: { sessionId: string } = $props();
   const session = $derived(sessions.byId.get(sessionId));
 
@@ -36,6 +37,7 @@
   let body = $state<HTMLElement>();
   let dragging = $state(false);
   const panel = $derived(tabs.find((tab) => keyOf(tab) === current) ?? null);
+  const right = $derived(!prefs.deskLeft);
 
   $effect(() => () => sessions.clearReading(sessionId));
   $effect(() => {
@@ -89,7 +91,7 @@
     handle.setPointerCapture(event.pointerId);
     dragging = true;
     const box = body.getBoundingClientRect();
-    const move = (moved: PointerEvent) => (share = clamp((moved.clientX - box.left) / box.width));
+    const move = (moved: PointerEvent) => (share = clamp((right ? box.right - moved.clientX : moved.clientX - box.left) / box.width));
     const done = () => {
       dragging = false;
       localStorage.setItem(SHARE_KEY, String(share));
@@ -105,7 +107,9 @@
   function nudge(event: KeyboardEvent) {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    share = clamp(share + (event.key === 'ArrowRight' ? 0.04 : -0.04));
+    // The arrow pointing away from the desk widens it.
+    const wider = (event.key === 'ArrowRight') !== right;
+    share = clamp(share + (wider ? 0.04 : -0.04));
     localStorage.setItem(SHARE_KEY, String(share));
   }
 
@@ -119,8 +123,8 @@
       if (tabs.length) shown = !shown;
       return;
     }
-    // A field and an open menu keep their Escape.
-    if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
+    // A field, an open menu and a pane over the chat keep their Escape.
+    if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
     if (root?.querySelector('.menu.open, [role="dialog"]')) return;
     event.preventDefault();
     if (panel && shown) shown = false;
@@ -144,7 +148,7 @@
   </svg>
 {/snippet}
 
-<div class="focus" class:dragging bind:this={root} role="dialog" aria-modal="true" aria-label={session?.name || 'session'}>
+<div class="focus" class:dragging class:right bind:this={root} role="dialog" aria-modal="true" aria-label={session?.name || 'session'}>
   <header>
     <button class="icon" aria-label="back to the board" title="back to the board (Esc)" onclick={() => layout.unfocus()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -324,6 +328,13 @@
     flex: 1;
     min-height: 0;
   }
+  /* On the right, the desk comes after the chat. */
+  .right .body {
+    flex-direction: row-reverse;
+  }
+  .right .desk-toggle svg {
+    transform: scaleX(-1);
+  }
   /* The desk: a sheet set into the surface, inset from the window's edges. */
   .desk {
     display: flex;
@@ -342,10 +353,14 @@
   .desk.hidden {
     display: none;
   }
+  .right .desk {
+    margin: 0 12px 12px 0;
+    --from: 12px;
+  }
   @keyframes desk-in {
     from {
       opacity: 0;
-      transform: translateX(-12px);
+      transform: translateX(var(--from, -12px));
     }
   }
   .tabs {
@@ -489,6 +504,13 @@
     flex-direction: column;
     min-width: 360px;
     min-height: 0;
+  }
+  /* Beside the desk the chat keeps a little more air at the window's edge. */
+  .desk ~ main {
+    padding-right: 8px;
+  }
+  .right .desk ~ main {
+    padding: 0 0 0 8px;
   }
   .gone {
     margin: 20px;

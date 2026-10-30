@@ -32,7 +32,8 @@
       const target = event.target as HTMLElement;
       if (!pane?.contains(target) && !target.closest('[data-about-toggle]')) onclose();
     };
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && onclose();
+    // Marked as taken, so the full-screen chat under the pane keeps its own state.
+    const key = (event: KeyboardEvent) => event.key === 'Escape' && (event.preventDefault(), onclose());
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', key);
     return () => {

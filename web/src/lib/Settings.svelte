@@ -41,7 +41,8 @@
       const target = event.target as HTMLElement;
       if (!pane?.contains(target) && !target.closest('[data-settings-toggle]')) onclose();
     };
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && onclose();
+    // Marked as taken, so the full-screen chat under the pane keeps its own state.
+    const key = (event: KeyboardEvent) => event.key === 'Escape' && (event.preventDefault(), onclose());
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', key);
     pane?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -305,6 +306,13 @@
         <span class="note">the sidebar sits on the right, and search and settings move to the left of the top bar.</span>
       </span>
       <input type="checkbox" role="switch" bind:checked={prefs.sidebarRight} />
+    </label>
+    <label class="toggle">
+      <span>
+        <span class="label">zen desk on the left</span>
+        <span class="note">a session full screen keeps the chat on the left and what it makes on a desk to its right. turn this on to swap them.</span>
+      </span>
+      <input type="checkbox" role="switch" bind:checked={prefs.deskLeft} />
     </label>
     <label class="toggle">
       <span>
