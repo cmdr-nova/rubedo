@@ -443,7 +443,8 @@ handshake(S, Port, First) ->
     Attach = #{attach => #{kernel => maps:get(kernel, S), token => maps:get(token, S),
                            ack => maps:get(in, S), grace => maps:get(grace, S)}},
     _ = [send_port(Port, Frame) || Frame <- First ++ [json:encode(Attach)]],
-    S#{port => Port, acked => maps:get(in, S)}.
+    S#{port => Port, acked => maps:get(in, S), greeted => false,
+       hello_by => erlang:monotonic_time(millisecond) + albedo_clock:delay(?REATTACH_MAX_MS)}.
 
 %% Owns a local kernel's socket for Owner and speaks as a bridge port would:
 %% {self(), {data, Frame}} and {self(), {exit_status, Status}} go out,
@@ -530,7 +531,7 @@ python_files(Root, Dir) ->
 %% Plugin setup can call the host or start a job before the ready handshake.
 %% Keep admission and ownership responsive through the same absolute boot deadline.
 startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
-    After = max(1, Deadline - erlang:monotonic_time(millisecond)),
+    After = max(1, hello_deadline(S, Mode, Deadline) - erlang:monotonic_time(millisecond)),
     receive
         {Port, {data, Data}} when byte_size(Data) =< 8388608 ->
             case wire(Data, S) of
@@ -582,6 +583,7 @@ startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
         {'DOWN', _, process, _, _} -> startup_fail(S, Parent, Ref, lost)
     after After ->
         case Mode of
+            attach when map_get(greeted, S) =:= false, map_get(remote, S) =:= none -> no_hello_at_attach(S, Parent, Ref);
             attach -> unreachable(S, Parent, Ref, startup_timeout);
             start -> startup_fail(S, Parent, Ref, {unavailable, <<"python startup timed out">>})
         end
@@ -627,8 +629,9 @@ observation_value(S) ->
     Count = maps:size(Jobs) + maps:get(external, S, 0),
     JobIds = lists:sublist(lists:sort(maps:keys(Jobs)), 200),
     Unlisted = max(0, maps:get(awaited_external, S, 0) - length([J || J = #{service := false} <- Remote])),
-    {observation, maps:get(kernel, S), Build, maps:get(port, S) =/= none, Stale, Count, JobIds,
-     job_summaries(Jobs, Remote), Unlisted}.
+    Busy = maps:get(busy, S, false),
+    {observation, maps:get(kernel, S), Build, maps:get(port, S) =/= none andalso not Busy, Stale, Count, JobIds,
+     job_summaries(Jobs, Remote), Unlisted, Busy}.
 
 %% A kernel on record that did not answer this attach and was not proved
 %% gone: the session gets it at once, reattaching, and the attach goes on in
@@ -637,6 +640,18 @@ unreachable(S = #{port := Port}, Parent, Ref, Reason) ->
     close_port(Port),
     log({kernel_unreachable_at_attach, maps:get(kernel, S), Reason}),
     detached_start(S#{port => none}, Parent, Ref).
+
+%% A local kernel that accepted the attach but sent no hello: one whose process
+%% is gone is gone, a stopped one is unreachable, and a busy one is handed to
+%% the session as is, its hello still awaited on this connection.
+no_hello_at_attach(S, Parent, Ref) ->
+    case held_up(S) of
+        gone -> startup_fail(S, Parent, Ref, lost);
+        stopped -> unreachable(S, Parent, Ref, stopped);
+        busy ->
+            log({kernel_busy_at_attach, maps:get(kernel, S)}),
+            started(await_hello(S#{busy => true}), Parent, Ref)
+    end.
 
 detached_start(S, Parent, Ref) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
@@ -887,17 +902,17 @@ loop(S = #{port := Port, active := Active}) ->
         interrupt -> loop(interrupt_active(S, <<"cancelled">>));
         {deadline, Ref} ->
             case Active of
-                {_, Ref, _, _, _} when Port =:= none ->
+                {_, Ref, _, _, _} when Port =:= none; map_get(busy, S) =:= true ->
                     %% Nobody can hear the cell right now. It keeps running; the
-                    %% interrupt waits in the outbox and its result is journaled
-                    %% when it arrives.
+                    %% interrupt waits in the outbox (or the busy kernel's socket)
+                    %% and its result is journaled when it arrives.
                     loop(answer_detached(interrupt_active(S, <<"deadline">>)));
                 {_, Ref, _, _, _} -> loop(interrupt_active(S, <<"deadline">>));
                 _ -> loop(S)
             end;
         {kill, Ref} ->
             case Active of
-                {_, Ref, _, _, _} when Port =:= none -> loop(answer_detached(S));
+                {_, Ref, _, _, _} when Port =:= none; map_get(busy, S) =:= true -> loop(answer_detached(S));
                 {From, Ref, _, Caller, _} ->
                     %% A forced stop loses the execution; its groups are supervised
                     %% before the caller is answered, so the kernel is gone by then.
@@ -917,6 +932,7 @@ loop(S = #{port := Port, active := Active}) ->
         {Port, {data, _}} when Port =/= none -> abandon(S);
         {Port, {exit_status, Status}} when Port =/= none -> bridge_lost(S, Status);
         reattach when Port =:= none -> reattach(S);
+        {hello_timeout, Port} when Port =/= none, map_get(greeted, S) =:= false -> no_hello(S);
         flush_ack -> loop(flush_ack(S));
         {host_reply, Id, Reply} -> loop(host_reply(Id, Reply, S));
         {ask_timeout, Rid} ->
@@ -967,7 +983,7 @@ loop(S = #{port := Port, active := Active}) ->
 bridge_lost(S, ?GONE) -> abandon(notice(S, S#{port => none, exited => true}));
 bridge_lost(S, _) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
-    Lost = lost_at(S#{port => none}),
+    Lost = lost_at(S#{port => none, busy => false}),
     loop(notice(S, Lost)).
 
 %% When a remote kernel's connection dropped, its grace started at the
@@ -986,10 +1002,11 @@ reattach(S = #{remote := {some, _}, give_up := GiveUp}) when is_integer(GiveUp) 
         true -> expire(S);
         false -> attach_again(S)
     end;
-%% Out of tries without proof the kernel is gone: let it go as a detach does,
-%% keeping its record, so its own grace ends it or the next open attaches.
+%% Out of tries without proof the kernel is gone: its record becomes an
+%% orphan, so the session's next open boots a fresh kernel and the
+%% maintenance sweep ends this one at the idle limit.
 reattach(S = #{retries := Tries}) when Tries >= ?REATTACH_TRIES ->
-    log({kernel_unreachable, maps:get(kernel, S)}),
+    log({kernel_unreachable, maps:get(kernel, S), link_orphan(S)}),
     release(S),
     nil;
 reattach(S) -> attach_again(S).
@@ -1012,13 +1029,83 @@ release(S) ->
 
 attach_again(S = #{retries := Tries}) ->
     case open_bridge(S, attach) of
-        {ok, S1} -> loop(notice(S, S1#{retries => Tries + 1}));
+        {ok, S1} -> loop(notice(S, await_hello(S1#{retries => Tries + 1})));
         {error, Reason} ->
             log({bridge_failed, detail(Reason)}),
             S1 = S#{retries => Tries + 1},
             albedo_clock:send_after(backoff(S1), self(), reattach),
             loop(S1)
     end.
+
+%% No hello on an open local connection. A kernel whose process is gone is let
+%% go as one the bridge found gone; a stopped one counts as a failed try, so
+%% its tries run out; a busy one (a long call holding the GIL, say) is waited
+%% for on this connection without spending tries, since ending it would lose
+%% its computation. Reset is what replaces a kernel that never comes back.
+no_hello(S = #{port := Port}) ->
+    case held_up(S) of
+        gone -> close_port(Port), bridge_lost(S, ?GONE);
+        stopped -> close_port(Port), bridge_lost(S, no_hello);
+        busy -> loop(notice(S, await_hello(S#{busy => true})))
+    end.
+
+%% What the recorded process is doing: gone, stopped (stopped or a zombie),
+%% or busy (anything else, including a state that could not be read).
+held_up(#{target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
+    case process_state(Pid) of
+        gone -> gone;
+        State when State =:= $T; State =:= $t; State =:= $Z -> stopped;
+        _ -> busy
+    end;
+held_up(_) -> busy.
+
+%% The process state letter, from /proc on Linux and ps elsewhere.
+process_state(Pid) ->
+    case file:read_file("/proc/" ++ integer_to_list(Pid) ++ "/stat") of
+        {ok, Stat} ->
+            %% The command name in parentheses may itself hold spaces or ")".
+            [_, After] = string:split(Stat, <<")">>, trailing),
+            case string:trim(After, leading) of
+                <<State, _/binary>> -> State;
+                _ -> unknown
+            end;
+        {error, enoent} ->
+            case filelib:is_dir("/proc/self") of
+                true -> gone;
+                false -> ps_state(Pid)
+            end;
+        {error, _} -> unknown
+    end.
+
+ps_state(Pid) ->
+    try open_port({spawn_executable, "/bin/ps"},
+                  [binary, exit_status, hide, stderr_to_stdout,
+                   {args, ["-o", "state=", "-p", integer_to_list(Pid)]}]) of
+        Port -> ps_answer(Port, <<>>)
+    catch _:_ -> unknown
+    end.
+
+ps_answer(Port, Output) ->
+    receive
+        {Port, {data, Data}} -> ps_answer(Port, <<Output/binary, Data/binary>>);
+        {Port, {exit_status, 0}} ->
+            case string:trim(Output) of
+                <<State, _/binary>> -> State;
+                _ -> unknown
+            end;
+        {Port, {exit_status, _}} -> gone
+    after ?HELPER_WAIT -> close_port(Port), unknown
+    end.
+
+%% A local kernel greets at once; one that does not is looked at again after
+%% the longest backoff. A remote attach waits on ssh.
+await_hello(S = #{remote := none, port := Port}) ->
+    albedo_clock:send_after(?REATTACH_MAX_MS, self(), {hello_timeout, Port}),
+    S;
+await_hello(S) -> S.
+
+hello_deadline(#{remote := none, greeted := false, hello_by := By}, attach, Deadline) -> min(By, Deadline);
+hello_deadline(_, _, Deadline) -> Deadline.
 
 %% One message from the bridge, decoded and unwrapped.
 wire(Data, S) ->
@@ -1054,7 +1141,7 @@ flush_ack(S) -> S#{flush => none}.
 %% A (re)attach answered: drop what the kernel already has, resend the rest,
 %% and take its word for its identity and the jobs it still owns.
 hello(Hello, S0) ->
-    S = skew(Hello, acknowledged(Hello, S0#{retries => 0, give_up => none,
+    S = skew(Hello, acknowledged(Hello, S0#{retries => 0, give_up => none, greeted => true, busy => false,
         kernel_bundle => maps:get(<<"bundle">>, Hello, none)})),
     case S of
         %% Frames written for another protocol mean nothing to this kernel:
@@ -1202,7 +1289,8 @@ facts(S) ->
      maps:get(cells, S, 0),
      maps:get(quiescent, S, false),
      maps:get(bloated, S, false),
-     maps:get(target, S, none)}.
+     maps:get(target, S, none),
+     maps:get(busy, S, false)}.
 
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
     Seq = Out + 1,
@@ -1313,20 +1401,21 @@ remove_stop_caller(Caller, S) ->
 %% The Gleam link: the durable outbox and host-call ledger. A storage failure
 %% is logged and never stops the kernel; the frame still goes out. Once the
 %% store is gone (its owner died) there is nothing left to record.
-link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _}}, Seq, Frame) -> guarded(S, fun() -> Persist(Seq, Frame) end).
-link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
-link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _}}) ->
+link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame) -> guarded(S, fun() -> Persist(Seq, Frame) end).
+link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
+link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _}}) ->
     case guarded(S, Pending) of Frames when is_list(Frames) -> Frames; _ -> [] end.
-link_call(S = #{link := {link, _, _, _, Call, _, _, _, _}}, Id) ->
+link_call(S = #{link := {link, _, _, _, Call, _, _, _, _, _}}, Id) ->
     case guarded(S, fun() -> Call(Id) end) of
         State when State =:= fresh; State =:= answered; State =:= unknown -> State;
         _ -> fresh
     end.
-link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame) end).
-link_record(S = #{link := {link, _, _, _, _, _, Record, _, _}}, Fields) ->
+link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame) end).
+link_record(S = #{link := {link, _, _, _, _, _, Record, _, _, _}}, Fields) ->
     guarded(S, fun() -> Record(maps:filter(fun(_, V) -> V =/= nil end, Fields)) end).
-link_forget(S = #{link := {link, _, _, _, _, _, _, Forget, _}}) -> guarded(S, Forget).
-link_own(S = #{link := {link, _, _, _, _, _, _, _, Own}}, Groups) -> guarded(S, fun() -> Own(iolist_to_binary(Groups)) end).
+link_forget(S = #{link := {link, _, _, _, _, _, _, Forget, _, _}}) -> guarded(S, Forget).
+link_own(S = #{link := {link, _, _, _, _, _, _, _, Own, _}}, Groups) -> guarded(S, fun() -> Own(iolist_to_binary(Groups)) end).
+link_orphan(S = #{link := {link, _, _, _, _, _, _, _, _, Orphan}}) -> guarded(S, Orphan).
 
 guarded(#{owner := Owner}, Fun) ->
     case is_process_alive(Owner) of

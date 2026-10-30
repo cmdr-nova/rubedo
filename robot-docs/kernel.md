@@ -646,10 +646,33 @@ Kernels stay resident while their session uses them. A resting session releases 
   socket that refuses the connection for another reason, an invalid
   handshake, no hello within the startup window) logs
   `kernel_unreachable_at_attach` with the reason, hands the session the kernel
-  as reattaching, and keeps attaching in the background. a local kernel still
-  unreachable after the 40 tries is let go like a detach (`kernel_unreachable`
-  in the log): its record stays, its own grace ends it, or the next open
-  attaches to it. a failed boot or proven-gone attach logs
+  as reattaching, and keeps attaching in the background. a local attach that
+  gets no hello within 2 s looks at the recorded pid's state (`/proc/<pid>/stat`
+  on linux, `ps -o state=` elsewhere): no such process is proof of absence
+  and takes the gone path; a stopped (`T`) or zombie (`Z`) one counts as a
+  failed try; anything else is busy (a call holding the GIL, say). a busy
+  kernel is waited for on that connection without spending tries, looked at
+  again every 2 s: ending it would lose its computation, and reset is what
+  replaces one that never answers. while busy the kernel facts state is
+  `busy`, the session stream gets one note ("the python kernel is busy and
+  has not answered since the daemon restarted; reset replaces it"), a cell
+  whose deadline passes meanwhile is answered as detached with that reason,
+  and the model gets no history note, since nothing was lost. a local kernel still unreachable
+  after the 40 tries is orphaned (`kernel_unreachable` in the log): its row
+  moves from `kernel_links` to `kernel_orphans` (pid/pgid/leader, run
+  directory, job groups, when), the cell waiting on it hears `lost`, and the
+  session's next open boots a fresh kernel at once, so only the first open
+  waits on the old one. the maintenance sweep ends an orphan once it has been
+  one for `ALBEDO_IDLE_SECONDS` (scaled like the sweep's timer): the signal
+  ladder on its process group and job groups (SIGTERM, then SIGKILL, which
+  also ends a stopped process), then its run directory goes (`kernel orphan
+  <id>: ended` in the log). past 64 orphans the oldest go at the next sweep;
+  a failed stop keeps the row for the next one. orphans outlive a restart,
+  and `link.disown` drops another home's. the fresh kernel's first turn tells
+  the model the previous kernel could not be reached and its variables and
+  jobs are not available in this one, naming the jobs left in it. a remote
+  kernel keeps its expiry: once its grace has surely passed it has ended
+  itself, and its host is out of reach anyway. a failed boot or proven-gone attach logs
   `kernel_startup_failed` before it is reaped. a port owner attaching after a restart starts from
   the record's pid/pgid/leader and groups, so a kernel that died hard while
   nobody was attached still has its process group and its jobs' groups

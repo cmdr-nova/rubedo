@@ -1,5 +1,6 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
+import albedo/clock
 import albedo/daemon/image
 import albedo/daemon/store
 import albedo/harness/extensions/python/link
@@ -52,6 +53,9 @@ pub type Observation {
     /// Awaited remote jobs the remote plugin counted but did not list, which
     /// leaves them out of `running_jobs`.
     awaited_remote_jobs: Int,
+    /// Connected after a restart, but the kernel has not said hello: it is
+    /// running something that holds it (not stopped, not gone).
+    busy: Bool,
   )
 }
 
@@ -422,6 +426,43 @@ pub fn stop_recorded_instance(
   link.forget(store, record)
 }
 
+/// End the kernels orphaned for at least the idle limit (scaled like the
+/// sweep's timer), and any past the newest `link.orphans_kept` now: the
+/// signal ladder on the recorded kernel and job groups, then the run
+/// directory. A failed stop keeps the orphan for the next sweep, unless it is
+/// past the cap.
+pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
+  let now = clock.system_ms()
+  let limit = clock.delay_ms(idle_ms)
+  link.orphans(store)
+  |> list.index_map(fn(orphan, index) {
+    let #(record, orphaned_at) = orphan
+    let surplus = index >= link.orphans_kept
+    case surplus || now - orphaned_at >= limit {
+      False -> Nil
+      True -> {
+        let stopped = stop_recorded_native(record, None)
+        io.println_error(
+          "kernel orphan "
+          <> record.kernel
+          <> case stopped {
+            Ok(_) -> ": ended"
+            Error(reason) -> ": could not be ended: " <> reason
+          },
+        )
+        case stopped, surplus {
+          Error(_), False -> Nil
+          _, _ -> {
+            let _ = link.forget_orphan(store, record)
+            Nil
+          }
+        }
+      }
+    }
+  })
+  Nil
+}
+
 /// Let go of the kernel without ending it, as a daemon that is shutting down
 /// does: it keeps its namespace and jobs for its grace period, and the next
 /// `open` for its session attaches to it again.
@@ -529,8 +570,9 @@ pub type Opened {
   /// The recorded kernel answered: its namespace is the one the session left.
   Attached
   /// A new kernel booted. `lost_jobs` are the `#(id, command)` the recorded
-  /// one was running when it was found gone, which ended with it.
-  Booted(lost_jobs: List(#(String, String)))
+  /// one was running when it was found gone, which ended with it, or, when
+  /// `unreachable`, when no attach could reach it: it was orphaned instead.
+  Booted(lost_jobs: List(#(String, String)), unreachable: Bool)
 }
 
 /// The session's kernel: the one it recorded, attached again, when that one
@@ -586,10 +628,13 @@ fn open_inner(
   case reattach(store, session, cwd, modules, boot) {
     Ok(kernel) -> Ok(#(kernel, Attached))
     Error(Nil) -> {
-      // Read first: the new kernel's record clears what this holds.
-      let lost_jobs = link.lost(store, session)
+      // Read first: the new kernel's record clears what these hold.
+      let #(lost_jobs, unreachable) = case link.orphaned(store, session) {
+        Some(jobs) -> #(jobs, True)
+        None -> #(link.lost(store, session), False)
+      }
       boot_fresh(store, session, cwd, modules, runs, boot, False)
-      |> result.map(fn(value) { #(value.0, Booted(lost_jobs)) })
+      |> result.map(fn(value) { #(value.0, Booted(lost_jobs, unreachable)) })
     }
   }
 }

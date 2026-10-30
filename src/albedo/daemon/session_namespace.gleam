@@ -81,8 +81,17 @@ pub fn announce_kernel(
     Some(kernel) ->
       case held_observation(state, kernel) {
         Error(_) -> state
-        Ok(observed) ->
-          session_state.announce_kernel(state, kernel_facts(observed))
+        Ok(observed) -> {
+          let facts = kernel_facts(observed)
+          let was_busy =
+            option.map(state.announced_kernel, fn(previous) { previous.state })
+            == Some("busy")
+          let state = session_state.announce_kernel(state, facts)
+          case facts.state == "busy" && !was_busy {
+            True -> session_state.emit(state, view.note("daemon", busy_text))
+            False -> state
+          }
+        }
       }
   }
 }
@@ -164,10 +173,11 @@ fn held_observation(
       Ok(KernelObservation(
         Some(observed.instance_id),
         observed.build,
-        case state.booting, observed.linked {
-          Some(_), _ -> "booting"
-          None, True -> "attached"
-          None, False -> "reattaching"
+        case state.booting, observed.linked, observed.busy {
+          Some(_), _, _ -> "booting"
+          None, True, _ -> "attached"
+          None, False, True -> "busy"
+          None, False, False -> "reattaching"
         },
         stage,
         observed.stale,
@@ -182,6 +192,9 @@ fn held_observation(
       }
   }
 }
+
+const busy_text =
+  "the python kernel is busy and has not answered since the daemon restarted; reset replaces it"
 
 fn preparation_stage(workspace: String, preparing: Bool) -> Option(String) {
   case preparing, location.parse(workspace) {
@@ -335,6 +348,34 @@ fn ended_counts(jobs: List(a), cells: List(b)) -> String {
   }
 }
 
+/// The notice for a kernel booted because the previous one could not be
+/// reached: the previous one still runs until the daemon ends it, so its
+/// jobs are named as left behind, not stopped.
+fn unreachable_notice(
+  revived: Result(python.Saved, python.Error),
+  jobs: List(String),
+  cells: List(#(String, String)),
+) -> String {
+  "<system-note>The previous python kernel could not be reached, so this is a new one; its variables and jobs are not available in it."
+  <> case revived {
+    Ok(saved) if saved.names != [] ->
+      " These variables were restored from an earlier save on disk: "
+      <> names(saved.names)
+      <> "."
+    _ -> ""
+  }
+  <> case jobs {
+    [] -> ""
+    _ ->
+      " Jobs left in the unreachable kernel: " <> string.join(jobs, ", ") <> "."
+  }
+  <> ended_clauses([], cells, "the restart")
+  <> "</system-note>"
+}
+
+const unreachable_text =
+  "python kernel could not be reached; a new one started without its variables and jobs"
+
 /// The reset notice; it names the jobs and cells the reset ended, if any.
 fn lost_notice_for(
   jobs: List(String),
@@ -444,7 +485,8 @@ fn adopted_origin(
     runtime_state.Resumed -> resumed(state, kernel)
     runtime_state.Upgraded(carried) -> upgraded(state, kernel, carried)
     runtime_state.Kept -> session_state.State(..state, kernel: Some(kernel))
-    runtime_state.Fresh(lost_jobs) -> revive(state, kernel, lost_jobs)
+    runtime_state.Fresh(lost_jobs, unreachable) ->
+      revive(state, kernel, lost_jobs, unreachable)
   }
 }
 
@@ -665,6 +707,7 @@ fn revive(
   state: session_state.State(message),
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
+  unreachable: Bool,
 ) -> session_state.State(message) {
   case state.notice, state.history {
     Some(notice), _ if notice == lost_notice ->
@@ -675,7 +718,7 @@ fn revive(
     _, Some(entries) ->
       case list.any(entries, fn(entry) { is_tool_output(entry.input) }) {
         False -> session_state.State(..state, kernel: Some(kernel))
-        True -> revive_saved(state, kernel, lost_jobs)
+        True -> revive_saved(state, kernel, lost_jobs, unreachable)
       }
   }
 }
@@ -691,6 +734,7 @@ fn revive_saved(
   state: session_state.State(message),
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
+  unreachable: Bool,
 ) -> session_state.State(message) {
   let #(state, ended) = end_unfinished(state)
   let jobs = list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
@@ -701,6 +745,13 @@ fn revive_saved(
   // A namespace saved with no variables came back whole too: only a state
   // that could not be read means the variables are lost.
   case revived {
+    _ if unreachable ->
+      adopted(
+        state,
+        kernel,
+        Some(unreachable_notice(revived, jobs, ended)),
+        unreachable_text,
+      )
     Ok(saved) ->
       adopted(
         state,

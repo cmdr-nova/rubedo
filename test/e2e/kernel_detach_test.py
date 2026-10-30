@@ -12,7 +12,7 @@ import os
 import signal
 import sqlite3
 import subprocess
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 import time
 import unittest
@@ -32,6 +32,12 @@ def bridges(home):
         for line in listing.splitlines()
         if "albedo_bridge.py" in line and str(home) in line
     ]
+
+
+def kill(*pids):
+    for pid in pids:
+        with suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
 
 
 # A live job keeps an idle kernel from being released between turns, as a
@@ -159,6 +165,131 @@ class KernelDetachTests(unittest.TestCase):
         socket_path.chmod(0o600)
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
         self.assertEqual(after["value"], f"(42, {kernel})")
+
+    def orphaned_and_reaped(self, unreachable):
+        """Restart with the kernel made unreachable by `unreachable(pid,
+        run_dir)` and check the whole fallback: the old kernel is orphaned
+        once its tries run out, the session gets a fresh kernel that tells the
+        model what it lost, and the old kernel and its job are ended at the
+        idle limit."""
+        started = self.cell(
+            HOLD + "import asyncio, os\nawait asyncio.sleep(0.3)\n"
+            "(os.getpid(), hold.process.pid, hold.id)"
+        )
+        kernel, job, handle = ast.literal_eval(started["value"])
+        # A stopped kernel never ends by itself: never leave one behind.
+        self.addCleanup(kill, kernel, job)
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            kernel_id, run_dir = db.execute(
+                "SELECT kernel, run_dir FROM kernel_links WHERE session=?",
+                (self.session,),
+            ).fetchone()
+
+        def prepare(app):
+            unreachable(kernel, Path(run_dir))
+            # 40 tries take about 2 s; the idle limit is 10 s after them.
+            app.env.update(ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400")
+
+        self.app.restart(prepare=prepare)
+        log = self.app.home / "daemon.log"
+        harness.wait_until(
+            lambda: "{kernel_unreachable," in log.read_text(),
+            30,
+            "the daemon never gave up on the unreachable kernel",
+        )
+
+        self.cells.append("import os\nos.getpid()")
+        self.app.prompt(self.session, "run it").close()
+        self.app.idle(self.session)
+        prompt = self.last_prompt()
+        self.assertIn("The previous python kernel could not be reached", prompt)
+        self.assertIn(
+            f"Jobs left in the unreachable kernel: {handle} (sleep 120)", prompt
+        )
+        fresh = int(self.cell("import os\nos.getpid()")["value"])
+        self.assertNotEqual(fresh, kernel)
+        self.assertTrue(alive(kernel), "the orphan was ended before the idle limit")
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            orphans = db.execute("SELECT pid FROM kernel_orphans").fetchall()
+        self.assertEqual(orphans, [(kernel,)])
+
+        harness.wait_until(
+            lambda: not alive(kernel) and not alive(job),
+            30,
+            "the orphaned kernel or its job outlived the idle limit",
+        )
+        harness.wait_until(
+            lambda: f"kernel orphan {kernel_id}: ended" in log.read_text(),
+            10,
+            "the orphan was not reaped by the daemon",
+        )
+        self.assertFalse(Path(run_dir).exists())
+        # The reap ended the orphan and nothing else: the session still runs
+        # cells (its fresh kernel may have been released at rest since, which
+        # is the pool's ordinary release, not the reap).
+        reaps = [
+            line for line in log.read_text().splitlines() if "kernel orphan " in line
+        ]
+        self.assertEqual(reaps, [f"kernel orphan {kernel_id}: ended"])
+        after = self.cell("import os\nos.getpid()")
+        self.assertEqual(after["status"], "ok", after)
+        self.assertNotEqual(int(after["value"]), kernel)
+
+    @exclusive
+    def test_a_kernel_unreachable_for_every_try_is_replaced_and_reaped(self):
+        # connect(2) fails with EACCES on every try.
+        self.orphaned_and_reaped(lambda _, run_dir: (run_dir / "kernel.sock").chmod(0))
+
+    @exclusive
+    def test_a_stopped_kernel_is_replaced_and_reaped(self):
+        # The socket accepts, but a stopped kernel never says hello.
+        self.orphaned_and_reaped(lambda pid, _: os.kill(pid, signal.SIGSTOP))
+
+    @exclusive
+    def test_a_busy_kernel_at_restart_is_waited_for_not_orphaned(self):
+        """A kernel holding the GIL in C cannot say hello, but it is neither
+        stopped nor gone: the daemon waits for it without spending tries,
+        tells the person once that it is busy, and attaches to the same
+        process and namespace when it answers."""
+        gate = self.app.workspace / "busy-gate"
+        first = self.cell(
+            "import ctypes, os, threading, time\n"
+            "def hold():\n"
+            f"    while not os.path.exists({str(gate)!r}):\n"
+            "        time.sleep(0.05)\n"
+            "    ctypes.PyDLL(None).sleep(8)  # libc sleep, GIL held\n"
+            "threading.Thread(target=hold, daemon=True).start()\n"
+            "survivor = 41\nos.getpid()"
+        )
+        kernel = int(first["value"])
+
+        def prepare(app):
+            gate.touch()
+            # The 40 tries would take about 2 s; the GIL is held for 8.
+            app.env.update(ALBEDO_TEST_TIME_SCALE="40", ALBEDO_IDLE_SECONDS="400")
+
+        self.app.restart(prepare=prepare)
+        cursor = self.app.stream_page(self.session)
+        # Scaled to 90 s: the cell waits for the kernel to answer.
+        self.cell_timeout_ms = 3_600_000
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        self.assertEqual(after["value"], f"(42, {kernel})")
+        notes = [
+            event["data"]["text"]
+            for event in self.app.stream_page(self.session, cursor)["events"]
+            if event.get("type") == "note"
+        ]
+        busy = (
+            "the python kernel is busy and has not answered since the daemon restarted"
+        )
+        self.assertEqual(len([note for note in notes if busy in note]), 1, notes)
+        log = (self.app.home / "daemon.log").read_text()
+        self.assertIn("kernel_busy_at_attach", log)
+        self.assertNotIn("{kernel_unreachable,", log)
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM kernel_orphans").fetchone(), (0,)
+            )
 
     @exclusive
     def test_a_connection_dropped_mid_cell_still_delivers_the_result(self):

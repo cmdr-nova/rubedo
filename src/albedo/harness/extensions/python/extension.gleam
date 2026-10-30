@@ -274,13 +274,21 @@ fn outcome_output(
       }
     _ -> []
   }
-  extension.Output(json.to_string(outcome_json(id, outcome, repair)), images)
+  let busy = case python.observation(context.kernel) {
+    Ok(observed) -> observed.busy
+    Error(_) -> False
+  }
+  extension.Output(
+    json.to_string(outcome_json(id, outcome, repair, busy)),
+    images,
+  )
 }
 
 fn outcome_json(
   id: String,
   outcome: Result(python.Outcome, python.Error),
   repair: List(#(String, json.Json)),
+  busy: Bool,
 ) -> json.Json {
   case outcome {
     Ok(outcome) ->
@@ -296,7 +304,7 @@ fn outcome_json(
           errors -> [#("image_errors", json.array(errors, json.string))]
         })
       ])
-    Error(error) -> failure(id, reason(error))
+    Error(error) -> failure(id, reason(error, busy))
   }
 }
 
@@ -349,8 +357,10 @@ fn failure(id: String, message: String) -> json.Json {
   ])
 }
 
-fn reason(error: python.Error) -> String {
+fn reason(error: python.Error, busy: Bool) -> String {
   case error {
+    python.Detached if busy ->
+      "the python kernel is busy and has not answered since the daemon restarted, so the cell is still waiting for it; its result is saved when the kernel answers, and reset replaces the kernel. Check await cells.info(id) before rerunning anything"
     python.Busy -> "session is already executing a cell"
     python.Lost ->
       "kernel lost; namespace unavailable; inspect side effects before resetting"

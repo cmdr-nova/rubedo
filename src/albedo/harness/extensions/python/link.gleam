@@ -14,6 +14,7 @@
 //// alone, since their sockets, tokens and process groups are still another
 //// daemon's.
 
+import albedo/clock
 import albedo/daemon/store
 import albedo/harness/settings
 import gleam/dict
@@ -31,6 +32,10 @@ import sqlight
 const outbox_frames = 2048
 
 const outbox_bytes = 67_108_864
+
+/// Orphaned kernels kept for the idle limit; past this many the oldest are
+/// ended at the next sweep.
+pub const orphans_kept = 64
 
 pub type Record {
   Record(
@@ -68,6 +73,7 @@ pub type Link {
     record: fn(Dynamic) -> Nil,
     forget: fn() -> Result(Nil, String),
     own: fn(String) -> Nil,
+    orphan: fn() -> Result(Nil, String),
   )
 }
 
@@ -87,7 +93,12 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
       kernel TEXT NOT NULL, call TEXT NOT NULL, reply_seq INTEGER,
       PRIMARY KEY (kernel, call));
     CREATE TABLE IF NOT EXISTS kernel_lost (
-      session TEXT PRIMARY KEY, jobs TEXT NOT NULL);",
+      session TEXT PRIMARY KEY, jobs TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS kernel_orphans (
+      kernel TEXT PRIMARY KEY, session TEXT NOT NULL, run_dir TEXT NOT NULL,
+      cwd TEXT NOT NULL, pid INTEGER, pgid INTEGER, leader TEXT,
+      groups TEXT NOT NULL DEFAULT '{}', home TEXT, orphaned_at INTEGER NOT NULL,
+      announced INTEGER NOT NULL DEFAULT 0);",
   ))
   use _ <- result.try(
     store.add_columns(db, "kernel_links", [
@@ -419,6 +430,11 @@ pub fn forget_session(
     "DELETE FROM kernel_lost WHERE session=?",
     id,
   ))
+  use _ <- result.try(store.run(
+    db,
+    "UPDATE kernel_orphans SET announced=1 WHERE session=?",
+    id,
+  ))
   store.run(db, "DELETE FROM kernel_links WHERE session=?", id)
 }
 
@@ -453,6 +469,14 @@ pub fn disown(storage: store.Store) -> Result(Int, String) {
       )
       use _ <- result.try(
         list.try_each(foreign, fn(row) { forget_kernel(db, row.0, row.1) }),
+      )
+      use _ <- result.try(
+        store.run(
+          db,
+          "DELETE FROM kernel_orphans WHERE CASE WHEN home IS NULL
+          THEN substr(run_dir, 1, length(?1)) <> ?1 ELSE home <> ?2 END",
+          [sqlight.text(runs), sqlight.text(home)],
+        ),
       )
       Ok(list.length(foreign))
     })
@@ -492,6 +516,82 @@ fn forget_kernel(
   store.run(db, "DELETE FROM kernel_links WHERE session=? AND kernel=?", owned)
 }
 
+/// Let go of a kernel no attach could reach and none proved gone: its row
+/// moves to `kernel_orphans`, so the session's next open boots a fresh kernel
+/// and the maintenance sweep ends this one at the idle limit.
+pub fn orphan(storage: store.Store, record: Record) -> Result(Nil, String) {
+  store.query(storage, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(ensure(db))
+      use _ <- result.try(
+        store.run(
+          db,
+          "INSERT OR REPLACE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at)
+          SELECT kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,? FROM kernel_links
+          WHERE session=? AND kernel=?",
+          [
+            sqlight.int(clock.system_ms()),
+            sqlight.text(record.session),
+            sqlight.text(record.kernel),
+          ],
+        ),
+      )
+      forget_kernel(db, record.session, record.kernel)
+    })
+  })
+}
+
+const orphan_columns =
+  "session,kernel,'',run_dir,cwd,'',0,json_object('pid',pid,'pgid',pgid,'leader',leader,'groups',json(groups))"
+
+/// Every orphaned kernel with the system time it was let go, newest first.
+pub fn orphans(storage: store.Store) -> List(#(Record, Int)) {
+  store.read(
+    storage,
+    "SELECT "
+      <> orphan_columns
+      <> ",orphaned_at FROM kernel_orphans ORDER BY orphaned_at DESC, rowid DESC",
+    [],
+    {
+      use record <- decode.then(record_decoder())
+      use orphaned_at <- decode.field(8, decode.int)
+      decode.success(#(record, orphaned_at))
+    },
+  )
+  |> result.unwrap([])
+}
+
+/// The jobs of the session's orphaned kernels its next kernel has not been
+/// told about, or None when there are none. A new kernel's record marks them
+/// told.
+pub fn orphaned(
+  storage: store.Store,
+  session: String,
+) -> Option(List(#(String, String))) {
+  case
+    store.read(
+      storage,
+      "SELECT "
+        <> orphan_columns
+        <> " FROM kernel_orphans WHERE session=? AND announced=0",
+      [sqlight.text(session)],
+      record_decoder(),
+    )
+  {
+    Ok([]) | Error(_) -> None
+    Ok(records) -> Some(list.flat_map(records, owned_jobs))
+  }
+}
+
+pub fn forget_orphan(
+  storage: store.Store,
+  record: Record,
+) -> Result(Nil, String) {
+  store.write(storage, "DELETE FROM kernel_orphans WHERE kernel=?", [
+    sqlight.text(record.kernel),
+  ])
+}
+
 /// The callbacks for one recorded kernel.
 pub fn bind(storage: store.Store, record: Record) -> Link {
   Link(
@@ -503,6 +603,7 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
     record: fn(fields) { log(identify(storage, record, fields)) },
     forget: fn() { forget(storage, record) },
     own: fn(groups) { log(own(storage, record, groups)) },
+    orphan: fn() { orphan(storage, record) },
   )
 }
 

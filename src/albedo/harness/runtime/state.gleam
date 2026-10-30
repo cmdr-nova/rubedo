@@ -94,8 +94,9 @@ pub type Application {
 
 pub type Origin {
   /// Booted for this open; its namespace starts empty. `lost_jobs` are the
-  /// `#(id, command)` the kernel it replaced was running, which ended with it.
-  Fresh(lost_jobs: List(#(String, String)))
+  /// `#(id, command)` the kernel it replaced was running, which ended with it
+  /// or, when `unreachable`, were left in the kernel no attach could reach.
+  Fresh(lost_jobs: List(#(String, String)), unreachable: Bool)
   /// Attached to the kernel the session already had: the namespace the
   /// session left.
   Resumed

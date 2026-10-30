@@ -91,7 +91,8 @@ pub fn open_with_spare(
   |> result.map(fn(opened) {
     let origin = case opened.1 {
       python.Attached -> runtime_state.Resumed
-      python.Booted(lost_jobs) -> runtime_state.Fresh(lost_jobs)
+      python.Booted(lost_jobs, unreachable) ->
+        runtime_state.Fresh(lost_jobs, unreachable)
     }
     session_over(owner, id, cached, opened.0, origin)
   })

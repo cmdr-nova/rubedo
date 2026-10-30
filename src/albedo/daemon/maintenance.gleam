@@ -9,6 +9,7 @@ import albedo/daemon/session
 import albedo/daemon/session_namespace
 import albedo/daemon/state_expiry
 import albedo/daemon/store
+import albedo/harness/extensions/python/kernel as python
 import albedo/harness/runtime
 import gleam/int
 import gleam/io
@@ -40,6 +41,7 @@ pub fn run(sweep: Sweep) -> Nil {
       |> result.map(fn(report) { #(entry.0, entry.1, report) })
     })
   release_idle(reports, sweep)
+  python.reap_orphans(sweep.ledger, sweep.idle_ms)
   case conversation.activity(sweep.ledger) {
     Ok(activity) -> {
       release_unowned(activity, sweep)

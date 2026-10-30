@@ -281,10 +281,11 @@ func (m ChatModel) header(width int) string {
 }
 
 // hostSegment is the header's host in its own color once the kernel there is
-// attached: faint while it boots or reattaches, the error color once lost.
+// attached: faint while it boots, reattaches or is busy since a restart, the
+// error color once lost.
 func (m ChatModel) hostSegment(host string) string {
 	switch m.Status.KernelLink {
-	case "booting", "reattaching":
+	case "booting", "reattaching", "busy":
 		return DefaultStyles.Faint.Render(host)
 	case "lost":
 		return DefaultStyles.Error.Render(host)

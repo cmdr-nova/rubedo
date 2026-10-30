@@ -2572,7 +2572,7 @@ export interface components {
         };
         Kernel: {
             /** @enum {string} */
-            state: "none" | "booting" | "attached" | "reattaching" | "lost";
+            state: "none" | "booting" | "attached" | "reattaching" | "busy" | "lost";
             stage: ("staging" | "starting") | null;
             build: string | null;
             stale: boolean;

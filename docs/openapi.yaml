@@ -7803,7 +7803,7 @@ components:
       properties:
         state:
           type: string
-          enum: [none, booting, attached, reattaching, lost]
+          enum: [none, booting, attached, reattaching, busy, lost]
         stage:
           anyOf:
           - type: string
