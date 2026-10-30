@@ -1,12 +1,14 @@
 <script lang="ts">
   import { traceLink } from './tracelink.svelte';
+  import ConnectorClip from './ConnectorClip.svelte';
+  import { connectorOcclusion } from './connectorOcclusion';
 
   // The line between a tool call's bar in a trace and the call in its chat,
   // while either is under the pointer. Both live in windows that scroll and
   // move, so it is measured every frame it shows. A call scrolled out of the
   // chat's view pins the line to the chat's edge, pointing the way.
   let element = $state<SVGSVGElement>();
-  let line = $state<{ d: string; box: { x: number; y: number; width: number; height: number } | null } | null>(null);
+  let line = $state<ReturnType<typeof connectorOcclusion> & { d: string; box: { x: number; y: number; width: number; height: number } | null } | null>(null);
 
   function visible(element: Element | null): element is HTMLElement {
     return element instanceof HTMLElement && element.offsetParent !== null;
@@ -37,6 +39,7 @@
         const start = { x: from.left > to.right ? from.left : from.right, y: from.top + from.height / 2 };
         const bend = Math.max(30, Math.abs(end.x - start.x) / 2) * (end.x >= start.x ? 1 : -1);
         line = {
+          ...connectorOcclusion(element!.parentElement!, origin),
           d: `M${start.x - origin.left} ${start.y - origin.top} C${start.x + bend - origin.left} ${start.y - origin.top} ${end.x - bend - origin.left} ${end.y - origin.top} ${end.x - origin.left} ${end.y - origin.top}`,
           box: bottom > top ? { x: to.left - origin.left, y: top - origin.top, width: to.width, height: bottom - top } : null,
         };
@@ -51,7 +54,7 @@
 <svg class="tie" bind:this={element} aria-hidden="true">
   {#if line}
     {#if line.box}<rect x={line.box.x - 2} y={line.box.y - 1} width={line.box.width + 4} height={line.box.height + 2} rx="5" />{/if}
-    <path d={line.d} />
+    <ConnectorClip holes={line.holes} lifted={line.lifted}><path d={line.d} /></ConnectorClip>
   {/if}
 </svg>
 

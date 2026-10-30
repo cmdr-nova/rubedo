@@ -163,6 +163,12 @@
   let hand = $state(false);
   let panning = $state<{ x: number; y: number } | null>(null);
   let carrying = $state<{ id: string; pointer: { x: number; y: number }; from: { x: number; y: number } } | null>(null);
+  // Flow caches edge layers by edge/node identity. Refresh the edges with the
+  // flag too: ending an Alt-drag changes no node, but must lower its links.
+  const connectors = $derived({
+    edges: edges.map((edge) => ({ ...edge })),
+    elevateEdgesOnSelect: !!carrying || nodes.some((node) => node.dragging),
+  });
   // The click that ends a carry is swallowed, so letting go over a link or a
   // button presses nothing (option-click would download a link).
   let swallow = false;
@@ -384,7 +390,7 @@
   <SvelteFlowProvider>
     <SvelteFlow
       bind:nodes={() => nodes, (next) => ((nodes = next), board.arrange(canvas.id, next))}
-      {edges}
+      edges={connectors.edges}
       {nodeTypes}
       colorMode={prefs.resolved}
       initialViewport={untrack(() => drawn)}
@@ -392,7 +398,7 @@
       maxZoom={ZOOM.max * scale}
       panOnDrag
       autoPanOnNodeDrag={!framed}
-    noPanClass={framed ? `nopan-${canvas.id}` : undefined}
+      noPanClass={framed ? `nopan-${canvas.id}` : undefined}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnPinch={false}
@@ -401,6 +407,7 @@
       panActivationKey={null}
       nodesConnectable={false}
       elementsSelectable={false}
+      elevateEdgesOnSelect={connectors.elevateEdgesOnSelect}
       proOptions={{ hideAttribution: true }}
       onmove={(_, viewport) => board.moved(canvas.id, viewport)}
       onnodedragstop={({ event, targetNode }) => targetNode && dropped(event, targetNode.id)}

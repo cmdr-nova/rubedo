@@ -2,6 +2,8 @@
   import { anchorPoint, intersect, pick, selectionLines, showTarget, targetBox, targetLines, textRange, textTarget } from './anchors';
   import { chipForWindow, slotOf, type Board, type NoteWindow, type Target } from './board.svelte';
   import { selection, tying } from './tie.svelte';
+  import ConnectorClip from './ConnectorClip.svelte';
+  import { connectorOcclusion } from './connectorOcclusion';
 
   // The lines from notes to what they are about. Targets live inside windows
   // that scroll and redraw on their own, so the lines are measured in screen
@@ -14,6 +16,7 @@
   // takes the pointer.
   const uid = $props.id();
   let holes = $state.raw<Box[]>([]);
+  let occlusion = $state.raw<ReturnType<typeof connectorOcclusion>>({ holes: [], lifted: false });
   // Each tie is a line and, where its target is a passage, a tint over it,
   // so a note and what it is about read as one even with several on screen.
   // The note in hand (selected or under the pointer) draws strongest.
@@ -27,7 +30,7 @@
   // from the canvas's edge shows its notes and scrolls to the nearest of
   // their passages too (`passages`).
   type Point = { x: number; y: number };
-  let paths = $state.raw<{ id: string; d: string | null; dot: Point; sent: boolean; lit: boolean; away: boolean; fade: number; ids: string[]; passages: Passage[]; count: Point | null; box: Box | null; lines: Box[] | null }[]>([]);
+  let paths = $state.raw<{ id: string; d: string | null; stub: string; dot: Point; sent: boolean; lit: boolean; away: boolean; fade: number; ids: string[]; passages: Passage[]; count: Point | null; box: Box | null; lines: Box[] | null }[]>([]);
   type Passage = { target: Target; far: number };
   type Pile = Point & { away: Passage[] };
   let piles = $state.raw<Pile[]>([]);
@@ -208,6 +211,7 @@
     if (!active) {
       paths = [];
       holes = [];
+      occlusion = { holes: [], lifted: false };
       piles = [];
       chipPaths = [];
       preview = null;
@@ -298,7 +302,7 @@
         if (!point || !end || !start) continue;
         const dot = local(end);
         if (box) dot.x += Math.max(-STUB, Math.min(STUB, (centre.x > box.left + box.width / 2 ? box.right : box.left) - end.x));
-        const tie = { id: note.id, d: curve(local(start), local(end)) + (box ? ` L ${dot.x} ${dot.y}` : ''), dot, sent: !!note.data.sent, lit, away: start.away, fade: 1 - 0.7 * point.far, ids: [note.id], passages: [{ target, far: point.far }], count: null, box: box && !range && !words ? shift(box) : null, lines: words };
+        const tie = { id: note.id, d: curve(local(start), local(end)), stub: box ? `M${local(end).x} ${local(end).y} L${dot.x} ${dot.y}` : '', dot, sent: !!note.data.sent, lit, away: start.away, fade: 1 - 0.7 * point.far, ids: [note.id], passages: [{ target, far: point.far }], count: null, box: box && !range && !words ? shift(box) : null, lines: words };
         const under = start.away ? drawn.find((other) => near(other.start, start) && near(other.end, end)) : undefined;
         if (under) {
           const shared = under.tie;
@@ -323,6 +327,7 @@
         const seen = rect && (view ? intersect(rect, view) : rect);
         return seen ? [shift(seen)] : [];
       });
+      const nextOcclusion = connectorOcclusion(element!.parentElement!, origin);
       const nextPiles = held.filter((pile) => pile.away.length > 1).map((pile) => ({ ...pile, ...local(pile) }));
       if (highlights) paint(ranges);
       // Under the end of the selection, so it covers none of the text chosen
@@ -347,20 +352,20 @@
       const found = tying.note ? pick(tying.x, tying.y) : undefined;
       const nextPreview = start ? curve(local(start), local({ x: tying.x, y: tying.y })) : null;
       const nextLanding = found ? { ...shift(found.rect), window: found.target.kind === 'window' } : null;
-      const now = JSON.stringify([nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding]);
+      const now = JSON.stringify([nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion]);
       if (now !== shown) {
         if (audit) {
           const was = shown ? (JSON.parse(shown) as unknown[]) : [];
           const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-          const differ = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding].flatMap((part, at) =>
-            same(part, was[at]) ? [] : at === 1 ? next.filter((path, index) => !same(path, (was[1] as unknown[] | undefined)?.[index])).map((path) => path.id) : ['chips', 'paths', 'holes', 'piles', 'offer', 'preview', 'landing'][at],
+          const differ = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion].flatMap((part, at) =>
+            same(part, was[at]) ? [] : at === 1 ? next.filter((path, index) => !same(path, (was[1] as unknown[] | undefined)?.[index])).map((path) => path.id) : ['chips', 'paths', 'holes', 'piles', 'offer', 'preview', 'landing', 'occlusion'][at],
           );
           ((window as any).__albedoStale ??= []).push({ at: Math.round(performance.now()), differ, reason });
           wake('audit');
         }
         shown = now;
         still = 0;
-        [chipPaths, paths, holes, piles, offer, preview, landing] = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding];
+        [chipPaths, paths, holes, piles, offer, preview, landing, occlusion] = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion];
       }
       // Nothing wakes the frames when the note button's beat is up, so they wait it out.
       if (!audit && (++still < SETTLE || (last && !settled))) frame = requestAnimationFrame(tick);
@@ -398,39 +403,50 @@
       <path clip-rule="evenodd" d="M{-FAR} {-FAR}H{FAR}V{FAR}H{-FAR}Z{holes.map((hole) => `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`).join('')}" />
     </clipPath>
   </defs>
-  {#each chipPaths as path (path.id)}
-    <path d={path.d} class="chip-tether" />
-  {/each}
   <g mask="url(#{uid}-notes)">
+    <!-- Highlights and short endpoint stubs belong on their target, but the
+         connecting curves must not cross other windows' contents. -->
     {#each paths as path (path.id)}
       {#if path.box}<rect class="passage" class:lit={path.lit} class:sent={path.sent} x={path.box.x} y={path.box.y} width={path.box.width} height={path.box.height} rx="3" />{/if}
       {#each path.lines ?? [] as line, index (index)}<rect class="passage words" class:lit={path.lit} class:sent={path.sent} x={line.x} y={line.y} width={line.width} height={line.height} rx="2" />{/each}
       {#if path.d}
         <g style:opacity={path.fade < 1 ? path.fade : undefined}>
-          <path d={path.d} class:sent={path.sent} class:lit={path.lit} class:away={path.away} />
+          {#if path.stub}<path d={path.stub} class:sent={path.sent} class:lit={path.lit} />{/if}
           <circle cx={path.dot.x} cy={path.dot.y} r={path.lit ? 3.5 : 2.5} class:sent={path.sent} />
         </g>
-        {#if path.away}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the notes are on their canvas for the keyboard too) -->
-          <g class="reach" clip-path="url(#{uid}-clear)" onclick={() => reach(path.ids, path.passages)}>
-            <title>{path.ids.length > 1 ? `show the ${path.ids.length} notes` : 'show the note'}</title>
-            <path d={path.d} />
-            {#if path.count}
-              <circle class="count" cx={path.count.x} cy={path.count.y} r="8" />
-              <text x={path.count.x} y={path.count.y}>{path.ids.length}</text>
-            {/if}
-          </g>
-        {/if}
       {/if}
     {/each}
+    <ConnectorClip {...occlusion}>
+      {#each chipPaths as path (path.id)}
+        <path d={path.d} class="chip-tether" />
+      {/each}
+      {#each paths as path (path.id)}
+        {#if path.d}
+          <g style:opacity={path.fade < 1 ? path.fade : undefined}>
+            <path d={path.d} class:sent={path.sent} class:lit={path.lit} class:away={path.away} />
+          </g>
+          {#if path.away}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the notes are on their canvas for the keyboard too) -->
+            <g class="reach" clip-path="url(#{uid}-clear)" onclick={() => reach(path.ids, path.passages)}>
+              <title>{path.ids.length > 1 ? `show the ${path.ids.length} notes` : 'show the note'}</title>
+              <path d={path.d} />
+              {#if path.count}
+                <circle class="count" cx={path.count.x} cy={path.count.y} r="8" />
+                <text x={path.count.x} y={path.count.y}>{path.ids.length}</text>
+              {/if}
+            </g>
+          {/if}
+        {/if}
+      {/each}
+      {#each piles as pile, index (index)}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the chat scrolls for the keyboard too) -->
+        <g class="reach" clip-path="url(#{uid}-clear)" onclick={() => showTarget(nearest(pile.away))}>
+          <title>scroll to the nearest of {pile.away.length}</title>
+          <circle class="count" cx={pile.x} cy={pile.y} r="8" /><text x={pile.x} y={pile.y}>{pile.away.length}</text>
+        </g>
+      {/each}
+    </ConnectorClip>
   </g>
-  {#each piles as pile, index (index)}
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the chat scrolls for the keyboard too) -->
-    <g class="reach" clip-path="url(#{uid}-clear)" mask="url(#{uid}-notes)" onclick={() => showTarget(nearest(pile.away))}>
-      <title>scroll to the nearest of {pile.away.length}</title>
-      <circle class="count" cx={pile.x} cy={pile.y} r="8" /><text x={pile.x} y={pile.y}>{pile.away.length}</text>
-    </g>
-  {/each}
   {#if landing}<rect class="landing" class:whole={landing.window} x={landing.x - 2} y={landing.y - 1} width={landing.width + 4} height={landing.height + 2} rx="6" />{/if}
   {#if preview}<path d={preview} class="preview" />{/if}
 </svg>
