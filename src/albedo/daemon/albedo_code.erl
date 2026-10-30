@@ -68,17 +68,22 @@ warm() ->
     case file:read_file(Path) of
         {ok, Bytes} ->
             Modules = [binary_to_atom(Name) || Name <- binary:split(Bytes, <<"\n">>, [global]), Name =/= <<>>],
-            persistent_term:put({?MODULE, warmed}, warm_batches(Modules));
+            persistent_term:put({?MODULE, warmed}, warm_batches(Modules, []));
         _ -> ok
     end.
 
-warm_batches([]) -> ok;
-warm_batches(Modules) ->
+%% A module that will not load (renamed or removed since the manifest was
+%% recorded) is logged and skipped; the rest of the manifest still loads.
+warm_batches([], Skipped) -> {ok, lists:reverse(Skipped)};
+warm_batches(Modules, Skipped) ->
     {Batch, Rest} = lists:split(min(2, length(Modules)), Modules),
-    case code:ensure_modules_loaded(Batch) of
-        ok -> erlang:yield(), warm_batches(Rest);
-        Error -> Error
-    end.
+    Failed = case code:ensure_modules_loaded(Batch) of
+        ok -> [];
+        {error, Errors} -> Errors
+    end,
+    [io:format("code warm: skipped ~ts: ~0p~n", [Module, Reason]) || {Module, Reason} <- Failed],
+    erlang:yield(),
+    warm_batches(Rest, [Module || {Module, _} <- Failed] ++ Skipped).
 
 application_paths() ->
     [{list_to_atom(filename:basename(AppFile, ".app")), Ebin}

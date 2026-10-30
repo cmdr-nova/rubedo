@@ -795,6 +795,19 @@ class DaemonTest(unittest.TestCase):
         missed = set()
         for protocol in ["chat_completions", "responses"]:
             with Albedo(protocol=protocol, prepare=prepare) as app:
+                if protocol == "chat_completions":
+                    # A renamed or removed module would silently drop out of
+                    # the warm; the manifest must name only modules that exist.
+                    unknown = json.loads(
+                        Inspection(app).evaluate(
+                            "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                            + json.dumps(sorted(recorded)).replace('"', "'")
+                            + ", Call(code, which, [M]) =:= non_existing]))"
+                        )
+                    )
+                    self.assertEqual(
+                        unknown, [], "priv/boot-modules.txt names missing modules"
+                    )
                 before = loaded(app)
                 session = app.session()
                 app.prompt(session, "hello").close()
