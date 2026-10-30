@@ -657,6 +657,16 @@ def dev_shell(nix: str, installable: str, cwd: Path) -> Change | None:
 # ---- the shim ----
 
 
+def _is_here(entry: str, here: str) -> bool:
+    """Whether a PATH entry is the shim's own directory, however it is spelled.
+    A symlinked home puts /home/me/.albedo/... on PATH while the shim runs from
+    /local/home/me/...; a shim that misses itself runs itself, without end."""
+    try:
+        return bool(entry) and os.path.samefile(entry, here)
+    except OSError:
+        return False
+
+
 def develop(nix: str, here: str, command: Command, cwd: Path) -> None:
     """Run a `nix develop ... -c program` in its cached dev shell; return
     when a flag asks for more than the shell's environment."""
@@ -688,7 +698,9 @@ def develop(nix: str, here: str, command: Command, cwd: Path) -> None:
 def main(argv: list[str]) -> NoReturn:
     here, words = argv[1], argv[2:]
     path = os.environ.get("PATH", "").split(os.pathsep)
-    nix = shutil.which("nix", path=os.pathsep.join(e for e in path if e != here))
+    nix = shutil.which(
+        "nix", path=os.pathsep.join(e for e in path if not _is_here(e, here))
+    )
     if nix is None:
         sys.exit(f"{NOTE} nix is not on PATH")
     cwd = Path.cwd()
