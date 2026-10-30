@@ -181,7 +181,7 @@ manager_loop(ById, ByPid) ->
                     manager_loop(ById, ByPid);
                 {ok, {OldWorker, OldMon}} ->
                     erlang:demonitor(OldMon, [flush]),
-                    stop_worker_sync(OldWorker),
+                    restart_worker_sync(OldWorker, From),
                     spawn_into_manager(Id, Cwd, Shell, Cols, Rows, From, Ref, maps:remove(Id, ById), maps:remove(OldWorker, ByPid));
                 error ->
                     case maps:size(ById) >= ?MAX_TERMINALS of
@@ -235,8 +235,14 @@ spawn_into_manager(Id, Cwd, Shell, Cols, Rows, From, Ref, ById, ByPid) ->
     end.
 
 stop_worker_sync(Worker) ->
+    stop_worker_sync(Worker, stop).
+
+restart_worker_sync(Worker, Caller) ->
+    stop_worker_sync(Worker, {restart, Caller}).
+
+stop_worker_sync(Worker, Message) ->
     Mon = erlang:monitor(process, Worker),
-    Worker ! stop,
+    Worker ! Message,
     receive
         {'DOWN', Mon, process, Worker, _} -> ok
     after 2000 ->
@@ -421,6 +427,12 @@ do_worker_loop(S = #{port := Port, watchers := Watchers, history := History}) ->
                     worker_loop(S#{idle_timer => none})
             end;
 
+        {restart, Caller} ->
+            _ = cancel_idle(S),
+            shutdown_port(Port),
+            broadcast_without(Watchers, Caller, terminal_closed),
+            ok;
+
         stop ->
             _ = cancel_idle(S),
             shutdown_port(Port),
@@ -490,6 +502,14 @@ append_history(History, Chunk) ->
 broadcast(Watchers, Event) ->
     maps:foreach(fun(_Pid, {_Mon, Notify}) ->
         try Notify(Event) catch _:_ -> ok end
+    end, Watchers).
+
+broadcast_without(Watchers, Except, Event) ->
+    maps:foreach(fun(Pid, {_Mon, Notify}) ->
+        case Pid =:= Except of
+            true -> ok;
+            false -> try Notify(Event) catch _:_ -> ok end
+        end
     end, Watchers).
 
 shutdown_port(none) ->

@@ -180,6 +180,11 @@ class TerminalsTest(unittest.TestCase):
         self.assertIn(b"ALBEDO_TERM_OK", history)
 
         # 7. Test in-stream restart
+        observer = TerminalWebSocket(self.app, tid, shell="/bin/sh")
+        self.addCleanup(observer.close)
+        self.assertEqual(observer.receive_frame()[0], 1)
+        self.assertEqual(observer.receive_frame()[0], 2)
+
         ws2.send_text(type="restart", cols=80, rows=24)
         while True:
             opcode, payload = ws2.receive_frame(timeout=5)
@@ -188,6 +193,13 @@ class TerminalsTest(unittest.TestCase):
         restarted = json.loads(payload.decode("utf-8"))
         self.assertEqual(restarted["type"], "ready")
         self.assertEqual(restarted["id"], tid)
+
+        while True:
+            opcode, payload = observer.receive_frame(timeout=5)
+            if opcode == 1:
+                observer_event = json.loads(payload.decode("utf-8"))
+                break
+        self.assertEqual(observer_event["type"], "closed")
         ws2.close()
 
         # 8. Explicit delete endpoint
@@ -220,6 +232,43 @@ class TerminalsTest(unittest.TestCase):
         self.assertIn(b"FRESH_AFTER_DELETE", fresh_out)
         self.assertNotIn(b"AFTER_SIGINT", fresh_out)
         ws3.close()
+
+    def test_reconnect_sends_ready_before_live_output(self):
+        tid = "term-reconnect-order"
+        ws = TerminalWebSocket(self.app, tid, shell="/bin/sh")
+        self.addCleanup(ws.close)
+        opcode, _ = ws.receive_frame()
+        self.assertEqual(opcode, 1)
+
+        for attempt in range(16):
+            ws.send_bytes(
+                b"i=0; while [ $i -lt 10000 ]; do echo RECONNECT_OUTPUT; "
+                b"i=$((i+1)); done\r\n"
+            )
+            output = bytearray()
+            while output.count(b"RECONNECT_OUTPUT") < 2:
+                opcode, payload = ws.receive_frame(timeout=1)
+                if opcode == 2:
+                    output.extend(payload)
+            ws.close()
+            ws = TerminalWebSocket(self.app, tid, shell="/bin/sh")
+            self.addCleanup(ws.close)
+            opcode, payload = ws.receive_frame()
+            self.assertEqual(
+                opcode,
+                1,
+                f"output arrived before ready on attach {attempt}: {payload[:80]!r}",
+            )
+            ready = json.loads(payload.decode("utf-8"))
+            self.assertEqual(ready["type"], "ready")
+
+        req = urllib.request.Request(
+            f"{self.app.base}/terminals/{tid}",
+            headers={"Authorization": f"Bearer {self.app.connection['token']}"},
+            method="DELETE",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
 
 
 if __name__ == "__main__":

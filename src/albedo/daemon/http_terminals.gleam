@@ -170,6 +170,7 @@ pub fn attach(
         live,
         handle,
         fn(_) {
+          let startup = process.new_subject()
           let subject = process.new_subject()
           let owner = process.self()
           let _ = clock.send_after(subject, 15_000, Tick)
@@ -181,10 +182,10 @@ pub fn attach(
             Ok(ready) -> #(ready.cwd, ready.shell)
             Error(_) -> #(cwd, shell)
           }
-          process.send(subject, Initial(outcome))
+          process.send(startup, Initial(outcome))
           #(
             State(id, resolved_cwd, resolved_shell, subject, owner),
-            Some(process.new_selector() |> process.select(subject)),
+            Some(process.new_selector() |> process.select(startup)),
           )
         },
         fn(state) { detach_terminal(state.id, state.owner) },
@@ -318,7 +319,11 @@ fn handle(
   case message {
     mist.Custom(Initial(Ok(ready))) ->
       case send_ready(connection, ready) {
-        Ok(_) -> mist.continue(State(..state, cwd: ready.cwd))
+        Ok(_) ->
+          mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
+          |> mist.with_selector(
+            process.new_selector() |> process.select(state.subject),
+          )
         Error(_) -> mist.stop()
       }
     mist.Custom(Initial(Error(detail))) -> {
