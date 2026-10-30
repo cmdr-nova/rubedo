@@ -225,6 +225,31 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertTrue(finished["ok"])
         self.assertEqual(finished["state"]["tail"], "finished\n")
 
+    def test_delayed_sigint_preserves_an_interrupted_job_await_note(self):
+        # The owner and kernel both enforce deadlines. A signal delayed until
+        # cancellation reaches the await must not replace that cancellation.
+        code = (
+            "import signal\n"
+            "def delayed_signal(frame, event, arg):\n"
+            "    if (frame.f_code.co_name == '_wait' and event == 'exception'\n"
+            "            and arg[0] is asyncio.CancelledError):\n"
+            "        sys.settrace(None)\n"
+            "        print('delayed signal')\n"
+            "        signal.raise_signal(signal.SIGINT)\n"
+            "    return delayed_signal\n"
+            "sys.settrace(delayed_signal)\n"
+            "await run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
+        )
+        self.channel.send(
+            {"type": "execute", "id": "delayed-signal", "code": code, "timeout_ms": 200}
+        )
+        result = self.channel.wait_for(lambda frame: frame["type"] == "done")
+        self.assertEqual(result["status"], "interrupted")
+        self.assertIn("delayed signal", result["output"])
+        self.assertIn("cell deadline exceeded", result["output"])
+        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running")
+        self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]")
+
     def test_interrupt_for_a_queued_cell_lands_when_it_starts(self):
         self.channel.send(
             {"type": "execute", "id": "busy", "code": "import time; time.sleep(0.5)"}

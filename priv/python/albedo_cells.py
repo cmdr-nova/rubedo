@@ -599,7 +599,11 @@ def native_output(fd: int) -> None:
 
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
     if CELL.get() is not None and CELL.get() is interrupt_capture:
-        raise KeyboardInterrupt()
+        task = asyncio.current_task()
+        # The queued cancellation already reached this cell. A delayed SIGINT
+        # must not interrupt its cleanup, including the still-running job note.
+        if task is not None and not task.cancelling():
+            raise KeyboardInterrupt()
 
 
 def compile_cell(

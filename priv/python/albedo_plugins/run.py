@@ -499,7 +499,7 @@ class Job(JobOutput):
         try:
             await asyncio.shield(self.task)
             self._awaited = True
-        except asyncio.CancelledError:
+        except (KeyboardInterrupt, asyncio.CancelledError):
             if self.traced and not self.task.done():
                 print(
                     f"\n[job {self.id} is still running: {self._facts()['command']}. "

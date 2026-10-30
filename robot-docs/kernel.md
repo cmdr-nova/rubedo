@@ -391,7 +391,7 @@ activity traces use the task's context; native fd output goes to `native` when
 multiple cells run, since it cannot be attributed safely. A synchronous cell
 can return its tool result early, but other cells must wait until it yields or
 finishes. Background and deadline timers run outside the asyncio loop so a
-synchronous cell cannot prevent its deadline from firing.
+synchronous cell cannot prevent its deadline from firing. A delayed SIGINT does not interrupt a cell whose task is already cancelling; its cancellation cleanup reports jobs that continue running.
 
 At most 16 cells run concurrently. Running captures are protected from eviction; completed output rolls out
 under the existing 16-capture limit. `await cells.cancel(id)` requests cancellation and
