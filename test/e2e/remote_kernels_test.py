@@ -94,11 +94,45 @@ fi
 exec /bin/sh "$@"
 """
 
-# The daemon's own python3, logging what it runs, so a test can tell that a
-# termination ladder never ran on this machine.
-LOCAL_PYTHON = """#!/bin/sh
-printf '%s\\n' "$*" >> {log}
-exec {python} "$@"
+# Record local helper requests, not just launches: startup discovery uses the
+# same script as termination, and the serving helper handles many stops.
+LOCAL_PYTHON = """#!{python}
+import io
+import json
+import os
+import runpy
+import sys
+from pathlib import Path
+
+if len(sys.argv) < 3 or Path(sys.argv[2]).name != 'albedo_signal.py':
+    os.execv({python!r}, [{python!r}, *sys.argv[1:]])
+
+class Requests(io.TextIOBase):
+    def readline(self):
+        line = sys.__stdin__.readline()
+        with open({signals!r}, 'a') as log:
+            log.write(line)
+        return line
+
+    def unsupported(self, operation):
+        with open({signals!r}, 'a') as log:
+            print(json.dumps(dict(unsupported_stdin=operation)), file=log)
+        raise AssertionError('unrecorded stdin access: ' + operation)
+
+    def read(self, *args):
+        return self.unsupported('read')
+
+    @property
+    def buffer(self):
+        return self.unsupported('buffer')
+
+sys.argv = sys.argv[2:]
+if sys.argv[1:] not in (['-'], ['--serve']):
+    with open({signals!r}, 'a') as log:
+        print(sys.argv[1], file=log)
+sys.stdin = Requests()
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
@@ -155,7 +189,7 @@ class RemoteKernelTests(unittest.TestCase):
     remote_home: Path
     ssh_log: Path
     mux: Path
-    python_log: Path
+    local_signals: Path
     down: Path
     slow_stage: Path
     linked_events: Path
@@ -176,7 +210,7 @@ class RemoteKernelTests(unittest.TestCase):
             self.remote_home = root / "remote-home"
             self.remote_home.mkdir()
             self.ssh_log = root / "ssh.log"
-            self.python_log = root / "local-python.log"
+            self.local_signals = root / "local-signals.jsonl"
             self.down = root / "fakehost-down"
             self.release_probe = root / "release-probe"
             self.probe_started = root / "probe-started"
@@ -210,7 +244,8 @@ class RemoteKernelTests(unittest.TestCase):
                 ),
             )
             write(
-                local / "python3", LOCAL_PYTHON.format(log=self.python_log, python=real)
+                local / "python3",
+                LOCAL_PYTHON.format(signals=str(self.local_signals), python=real),
             )
             write(remote / "loginsh", LOGIN_SHELL)
             os.symlink(real, remote / "python3")
@@ -832,10 +867,14 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         session = self.create(f"fakehost:{self.project}")["id"]
         started = self.cell(
             session,
-            "import asyncio\njob = run('sleep', '7777')\nawait asyncio.sleep(0.5)\njob.exit_code",
+            "import asyncio\njob = run('sleep', '7777')\nawait asyncio.sleep(0.5)\n"
+            "print(json.dumps([os.getpid(), os.getpgrp()]))",
         )
         self.assertEqual(started["status"], "ok", started)
-        self.assertTrue(processes("sleep 7777"))
+        remote_pids = set(json.loads(started["output"]))
+        job_pids = processes("sleep 7777")
+        self.assertTrue(job_pids)
+        remote_pids.update(job_pids)
         elsewhere = self.remote_home / "elsewhere"
         elsewhere.mkdir()
         with self.app.api(f"/sessions/{session}?view=configuration") as response:
@@ -860,8 +899,30 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
             if "albedo_signal.py" in line
         ]
         self.assertTrue(remote_ladder, "the kernel was not ended over ssh")
-        local = self.python_log.read_text() if self.python_log.exists() else ""
-        self.assertNotIn("albedo_signal.py", local)
+        requests = (
+            self.local_signals.read_text().splitlines()
+            if self.local_signals.exists()
+            else []
+        )
+        for line in requests:
+            message = json.loads(line)
+            request = message.get("request", message)
+            if "discover" in request:
+                self.assertEqual(set(request), {"discover", "known"}, request)
+                continue
+            self.assertIn("targets", request)
+            self.assertLessEqual(set(request), {"targets", "term_ms", "kill_ms"})
+            for target in request["targets"]:
+                self.assertLessEqual(set(target), {"pid", "pgid", "leader", "label"})
+                operands = [target[key] for key in ("pid", "pgid") if key in target]
+                self.assertTrue(
+                    any(type(operand) is int and operand > 1 for operand in operands),
+                    target,
+                )
+                self.assertTrue(
+                    remote_pids.isdisjoint(operands),
+                    request,
+                )
 
     def test_jobs_started_over_a_remote_connection_are_listed_like_local_ones(self):
         session = self.create(str(self.app.workspace))["id"]
