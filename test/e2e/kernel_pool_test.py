@@ -84,11 +84,13 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         # A released session waking warms the pool: in a session of its own,
-        # a cell, a release, and a second cell.
+        # a cell, its release (the saved state), and a second cell.
         self.session = self.app.session()
         if spares:
-            self.cell("1")
-            self.cell("2")
+            self.cell("warm = 1")
+            state = self.app.home / "kernels" / f"{self.session}.state"
+            wait_until(state.exists, 30, "the warming session was not released")
+            self.cell("warm")
         self.session = self.app.session()
         self.inspection = Inspection(self.app)
 

@@ -135,7 +135,8 @@ class KernelLazyTests(unittest.TestCase):
 
         self.cells["remember"] = "answer = 7\nrows = [1, 2, 3]"
         self.turn(app, session, "remember")
-        self.assertEqual(len(set(kernels(app.home)) - existing), 1)
+        # The scaled idle window may already have released the kernel the cell
+        # opened, so it is counted by the state its release saved.
         # Nothing ran before, so the first kernel has no namespace to call lost.
         self.assertFalse(
             any(is_note(item) for item in inputs(self.provider.requests[-1])),
@@ -145,6 +146,8 @@ class KernelLazyTests(unittest.TestCase):
             wait_until(lambda: not set(kernels(app.home)) - existing),
             "idle kernel outlived its limit",
         )
+        # The cell's kernel held the namespace: its release saved it.
+        self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
 
         app.prompt(session, "wait for the model").close()
         self.assertTrue(self.model_waiting.wait(30))

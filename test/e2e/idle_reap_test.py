@@ -98,8 +98,9 @@ class IdleReapTests(unittest.TestCase):
             set(),
             "session must not eagerly open a kernel",
         )
+        # The scaled idle window may release the cell's kernel as the turn ends;
+        # the notes below show it held the variables.
         self.turn(session, "remember this")
-        self.assertEqual(len(set(kernels(app.home)) - existing), 1)
         deadline = time.monotonic() + IDLE_SECONDS * 4
         while time.monotonic() < deadline and set(kernels(app.home)) - existing:
             time.sleep(0.1)
@@ -150,7 +151,12 @@ class IdleReapTests(unittest.TestCase):
     @exclusive
     def test_reattached_kernel_without_a_loaded_session_is_released(self):
         app = self.app
-        app.restart(prepare=lambda a: a.env.update(ALBEDO_IDLE_SECONDS="600"))
+        # Unscaled, so the session keeps its kernel until the crash below.
+        app.restart(
+            prepare=lambda a: a.env.update(
+                ALBEDO_IDLE_SECONDS="600", ALBEDO_TEST_TIME_SCALE="1"
+            )
+        )
         session = app.session()
         self.turn(session, "remember this")
         with sqlite3.connect(app.home / "albedo.sqlite") as database:
@@ -163,7 +169,9 @@ class IdleReapTests(unittest.TestCase):
         # without loading the session.
         app.restart(
             crash=True,
-            prepare=lambda a: a.env.update(ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS)),
+            prepare=lambda a: a.env.update(
+                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_TEST_TIME_SCALE="100"
+            ),
         )
         deadline = time.monotonic() + IDLE_SECONDS * 5
         while time.monotonic() < deadline and alive(kernel):
