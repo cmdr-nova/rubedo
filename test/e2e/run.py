@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import io
 import json
-import os
 from pathlib import Path
 import resource
 import sys
@@ -25,16 +24,18 @@ SUITE_DIR = Path(__file__).parent
 sys.path.insert(0, str(SUITE_DIR))
 sys.path.insert(0, str(SUITE_DIR.parent))
 from python_test_runner import suite_for  # noqa: E402
+from resources import limits  # noqa: E402
 
 DURATIONS = scratch.ROOT / "e2e-durations.json"
 
 
 def cases(suite):
-    for item in suite:
+    for index, item in enumerate(suite):
         if isinstance(item, unittest.TestSuite):
             yield from cases(item)
         else:
             yield item
+        suite._removeTestAtIndex(index)
 
 
 def marked(test, mark):
@@ -49,24 +50,18 @@ def execute(test, daemon):
     started = time.monotonic()
     with harness.on_daemon(daemon):
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(test)
-    duration = time.monotonic() - started
-    if not result.wasSuccessful() and log.exists():
-        # The daemon's side of a failure; the shared daemon's log interleaves
-        # the tests that ran alongside this one.
-        with log.open("rb") as daemon_log:
-            daemon_log.seek(offset)
-            setattr(
-                result, "daemon_log", daemon_log.read()[-8000:].decode(errors="replace")
-            )
-    return test, result, duration
+        if not result.wasSuccessful():
+            # Capture before private teardown removes the daemon's home.
+            setattr(result, "daemon_log", harness.log_tail(log, offset))
+        try:
+            harness.finish_test()
+        except Exception:
+            result.addError(test, sys.exc_info())
+    return test.id(), result, time.monotonic() - started
 
 
 def execute_alone(test):
-    daemon = harness.Daemon("exclusive")
-    try:
-        return execute(test, daemon)
-    finally:
-        daemon.discard()
+    return execute(test, harness.Daemon("exclusive"))
 
 
 def run_suite(suite, jobs, exclusive_jobs):
@@ -89,9 +84,12 @@ def run_suite(suite, jobs, exclusive_jobs):
     ):
         alone = [exclusive_pool.submit(execute_alone, test) for test in exclusive]
         together = [shared_pool.submit(execute, test, daemon) for test in shared]
+        selected.clear()
+        shared.clear()
+        exclusive.clear()
         outcomes = [future.result() for future in together + alone]
     report(outcomes)
-    durations.update({test.id(): duration for test, _, duration in outcomes})
+    durations.update({identity: duration for identity, _, duration in outcomes})
     DURATIONS.write_text(json.dumps(durations, indent=1, sort_keys=True))
     return all(result.wasSuccessful() for _, result, _ in outcomes)
 
@@ -99,17 +97,15 @@ def run_suite(suite, jobs, exclusive_jobs):
 def report(outcomes):
     for test, result, duration in outcomes:
         status = "ok" if result.wasSuccessful() else "FAILED"
-        print(f"{status:6} {test.id()} ({duration:.1f}s)", file=sys.stderr)
+        print(f"{status:6} {test} ({duration:.1f}s)", file=sys.stderr)
     for test, result, _duration in outcomes:
         for _case, traceback in result.failures + result.errors:
-            print(f"\n{test.id()}:\n{traceback}", file=sys.stderr)
+            print(f"\n{test}:\n{traceback}", file=sys.stderr)
         if getattr(result, "daemon_log", ""):
-            print(
-                f"daemon log during {test.id()}:\n{result.daemon_log}", file=sys.stderr
-            )
+            print(f"daemon log during {test}:\n{result.daemon_log}", file=sys.stderr)
     print("slowest tests:", file=sys.stderr)
     for test, _result, duration in sorted(outcomes, key=lambda value: -value[2])[:10]:
-        print(f"  {duration:.1f}s {test.id()}", file=sys.stderr)
+        print(f"  {duration:.1f}s {test}", file=sys.stderr)
     failing = sum(not result.wasSuccessful() for _, result, _ in outcomes)
     print(f"Ran {len(outcomes)} tests; {failing} failing", file=sys.stderr)
 
@@ -120,7 +116,7 @@ def main():
     # most macOS's OPEN_MAX. Daemons boot on it unless a test pins their own.
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 10240), hard))
-    cpus = os.cpu_count() or 1
+    workers = limits()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "targets",
@@ -131,14 +127,14 @@ def main():
         "-j",
         "--jobs",
         type=int,
-        default=max(1, min(4, cpus // 4)),
+        default=workers["shared"],
         help="concurrent tests on the shared lane (default: %(default)s)",
     )
     parser.add_argument(
         "-x",
         "--exclusive-jobs",
         type=int,
-        default=max(1, min(8, cpus // 2)),
+        default=workers["exclusive"],
         help="concurrent exclusive daemons (default: %(default)s)",
     )
     args = parser.parse_args()

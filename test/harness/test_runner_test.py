@@ -105,6 +105,9 @@ for collect in [
             root = Path(directory)
             tests = root / "test"
             tests.mkdir()
+            (tests / "resources.py").write_bytes(
+                (ROOT / "test/resources.py").read_bytes()
+            )
             sources = [
                 ROOT / "test/albedo_test_runner.erl",
                 ROOT / "test/albedo_test_home.erl",

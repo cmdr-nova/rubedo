@@ -1,10 +1,5 @@
-%% gleeunit's runner with every test module started at once, after the timed
-%% ones. A module's tests keep running in order, one after another, so tests
-%% that share a module's fixtures never race each other: each module is its own
-%% {inorder, _} group, since a bare module under {inparallel, _} inherits that
-%% order and runs its tests concurrently too. There is no cap:
-%% eunit's {inparallel, N, _} runs batches of N and waits out each batch's
-%% slowest module.
+%% Timed modules run first. Each remaining module keeps its tests in order;
+%% test/resources.py bounds the number of modules in each parallel batch.
 -module(albedo_test_runner).
 
 -export([main/0]).
@@ -33,9 +28,12 @@ main() ->
         {scale_timeouts, 10}
     ],
     Result = eunit:test(
-        [{inorder, Timed}, {inparallel, [{inorder, M} || M <- Modules -- Timed]}], Options),
+        [{inorder, Timed}, {inparallel, workers(), [{inorder, M} || M <- Modules -- Timed]}], Options),
     albedo_test_home:cleanup(),
     erlang:halt(case Result of ok -> 0; _ -> 1 end).
+
+workers() ->
+    list_to_integer(string:trim(os:cmd("python3 test/resources.py --get gleam"))).
 
 require_tests(Module) ->
     {module, Module} = code:ensure_loaded(Module),

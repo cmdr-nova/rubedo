@@ -22,6 +22,7 @@ case "${1:-}" in
   exit 2
   ;;
 esac
+source test/resources.sh
 export ALBEDO_NO_BROWSER=1
 # a detached kernel a suite left behind ends soon after, not in an hour
 export ALBEDO_KERNEL_GRACE_SECONDS=20
@@ -84,13 +85,11 @@ settle() {
 }
 
 suite "gleam test" gleam test
-for test in test/harness/*_test.py; do
-  suite "$test" python3 test/python_test_runner.py "$test"
-done
+suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
-go_parallel="$(python3 -c 'import os; print(max(1, min(4, (os.cpu_count() or 1) // 4)))')"
+go_parallel="$ALBEDO_TEST_GO_JOBS"
 if $full; then
   # On a machine with fewer cores (CI's VM) the e2e suites' daemon boots starve
   # the unit suites' startup timeouts, so they run after them.

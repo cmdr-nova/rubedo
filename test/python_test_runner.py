@@ -1,6 +1,9 @@
 """Load unittest files without letting an empty selection report success."""
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+import subprocess
 from pathlib import Path
 import sys
 import unittest
@@ -25,9 +28,27 @@ def suite_for(path, test_name=None):
     return suite
 
 
+def run_file(path):
+    result = subprocess.run(
+        [sys.executable, __file__, path], capture_output=True, text=True
+    )
+    print(f"{'ok' if result.returncode == 0 else 'FAILED'} {path}", file=sys.stderr)
+    if result.returncode:
+        print(result.stdout + result.stderr, file=sys.stderr)
+    return result.returncode == 0
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("paths", nargs="+")
+    args = parser.parse_args()
+    if len(args.paths) > 1:
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            outcomes = list(pool.map(run_file, args.paths))
+        return 0 if all(outcomes) else 1
     try:
-        suite = suite_for(sys.argv[1])
+        suite = suite_for(args.paths[0])
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

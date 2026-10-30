@@ -175,13 +175,19 @@ def _provider_server():
                 pass
 
             def do_GET(self):
-                self.provider()._get(self)
+                if provider := self.provider():
+                    provider._get(self)
 
             def do_POST(self):
-                self.provider()._post(self)
+                if provider := self.provider():
+                    provider._post(self)
 
             def provider(self):
-                return _providers[self.path.split("/", 3)[2]]
+                with _config_lock:
+                    provider = _providers.get(self.path.split("/", 3)[2])
+                if provider is None:
+                    self.send_error(404)
+                return provider
 
         _server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         _server.daemon_threads = True
@@ -198,11 +204,13 @@ class Provider:
         self.chunk_size = chunk_size
         self.requests: list[dict] = []
         self._lock = threading.Lock()
+        self._closed = threading.Event()
         self.route = str(next(_provider_ids))
         with _config_lock:
             _providers[self.route] = self
             self.server = _provider_server()
         self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
+        getattr(_current, "providers", []).append(self)
 
     def _get(owner, self):
         payload = json.dumps(owner.catalog).encode()
@@ -226,7 +234,7 @@ class Provider:
         if isinstance(reply, (list, tuple)):
             reply = reply[min(index, len(reply) - 1)]
         if reply.silent:
-            time.sleep(60)
+            owner._closed.wait(60)
             return
         if reply.kind == "error":
             payload = json.dumps({"error": {"message": reply.value}}).encode()
@@ -247,7 +255,7 @@ class Provider:
 
         try:
             if reply.hang:
-                time.sleep(60)
+                owner._closed.wait(60)
                 return
             if reply.events is not None:
                 for event in reply.events:
@@ -279,16 +287,22 @@ class Provider:
             pass
 
     def close(self):
-        # Sessions can finish background turns after their test returns. Keep
-        # their route alive until the shared daemon has stopped.
+        # The runner releases routes after stopping this test's sessions.
         pass
+
+    def release(self):
+        self._closed.set()
+        with _config_lock:
+            _providers.pop(self.route, None)
+        with self._lock:
+            self.requests.clear()
+            self.script = lambda _: text("fixture closed")
 
 
 _daemons: list[Daemon] = []
 # The launcher of this run's daemon build; see snapshot_daemon().
 _executable = None
 _daemons_lock = threading.RLock()
-_discarding: list[threading.Thread] = []
 _current = threading.local()
 daemon_boots = 0
 restart_seconds = 0.0
@@ -348,6 +362,16 @@ class _Response(http.client.HTTPResponse):
             connection.used_at = time.monotonic()
             if self.will_close or not connection.reusable:
                 connection.close()
+
+
+def log_tail(path, offset=0):
+    try:
+        with path.open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(offset, log.tell() - 8000))
+            return log.read(8000).decode(errors="replace")
+    except FileNotFoundError:
+        return ""
 
 
 class Daemon:
@@ -570,16 +594,13 @@ class Daemon:
                 pass
 
     def discard(self):
-        """Shut the daemon down in the background; the test that used it is
-        done, and nothing waits on its teardown until the run ends."""
-        thread = threading.Thread(target=self.shutdown)
-        thread.start()
-        with _daemons_lock:
-            _discarding.append(thread)
+        """Discard a finished test's daemon before its worker admits another."""
+        self.kill()
+        self.shutdown()
 
     def _fail(self, message):
-        log = self.home / "daemon.log"
-        raise AssertionError(message + ("\n" + log.read_text() if log.exists() else ""))
+        tail = log_tail(self.home / "daemon.log")
+        raise AssertionError(message + ("\n" + tail if tail else ""))
 
     def _connection(self):
         connection = getattr(self._local, "connection", None)
@@ -831,10 +852,34 @@ def on_daemon(daemon):
     """Run fixtures created on this thread against daemon."""
     previous = getattr(_current, "daemon", None)
     _current.daemon = daemon
+    _current.fixtures = []
+    _current.providers = []
     try:
         yield daemon
     finally:
         _current.daemon = previous
+        _current.fixtures = []
+        _current.providers = []
+
+
+def finish_test():
+    """Stop owned session trees before releasing their scripted providers."""
+    daemon = current_daemon()
+    failures = []
+    try:
+        if daemon.concurrent:
+            for fixture in _current.fixtures:
+                try:
+                    fixture.cleanup()
+                except Exception as error:
+                    failures.append(error)
+        else:
+            daemon.discard()
+    finally:
+        for provider in _current.providers:
+            provider.release()
+    if failures:
+        raise ExceptionGroup("fixture teardown failed", failures)
 
 
 def shutdown():
@@ -846,9 +891,6 @@ def shutdown():
     # session takes longer still. Their kernels exit with them.
     for daemon in list(_daemons):
         daemon.kill()
-    for thread in list(_discarding):
-        thread.join()
-    _discarding.clear()
     for daemon in list(_daemons):
         daemon.shutdown()
     if _server is not None:
@@ -885,12 +927,14 @@ class Albedo:
         self.protocol = protocol
         self.providers = providers
         self.prepare = prepare
+        self._sessions = set()
 
     def __enter__(self):
         self.daemon = daemon = current_daemon()
         with daemon.lock:
             self.root, self.home, self.env = daemon.root, daemon.home, daemon.env
             self.workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=self.root))
+            _current.fixtures.append(self)
             self._concurrent = daemon.concurrent
             if self.prepare:
                 self.prepare(self)
@@ -950,7 +994,10 @@ class Albedo:
         self.daemon._fail(message)
 
     def api(self, path, body=None, *, method=None, headers=None):
-        return self.daemon.api(path, body, method=method, headers=headers)
+        response = self.daemon.api(path, body, method=method, headers=headers)
+        if method == "PUT" and isinstance(body, dict) and body.get("kind") == "new":
+            self._sessions.add(path.split("?")[0].rsplit("/", 1)[-1])
+        return response
 
     def cli(self, *args):
         return self.daemon.cli(*args)
@@ -1067,6 +1114,19 @@ class Albedo:
             if error.code in (404, 410):
                 return None
             raise
+
+    def cleanup(self):
+        failures = []
+        for session in self._sessions:
+            try:
+                outcome = self.delete_tree(session)
+                if outcome and outcome["state"] != "complete":
+                    raise AssertionError(f"fixture deletion incomplete: {outcome}")
+            except Exception as error:
+                failures.append(error)
+        if failures:
+            raise ExceptionGroup("session teardown failed", failures)
+        shutil.rmtree(self.workspace, ignore_errors=True)
 
     def __exit__(self, *_exc):
         if self._owns_provider:

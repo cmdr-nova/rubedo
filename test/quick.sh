@@ -7,6 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+source test/resources.sh
+
 # treefmt: the formatters and linters CI runs (Gleam, Go, Nix, Python with Ruff
 # format and check, shell). It rewrites what it fixes and fails when it had to,
 # so commit the result

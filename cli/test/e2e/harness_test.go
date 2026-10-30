@@ -298,6 +298,9 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 		"ALBEDO_NO_BROWSER=1",
 		// An OS-picked intake port leaves 8088 to the developer's daemon.
 		"ALBEDO_WEBHOOK_PORT=0",
+		"ALBEDO_IDLE_SECONDS=10",
+		"ALBEDO_KERNEL_GRACE_SECONDS=20",
+		"ALBEDO_PRELOAD=0",
 		// Two schedulers keep a booting test VM from pinning every core.
 		"ERL_FLAGS=+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none",
 	)
@@ -559,6 +562,7 @@ func newSession(t *testing.T, workspace string) string {
 	if err != nil || created.ID == "" {
 		t.Fatalf("creating a session on %s: %v", t.Name(), err)
 	}
+	cleanupSession(t, created.ID)
 	return created.ID
 }
 
@@ -572,7 +576,42 @@ func cliSession(t *testing.T, workspace string) string {
 	if err := json.Unmarshal([]byte(cli(t, "new", workspace)), &created); err != nil || created.Session == "" {
 		t.Fatalf("albedo new did not report a session: %v", err)
 	}
+	cleanupSession(t, created.Session)
 	return created.Session
+}
+
+func cleanupSession(t *testing.T, id string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err := deleteTestSession(ctx, id)
+		if api, ok := errors.AsType[*daemon.APIError](err); ok &&
+			(api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
+			return
+		}
+		if err != nil {
+			t.Errorf("cleanup session %s: %v", id, err)
+		}
+	})
+}
+
+func deleteTestSession(ctx context.Context, id string) error {
+	configuration, err := daemon.GetSessionConfiguration(ctx, suite.conn, id)
+	if err != nil {
+		return err
+	}
+	session, err := daemon.GetSession(ctx, suite.conn, id)
+	if err != nil {
+		return err
+	}
+	result, err := daemon.DeleteSession(ctx, suite.conn, id, true, daemon.SessionCondition{
+		ETag: configuration.ETag, FamilyRevision: session.FamilyRevision,
+	})
+	if err == nil && !result.OK {
+		return errors.New(result.Message)
+	}
+	return err
 }
 
 // providerRoute registers and selects a profile named after the test. Call it
@@ -585,6 +624,17 @@ func providerRoute(t *testing.T, reply func(map[string]any) string) string {
 	if err := suite.provider.addProfile(t.Name(), reply); err != nil {
 		t.Fatalf("provider route: %v", err)
 	}
+	t.Cleanup(func() {
+		suite.provider.mu.Lock()
+		defer suite.provider.mu.Unlock()
+		route := suite.provider.byName[t.Name()]
+		delete(suite.provider.byName, t.Name())
+		for segment, candidate := range suite.provider.byRoute {
+			if candidate == route {
+				delete(suite.provider.byRoute, segment)
+			}
+		}
+	})
 	return t.Name()
 }
 
