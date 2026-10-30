@@ -60,7 +60,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
 		return err
 	}
-	service, serviceErr := userProxyService()
+	service, serviceErr := userLoginService("proxy")
 	if serviceErr != nil && save {
 		return serviceErr
 	}

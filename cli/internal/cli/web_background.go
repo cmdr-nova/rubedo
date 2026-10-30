@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"albedo/cli/internal/config"
-	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/qr"
 	"albedo/cli/internal/webui"
 
@@ -24,6 +23,19 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
+	service, serviceErr := userLoginService("web")
+	if serviceErr != nil && save {
+		return serviceErr
+	}
+	if serviceErr == nil {
+		installed, err := service.installed()
+		if err != nil {
+			return err
+		}
+		if save || installed {
+			return managedWeb(cmd, deps, service, options, save, stop, rotate, noOpen, installed)
+		}
+	}
 	manifest, manifestErr := webui.ReadManifest(webui.ManifestPath())
 	alive := manifestErr == nil && webui.ManifestAlive(manifest)
 	running := manifest.Options
@@ -32,7 +44,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 			cmd.Flags().Changed("local") && options.Local != running.Local ||
 			cmd.Flags().Changed("public-url") && options.Public != running.Public ||
 			cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS ||
-			(cmd.Flags().Changed("allow") || save) && !options.SameAllow(running) {
+			cmd.Flags().Changed("allow") && !options.SameAllow(running) {
 			return fmt.Errorf("albedo web is already serving with different options; run albedo web --stop first")
 		}
 	}
@@ -55,19 +67,6 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "albedo web is off")
 		return err
 	}
-	if alive && save {
-		conn, err := deps.Application.Connect(cmd.Context())
-		if err != nil {
-			return err
-		}
-		settings, err := daemon.GetSettings(cmd.Context(), conn)
-		if err != nil {
-			return err
-		}
-		if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, options.Allow); err != nil {
-			return err
-		}
-	}
 	if !alive {
 		if rotate {
 			if err := os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
@@ -75,9 +74,6 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 			}
 		}
 		args := serveArgs(options)
-		if save {
-			args = append(args, "--save")
-		}
 		if err := startDetached(cmd.Context(), args, filepath.Join(home, "web.log"), func(pid int) bool {
 			manifest, _ = webui.ReadManifest(webui.ManifestPath())
 			return manifest.PID == pid && webui.ManifestAlive(manifest)

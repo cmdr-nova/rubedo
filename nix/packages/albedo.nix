@@ -1,6 +1,6 @@
 {
   symlinkJoin,
-  makeWrapper,
+  makeBinaryWrapper,
   tui,
   daemon,
   web,
@@ -10,10 +10,10 @@
 symlinkJoin {
   name = "albedo-${tui.version}";
   paths = [tui daemon];
-  nativeBuildInputs = [makeWrapper];
+  nativeBuildInputs = [makeBinaryWrapper];
   postBuild = ''
     rm $out/bin/albedo
-    makeWrapper ${tui}/bin/albedo $out/bin/albedo \
+    makeBinaryWrapper ${tui}/bin/albedo $out/bin/albedo --inherit-argv0 \
       --set-default ALBEDO_DAEMON ${daemon}/bin/albedo-daemon \
       --set-default ALBEDO_WEB_DIST ${web}
   '';

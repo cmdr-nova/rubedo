@@ -20,7 +20,7 @@ import (
 
 func newWeb(deps Dependencies) *cobra.Command {
 	var port int
-	var noOpen, save, local, foreground, serve, stop, newLink, tailnetHTTPS bool
+	var noOpen, save, local, foreground, serve, stop, newLink, tailnetHTTPS, service bool
 	var allow []string
 	var publicURL string
 	command := &cobra.Command{Use: "web", Short: "open the canvas client in a browser", Long: `Serve the browser client and open it. The daemon is found or started as for
@@ -41,8 +41,8 @@ devices on the tailnet open that link. --local serves this machine only.
 listens on this machine's addresses inside that network and prints a link for
 each, and only devices on an allowed network may connect. A network is CIDR
 (10.0.0.0/8) or an address whose trailing zeros stand for any (10.0.0.0).
-Repeat it for several. --save remembers the networks given, in
-the daemon's settings, for every later albedo web; --save alone forgets them.
+Repeat it for several. --save remembers the networks and installs a login
+service; --save alone forgets them and removes the service.
 Anyone holding a link controls the daemon, so only open it to your own devices.
 
 --public-url names the origin a proxy in front serves this through
@@ -72,6 +72,11 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if !foreground && !serve {
 			return backgroundWeb(cmd, deps, options, save, stop, newLink, noOpen)
 		}
+		lock, lockErr := serverLock("web")
+		if lockErr != nil {
+			return lockErr
+		}
+		defer lock.Close()
 		conn, err := deps.Application.Connect(cmd.Context())
 		if err != nil {
 			return err
@@ -84,11 +89,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if err != nil {
 			return err
 		}
-		if save {
-			if err := daemon.SaveWebAllow(cmd.Context(), conn, settings.UI.ETag, options.Allow); err != nil {
-				return fmt.Errorf("cannot save the allowed networks: %w", err)
-			}
-		} else if len(options.Allow) == 0 && !options.Local {
+		if len(options.Allow) == 0 && !options.Local {
 			options.Allow = settings.UI.WebAllow
 		}
 		var networks []*net.IPNet
@@ -173,7 +174,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 				}
 			}()
 		}
-		if !serve {
+		if !serve && !service {
 			if err := printWebLinks(cmd, deps, server.Key(), manifest, noOpen); err != nil {
 				return err
 			}
@@ -193,7 +194,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network instead of the tailnet (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
 	command.Flags().BoolVar(&local, "local", false, "serve this machine only, even on a tailnet")
 	command.MarkFlagsMutuallyExclusive("local", "allow")
-	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks for later runs (alone, forget them)")
+	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks and run at login (alone, forget them)")
+	command.Flags().BoolVar(&service, "service", false, "supervised web server")
+	_ = command.Flags().MarkHidden("service")
 	command.Flags().BoolVar(&foreground, "foreground", false, "serve in this terminal until interrupted")
 	command.Flags().BoolVar(&serve, "serve", false, "background web server")
 	_ = command.Flags().MarkHidden("serve")
@@ -206,5 +209,6 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("foreground", "serve", "stop")
 	command.MarkFlagsMutuallyExclusive("stop", "new-link")
 	command.MarkFlagsMutuallyExclusive("foreground", "new-link")
+	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
 	return command
 }

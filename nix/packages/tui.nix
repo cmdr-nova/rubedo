@@ -3,7 +3,7 @@
   stdenv,
   buildGoModule,
   python311,
-  makeWrapper,
+  makeBinaryWrapper,
   wl-clipboard,
   xclip,
   daemon,
@@ -29,12 +29,12 @@ in
     modRoot = "cli";
     subPackages = ["cmd/albedo"];
     vendorHash = "sha256-8uCvCPBeYmXR+Y7ABQY+NIh4niDWW9edqRjKTTyH4Tw=";
-    nativeBuildInputs = [python311 makeWrapper];
+    nativeBuildInputs = [python311 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
     postInstall = ''
-      wrapProgram $out/bin/albedo \
-        --prefix PATH : ${lib.makeBinPath clipboardTools}
+      wrapProgram $out/bin/albedo --inherit-argv0 \
+        ${lib.optionalString (clipboardTools != []) "--prefix PATH : ${lib.makeBinPath clipboardTools}"}
     '';
     meta = {
       description = "Charm terminal client for the albedo coding agent";

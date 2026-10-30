@@ -12,8 +12,13 @@ import sys
 import time
 
 root = Path(os.environ["ALBEDO_HOME"])
-state = root / "service-stub.json"
 args = [arg for arg in sys.argv[1:] if arg != "--user"]
+role = (
+    Path(args[-1]).name.split(".")[2].split("-")[0]
+    if args[0] not in {"daemon-reload"}
+    else "proxy"
+)
+state = root / (role + "-service-stub.json")
 with (root / "service-stub.log").open("a") as log:
     log.write(json.dumps(args) + "\n")
 if (root / "service-stub-fail").exists():
@@ -26,7 +31,7 @@ if command in {"stop", "bootout"}:
     if record:
         os.kill(record["pid"], signal.SIGTERM)
         for _ in range(300):
-            if not (root / "proxy.json").exists():
+            if not (root / (role + ".json")).exists():
                 break
             time.sleep(0.02)
         state.unlink()
@@ -69,7 +74,7 @@ else:
             key, value = shlex.split(line.removeprefix("Environment="))[0].split("=", 1)
             env[key] = value.replace("%%", "%")
     argv = [arg.replace("%%", "%") for arg in argv]
-with (root / "proxy.log").open("ab") as log:
+with (root / (role + ".log")).open("ab") as log:
     process = subprocess.Popen(
         argv, env=env, stdout=log, stderr=log, start_new_session=True
     )

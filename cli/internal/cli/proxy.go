@@ -9,14 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
@@ -58,17 +56,11 @@ proxy's origin. Keep the printed key private.
 		if !foreground && !serve {
 			return backgroundProxy(cmd, deps, webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, quiet, newKey, stopServer, save)
 		}
-		if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
-			return err
-		}
-		lock, lockErr := os.OpenFile(filepath.Join(config.HomeDir(), "proxy.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		lock, lockErr := serverLock("proxy")
 		if lockErr != nil {
 			return lockErr
 		}
 		defer lock.Close()
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			return errors.New("albedo proxy is already running")
-		}
 		if current, err := readProxyManifest(); err == nil && webui.ManifestAlive(current.Manifest) {
 			return errors.New("albedo proxy is already running; run albedo proxy --stop first")
 		}

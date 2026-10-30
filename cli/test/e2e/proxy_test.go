@@ -204,13 +204,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 }
 
 func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
-	stub := filepath.Join(suite.root, "cli", "test", "e2e", "proxy_service_stub.py")
-	if err := os.Chmod(stub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	originalEnv := suite.env
-	suite.env = append(slices.Clone(suite.env), "ALBEDO_LAUNCHCTL="+stub, "ALBEDO_SYSTEMCTL="+stub)
-	t.Cleanup(func() { suite.env = originalEnv })
+	loginManager(t)
 
 	providerRoute(t, echoReply)
 	addresses, err := webui.NetworkAddresses()
@@ -318,7 +312,7 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 			t.Fatalf("manager never received %s: %s", operation, raw)
 		}
 	}
-	state, err := os.ReadFile(filepath.Join(suite.home, "service-stub.json"))
+	state, err := os.ReadFile(filepath.Join(suite.home, "proxy-service-stub.json"))
 	if err == nil {
 		t.Fatalf("forget left managed process: %s", state)
 	}
