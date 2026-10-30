@@ -1125,10 +1125,13 @@ fn begin_upgrade(
   state: State,
   reply: Subject(Result(runtime.KernelUpgrade, String)),
 ) -> actor.Next(State, Message) {
-  case busy(state) || uses_kernel_transition(state) || state.booting != None {
-    True ->
+  case busy(state) || uses_kernel_transition(state), state.booting {
+    True, _ ->
       answer(state, reply, Error("session must be idle to upgrade the kernel"))
-    False -> {
+    // A kernel or composition still on its way (a restart reattaching it, say)
+    // is waited out: the upgrade runs once it arrives.
+    False, Some(_) -> actor.continue(park_kernel(state, UpgradeKernel(reply)))
+    False, None -> {
       let self = state.self
       runtime.upgrade_async(state.host, state.info.id, fn(outcome) {
         process.send(self, UpgradeCompletion(outcome, reply))
@@ -3196,6 +3199,10 @@ fn kernel_opened(
               state
             }
             AcquireKernel(_, reply) -> {
+              process.send(reply, Error(why))
+              state
+            }
+            UpgradeKernel(reply) -> {
               process.send(reply, Error(why))
               state
             }

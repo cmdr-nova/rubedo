@@ -765,7 +765,9 @@ carrying the upgrade notice, so the wake is never lost to the swap.
 
 Live jobs keep an older bundle or module set until they end. `POST
 /sessions/{id}/kernel/upgrade` is an explicit idle-session action that can stop
-those jobs. Its response waits for the session to adopt the replacement and
+those jobs. A running or queued turn answers 409 `session_busy`; a kernel or
+composition still being prepared (a restart reattaching the kernel, say) is
+waited out, and the upgrade runs once it arrives. Its response waits for the session to adopt the replacement and
 reports actual old/new identities and builds, observed stopped job IDs, warnings,
 and failure. An empty unattached session remains unchanged. There is no automatic
 retry after a lost HTTP response; read the session kernel first. `/kernel upgrade`
