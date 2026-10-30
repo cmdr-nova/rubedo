@@ -7,6 +7,7 @@ import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/notice
 import albedo/daemon/tool_progress as progress
+import albedo/daemon/tool_status
 import albedo/daemon/transcript
 import albedo/harness/extensions/skills/catalog as skills
 import albedo/openai_api/types
@@ -38,6 +39,9 @@ pub type Entry {
     parts: List(Part),
     checkpoint: Option(String),
     tool: Option(types.ToolCall),
+    /// How the call's live events named it, when recorded with the result.
+    progress_call_id: Option(String),
+    tool_title: Option(String),
     thinking_ms: Option(Int),
     turn_type: String,
     letter: Option(mail.Letter),
@@ -69,6 +73,8 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         Some(marker.input_id),
         marker.timestamp,
         [Text("text", marker.display.text)],
+        None,
+        None,
         None,
         None,
         None,
@@ -109,6 +115,8 @@ fn project_row(
       parts,
       checkpoint,
       tool,
+      None,
+      None,
       item.thought_ms,
       turn_type,
       case kind {
@@ -238,7 +246,15 @@ fn project_row(
             Some(trace) -> list.append(parts, [Trace("trace", trace)])
             None -> parts
           }
-          [entry("", "tool_result", parts, None, Some(call))]
+          [
+            Entry(
+              ..entry("", "tool_result", parts, None, Some(call)),
+              progress_call_id: option.then(association, fn(tool) {
+                tool.progress_call_id
+              }),
+              tool_title: option.then(association, fn(tool) { tool.title }),
+            ),
+          ]
         }
         types.Replay(replay) -> {
           let thinking = events.thinking_text(replay)
@@ -345,9 +361,36 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
       json.nullable(entry.tool, fn(call) {
         json.object([
           #("name", json.string(call.name)),
+          #(
+            "status",
+            json.string(case entry.kind {
+              "tool_result" ->
+                list.find_map(entry.parts, fn(part) {
+                  case part {
+                    Value("result", value) ->
+                      json.to_string(value)
+                      |> json.parse(decode.string)
+                      |> result.map(tool_status.classify)
+                      |> result.replace_error(Nil)
+                    _ -> Error(Nil)
+                  }
+                })
+                |> result.unwrap("completed")
+              _ -> "completed"
+            }),
+          ),
           #("tool_call_id", json.string(call.id)),
-          #("progress_call_id", json.null()),
-          #("title", json.nullable(progress.call_title(call), json.string)),
+          #(
+            "progress_call_id",
+            json.nullable(entry.progress_call_id, json.string),
+          ),
+          #(
+            "title",
+            json.nullable(
+              option.or(entry.tool_title, progress.call_title(call)),
+              json.string,
+            ),
+          ),
         ])
       }),
     ),

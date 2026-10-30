@@ -62,10 +62,13 @@ pub type Loop {
     progress_finish: fn(String) -> Nil,
     /// Commits inputs at a stage; a model response passes how long the
     /// model thought before it. Answers the shared daemon time and the seq
-    /// of the commit's first assistant row, which the call's request row
-    /// links to.
-    commit: fn(List(types.Input), conversation.Stage, Option(Int)) ->
-      Result(#(Int, Option(Int)), String),
+    /// of its first assistant row, or the identified tool result.
+    commit: fn(
+      List(types.Input),
+      conversation.Stage,
+      Option(Int),
+      Option(conversation.ToolIdentity),
+    ) -> Result(#(Int, Option(Int)), String),
     /// Appends image fit rows ahead of the request that needs them.
     commit_fits: fn(List(transcript.ImageFit)) -> Result(Nil, String),
     record_context: fn(
@@ -309,6 +312,7 @@ fn converse(
       _ -> conversation.Tool
     },
     turn.thought_ms,
+    None,
   ))
   attach(state, row, seq)
   use _ <- result.try(state.record_usage(completed_usage))
@@ -363,7 +367,7 @@ fn converse(
       let added = list.flat_map(ran, fn(item) { item.1 })
       use _ <- result.try(commit_hooked(state, added, conversation.Tool))
       use steering <- result.try(state.drain_steering())
-      use _ <- result.try(state.commit([], conversation.Model, None))
+      use _ <- result.try(state.commit([], conversation.Model, None, None))
       run(
         state,
         id,
@@ -555,7 +559,15 @@ fn run_tool(
       // racing with that commit must not snapshot the just-finished call.
       state.progress_finish(progress_id)
       use Invoked(call, output, added, halt) <- result.try(invoked)
-      use _ <- result.try(state.commit([output], conversation.Tool, None))
+      use #(_, position) <- result.try(state.commit(
+        [output],
+        conversation.Tool,
+        None,
+        Some(conversation.ToolIdentity(
+          progress_id,
+          tool_progress.call_title(call),
+        )),
+      ))
       let _ = case output {
         types.ToolOutput(_, body, _) -> {
           let trace =
@@ -567,17 +579,10 @@ fn run_tool(
               journal.trace(runtime.ledger(state.host), cell)
             })
             |> result.unwrap(None)
-          case
-            conversation.tool_result_position(
-              runtime.ledger(state.host),
-              state.session,
-              state.run_id,
-              call.id,
-            )
-          {
-            Ok(Some(position)) ->
+          case position {
+            Some(position) ->
               state.publish(view.Tool(call, body, trace, progress_id, position))
-            _ ->
+            None ->
               state.publish(view.Failure(
                 Some(state.run_id),
                 "tool_publication_failed",
@@ -687,7 +692,7 @@ fn commit_hooked(
 ) -> Result(Nil, String) {
   case inputs {
     [] -> Ok(Nil)
-    _ -> state.commit(inputs, stage, None) |> result.replace(Nil)
+    _ -> state.commit(inputs, stage, None, None) |> result.replace(Nil)
   }
 }
 

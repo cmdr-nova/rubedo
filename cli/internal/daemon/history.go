@@ -64,13 +64,13 @@ func readHistory(ctx context.Context, conn *Connection, session string, params p
 // historyPart is one decoded content part. Decoding once lets reference
 // resolution, rewriting and projection share a single walk of the bytes.
 type historyPart struct {
+	Image     *protocol.ImageMetadata   `json:"image"`
+	Reference protocol.ContentReference `json:"reference"`
 	Kind      string                    `json:"kind"`
 	Text      string                    `json:"text"`
 	Field     string                    `json:"field"`
 	Value     json.RawMessage           `json:"value"`
-	Image     *protocol.ImageMetadata   `json:"image"`
 	Trace     json.RawMessage           `json:"trace"`
-	Reference protocol.ContentReference `json:"reference"`
 }
 
 // historyEntry is a history entry whose content parts are decoded, so the raw
@@ -225,8 +225,12 @@ func historyEntryEvents(entry historyEntry) ([]StreamEvent, error) {
 		if wire.Tool == nil {
 			return nil, fieldError("history tool")
 		}
+		event.ToolStatus = wire.Tool.Status
 		event.ToolName = wire.Tool.Name
 		event.ProgressCallID = value(wire.Tool.ProgressCallID)
+		if event.ProgressCallID == "" {
+			event.ProgressCallID = wire.Tool.ToolCallID
+		}
 		event.ToolTitle = value(wire.Tool.Title)
 		if event.ToolResult == "" {
 			event.ToolResult = event.Text
@@ -415,6 +419,9 @@ type eventContentReader struct {
 func (reader *eventContentReader) hydrateTool(data *toolEventData) error {
 	reference := data.Reference
 	if reference == nil {
+		if !data.ContentComplete {
+			return fieldError("incomplete tool content")
+		}
 		return nil
 	}
 	parsed, err := url.Parse(reference.URL)

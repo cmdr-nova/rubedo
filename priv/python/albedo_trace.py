@@ -11,6 +11,7 @@ import albedo_shell
 import contextlib
 import contextvars
 import difflib
+from enum import Enum, auto
 import os
 import shlex
 import sys
@@ -18,6 +19,12 @@ import time
 
 GUARD = contextvars.ContextVar("albedo_trace_guard", default=False)
 LIMIT = 128 * 1024
+SNAPSHOT_BUDGET = 256 * 1024
+
+
+class SnapshotState(Enum):
+    MISSING = auto()
+    UNAVAILABLE = auto()
 
 
 @contextlib.contextmanager
@@ -64,7 +71,7 @@ def _ignored(ok: bool = True, detail: str = "") -> None:
 class Trace:
     def __init__(self):
         self.activities: dict[tuple[str, str], dict[str, object]] = {}
-        self.before: dict[str, str | None] = {}
+        self.before: dict[str, str | SnapshotState] = {}
         self.truncated: bool = False
         self.sealed: bool = False
 
@@ -168,12 +175,17 @@ class Trace:
             raise RuntimeError("trace is already sealed")
         self.sealed = True
         with unobserved():
-            changes: list[dict[str, str | int]] = []
+            changes: list[dict[str, object]] = []
+            snapshot_bytes = 0
+            budget_spent = False
             for path, before in self.before.items():
                 after = snapshot(path)
-                if before == after:
+                if before == after and before is not SnapshotState.UNAVAILABLE:
                     continue
-                if before is None or after is None:
+                if (
+                    before is SnapshotState.UNAVAILABLE
+                    or after is SnapshotState.UNAVAILABLE
+                ):
                     changes.append(
                         {
                             "path": path[:1000],
@@ -182,9 +194,11 @@ class Trace:
                         }
                     )
                     continue
+                old_text = before if isinstance(before, str) else None
+                after = after if isinstance(after, str) else ""
                 lines = list(
                     difflib.unified_diff(
-                        before.splitlines(True),
+                        (old_text or "").splitlines(True),
                         after.splitlines(True),
                         fromfile=path,
                         tofile=path,
@@ -192,21 +206,29 @@ class Trace:
                 )
                 diff = "".join(lines)
                 self.truncated |= len(diff) > 16000
-                changes.append(
-                    {
-                        "path": path[:1000],
-                        "kind": "diff",
-                        "diff": diff[:16000],
-                        "added": sum(
-                            line.startswith("+") and not line.startswith("+++")
-                            for line in lines
-                        ),
-                        "removed": sum(
-                            line.startswith("-") and not line.startswith("---")
-                            for line in lines
-                        ),
-                    }
+                change: dict[str, object] = {
+                    "path": path[:1000],
+                    "kind": "diff",
+                    "diff": diff[:16000],
+                    "added": sum(
+                        line.startswith("+") and not line.startswith("+++")
+                        for line in lines
+                    ),
+                    "removed": sum(
+                        line.startswith("-") and not line.startswith("---")
+                        for line in lines
+                    ),
+                }
+                size = len((old_text or "").encode("utf-8")) + len(
+                    after.encode("utf-8")
                 )
+                if not budget_spent and snapshot_bytes + size <= SNAPSHOT_BUDGET:
+                    change["old_text"] = old_text
+                    change["new_text"] = after
+                    snapshot_bytes += size
+                else:
+                    budget_spent = True
+                changes.append(change)
             return {
                 "activities": [
                     activity.copy() for activity in self.activities.values()
@@ -222,21 +244,21 @@ class Trace:
         self.activities.clear()
 
 
-def snapshot(path: str) -> str | None:
+def snapshot(path: str) -> str | SnapshotState:
     try:
         if not os.path.exists(path):
-            return ""
+            return SnapshotState.MISSING
         if not os.path.isfile(path) or os.path.getsize(path) > LIMIT:
-            return None
+            return SnapshotState.UNAVAILABLE
         with open(path, "rb") as file:
             value = file.read(LIMIT + 1)
         return (
             value.decode("utf-8")
             if len(value) <= LIMIT and b"\0" not in value
-            else None
+            else SnapshotState.UNAVAILABLE
         )
     except (OSError, UnicodeError):
-        return None
+        return SnapshotState.UNAVAILABLE
 
 
 class TracedCapture(Protocol):

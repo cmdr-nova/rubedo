@@ -9,6 +9,7 @@ import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_activity
 import albedo/daemon/tool_progress as progress
+import albedo/daemon/tool_status
 import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/compaction
@@ -47,7 +48,9 @@ pub type Event {
     text: String,
     elapsed_ms: Option(Int),
   )
-  Message(http_history.Entry)
+  /// `replaces` names the live segments whose streamed text this durable
+  /// entry represents, as an exact ordered prefix.
+  Message(entry: http_history.Entry, replaces: List(String))
   ToolProgress(Option(progress.Snapshot))
   Tool(
     call: types.ToolCall,
@@ -136,9 +139,12 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "thinking",
       delta(run_id, message_id, text, elapsed),
     )
-    Message(entry) -> #(
+    Message(entry, replaces) -> #(
       "message",
-      json.object([#("entry", http_history.encode(session, entry, 65_536))]),
+      json.object([
+        #("entry", http_history.encode(session, entry, 65_536)),
+        #("replaces_live_ids", json.array(replaces, json.string)),
+      ]),
     )
     ToolProgress(value) -> #(
       "tool_progress",
@@ -283,6 +289,7 @@ fn tool(
       False -> json.null()
     }),
     #("content_complete", json.bool(complete)),
+    #("status", json.string(tool_status.classify(output))),
     #("reference", case complete {
       True -> json.null()
       False ->
@@ -633,7 +640,7 @@ pub fn observe(
           )
         _ -> projection
       }
-    Message(entry) -> {
+    Message(entry, _) -> {
       let text =
         list.filter_map(entry.parts, fn(part) {
           case part {

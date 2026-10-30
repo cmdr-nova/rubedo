@@ -414,7 +414,7 @@ fn publish(state: State(message), event: view.Event) -> State(message) {
   let observed = view.observe(state.live_activity, event, usage.now())
   let committed_mail = case event {
     view.Input(outcome, _) -> outcome.receipt.delivery == Some("committed")
-    view.Message(entry) -> entry.letter != None
+    view.Message(entry, _) -> entry.letter != None
     _ -> False
   }
   let observed = case committed_mail {

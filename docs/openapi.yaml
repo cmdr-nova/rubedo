@@ -8968,6 +8968,17 @@ components:
           $ref: '#/components/schemas/Counter'
         removed:
           $ref: '#/components/schemas/Counter'
+        old_text:
+          description: The whole file before the change, null when the change created it. Present
+            together with new_text only when both fit the trace's snapshot budget.
+          anyOf:
+          - type: string
+            maxLength: 131072
+          - type: 'null'
+        new_text:
+          type: string
+          maxLength: 131072
+          description: The whole file after the change.
       required: [path, kind, diff, added, removed]
       additionalProperties: false
     FileUnavailable:
@@ -9189,7 +9200,12 @@ components:
                 - type: string
                   maxLength: 160
                 - type: 'null'
-            required: [name, tool_call_id, progress_call_id]
+              status:
+                type: string
+                enum: [completed, failed]
+                description: Outcome of the whole call, derived from the stored result exactly as the live
+                  tool event's status, so rows recorded before this field have it too.
+            required: [name, tool_call_id, progress_call_id, status]
             additionalProperties: false
           - type: 'null'
         thinking_duration_ms:
@@ -11277,6 +11293,14 @@ components:
           properties:
             entry:
               $ref: '#/components/schemas/HistoryEntry'
+            replaces_live_ids:
+              type: array
+              description: Live message IDs whose streamed text this durable entry represents, in order,
+                as an exact prefix. Empty when nothing of this entry streamed live. Always sent by daemons
+                with capability acp_attachment.
+              items:
+                $ref: '#/components/schemas/ID'
+              maxItems: 256
           required: [entry]
           additionalProperties: false
       required: [type, sequence, data]
@@ -11336,6 +11360,12 @@ components:
               anyOf:
               - $ref: '#/components/schemas/ContentReference'
               - type: 'null'
+            status:
+              type: string
+              enum: [completed, failed]
+              description: Outcome of the whole call. progress_call_id equals the call_id of any progress
+                for this call, is unique within the session, and exists even when no progress was sent.
+                Always sent by daemons with capability acp_attachment.
           required: [tool_call_id, progress_call_id, name, arguments, result, trace, content_complete,
             reference]
           additionalProperties: false

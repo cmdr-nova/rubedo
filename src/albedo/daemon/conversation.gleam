@@ -453,6 +453,8 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(
           store.add_columns(db, "transcript", [
             #("summary_indexed", "INTEGER NOT NULL DEFAULT 0"),
+            #("progress_call_id", "TEXT"),
+            #("tool_title", "TEXT"),
           ]),
         )
         use _ <- result.try(store.exec(
@@ -1729,40 +1731,6 @@ fn sourced_entry(
 }
 
 /// Decode a packed transcript row with lazy image payload reads.
-/// Resolve a committed live tool result by its actual run/call identity.
-/// Steering may append another row before the worker publishes completion;
-/// a current high-water mark is therefore not a tool result identity.
-pub fn tool_result_position(
-  ledger: store.Store,
-  session: String,
-  run_id: String,
-  call_id: String,
-) -> Result(Option(Int), String) {
-  store.snapshot(ledger, fn(db) {
-    use rows <- result.try(
-      store.rows(
-        db,
-        "SELECT seq,payload FROM transcript WHERE session=? AND turn_id=? ORDER BY seq DESC LIMIT 200",
-        [sqlight.text(session), sqlight.text(run_id)],
-        {
-          use position <- decode.field(0, decode.int)
-          use payload <- decode.field(1, decode.bit_array)
-          decode.success(#(position, payload))
-        },
-      ),
-    )
-    Ok(
-      list.find_map(rows, fn(row) {
-        case unpack(row.1, unread) {
-          Ok(types.ToolOutput(id, _, _)) if id == call_id -> Ok(row.0)
-          _ -> Error(Nil)
-        }
-      })
-      |> option.from_result,
-    )
-  })
-}
-
 /// The calls run `run_id` made that none of its rows answers, oldest first.
 /// Results follow their calls, so the run's newest 200 rows hold every call
 /// still open.
@@ -1884,6 +1852,10 @@ pub type ToolAssociation {
     arguments: Option(String),
     arguments_bytes: Int,
     call_index: Int,
+    /// The live progress identity recorded with the result; None for rows
+    /// written before it was recorded.
+    progress_call_id: Option(String),
+    title: Option(String),
   )
 }
 
@@ -1912,7 +1884,7 @@ fn tool_associations_in(
           db,
           "WITH wanted(position,call_id) AS (VALUES "
             <> values
-            <> ") SELECT wanted.position,c.call_id,c.name,c.seq,c.arguments_bytes,c.call_index,CASE WHEN length(t.payload)<=8192 THEN t.payload ELSE NULL END FROM wanted JOIN transcript_calls c ON c.session=? AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq ORDER BY wanted.position",
+            <> ") SELECT wanted.position,c.call_id,c.name,c.seq,c.arguments_bytes,c.call_index,CASE WHEN length(t.payload)<=8192 THEN t.payload ELSE NULL END,r.progress_call_id,r.tool_title FROM wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=? AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq ORDER BY wanted.position",
           list.append(arguments, [sqlight.text(session)]),
           {
             use result_position <- decode.field(0, decode.int)
@@ -1922,6 +1894,8 @@ fn tool_associations_in(
             use bytes <- decode.field(4, decode.int)
             use index <- decode.field(5, decode.int)
             use payload <- decode.field(6, decode.optional(decode.bit_array))
+            use progress <- decode.field(7, decode.optional(decode.string))
+            use title <- decode.field(8, decode.optional(decode.string))
             decode.success(#(
               result_position,
               call_id,
@@ -1930,6 +1904,8 @@ fn tool_associations_in(
               bytes,
               index,
               payload,
+              progress,
+              title,
             ))
           },
         ),
@@ -1950,7 +1926,17 @@ fn tool_associations_in(
             Ok(Some(call.arguments))
           }
         })
-        Ok(ToolAssociation(row.0, row.1, row.2, row.3, arguments, row.4, row.5))
+        Ok(ToolAssociation(
+          row.0,
+          row.1,
+          row.2,
+          row.3,
+          arguments,
+          row.4,
+          row.5,
+          row.7,
+          row.8,
+        ))
       })
     }
   }
@@ -2474,15 +2460,31 @@ pub fn commit_from(
   stage: Stage,
   provider: Option(String),
 ) -> Result(Int, String) {
-  commit_with_letters(store, id, inputs, stage, provider, None, [], [], None)
+  commit_with_letters(
+    store,
+    id,
+    inputs,
+    stage,
+    provider,
+    None,
+    [],
+    [],
+    None,
+    None,
+  )
   |> result.map(fn(committed) { committed.0 })
+}
+
+pub type ToolIdentity {
+  ToolIdentity(progress_id: String, title: Option(String))
 }
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
 /// thought before it, is kept on the first that shows the thinking. Answers
 /// the shared daemon time and the seq of the response's first assistant row,
 /// so a recorded provider call can link to the transcript row it produced;
-/// a commit with no assistant row links nothing.
+/// tool identity instead links the result row and commits its metadata in
+/// the same transaction. Other commits without assistant rows link nothing.
 pub fn commit_response(
   store: store.Store,
   id: String,
@@ -2491,6 +2493,7 @@ pub fn commit_response(
   provider: Option(String),
   thought_ms: Option(Int),
   run_id: String,
+  tool: Option(ToolIdentity),
 ) -> Result(#(Int, Option(Int)), String) {
   commit_with_letters(
     store,
@@ -2502,6 +2505,7 @@ pub fn commit_response(
     [],
     [],
     Some(#(run_id, None)),
+    tool,
   )
 }
 
@@ -2527,6 +2531,7 @@ pub fn commit_operations(
     letters,
     commits,
     Some(#(turn_id, Some(workspace))),
+    None,
   )
   |> result.map(fn(committed) { committed.0 })
 }
@@ -2541,6 +2546,7 @@ fn commit_with_letters(
   letters: List(String),
   commits: List(operations.Commit),
   turn: Option(#(String, Option(String))),
+  tool: Option(ToolIdentity),
 ) -> Result(#(Int, Option(Int)), String) {
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
@@ -2573,7 +2579,7 @@ fn commit_with_letters(
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id) VALUES(?,?,?,?,?,?,?)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title) VALUES(?,?,?,?,?,?,?,?,?)",
               [
                 sqlight.text(id),
                 sqlight.blob(pack(input)),
@@ -2582,6 +2588,14 @@ fn commit_with_letters(
                 sqlight.nullable(sqlight.int, entry.thought_ms),
                 sqlight.text(transcript.row_class(input)),
                 sqlight.nullable(sqlight.text, turn_id),
+                sqlight.nullable(
+                  sqlight.text,
+                  option.map(tool, fn(value) { value.progress_id }),
+                ),
+                sqlight.nullable(
+                  sqlight.text,
+                  option.then(tool, fn(value) { value.title }),
+                ),
               ],
             ),
           )
@@ -2593,7 +2607,7 @@ fn commit_with_letters(
             "committed row sequence",
           ))
           use _ <- result.try(index_entry_in(db, id, position, input))
-          case linked, is_assistant_row(input) {
+          case linked, is_assistant_row(input) || tool != None {
             None, True -> Ok(Some(position))
             _, _ -> Ok(linked)
           }

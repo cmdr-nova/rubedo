@@ -3136,6 +3136,10 @@ export interface components {
             diff: string;
             added: components["schemas"]["Counter"];
             removed: components["schemas"]["Counter"];
+            /** @description The whole file before the change, null when the change created it. Present together with new_text only when both fit the trace's snapshot budget. */
+            old_text?: string | null;
+            /** @description The whole file after the change. */
+            new_text?: string;
         };
         FileUnavailable: {
             path: string;
@@ -3225,6 +3229,11 @@ export interface components {
                 tool_call_id: components["schemas"]["ID"];
                 progress_call_id: components["schemas"]["ID"] | null;
                 title?: string | null;
+                /**
+                 * @description Outcome of the whole call, derived from the stored result exactly as the live tool event's status, so rows recorded before this field have it too.
+                 * @enum {string}
+                 */
+                status: "completed" | "failed";
             } | null;
             /** @description Observed thinking duration, when recorded. */
             thinking_duration_ms?: components["schemas"]["Counter"] | null;
@@ -3960,6 +3969,8 @@ export interface components {
             sequence: components["schemas"]["Counter"];
             data: {
                 entry: components["schemas"]["HistoryEntry"];
+                /** @description Live message IDs whose streamed text this durable entry represents, in order, as an exact prefix. Empty when nothing of this entry streamed live. Always sent by daemons with capability acp_attachment. */
+                replaces_live_ids?: components["schemas"]["ID"][];
             };
         };
         SessionToolProgressEvent: {
@@ -3984,6 +3995,11 @@ export interface components {
                 trace: components["schemas"]["ToolTrace"] | null;
                 content_complete: boolean;
                 reference: components["schemas"]["ContentReference"] | null;
+                /**
+                 * @description Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent. Always sent by daemons with capability acp_attachment.
+                 * @enum {string}
+                 */
+                status?: "completed" | "failed";
             };
         };
         SessionNoteEvent: {

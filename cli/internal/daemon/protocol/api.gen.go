@@ -1057,9 +1057,15 @@ type FastMode struct {
 
 // FileDiff defines model for FileDiff.
 type FileDiff struct {
-	Added   Counter `json:"added"`
-	Diff    string  `json:"diff"`
-	Kind    string  `json:"kind"`
+	Added Counter `json:"added"`
+	Diff  string  `json:"diff"`
+	Kind  string  `json:"kind"`
+
+	// NewText The whole file after the change.
+	NewText *string `json:"new_text,omitempty"`
+
+	// OldText The whole file before the change, null when the change created it. Present together with new_text only when both fit the trace's snapshot budget.
+	OldText *string `json:"old_text,omitempty" nullable:"true"`
 	Path    string  `json:"path"`
 	Removed Counter `json:"removed"`
 }
@@ -1184,9 +1190,12 @@ type HistoryEntry struct {
 	// ThinkingDurationMs Observed thinking duration, when recorded.
 	ThinkingDurationMs *Counter `json:"thinking_duration_ms,omitempty" nullable:"true"`
 	Tool               *struct {
-		Name           string  `json:"name"`
-		ProgressCallID *ID     `json:"progress_call_id" nullable:"true"`
-		Title          *string `json:"title,omitempty" nullable:"true"`
+		Name           string `json:"name"`
+		ProgressCallID *ID    `json:"progress_call_id" nullable:"true"`
+
+		// Status Outcome of the whole call, derived from the stored result exactly as the live tool event's status, so rows recorded before this field have it too.
+		Status string  `json:"status"`
+		Title  *string `json:"title,omitempty" nullable:"true"`
 
 		// ToolCallID Opaque identity. Never infer a resource type or route from its contents.
 		ToolCallID ID `json:"tool_call_id"`
@@ -2898,6 +2907,9 @@ type SessionLocation struct {
 type SessionMessageEvent struct {
 	Data struct {
 		Entry HistoryEntry `json:"entry"`
+
+		// ReplacesLiveIDs Live message IDs whose streamed text this durable entry represents, in order, as an exact prefix. Empty when nothing of this entry streamed live. Always sent by daemons with capability acp_attachment.
+		ReplacesLiveIDs []ID `json:"replaces_live_ids,omitempty"`
 	} `json:"data"`
 	Sequence Counter `json:"sequence"`
 	Type     string  `json:"type"`
@@ -3115,7 +3127,10 @@ type SessionToolEvent struct {
 
 		// Result Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
 		Result DynamicJSON `json:"result"`
-		Title  *string     `json:"title,omitempty" nullable:"true"`
+
+		// Status Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent. Always sent by daemons with capability acp_attachment.
+		Status *string `json:"status,omitempty"`
+		Title  *string `json:"title,omitempty" nullable:"true"`
 
 		// ToolCallID Opaque identity. Never infer a resource type or route from its contents.
 		ToolCallID ID         `json:"tool_call_id"`
