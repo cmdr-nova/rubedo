@@ -8,6 +8,7 @@
   import PtyNode from '../nodes/PtyNode.svelte';
   import ReviewNode from '../nodes/ReviewNode.svelte';
   import SessionNode from '../nodes/SessionNode.svelte';
+  import ShellCommandNode from '../nodes/ShellCommandNode.svelte';
   import TerminalNode from '../nodes/TerminalNode.svelte';
   import TraceNode from '../nodes/TraceNode.svelte';
   import { hosted } from './hosts';
@@ -23,6 +24,7 @@
     session: SessionNode,
     review: ReviewNode,
     terminal: TerminalNode,
+    command: ShellCommandNode,
     trace: TraceNode,
     agents: AgentsNode,
     artifact: ArtifactNode,

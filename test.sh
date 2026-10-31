@@ -99,7 +99,7 @@ changed() {
 suite "gleam test" gleam test
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
-suite "web client" node --test web/scripts/commands.test.mjs web/scripts/transcript.test.mjs web/scripts/context.test.mjs
+suite "web client" node --test web/scripts/commands.test.mjs web/scripts/transcript.test.mjs web/scripts/context.test.mjs web/scripts/shell-output.test.mjs
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$ALBEDO_TEST_GO_JOBS"

@@ -17,6 +17,8 @@ export function windowTitle(window: Shown): string {
   switch (window.type) {
     case 'session':
       return name;
+    case 'command':
+      return `shell command · ${name}`;
     case 'artifact':
       return (typeof data.artifact === 'string' && artifacts.get(data.artifact)?.title) || 'artifact';
     case 'pty': {

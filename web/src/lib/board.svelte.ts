@@ -66,6 +66,8 @@ export type SessionWindow = Of<'session', { sessionId: string; parent?: string; 
 export type ReviewWindow = Of<'review', { sessionId: string; turnId: string; from: number; parent?: string; jump?: { path: string; at: number }; zoom?: number }>;
 /** A background job's output, following the job; `job` is its id in the session's kernel. */
 export type TerminalWindow = Of<'terminal', { sessionId: string; job: string; parent?: string; zoom?: number }>;
+/** Read-only output from one shell command, addressed by its session resource id. */
+export type ShellCommandWindow = Of<'command', { sessionId: string; commandId: string; parent?: string; zoom?: number }>;
 /** An interactive pseudo-terminal window running a live shell session. */
 export type PtyWindow = Of<'pty', { terminalId: string; sessionId?: string; cwd?: string; title?: string; parent?: string; zoom?: number }>;
 /**
@@ -104,7 +106,7 @@ export type Target =
  * its own button.
  */
 export type NoteWindow = Of<'note', { text: string; target?: Target; sent?: boolean; alone?: boolean; zoom?: number }>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
 export type Place = 'canvas' | 'float' | 'tab' | 'group' | 'tile';
@@ -646,6 +648,11 @@ export class Board {
     this.#open({ id: `terminal:${sessionId}:${job}`, type: 'terminal', data: { sessionId, job, parent } }, 640);
   }
 
+  /** Opens one shell command's read-only output beside its originating window. */
+  openShellCommand(sessionId: string, commandId: string, parent?: string) {
+    this.#open({ id: `command:${sessionId}:${commandId}`, type: 'command', data: { sessionId, commandId, parent } }, 640);
+  }
+
   /** Opens an interactive terminal window with a live shell. */
   openPty(options: { terminalId?: string; sessionId?: string; cwd?: string; title?: string; parent?: string } = {}) {
     const terminalId = options.terminalId ?? uuidv7();
@@ -1057,7 +1064,7 @@ export class Board {
 
   /** Opens a window asked for from a popped-out window's page, as the board would open it. */
   adopt(window: Exclude<Window, NoteWindow>) {
-    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, review: 640, terminal: 640, pty: 640 };
+    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, review: 640, terminal: 640, command: 640, pty: 640 };
     this.#open(window, widths[window.type] ?? sizeOf(window.type).width);
   }
 

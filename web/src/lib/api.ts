@@ -197,16 +197,16 @@ export async function submitShellCommand(sessionId: string, id: string, command:
   return request<{ shell_command: ShellCommand }>('PUT', `/sessions/${sessionId}/shell-commands/${id}`, { body: { command } }).then((value) => value.shell_command);
 }
 
-export async function getShellCommand(sessionId: string, id: string): Promise<ShellCommand> {
-  return get<{ shell_command: ShellCommand }>(`/sessions/${sessionId}/shell-commands/${id}`).then((value) => value.shell_command);
+export async function getShellCommand(sessionId: string, id: string, signal?: AbortSignal): Promise<ShellCommand> {
+  return get<{ shell_command: ShellCommand }>(`/sessions/${sessionId}/shell-commands/${id}`, signal).then((value) => value.shell_command);
 }
 
 export async function stopShellCommand(sessionId: string, id: string): Promise<ShellCommand> {
   return request<{ shell_command: ShellCommand }>('POST', `/sessions/${sessionId}/shell-commands/${id}/stop`).then((value) => value.shell_command);
 }
 
-export async function readShellOutput(sessionId: string, id: string, offset: number): Promise<{ text: string; next_offset: number | null }> {
-  return get<components['schemas']['ShellCommandOutput']>(`/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=65536`);
+export async function readShellOutput(sessionId: string, id: string, offset: number, signal?: AbortSignal, limit = 65536): Promise<{ text: string; next_offset: number | null }> {
+  return get<components['schemas']['ShellCommandOutput']>(`/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=${limit}`, signal);
 }
 
 export type Job = components['schemas']['JobRecord'];

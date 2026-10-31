@@ -2,5 +2,6 @@
 export type Panel =
   | { kind: 'artifact'; id: string; version: number; title: string }
   | { kind: 'job'; job: string }
+  | { kind: 'command'; commandId: string }
   | { kind: 'review'; turnId: string; from: number; jump?: { path: string; at: number } }
   | { kind: 'terminal' };

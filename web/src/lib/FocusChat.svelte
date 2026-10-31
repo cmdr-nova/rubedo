@@ -15,6 +15,7 @@
   import PtyView from './views/PtyView.svelte';
   import ReviewView from './views/ReviewView.svelte';
   import TerminalView from './views/TerminalView.svelte';
+  import ShellCommandView from './views/ShellCommandView.svelte';
 
   // A session opened full-screen from the rail: zen mode. The chat is the one
   // thing fully lit; the header and the composer's chips rest dim until
@@ -50,6 +51,7 @@
   function keyOf(tab: Panel): string {
     if (tab.kind === 'artifact') return `artifact:${tab.id}`;
     if (tab.kind === 'job') return `job:${tab.job}`;
+    if (tab.kind === 'command') return `command:${tab.commandId}`;
     if (tab.kind === 'review') return `review:${tab.turnId}`;
     return 'terminal';
   }
@@ -81,6 +83,7 @@
   function label(tab: Panel): string {
     if (tab.kind === 'artifact') return tab.title;
     if (tab.kind === 'job') return commands[tab.job] ? headline(commands[tab.job]) : 'job output';
+    if (tab.kind === 'command') return commands[tab.commandId] ? headline(commands[tab.commandId]) : 'shell command';
     if (tab.kind === 'review') return 'changes';
     return session ? place(session.workspace) : 'shell';
   }
@@ -188,6 +191,9 @@
           {:else if panel.kind === 'job'}
             {@const job = panel.job}
             {#key job}<TerminalView {sessionId} jobId={job} onjob={(found) => (commands[job] = found.command)} />{/key}
+          {:else if panel.kind === 'command'}
+            {@const id = panel.commandId}
+            {#key id}<ShellCommandView {sessionId} commandId={id} oncommand={(found) => (commands[id] = found.command)} />{/key}
           {:else if panel.kind === 'review'}
             <div class="review">
               {#key panel.turnId}

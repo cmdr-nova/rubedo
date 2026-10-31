@@ -62,6 +62,7 @@
   import { pendingShell, resolveShell } from './shellAttempts';
   import ReviewView from '../views/ReviewView.svelte';
   import TerminalView from '../views/TerminalView.svelte';
+  import ShellCommandView from '../views/ShellCommandView.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
@@ -105,12 +106,19 @@
   let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
   /** A job's output opened inside the phone's chat, where there is no canvas to put a window on. */
   let terminal = $state<{ job: string; command: string } | null>(null);
+  /** Human command output opened in the phone's dock; its process outlives the view. */
+  let commandPanel = $state<string | null>(null);
+  function openShellCommand(commandId: string) {
+    if (!inline) boards.board?.openShellCommand(sessionId, commandId, windowId);
+    else if (onopen) onopen({ kind: 'command', commandId });
+    else { terminal = null; artifact = null; commandPanel = commandId; }
+  }
   /** An artifact opened inside the phone's chat. */
   let artifact = $state<Made | null>(null);
 
   function openArtifact(made: Made) {
     if (onopen) onopen({ kind: 'artifact', ...made });
-    else if (inline) artifact = made;
+    else if (inline) { commandPanel = null; artifact = made; }
     else boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
   }
 
@@ -488,9 +496,9 @@
       <h1>{session?.name || 'untitled session'}</h1>
       {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{/if}
       <span class="top-tools">
-        <ArtifactsButton {sessionId} busy={running} onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
+        <ArtifactsButton {sessionId} busy={running} onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
         <SkillsButton {sessionId} busy={running} />
-        <JobsButton {sessionId} onopen={(job) => (terminal = { job, command: '' })} />
+        <JobsButton {sessionId} onopen={(job) => { commandPanel = null; terminal = { job, command: '' }; }} />
       </span>
     </header>
   {/if}
@@ -563,7 +571,7 @@
             <Markdown text={group.text} />
           </div>
         {:else if group.kind === 'shell'}
-          <ShellCommand sessionId={sessionId} command={group.command} />
+          <ShellCommand sessionId={sessionId} command={group.command} onopen={() => openShellCommand(group.command.id)} openLabel={inline ? 'Open command output' : 'Open command on canvas'} />
         {:else if group.kind === 'work'}
           <WorkSteps block={group.key} steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
@@ -650,6 +658,12 @@
           {#key artifact.id}
             <ArtifactView artifactId={artifact.id} sessionId={sessionId} latest={artifact.version} inline />
           {/key}
+        </section>
+      {/if}
+      {#if commandPanel}
+        <section class="inline-terminal" aria-label="Shell command">
+          <header><span>shell command output</span><button onclick={() => (commandPanel = null)} aria-label="Close command output">close</button></header>
+          {#key commandPanel}<ShellCommandView {sessionId} commandId={commandPanel} />{/key}
         </section>
       {/if}
       {#if terminal}
