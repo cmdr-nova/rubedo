@@ -9,9 +9,7 @@ import { defineConfig, type ProxyOptions } from 'vite';
 // reads the daemon's port and token the way the CLI does, so the browser never
 // holds the token. `albedo web` does the same in production. The endpoint is
 // read once, so restart `npm run dev` after the daemon restarts.
-function daemonProxy(rewrite: (path: string) => string, answer?: Record<string, string>): ProxyOptions {
-  const home = process.env.ALBEDO_HOME ?? join(homedir(), '.albedo');
-  const { port, token } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+function daemonProxy({ port, token }: Endpoint, rewrite: (path: string) => string, answer?: Record<string, string>): ProxyOptions {
   return {
     target: `http://127.0.0.1:${port}`,
     ws: true,
@@ -53,23 +51,37 @@ function ownNames(): string[] {
   return [name, `${name}.local`, '.ts.net'];
 }
 
+type Endpoint = { port: number; token: string };
+
+/** The running daemon's port and token, or null with none running (svelte-check loads this config too, in CI). */
+function daemonEndpoint(): Endpoint | null {
+  const home = process.env.ALBEDO_HOME ?? join(homedir(), '.albedo');
+  try {
+    return JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 // Only the dev server talks to a daemon, so a build (in the Nix sandbox, say)
 // never needs daemon.json.
-export default defineConfig(({ command }) => ({
-  plugins: [svelte()],
-  // Open to the local network, so other devices at home can try the client.
-  // Only this machine's own names (and Tailscale's MagicDNS ones) pass as Host:
-  // the proxy holds the daemon token, so any name a page could rebind must not.
-  server: {
-    host: true,
-    allowedHosts: ownNames(),
-    proxy:
-      command === 'serve'
+export default defineConfig(({ command }) => {
+  const daemon = command === 'serve' ? daemonEndpoint() : null;
+  return {
+    plugins: [svelte()],
+    // Open to the local network, so other devices at home can try the client.
+    // Only this machine's own names (and Tailscale's MagicDNS ones) pass as Host:
+    // the proxy holds the daemon token, so any name a page could rebind must not.
+    server: {
+      host: true,
+      allowedHosts: ownNames(),
+      proxy: daemon
         ? {
-            '/api': daemonProxy((path) => path.replace(/^\/api/, '')),
-            '/frame/': daemonProxy((path) => path.replace(/^\/frame/, '/extensions/artifacts/frame'), FRAME_HEADERS),
+            '/api': daemonProxy(daemon, (path) => path.replace(/^\/api/, '')),
+            '/frame/': daemonProxy(daemon, (path) => path.replace(/^\/frame/, '/extensions/artifacts/frame'), FRAME_HEADERS),
           }
         : undefined,
-  },
-  build: { target: 'es2022', cssCodeSplit: false, reportCompressedSize: true },
-}));
+    },
+    build: { target: 'es2022', cssCodeSplit: false, reportCompressedSize: true },
+  };
+});
