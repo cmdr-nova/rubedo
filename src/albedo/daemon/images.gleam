@@ -15,8 +15,10 @@ import gleam/list
 import gleam/result
 import sqlight
 
+/// The partial index holds only legacy TEXT payloads, so the boot-time
+/// conversion check reads an empty index instead of every image row.
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
+  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
 
 /// Fetches stored payloads in separate snapshots; do not call inside a store callback.
 pub fn reader(ledger: store.Store) -> fn(String) -> Result(String, Nil) {

@@ -58,11 +58,12 @@ const call_args_chars = 1500
 /// Bound on the arguments JSON before it is decoded for formatting.
 const args_bytes = 8192
 
-/// Cached frames unreferenced this long are pruned at startup.
+/// Cached frames unreferenced this long are pruned at startup, through the
+/// created_at index.
 const frame_retention_ms = 2_592_000_000
 
 const frame_schema =
-  "CREATE TABLE IF NOT EXISTS snapcompact_frames(key TEXT PRIMARY KEY,hash TEXT NOT NULL,data TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL);"
+  "CREATE TABLE IF NOT EXISTS snapcompact_frames(key TEXT PRIMARY KEY,hash TEXT NOT NULL,data TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS snapcompact_frames_created ON snapcompact_frames(created_at);"
 
 const archive_schema =
   "CREATE TABLE IF NOT EXISTS snapcompact_archive(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,text TEXT NOT NULL,dropped INTEGER NOT NULL CHECK(dropped >= 0));"
