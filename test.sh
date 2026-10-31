@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gate before a commit. ./test.sh runs every check but only the e2e tests
 # the change touches (test/e2e/e2e_select.py picks them, and Go e2e only for a
-# cli/ change); ./test.sh --full runs everything, which CI does after a push to
+# cli/ change, the web check only for a web/ change); ./test.sh --full runs everything, which CI does after a push to
 # main.
 #
 # test/quick.sh runs first, then the other quick checks. Then the daemon is
@@ -84,6 +84,15 @@ settle() {
   pids=()
 }
 
+# Whether the change touches a path under $1, against main, staged or not, or new.
+changed() {
+  {
+    git diff --name-only origin/main...HEAD
+    git diff --name-only HEAD
+    git ls-files --others --exclude-standard
+  } | grep "^$1" >/dev/null
+}
+
 suite "gleam test" gleam test
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
@@ -95,15 +104,15 @@ if $full; then
   # On a machine with fewer cores (CI's VM) the e2e suites' daemon boots starve
   # the unit suites' startup timeouts, so they run after them.
   settle
+  suite "web check" npm --prefix web run check
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
   suite "python e2e" python3 test/e2e/run.py
 else
-  if {
-    git diff --name-only origin/main...HEAD
-    git diff --name-only HEAD
-    git ls-files --others --exclude-standard
-  } | grep '^cli/' >/dev/null; then
+  if changed cli/; then
     suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
+  fi
+  if changed web/; then
+    suite "web check" npm --prefix web run check
   fi
   mapfile -t selected < <(python3 test/e2e/e2e_select.py --print-reasons)
   suite "python e2e" python3 test/e2e/run.py "${selected[@]}"
