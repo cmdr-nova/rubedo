@@ -44,7 +44,7 @@ func markChunks(line string, chunks []string) []string {
 	}
 	for i := 1; i < len(chunks); i++ {
 		mark := markSplit
-		if strings.HasSuffix(ansi.Strip(chunks[i-1]), " ") {
+		if strings.HasSuffix(ansi.Strip(chunks[i-1]), " ") || strings.HasPrefix(ansi.Strip(chunks[i]), " ") {
 			mark = markWrap
 		}
 		chunks[i] = carried + mark + chunks[i]

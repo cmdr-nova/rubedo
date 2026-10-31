@@ -128,8 +128,12 @@ func (r TranscriptRenderer) cardCalls(trace *daemon.ToolTrace, flags DisplayFlag
 		if act.MS != nil {
 			took = " " + DefaultStyles.Decor.Render(formatMillis(*act.MS))
 		}
-		target := r.shortTarget(act.Target, isPath(act), width-ansi.StringWidth(head)-ansi.StringWidth(took))
-		rows = append(rows, markChrome+panel(head+DefaultStyles.Faint.Render(target)+took))
+		target := DefaultStyles.Faint.Render(r.shortTarget(act.Target, isPath(act), width-ansi.StringWidth(head)-ansi.StringWidth(took)))
+		if act.Kind == "run" {
+			command := HighlightLines(plainLines(r.named(act.Target)), lexerFor("command.sh"), r.highlights)
+			target = ansi.Truncate(strings.Join(command, " "), max(1, width-ansi.StringWidth(head)-ansi.StringWidth(took)), "…")
+		}
+		rows = append(rows, markChrome+panel(head+target+took))
 		if act.Kind == "display" && act.Detail != "" {
 			for _, row := range r.renderDisplayRows(act.Target, act.Detail, width) {
 				rows = append(rows, panel(row))

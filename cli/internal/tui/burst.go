@@ -390,6 +390,14 @@ func (r TranscriptRenderer) renderDisplayRows(target, detail string, width int) 
 		}
 		parts = append(parts, r.renderDiffPath(diff, target, bodyWidth))
 		rendered = strings.Join(parts, "\n")
+	} else if lexer := lexerFor(target); lexer != nil && lexer.Config().Name != "Markdown" {
+		// display() prefixes a title as markdown, not as part of the file.
+		header := "**" + target + "**\n\n"
+		if strings.HasPrefix(detail, header) {
+			rendered = renderCopyable(strings.TrimSuffix(header, "\n\n"), bodyWidth) + "\n\n"
+			detail = strings.TrimPrefix(detail, header)
+		}
+		rendered += strings.Join(HighlightLines(plainLines(detail), lexer, r.highlights), "\n")
 	} else {
 		rendered = renderCopyable(detail, bodyWidth)
 	}

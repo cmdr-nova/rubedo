@@ -33,7 +33,7 @@ type TranscriptRenderer struct {
 	// Workspace roots the paths trace rows name.
 	Workspace string
 	BodyWidth int
-	// highlights keeps the chat's colored diff lines; nil keeps none.
+	// highlights keeps the chat's colored code and diff lines; nil keeps none.
 	highlights *highlightCache
 	// live is the reply streaming in, kept as rows so a draw renders only what
 	// arrived. Models are copied by value; the rows belong to the renderer the
