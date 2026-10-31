@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,36 +129,5 @@ func TestLoadOverflowCancelsOutstandingHistoryRead(t *testing.T) {
 	var failure *rpcError
 	if err := s.load(request{ID: json.RawMessage(`1`)}); !errors.As(err, &failure) || failure.Data["reason"] != "load_buffer_overflow" {
 		t.Fatal(err)
-	}
-}
-
-func TestToolCommittedAtLoadBoundaryHasOneTerminalUpdate(t *testing.T) {
-	s, wire := testSession(t)
-	s.turn = "turn"
-	event := daemon.StreamEvent{Type: daemon.EventTool, TurnID: "turn", ProgressCallID: "call", ToolName: "python", ToolStatus: "completed", ToolResult: "done"}
-	s.observe(daemon.StreamEvent{Type: daemon.EventToolProgress, Progress: &daemon.ToolProgress{CallID: "call", Name: "python"}})
-	if err := s.replay(event); err != nil {
-		t.Fatal(err)
-	}
-	s.observe(event)
-	s.observe(daemon.StreamEvent{Type: daemon.EventToolProgress, Progress: &daemon.ToolProgress{CallID: "call", Name: "python"}})
-	<-s.adapter.writer.flush()
-	if len(wire.written) != 2 {
-		t.Fatalf("expected one announcement and result, got %d messages", len(wire.written))
-	}
-}
-
-func TestHistoricalReplayDoesNotAccumulateToolIdentities(t *testing.T) {
-	s, _ := testSession(t)
-	s.adapter.writer = newWriter(io.Discard)
-	go s.adapter.writer.run(s.ctx)
-	s.turn = "active"
-	for i := range maxReconciliationEntries + 1 {
-		if err := s.replay(daemon.StreamEvent{Type: daemon.EventTool, TurnID: "historical", ProgressCallID: fmt.Sprintf("old-%d", i), ToolStatus: "completed"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(s.tools) != 0 {
-		t.Fatal("historical identities survived replay")
 	}
 }

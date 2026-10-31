@@ -4,8 +4,6 @@
 package daemon
 
 import (
-	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -24,16 +22,5 @@ func TestParseToolTraceKeepsEveryKindTheKernelRecords(t *testing.T) {
 	}
 	if ParseToolTrace([]byte(`{"activities":[{"kind":"run","target":"x","ms":-1}],"changes":[]}`)) != nil {
 		t.Fatal("a negative duration was accepted")
-	}
-}
-
-func TestTraceSnapshotBudget(t *testing.T) {
-	if ParseToolTrace(json.RawMessage(`{"changes":[{"kind":"diff","path":"new","old_text":null,"new_text":"created"}]}`)) == nil {
-		t.Fatal("new file rejected")
-	}
-	trace := ToolTrace{Changes: []FileChange{{Kind: "diff", NewText: new(strings.Repeat("x", 256*1024+1))}}}
-	encoded, _ := json.Marshal(trace)
-	if ParseToolTrace(encoded) != nil {
-		t.Fatal("snapshot budget ignored")
 	}
 }

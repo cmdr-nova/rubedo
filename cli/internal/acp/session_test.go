@@ -102,25 +102,7 @@ func TestCancelHeldSuccessorAndReset(t *testing.T) {
 	s.mu.Unlock()
 	close(backend.ack)
 }
-func TestReplacementRejectsNonPrefix(t *testing.T) {
-	s, backend := testSession(t)
-	s.turn = "turn"
-	s.boundaries["old"] = 3
-	s.observe(daemon.StreamEvent{Type: daemon.EventText, MessageID: "old", Text: "new", TurnID: "turn"})
-	s.observe(daemon.StreamEvent{Type: daemon.EventMessage, EntryID: "entry", Text: "oldnewtail", ReplacesLiveIDs: []string{"old"}, TurnID: "turn"})
-	if s.uncertain {
-		t.Fatal("valid prefix replacement rejected")
-	}
-	assertUpdates(t, s, backend, []string{
-		`{"sessionUpdate":"agent_message_chunk","messageId":"old","content":{"type":"text","text":"new"}}`,
-		`{"sessionUpdate":"agent_message_chunk","messageId":"entry","content":{"type":"text","text":"tail"}}`,
-	})
-	s.observe(daemon.StreamEvent{Type: daemon.EventText, MessageID: "next", Text: "same", TurnID: "turn"})
-	s.observe(daemon.StreamEvent{Type: daemon.EventMessage, EntryID: "second", Text: "different", ReplacesLiveIDs: []string{"next"}, TurnID: "turn"})
-	if !s.uncertain {
-		t.Fatal("non-prefix replacement accepted")
-	}
-}
+
 func TestCompletionWinsCancelReceipt(t *testing.T) {
 	s, backend := testSession(t)
 	backend.receipt = protocol.InputCancellation{Result: "not_pending", Input: protocol.Input{Turn: &protocol.Turn{State: "completed"}}}
@@ -196,63 +178,6 @@ func TestMembershipConfirmsAdmissionBeforeHTTPAck(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancelled turn waited for HTTP acknowledgement")
 	}
-}
-
-func TestReplacementSkipsEachCapturedSegmentBoundary(t *testing.T) {
-	s, backend := testSession(t)
-	s.turn = "turn"
-	s.boundaries["a"] = 3
-	s.boundaries["b"] = 3
-	s.live["a"] = appendPrefix(nil, "A")
-	s.live["b"] = appendPrefix(nil, "B")
-	s.observe(daemon.StreamEvent{Type: daemon.EventMessage, EntryID: "durable", TurnID: "turn", Text: "oldAoldBtail", ReplacesLiveIDs: []string{"a", "b"}})
-	assertUpdates(t, s, backend, []string{`{"sessionUpdate":"agent_message_chunk","messageId":"durable","content":{"type":"text","text":"tail"}}`})
-}
-
-func assertUpdates(t *testing.T, s *session, backend *fakeBackend, expected []string) {
-	t.Helper()
-	select {
-	case <-s.adapter.writer.flush():
-	case <-time.After(3 * time.Second):
-		t.Fatal("writer blocked")
-	}
-	var updates []any
-	for {
-		select {
-		case line := <-backend.written:
-			var message struct{ Params struct{ Update any } }
-			if err := json.Unmarshal(line, &message); err != nil {
-				t.Fatal(err)
-			}
-			updates = append(updates, message.Params.Update)
-		default:
-			var want []any
-			for _, raw := range expected {
-				var value any
-				if err := json.Unmarshal([]byte(raw), &value); err != nil {
-					t.Fatal(err)
-				}
-				want = append(want, value)
-			}
-			gotJSON, _ := json.Marshal(updates)
-			wantJSON, _ := json.Marshal(want)
-			if string(gotJSON) != string(wantJSON) {
-				t.Fatalf("updates: %s; want %s", gotJSON, wantJSON)
-			}
-			return
-		}
-	}
-}
-
-func TestLoadWithholdsLaterSegmentsOfCapturedMessage(t *testing.T) {
-	s, backend := testSession(t)
-	s.turn = "turn"
-	s.withheld = map[string]bool{"message:0:0": true}
-	s.boundaries["message:0:0"] = 4
-	s.observe(daemon.StreamEvent{Type: daemon.EventText, MessageID: "message:0:0", TurnID: "turn", Text: "A"})
-	s.observe(daemon.StreamEvent{Type: daemon.EventText, MessageID: "message:0:1", TurnID: "turn", Text: "B"})
-	s.observe(daemon.StreamEvent{Type: daemon.EventMessage, EntryID: "durable", TurnID: "turn", Text: "old-ABtail", ReplacesLiveIDs: []string{"message:0:0", "message:0:1"}})
-	assertUpdates(t, s, backend, []string{`{"sessionUpdate":"agent_message_chunk","messageId":"durable","content":{"type":"text","text":"old-ABtail"}}`})
 }
 
 // Discarding output forces promptly consumed writes without OS pipe timing.

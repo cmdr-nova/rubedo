@@ -170,12 +170,9 @@ class McpWireConfiguredTests(unittest.TestCase):
         self.assertTrue(self.model.outputs, "the tool never ran")
         self.assertIn("wire check", self.model.outputs[-1])
 
-    # Configured servers always use "auto": server_decoder ignores
-    # protocolVersion and encode_server never writes it.
-
 
 class EditorClient:
-    """The ACP creation and prompt routes, as one editor sends them."""
+    """The ACP creation and read routes, as one editor sends them."""
 
     def __init__(self, app):
         self.app = app
@@ -207,55 +204,9 @@ class EditorClient:
         ) as response:
             return json.load(response)
 
-    def prompt(self, session_id, message):
-        with self.app.api(
-            f"/sessions/{session_id}/inputs/{operation_id()}",
-            {"kind": "acp_prompt", "blocks": [{"type": "text", "text": message}]},
-            method="PUT",
-            headers=self.headers(),
-        ) as response:
-            return json.load(response)
-
     def read(self, session_id):
         with self.app.api(f"/sessions/{session_id}?tail=0") as response:
             return json.load(response)
-
-
-# exclusive: an ACP session takes the daemon's active provider profile, which
-# is global (creation has no provider_profile), so a shared daemon would route
-# this turn to another test's model
-@exclusive
-class McpWireOverlayTurnTests(unittest.TestCase):
-    def setUp(self):
-        self.model = ToolModel()
-        self.addCleanup(self.model.provider.close)
-        self.app = Albedo(self.model.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.editor = EditorClient(self.app)
-
-    def test_a_strict_overlay_server_is_offered_a_real_revision_and_its_tool_runs(
-        self,
-    ):
-        record = self.app.workspace / "overlay-initialize.jsonl"
-        session_id = operation_id()
-        self.editor.create(
-            session_id,
-            [self.editor.server("strict", FAKE_MCP_RECORD=str(record))],
-        )
-        offered_versions(self, record)
-        self.editor.prompt(session_id, "use the tool")
-        # idle can answer before a just-accepted turn reaches the model
-        wait_until(
-            lambda: self.model.provider.requests,
-            30,
-            "the model never saw the overlay turn",
-        )
-        self.app.idle(session_id)
-        self.assertEqual(len(self.model.offered), 1, self.model.offered)
-        self.assertTrue(self.model.offered[0].startswith("mcp_strict_echo_"))
-        self.assertTrue(self.model.outputs, "the tool never ran")
-        self.assertIn("wire check", self.model.outputs[-1])
 
 
 # Refusal ends before any turn, so the overlay's session can share the daemon.

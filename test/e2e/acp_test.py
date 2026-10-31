@@ -396,12 +396,14 @@ class AcpWireTests(AcpCase):
                 }
             ).encode()
             + b"\n"
-            for request_id in (8, "request-9")
+            for request_id in (900719925474099312345, "request-9")
         )
-        client.expect(8)
+        client.expect(900719925474099312345)
         client.expect("request-9")
         client.write(lines)
-        self.assertEqual(client.response(8).response["id"], 8)
+        self.assertEqual(
+            client.response(900719925474099312345).response["id"], 900719925474099312345
+        )
         self.assertEqual(client.response("request-9").response["id"], "request-9")
 
     def test_malformed_json_returns_parse_error_with_null_id_and_keeps_connection(self):
@@ -539,20 +541,6 @@ class AcpModelTests(AcpSessionCase):
             ),
             -32602,
         )
-        with self.app.api(f"/sessions/{session}?view=configuration") as response:
-            etag = response.headers["ETag"]
-        for token in (None, "A" * 43):
-            headers = {"If-Match": etag, "Content-Type": "application/merge-patch+json"}
-            if token:
-                headers["Albedo-Attachment-Token"] = token
-            with self.assertRaises(urllib.error.HTTPError) as refused:
-                self.app.api(
-                    f"/sessions/{session}?view=configuration",
-                    {"model": "other-model"},
-                    method="PATCH",
-                    headers=headers,
-                )
-            self.assertEqual(refused.exception.code, 409)
         changed = self.result(client.request("session/set_config_option", selection))
         self.assertEqual(
             changed["configOptions"][0]["currentValue"], selection["value"]

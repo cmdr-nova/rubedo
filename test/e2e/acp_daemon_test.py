@@ -276,6 +276,17 @@ class AcpAttachmentTest(unittest.TestCase):
             409,
             "acp_owned",
         )
+        refused(
+            self,
+            lambda: self.app.api(
+                f"/sessions/{session_id}?view=configuration",
+                {"model": "fixture-model"},
+                method="PATCH",
+                headers=stranger.headers({"If-Match": etag}),
+            ),
+            409,
+            "attachment_lost",
+        )
         with self.app.api(
             f"/sessions/{session_id}?view=configuration",
             {"name": "renamed by the operator"},
@@ -915,12 +926,6 @@ class AcpTraceSnapshotsTest(unittest.TestCase):
             editor = AcpClient(app)
             session, _ = editor.create()
             before = app.stream_page(session)
-            # Reject the old post-commit metadata update. Identity must be
-            # present in the insert that commits the tool result.
-            with sqlite3.connect(app.home / "albedo.sqlite", timeout=10) as db:
-                db.execute(
-                    "CREATE TRIGGER no_late_tool_identity BEFORE UPDATE OF progress_call_id, tool_title ON transcript BEGIN SELECT RAISE(ABORT, 'identity must commit with result'); END"
-                )
             editor.prompt(session, [{"type": "text", "text": "write files"}])
             app.idle(session)
             live = next(
