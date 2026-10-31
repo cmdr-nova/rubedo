@@ -50,7 +50,7 @@ fn answer(
   arguments: String,
 ) -> String {
   // The regression is Ok against Error: a refused read must not fail the run.
-  let assert Ok(output) =
+  let assert Ok(#(output, _)) =
     runtime.invoke(
       host,
       session,

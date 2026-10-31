@@ -122,7 +122,7 @@ fn run(
                 #("id", json.string(call.id)),
                 #("arguments", json.string(call.arguments)),
               ])
-              use output <- result.try(runtime.invoke(
+              use #(output, _) <- result.try(runtime.invoke(
                 host,
                 session,
                 call,

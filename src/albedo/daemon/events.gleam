@@ -9,7 +9,6 @@ import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_activity
 import albedo/daemon/tool_progress as progress
-import albedo/daemon/tool_status
 import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/compaction
@@ -58,6 +57,7 @@ pub type Event {
     trace: Option(json.Json),
     progress_id: String,
     position: Int,
+    failed: Bool,
   )
   Note(entry_id: String, origin: String, text: String, mail: Option(json.Json))
   Retry(run_id: String, attempt: Int, reason: String, delay_ms: Int)
@@ -150,9 +150,9 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "tool_progress",
       json.object([#("progress", json.nullable(value, progress))]),
     )
-    Tool(call, output, trace, progress_id, position) -> #(
+    Tool(call, output, trace, progress_id, position, failed) -> #(
       "tool",
-      tool(session, call, output, trace, progress_id, position),
+      tool(session, call, output, trace, progress_id, position, failed),
     )
     Note(id, origin, text, letter) -> #(
       "note",
@@ -257,6 +257,7 @@ fn tool(
   trace: Option(json.Json),
   progress_id: String,
   position: Int,
+  failed: Bool,
 ) -> json.Json {
   // A large completed argument document is fetched from its durable entry;
   // live publication never parses it merely to discard the value.
@@ -294,7 +295,13 @@ fn tool(
       False -> json.null()
     }),
     #("content_complete", json.bool(complete)),
-    #("status", json.string(tool_status.classify(output))),
+    #(
+      "status",
+      json.string(case failed {
+        True -> "failed"
+        False -> "completed"
+      }),
+    ),
     #("reference", case complete {
       True -> json.null()
       False ->
@@ -689,7 +696,7 @@ pub fn observe(
         _ -> projection
       }
     }
-    Tool(_, output, _, _, _) -> {
+    Tool(_, output, _, _, _, _) -> {
       let text =
         json.parse(
           output,

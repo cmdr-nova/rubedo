@@ -2085,6 +2085,7 @@ fn handle(
               session_submission.commits(queued, 0),
               id,
               state.info.cwd,
+              [],
             )
           {
             Error(error) -> answer(state, reply, Error(error))
@@ -3779,7 +3780,10 @@ fn prepare_turn_pipeline(
   // turn of its own.
   let #(submissions, waiting) = turn.next_batch(submissions)
   let accepted =
-    list.append(recovered, session_submission.inputs(submissions))
+    list.append(
+      list.map(recovered, fn(result) { result.0 }),
+      session_submission.inputs(submissions),
+    )
     |> with_notice(state.notice)
   use history <- result.try(
     projected_inputs(session_history.remember(state, accepted, 0))
@@ -3797,6 +3801,12 @@ fn prepare_turn_pipeline(
       session_submission.commits(submissions, list.length(recovered)),
       run_id,
       state.info.cwd,
+      list.filter_map(recovered, fn(result) {
+        case result.0 {
+          types.ToolOutput(id, _, _) -> Ok(#(id, result.1))
+          _ -> Error(Nil)
+        }
+      }),
     )
     |> result.map_error(fn(err) { #(state, Rejected(err)) }),
   )

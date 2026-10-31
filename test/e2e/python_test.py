@@ -67,6 +67,37 @@ class PythonToolsTests(unittest.TestCase):
         self.assertNotIn("old_text", change)
         self.assertNotIn("new_text", change)
 
+    def test_interrupted_cell_reports_failure_live_and_in_history(self):
+        self.assert_cell_failure({"code": "raise KeyboardInterrupt()"})
+
+    def test_deadline_cell_reports_failure_live_and_in_history(self):
+        self.assert_cell_failure(
+            {"code": "await asyncio.Event().wait()", "timeout_ms": 25}
+        )
+
+    def assert_cell_failure(self, arguments):
+        session = self.app.session()
+        self.arguments = arguments
+        before = self.app.stream_page(session)
+        self.app.prompt(session, "run interrupted cell").close()
+        self.app.idle(session)
+        self.assert_failed_tool(session, before)
+
+    def assert_failed_tool(self, session, before):
+        live = next(
+            event["data"]
+            for event in self.app.stream_page(session, before)["events"]
+            if event["type"] == "tool"
+        )
+        history = next(
+            entry
+            for entry in self.app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+        )
+        self.assertEqual(json.loads(live["result"])["status"], "interrupted")
+        self.assertEqual(live["status"], "failed")
+        self.assertEqual(history["tool"]["status"], "failed")
+
     def execute(self, code):
         return self.run_cell(code, self.app.session())["output"]
 

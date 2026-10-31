@@ -127,8 +127,10 @@ fn invoke(
       Ok(outcome_output(context, id, outcome, failed))
     }
     Error(_) ->
-      Ok(extension.text(
+      Ok(extension.Output(
         "{\"error\":\"expected code (string) and optional timeout_ms (integer)\"}",
+        [],
+        True,
       ))
   }
 }
@@ -287,6 +289,11 @@ fn outcome_output(
   extension.Output(
     json.to_string(outcome_json(id, outcome, repair, busy)),
     images,
+    case outcome {
+      Ok(python.Outcome(status: python.Succeeded, ..)) -> False
+      Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
+      _ -> True
+    },
   )
 }
 
