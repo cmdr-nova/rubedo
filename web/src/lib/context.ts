@@ -163,10 +163,26 @@ function jsonValueBytes(val: unknown): number {
   return 8;
 }
 
+function shellCommandBytes(value: unknown): number | null {
+  if (!value || typeof value !== 'object') return null;
+  const receipt = value as Record<string, unknown>;
+  if (typeof receipt.command !== 'string' || typeof receipt.status !== 'string' || typeof receipt.output !== 'string') return null;
+  const id = typeof receipt.id === 'string' ? receipt.id : '';
+  const exit = typeof receipt.exit_code === 'number' ? ` (exit ${receipt.exit_code})` : '';
+  // Match shell_commands.model_text's fixed text and a UUID-sized session id.
+  const metadata = `[Human shell command; not a model tool call]\n$ ${receipt.command}\nStatus: ${receipt.status}${exit}\n\nRead full retained output with await output.read_shell("${id}", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/${'0'.repeat(36)}/shell-commands/${id}/output${receipt.truncated === true ? '\n[Output truncated at the 16 MiB capture limit.]' : ''}`;
+  const prefix = new Uint8Array(16_384);
+  const previewBytes = new TextEncoder().encodeInto(receipt.output, prefix).written;
+  return new TextEncoder().encode(metadata).byteLength + previewBytes;
+}
+
 function measureEntry(entry: HistoryEntry): EntryCost {
-  const byRef = entryCostCache.get(entry);
+  const incompleteShell = entry.kind === 'shell_command' && entry.content.some(
+    (part) => part.kind === 'reference' && part.reference.field === 'shell_command',
+  );
+  const byRef = incompleteShell ? undefined : entryCostCache.get(entry);
   if (byRef) return byRef;
-  if (entry.id) {
+  if (!incompleteShell && entry.id) {
     const byId = entryIdCostCache.get(entry.id);
     if (byId) {
       entryCostCache.set(entry, byId);
@@ -178,14 +194,17 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   let toolBytes = 0;
   let imgTokens = 0;
   const isTool = entry.kind === 'tool_call' || entry.kind === 'tool_result';
-  const isMsg = entry.kind === 'user' || entry.kind === 'assistant' || entry.kind === 'thinking' || entry.kind === 'compaction' || entry.kind === 'continuation';
+  const isMsg = entry.kind === 'user' || entry.kind === 'assistant' || entry.kind === 'thinking' || entry.kind === 'compaction' || entry.kind === 'continuation' || entry.kind === 'shell_command';
 
   if (isTool || isMsg) {
     for (const part of entry.content) {
       if (part.kind === 'image') {
         imgTokens += estimateImageTokens(part.image.width, part.image.height) + 20;
       } else if (part.kind === 'reference') {
-        if (part.reference.field.startsWith('image-')) {
+        if (entry.kind === 'shell_command' && part.reference.field === 'shell_command') {
+          // Shell receipts are selectively hydrated by transcript loading. Their
+          // reference byte count is serialized receipt size, not model preview size.
+        } else if (part.reference.field.startsWith('image-')) {
           imgTokens += 765;
         } else if (part.reference.field !== 'trace') {
           if (isTool) toolBytes += part.reference.bytes;
@@ -195,7 +214,9 @@ function measureEntry(entry: HistoryEntry): EntryCost {
         if (isTool) toolBytes += part.text.length;
         else msgBytes += part.text.length;
       } else if (part.kind === 'json') {
-        const len = jsonValueBytes(part.value);
+        const len = entry.kind === 'shell_command' && part.field === 'shell_command'
+          ? shellCommandBytes(part.value) ?? jsonValueBytes(part.value)
+          : jsonValueBytes(part.value);
         if (isTool) toolBytes += len;
         else msgBytes += len;
       }
@@ -203,8 +224,8 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   }
 
   const cost: EntryCost = { msgBytes, toolBytes, imgTokens };
-  entryCostCache.set(entry, cost);
-  if (entry.id) {
+  if (!incompleteShell) entryCostCache.set(entry, cost);
+  if (!incompleteShell && entry.id) {
     if (entryIdCostCache.size >= 4000) entryIdCostCache.clear();
     entryIdCostCache.set(entry.id, cost);
   }
