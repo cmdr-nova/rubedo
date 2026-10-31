@@ -272,6 +272,80 @@ pub fn create_identified(
   })
 }
 
+/// An ACP session: the durable marker and its overlay identities commit
+/// with the session and its creation receipt.
+pub fn create_acp_identified(
+  ledger: store.Store,
+  info: Info,
+  creation: Creation,
+  identities: String,
+) -> Result(operations.Receipt, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(creation_available_in(db, info.id))
+      operations.admit_in(
+        db,
+        creation.request,
+        201,
+        creation.submitted,
+        None,
+        fn(db) {
+          use _ <- result.try(create_in(db, info))
+          use _ <- result.try(
+            store.run(
+              db,
+              "UPDATE sessions SET acp=1, acp_overlay_identities=? WHERE id=?",
+              [sqlight.text(identities), sqlight.text(info.id)],
+            ),
+          )
+          record_creation_in(db, info.id, creation)
+        },
+      )
+    })
+  })
+}
+
+/// The overlay identities an ACP session requires, as stored JSON, or None
+/// when the session is not an ACP session.
+pub fn acp_marker(
+  ledger: store.Store,
+  id: String,
+) -> Result(Option(String), String) {
+  store.snapshot(ledger, fn(db) {
+    store.rows(
+      db,
+      "SELECT acp, acp_overlay_identities FROM sessions WHERE id=?",
+      [sqlight.text(id)],
+      {
+        use acp <- decode.field(0, decode.int)
+        use identities <- decode.field(1, decode.string)
+        decode.success(#(acp, identities))
+      },
+    )
+  })
+  |> result.map(fn(rows) {
+    case rows {
+      [#(1, identities)] -> Some(identities)
+      _ -> None
+    }
+  })
+}
+
+/// Record the overlay an ACP session now requires.
+pub fn set_acp_identities(
+  ledger: store.Store,
+  id: String,
+  identities: String,
+) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    store.run(
+      db,
+      "UPDATE sessions SET acp_overlay_identities=? WHERE id=? AND acp=1",
+      [sqlight.text(identities), sqlight.text(id)],
+    )
+  })
+}
+
 pub fn create_child_identified(
   ledger: store.Store,
   child: ChildCreation,
@@ -448,6 +522,8 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
             #("transcript_count", "INTEGER"),
             #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
+            #("acp", "INTEGER NOT NULL DEFAULT 0"),
+            #("acp_overlay_identities", "TEXT NOT NULL DEFAULT '[]'"),
           ]),
         )
         use _ <- result.try(
@@ -455,6 +531,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             #("summary_indexed", "INTEGER NOT NULL DEFAULT 0"),
             #("progress_call_id", "TEXT"),
             #("tool_title", "TEXT"),
+            #("tool_failed", "INTEGER"),
           ]),
         )
         use _ <- result.try(store.exec(
@@ -467,6 +544,16 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         ))
         use _ <- result.try(operations.initialise(db))
         use _ <- result.try(operations.abandon_unfinished(db))
+        use _ <- result.try(operations.cancel_acp_pending_in(db))
+        // An editor's interrupted turn is not continued after a restart: the
+        // editor sends a new prompt once it resumes.
+        use _ <- result.try(
+          store.run(
+            db,
+            "UPDATE sessions SET stage='interrupted' WHERE acp=1 AND stage IN ('model','tool')",
+            [],
+          ),
+        )
         use _ <- result.try(
           store.run(
             db,
@@ -1856,6 +1943,7 @@ pub type ToolAssociation {
     /// written before it was recorded.
     progress_call_id: Option(String),
     title: Option(String),
+    failed: Bool,
   )
 }
 
@@ -1884,7 +1972,7 @@ fn tool_associations_in(
           db,
           "WITH wanted(position,call_id) AS (VALUES "
             <> values
-            <> ") SELECT wanted.position,c.call_id,c.name,c.seq,c.arguments_bytes,c.call_index,CASE WHEN length(t.payload)<=8192 THEN t.payload ELSE NULL END,r.progress_call_id,r.tool_title FROM wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=? AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq ORDER BY wanted.position",
+            <> ") SELECT wanted.position,c.call_id,c.name,c.seq,c.arguments_bytes,c.call_index,CASE WHEN length(t.payload)<=8192 THEN t.payload ELSE NULL END,r.progress_call_id,r.tool_title,COALESCE(r.tool_failed,0) FROM wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=? AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq ORDER BY wanted.position",
           list.append(arguments, [sqlight.text(session)]),
           {
             use result_position <- decode.field(0, decode.int)
@@ -1896,6 +1984,7 @@ fn tool_associations_in(
             use payload <- decode.field(6, decode.optional(decode.bit_array))
             use progress <- decode.field(7, decode.optional(decode.string))
             use title <- decode.field(8, decode.optional(decode.string))
+            use failed <- decode.field(9, decode.int)
             decode.success(#(
               result_position,
               call_id,
@@ -1906,6 +1995,7 @@ fn tool_associations_in(
               payload,
               progress,
               title,
+              failed != 0,
             ))
           },
         ),
@@ -1936,6 +2026,7 @@ fn tool_associations_in(
           row.5,
           row.7,
           row.8,
+          row.9,
         ))
       })
     }
@@ -2471,12 +2562,13 @@ pub fn commit_from(
     [],
     None,
     None,
+    [],
   )
   |> result.map(fn(committed) { committed.0 })
 }
 
 pub type ToolIdentity {
-  ToolIdentity(progress_id: String, title: Option(String))
+  ToolIdentity(progress_id: String, title: Option(String), failed: Bool)
 }
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
@@ -2506,6 +2598,7 @@ pub fn commit_response(
     [],
     Some(#(run_id, None)),
     tool,
+    [],
   )
 }
 
@@ -2520,6 +2613,7 @@ pub fn commit_operations(
   commits: List(operations.Commit),
   turn_id: String,
   workspace: String,
+  tool_outcomes: List(#(String, Bool)),
 ) -> Result(Int, String) {
   commit_with_letters(
     ledger,
@@ -2532,6 +2626,7 @@ pub fn commit_operations(
     commits,
     Some(#(turn_id, Some(workspace))),
     None,
+    tool_outcomes,
   )
   |> result.map(fn(committed) { committed.0 })
 }
@@ -2547,6 +2642,7 @@ fn commit_with_letters(
   commits: List(operations.Commit),
   turn: Option(#(String, Option(String))),
   tool: Option(ToolIdentity),
+  tool_outcomes: List(#(String, Bool)),
 ) -> Result(#(Int, Option(Int)), String) {
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
@@ -2579,7 +2675,7 @@ fn commit_with_letters(
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title) VALUES(?,?,?,?,?,?,?,?,?)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed) VALUES(?,?,?,?,?,?,?,?,?,?)",
               [
                 sqlight.text(id),
                 sqlight.blob(pack(input)),
@@ -2595,6 +2691,23 @@ fn commit_with_letters(
                 sqlight.nullable(
                   sqlight.text,
                   option.then(tool, fn(value) { value.title }),
+                ),
+                sqlight.nullable(
+                  fn(failed) {
+                    sqlight.int(case failed {
+                      True -> 1
+                      False -> 0
+                    })
+                  },
+                  case input {
+                    types.ToolOutput(call_id, _, _) ->
+                      option.map(tool, fn(value) { value.failed })
+                      |> option.or(
+                        list.key_find(tool_outcomes, call_id)
+                        |> option.from_result,
+                      )
+                    _ -> None
+                  },
                 ),
               ],
             ),

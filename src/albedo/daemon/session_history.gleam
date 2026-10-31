@@ -107,7 +107,7 @@ pub fn recover_pending(
   history: Option(List(transcript.Entry)),
   kernel: runtime.Session,
   images: types.ImageLimits,
-) -> List(types.Input) {
+) -> List(#(types.Input, Bool)) {
   let inputs = case history {
     Some(history) -> history |> list.reverse |> raw_inputs
     None -> []

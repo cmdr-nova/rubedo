@@ -2,6 +2,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/events
+import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
 import albedo/daemon/http_configuration
@@ -189,9 +190,14 @@ pub fn encode(
         boundary,
       )
   })
+  let summary =
+    list.append(
+      http_wire.summary_fields(capture),
+      http_acp.state_field(ledger, capture.info.id),
+    )
   Ok(
     json.object(
-      list.append(http_wire.summary_fields(capture), [
+      list.append(summary, [
         #(
           "active_output",
           json.array(capture.active_output, fn(output) {

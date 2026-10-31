@@ -3,6 +3,7 @@
 import albedo/actor_call
 import albedo/clock
 
+import albedo/daemon/acp
 import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/child_models
@@ -1229,6 +1230,28 @@ fn create_identified(
       id,
       None,
     )
+  // An ACP creation is recovered by resending it: an identical retry of an
+  // existing session returns its retained decision instead of a 412.
+  let recovered = case intent {
+    session_creation.AcpSession(..) -> operations.check(db, operation)
+    _ -> Ok(None)
+  }
+  case recovered {
+    Ok(Some(receipt)) -> #(state, Ok(receipt))
+    Error("operation_conflict") -> #(state, Error("creation_conflict"))
+    _ -> create_checked(state, db, id, intent, choice, submitted, operation)
+  }
+}
+
+fn create_checked(
+  state: State,
+  db: store.Store,
+  id: String,
+  intent: session_creation.Intent,
+  choice: Option(child_models.Choice),
+  submitted: String,
+  operation: operations.Request,
+) -> #(State, Result(operations.Receipt, String)) {
   let checked = {
     use prior <- result.try(conversation.creation(db, id))
     use _ <- result.try(case prior {
@@ -1300,6 +1323,32 @@ fn create_identified(
             False,
           ))
         }
+        session_creation.AcpSession(workspace, _, _) -> {
+          use workspace <- result.try(
+            location.workspace(workspace)
+            |> result.map_error(session_creation.workspace_failure),
+          )
+          use provider <- result.try(
+            configuration.active(state.config.home)
+            |> result.map_error(session_creation.failure),
+          )
+          use effort <- result.try(
+            selected_effort(state, provider.name, provider.model, None)
+            |> result.map_error(session_creation.failure),
+          )
+          Ok(conversation.Info(
+            id,
+            "new session",
+            location.to_string(workspace),
+            provider.name,
+            provider.model,
+            provider.protocol,
+            conversation.Idle,
+            None,
+            effort,
+            False,
+          ))
+        }
         session_creation.ForkSession(source, _, _name) -> {
           use above <- result.try(
             conversation.get(db, source)
@@ -1358,12 +1407,20 @@ fn create_identified(
             session_creation.NewSession(_, name, _, _, _, _)
             | session_creation.ForkSession(_, _, name) -> name
             session_creation.ChildSession(_, _, name, _, _, _, _) -> Some(name)
+            session_creation.AcpSession(..) -> None
           }
           let creation =
             conversation.Creation(operation, submitted, resolved, name)
           let result = case intent {
             session_creation.NewSession(context_window:, ..) ->
               conversation.create_identified(db, info, creation, context_window)
+            session_creation.AcpSession(_, _, identities) ->
+              conversation.create_acp_identified(
+                db,
+                info,
+                creation,
+                acp.encode_identities(identities) |> json.to_string,
+              )
             session_creation.ForkSession(source, checkpoint, _) -> {
               use checkpoint <- result.try(
                 int.parse(checkpoint)

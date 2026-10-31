@@ -757,6 +757,43 @@ pub fn abandon_unfinished(db: sqlight.Connection) -> Result(Nil, String) {
   })
 }
 
+/// The inputs a turn consumed, in acceptance order, with their kinds.
+pub fn turn_inputs(
+  ledger: store.Store,
+  turn_id: String,
+) -> Result(List(#(String, String)), String) {
+  store.query(ledger, fn(db) {
+    store.rows(
+      db,
+      "SELECT id, kind FROM operations WHERE turn_id=? ORDER BY acceptance_order",
+      [sqlight.text(turn_id)],
+      {
+        use id <- decode.field(0, decode.string)
+        use kind <- decode.field(1, decode.string)
+        decode.success(#(id, kind))
+      },
+    )
+  })
+}
+
+/// At startup, before anything consumes input: an editor prompt that never
+/// started is cancelled rather than run with nobody watching. This is the one
+/// exception to waiting inputs surviving a restart.
+pub fn cancel_acp_pending_in(db: sqlight.Connection) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.run(
+      db,
+      "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE kind='acp_prompt' AND id IN (SELECT operation_id FROM pending_inputs)",
+      [sqlight.int(usage.now())],
+    ),
+  )
+  store.run(
+    db,
+    "DELETE FROM pending_inputs WHERE operation_id IN (SELECT id FROM operations WHERE kind='acp_prompt' AND delivery='cancelled')",
+    [],
+  )
+}
+
 pub fn cancel(ledger: store.Store, session: String) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() { cancel_in(db, session) })

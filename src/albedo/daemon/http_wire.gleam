@@ -129,6 +129,7 @@ pub fn summary(
   durable: conversation.CapturedInfo,
   live: Option(session.Summary),
   observed_at: Int,
+  acp: List(#(String, json.Json)),
 ) -> json.Json {
   let info = durable.info
   let status_value = case live {
@@ -230,6 +231,7 @@ pub fn summary(
       "cursor",
       json.nullable(option.map(live, fn(live) { live.cursor }), cursor),
     ),
+    ..acp
   ])
 }
 

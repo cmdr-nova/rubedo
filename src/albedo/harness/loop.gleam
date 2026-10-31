@@ -111,6 +111,8 @@ pub type Loop {
     spent: Int,
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
+    /// Editor prompts may finish successfully without assistant text.
+    allow_empty_reply: Bool,
   )
 }
 
@@ -267,20 +269,25 @@ fn converse(
   // A turn that ends with neither a reply nor a call left the user nothing.
   // Sending the same request again buys another full reasoning pass that
   // likely ends the same way, so the one retry says what went wrong.
-  use called <- result.try(case speechless(answered.1) {
-    False -> Ok(Answered(answered))
-    True -> {
-      let nudge = types.User(speechless_nudge)
-      case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
-        False -> Error("cancelled")
-        True ->
-          answer(
-            types.Request(..request, input: list.append(request.input, [nudge])),
-            list.append(original, [nudge]),
-          )
+  use called <- result.try(
+    case !state.allow_empty_reply && speechless(answered.1) {
+      False -> Ok(Answered(answered))
+      True -> {
+        let nudge = types.User(speechless_nudge)
+        case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
+          False -> Error("cancelled")
+          True ->
+            answer(
+              types.Request(
+                ..request,
+                input: list.append(request.input, [nudge]),
+              ),
+              list.append(original, [nudge]),
+            )
+        }
       }
-    }
-  })
+    },
+  )
   use #(row, turn, sent, attempt) <- go_on(state, id, inputs, step, called)
   let cache = fading(state, sent)
   let cache_loss = case row {
@@ -316,7 +323,7 @@ fn converse(
   ))
   attach(state, row, seq)
   use _ <- result.try(state.record_usage(completed_usage))
-  let speechless_turn = speechless(turn)
+  let speechless_turn = !state.allow_empty_reply && speechless(turn)
   let state =
     Loop(
       ..state,
@@ -558,7 +565,7 @@ fn run_tool(
       // Drop the running projection before committing the result. A reset
       // racing with that commit must not snapshot the just-finished call.
       state.progress_finish(progress_id)
-      use Invoked(call, output, added, halt) <- result.try(invoked)
+      use Invoked(call, output, failed, added, halt) <- result.try(invoked)
       use #(_, position) <- result.try(state.commit(
         [output],
         conversation.Tool,
@@ -566,6 +573,7 @@ fn run_tool(
         Some(conversation.ToolIdentity(
           progress_id,
           tool_progress.call_title(call),
+          failed,
         )),
       ))
       let _ = case output {
@@ -581,7 +589,14 @@ fn run_tool(
             |> result.unwrap(None)
           case position {
             Some(position) ->
-              state.publish(view.Tool(call, body, trace, progress_id, position))
+              state.publish(view.Tool(
+                call,
+                body,
+                trace,
+                progress_id,
+                position,
+                failed,
+              ))
             None ->
               state.publish(view.Failure(
                 Some(state.run_id),
@@ -607,6 +622,7 @@ type Invoked {
   Invoked(
     call: types.ToolCall,
     output: types.Input,
+    failed: Bool,
     added: List(types.Input),
     halt: Option(String),
   )
@@ -623,13 +639,14 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
       ..call,
       arguments: option.unwrap(calling.arguments, call.arguments),
     )
-  use #(output, notice) <- result.try(case calling.block {
-    Some(reason) -> Ok(#(refused(call, "blocked by a hook: " <> reason), None))
+  use #(#(output, failed), notice) <- result.try(case calling.block {
+    Some(reason) ->
+      Ok(#(#(refused(call, "blocked by a hook: " <> reason), True), None))
     None ->
       case state.acquire() {
         // The model hears why and may go on; a cancelled turn stops at its
         // next checkpoint.
-        Error(why) -> Ok(#(refused(call, why), None))
+        Error(why) -> Ok(#(#(refused(call, why), True), None))
         Ok(#(kernel, notice)) ->
           runtime.invoke(state.host, kernel, call, state.upstream.images)
           |> result.map(fn(output) { #(output, notice) })
@@ -658,7 +675,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
       option.values([option.map(called.block, hook.input(by, _))]),
       called.context,
     ])
-  Ok(Invoked(call, output, list.map(added, types.User), called.halt))
+  Ok(Invoked(call, output, failed, list.map(added, types.User), called.halt))
 }
 
 /// A call that did not run, answered in the JSON shape tools report errors in.

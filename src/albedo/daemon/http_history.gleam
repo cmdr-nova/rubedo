@@ -7,7 +7,6 @@ import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/notice
 import albedo/daemon/tool_progress as progress
-import albedo/daemon/tool_status
 import albedo/daemon/transcript
 import albedo/harness/extensions/skills/catalog as skills
 import albedo/openai_api/types
@@ -42,6 +41,7 @@ pub type Entry {
     /// How the call's live events named it, when recorded with the result.
     progress_call_id: Option(String),
     tool_title: Option(String),
+    tool_failed: Bool,
     thinking_ms: Option(Int),
     turn_type: String,
     letter: Option(mail.Letter),
@@ -77,6 +77,7 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         None,
         None,
         None,
+        False,
         None,
         "continue",
         None,
@@ -117,6 +118,7 @@ fn project_row(
       tool,
       None,
       None,
+      False,
       item.thought_ms,
       turn_type,
       case kind {
@@ -253,6 +255,8 @@ fn project_row(
                 tool.progress_call_id
               }),
               tool_title: option.then(association, fn(tool) { tool.title }),
+              tool_failed: option.map(association, fn(tool) { tool.failed })
+                |> option.unwrap(False),
             ),
           ]
         }
@@ -308,7 +312,7 @@ fn user_view(
   case ownership.display {
     Some(display) ->
       case display.source {
-        "chat" | "mail" | "webhook" | "event" | "continue" ->
+        "chat" | "acp" | "mail" | "webhook" | "event" | "continue" ->
           Some(#(
             "user",
             case ownership.letter {
@@ -363,20 +367,9 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
           #("name", json.string(call.name)),
           #(
             "status",
-            json.string(case entry.kind {
-              "tool_result" ->
-                list.find_map(entry.parts, fn(part) {
-                  case part {
-                    Value("result", value) ->
-                      json.to_string(value)
-                      |> json.parse(decode.string)
-                      |> result.map(tool_status.classify)
-                      |> result.replace_error(Nil)
-                    _ -> Error(Nil)
-                  }
-                })
-                |> result.unwrap("completed")
-              _ -> "completed"
+            json.string(case entry.tool_failed {
+              True -> "failed"
+              False -> "completed"
             }),
           ),
           #("tool_call_id", json.string(call.id)),

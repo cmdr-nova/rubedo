@@ -895,6 +895,7 @@ class Cells:
         capture = Capture(cell["id"])
         remember(capture)
         outer = CELL.get()
+        capture.trace.snapshots = outer is not None and outer.trace.snapshots
         token = CELL.set(capture)
         outer_sink = swap_sink(capture)
         began = LOOP.time()
@@ -1677,6 +1678,7 @@ async def serve():
             send(state_reply(message))
             continue
         capture = Capture(message["id"], max_edge=message.get("max_edge"))
+        capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""
         remember(capture)
         if len(CELL_TASKS) >= LIMITS["cell"]:

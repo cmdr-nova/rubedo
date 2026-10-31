@@ -22,6 +22,7 @@ pub type Filter {
     workspace: Option(String),
     search: Option(String),
     archived: Option(Bool),
+    acp: Option(Bool),
     frequent: Bool,
     include_ids: Option(List(String)),
     exclude_ids: List(String),
@@ -138,6 +139,12 @@ pub fn page(
       value_clause(filter.workspace, "s.cwd=?", sqlight.text),
       search,
       value_clause(filter.archived, "s.archived=?", fn(value) {
+        sqlight.int(case value {
+          True -> 1
+          False -> 0
+        })
+      }),
+      value_clause(filter.acp, "s.acp=?", fn(value) {
         sqlight.int(case value {
           True -> 1
           False -> 0

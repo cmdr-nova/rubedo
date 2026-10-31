@@ -111,7 +111,7 @@ fn answer(
   session: runtime.Session,
   name: String,
 ) -> String {
-  let assert Ok(types.ToolOutput(_, body, _)) =
+  let assert Ok(#(types.ToolOutput(_, body, _), _)) =
     runtime.invoke(
       host,
       session,

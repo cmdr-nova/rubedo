@@ -1,5 +1,6 @@
 //// The single model-facing tool. Host capabilities are ordinary Python functions.
 
+import albedo/daemon/conversation
 import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
@@ -90,6 +91,10 @@ fn invoke(
             code,
             timeout_ms,
             context.images,
+            case conversation.acp_marker(context.store, context.session) {
+              Ok(Some(_)) -> True
+              _ -> False
+            },
           )
         Error(Nil) ->
           Error(python.Invalid(
@@ -122,8 +127,10 @@ fn invoke(
       Ok(outcome_output(context, id, outcome, failed))
     }
     Error(_) ->
-      Ok(extension.text(
+      Ok(extension.Output(
         "{\"error\":\"expected code (string) and optional timeout_ms (integer)\"}",
+        [],
+        True,
       ))
   }
 }
@@ -282,6 +289,11 @@ fn outcome_output(
   extension.Output(
     json.to_string(outcome_json(id, outcome, repair, busy)),
     images,
+    case outcome {
+      Ok(python.Outcome(status: python.Succeeded, ..)) -> False
+      Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
+      _ -> True
+    },
   )
 }
 

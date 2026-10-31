@@ -16,6 +16,136 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// ACPActiveTurn defines model for ACPActiveTurn.
+type ACPActiveTurn struct {
+	// AcpInputID The exclusive acp_prompt input of this turn, which session/cancel targets. Null for a turn started by system work (mail, schedule), which stays observable and busy but is never interrupted by the adapter.
+	AcpInputID *ID `json:"acp_input_id" nullable:"true"`
+
+	// TurnID Opaque identity. Never infer a resource type or route from its contents.
+	TurnID ID `json:"turn_id"`
+}
+
+// ACPAttachRequest defines model for ACPAttachRequest.
+type ACPAttachRequest struct {
+	MCPServers []ACPMCPServer `json:"mcp_servers"`
+
+	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
+	Workspace Workspace `json:"workspace"`
+}
+
+// ACPAttachment defines model for ACPAttachment.
+type ACPAttachment struct {
+	ActiveTurn *ACPActiveTurn `json:"active_turn" nullable:"true"`
+	Cursor     Cursor         `json:"cursor"`
+
+	// HistoryCutoff Position of the newest durable history entry at the same capture as cursor and output_boundaries (0 when there is none). Entries at or before it are history; everything later arrives on the stream after cursor.
+	HistoryCutoff Counter  `json:"history_cutoff"`
+	Lease         ACPLease `json:"lease"`
+
+	// OutputBoundaries For every unfinished live text or thinking message at the cursor, how much had streamed before it. Reconciliation only; the client never emits this content. Installing this capture stands in for the initial snapshot reset of a fresh stream.
+	OutputBoundaries []ACPOutputBoundary `json:"output_boundaries"`
+
+	// PendingInputIDs Accepted ACP inputs not yet consumed, in acceptance order.
+	PendingInputIDs []ID `json:"pending_input_ids"`
+
+	// SessionID Opaque identity. Never infer a resource type or route from its contents.
+	SessionID ID `json:"session_id"`
+}
+
+// ACPEnvVariable defines model for ACPEnvVariable.
+type ACPEnvVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// ACPLease defines model for ACPLease.
+type ACPLease struct {
+	HeartbeatMs int64 `json:"heartbeat_ms"`
+	LeaseMs     int64 `json:"lease_ms"`
+}
+
+// ACPMCPServer Editor-supplied stdio MCP server. command is an absolute executable run without a shell in the session workspace; env values are literal secrets held only in daemon memory.
+type ACPMCPServer struct {
+	Args    []string `json:"args"`
+	Command string   `json:"command"`
+
+	// Env Names must be unique; duplicates are rejected.
+	Env  []ACPEnvVariable `json:"env"`
+	Name string           `json:"name"`
+}
+
+// ACPMCPServerIdentity Durable stand-in for an overlay server. The fingerprint is a keyed digest of command, args and env; literal values are never stored.
+type ACPMCPServerIdentity struct {
+	Fingerprint string `json:"fingerprint"`
+	Name        string `json:"name"`
+}
+
+// ACPOutputBoundary defines model for ACPOutputBoundary.
+type ACPOutputBoundary struct {
+	// LiveID Opaque identity. Never infer a resource type or route from its contents.
+	LiveID    ID    `json:"live_id"`
+	UTF8Bytes int64 `json:"utf8_bytes"`
+}
+
+// ACPPromptBlock defines model for ACPPromptBlock.
+type ACPPromptBlock = json.RawMessage
+
+// ACPPromptInputRequest Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs.
+type ACPPromptInputRequest struct {
+	Blocks []ACPPromptBlock `json:"blocks"`
+	Kind   string           `json:"kind"`
+}
+
+// ACPResourceLinkBlock defines model for ACPResourceLinkBlock.
+type ACPResourceLinkBlock struct {
+	// Annotations Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Annotations *DynamicJSON `json:"annotations,omitempty"`
+	Description *string      `json:"description,omitempty" nullable:"true"`
+
+	// Meta Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Meta     *DynamicJSON `json:"meta,omitempty"`
+	MimeType *string      `json:"mime_type,omitempty" nullable:"true"`
+	Name     string       `json:"name"`
+	Size     *int64       `json:"size,omitempty" nullable:"true"`
+	Title    *string      `json:"title,omitempty" nullable:"true"`
+	Type     string       `json:"type"`
+	URI      string       `json:"uri"`
+}
+
+// ACPSessionIntent defines model for ACPSessionIntent.
+type ACPSessionIntent struct {
+	Kind       string                 `json:"kind"`
+	MCPServers []ACPMCPServerIdentity `json:"mcp_servers"`
+
+	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
+	Workspace Workspace `json:"workspace"`
+}
+
+// ACPSessionRequest Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (any server failure rejects the creation with 409 mcp_overlay_failed); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md.
+type ACPSessionRequest struct {
+	Kind       string         `json:"kind"`
+	MCPServers []ACPMCPServer `json:"mcp_servers"`
+
+	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
+	Workspace Workspace `json:"workspace"`
+}
+
+// ACPState Present on ACP-owned sessions. Other clients may read, stop and delete them but not submit input or change execution.
+type ACPState struct {
+	Attachment string `json:"attachment"`
+}
+
+// ACPTextBlock defines model for ACPTextBlock.
+type ACPTextBlock struct {
+	// Annotations Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Annotations *DynamicJSON `json:"annotations,omitempty"`
+
+	// Meta Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Meta *DynamicJSON `json:"meta,omitempty"`
+	Text string       `json:"text"`
+	Type string       `json:"type"`
+}
+
 // Account defines model for Account.
 type Account struct {
 	Detail string `json:"detail"`
@@ -228,6 +358,9 @@ type ArtifactVersion struct {
 	Files     []ArtifactFile `json:"files"`
 	Version   int64          `json:"version"`
 }
+
+// AttachmentToken 32 random bytes, canonical unpadded base64url (the last character carries no stray bits).
+type AttachmentToken = string
 
 // Auth defines model for Auth.
 type Auth struct {
@@ -2671,6 +2804,8 @@ type Server struct {
 
 // Session defines model for Session.
 type Session struct {
+	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
+	Acp                   *ACPState                    `json:"acp,omitempty"`
 	ActiveOutput          []ActiveOutput               `json:"active_output"`
 	Activity              Activity                     `json:"activity"`
 	ActivityAt            *Timestamp                   `json:"activity_at" nullable:"true"`
@@ -3046,8 +3181,10 @@ type SessionStatusRead struct {
 	Usage  Usage         `json:"usage"`
 }
 
-// SessionSummary Live fields and cursor are captured together. Extra response fields may be ignored.
+// SessionSummary Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored.
 type SessionSummary struct {
+	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
+	Acp             *ACPState      `json:"acp,omitempty"`
 	Activity        Activity       `json:"activity"`
 	ActivityAt      *Timestamp     `json:"activity_at" nullable:"true"`
 	Address         *string        `json:"address" nullable:"true"`
@@ -3727,6 +3864,9 @@ type WorkspacePreview struct {
 // WorkspaceRead defines model for WorkspaceRead.
 type WorkspaceRead = json.RawMessage
 
+// AttachmentTokenOptional 32 random bytes, canonical unpadded base64url (the last character carries no stray bits).
+type AttachmentTokenOptional = AttachmentToken
+
 // IfMatch Strong opaque validator for the complete canonical representation.
 type IfMatch = ETag
 
@@ -4029,9 +4169,12 @@ type ListSessionsParams struct {
 	Search      *string    `form:"search,omitempty" json:"search,omitempty"`
 	Archived    *bool      `form:"archived,omitempty" json:"archived,omitempty"`
 	NeedsReload *bool      `form:"needs_reload,omitempty" json:"needs_reload,omitempty"`
-	Sort        *string    `form:"sort,omitempty" json:"sort,omitempty"`
-	Limit       *Limit     `form:"limit,omitempty" json:"limit,omitempty"`
-	Next        *Next      `form:"next,omitempty" json:"next,omitempty"`
+
+	// Acp true lists only ACP-owned sessions, false only the others. Combine with workspace for an exact canonical workspace match.
+	Acp   *bool   `form:"acp,omitempty" json:"acp,omitempty"`
+	Sort  *string `form:"sort,omitempty" json:"sort,omitempty"`
+	Limit *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Next  *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // DeleteSessionParams defines parameters for DeleteSession.
@@ -4058,12 +4201,36 @@ type PatchSessionParams struct {
 
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
 	IfMatch IfMatch `json:"If-Match"`
+
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
 // CreateSessionParams defines parameters for CreateSession.
 type CreateSessionParams struct {
 	// IfNoneMatch Conditional creation only.
 	IfNoneMatch IfNoneMatch `json:"If-None-Match"`
+
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
+}
+
+// ReleaseACPSessionParams defines parameters for ReleaseACPSession.
+type ReleaseACPSessionParams struct {
+	// AlbedoAttachmentToken Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it.
+	AlbedoAttachmentToken AttachmentToken `json:"Albedo-Attachment-Token"`
+}
+
+// AttachACPSessionParams defines parameters for AttachACPSession.
+type AttachACPSessionParams struct {
+	// AlbedoAttachmentToken Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it.
+	AlbedoAttachmentToken AttachmentToken `json:"Albedo-Attachment-Token"`
+}
+
+// RenewACPSessionParams defines parameters for RenewACPSession.
+type RenewACPSessionParams struct {
+	// AlbedoAttachmentToken Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it.
+	AlbedoAttachmentToken AttachmentToken `json:"Albedo-Attachment-Token"`
 }
 
 // GetActiveOutputContentParams defines parameters for GetActiveOutputContent.
@@ -4129,6 +4296,18 @@ type GetHistoryContentBatchParams struct {
 // GetHistoryContentParams defines parameters for GetHistoryContent.
 type GetHistoryContentParams struct {
 	Next *Next `form:"next,omitempty" json:"next,omitempty"`
+}
+
+// PutInputParams defines parameters for PutInput.
+type PutInputParams struct {
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
+}
+
+// CancelInputParams defines parameters for CancelInput.
+type CancelInputParams struct {
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
 // GetSettingsParams defines parameters for GetSettings.
@@ -4263,6 +4442,12 @@ type PatchSessionApplicationMergePatchPlusJSONRequestBody = SessionChangeRequest
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = SessionCreationRequest
+
+// AttachACPSessionJSONRequestBody defines body for AttachACPSession for application/json ContentType.
+type AttachACPSessionJSONRequestBody = ACPAttachRequest
+
+// RenewACPSessionJSONRequestBody defines body for RenewACPSession for application/json ContentType.
+type RenewACPSessionJSONRequestBody = EmptyRequest
 
 // CompactSessionJSONRequestBody defines body for CompactSession for application/json ContentType.
 type CompactSessionJSONRequestBody = CompactionRequest
@@ -5151,7 +5336,7 @@ type ClientInterface interface {
 
 	// PatchSessionWithBody Edit configuration or move workspace
 	//
-	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry.
+	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -5160,7 +5345,7 @@ type ClientInterface interface {
 
 	// PatchSessionWithApplicationMergePatchPlusJSONBody Edit configuration or move workspace
 	//
-	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry.
+	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -5184,6 +5369,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /sessions/{session_id} (the `CreateSession` operationId).
 	CreateSession(ctx context.Context, sessionID UUIDv7, params *CreateSessionParams, body CreateSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseACPSession Release this connection's attachment
+	//
+	// Idempotent. Never cancels accepted inputs, the active turn, or the MCP overlay.
+	//
+	// Corresponds with DELETE /sessions/{session_id}/acp-attachment (the `ReleaseACPSession` operationId).
+	ReleaseACPSession(ctx context.Context, sessionID ID, params *ReleaseACPSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachACPSessionWithBody Attach this ACP connection as the session's single writer
+	//
+	// Attach or re-attach with the same token. 409 not_acp_session for a session created without kind acp; 409 workspace_mismatch unless workspace equals the session's canonical workspace exactly; 409 attachment_held while another token holds a live lease (never stolen); 409 session_busy when the session has an active turn and the overlay differs from the installed one (nothing changes); 409 mcp_overlay_conflict for duplicate names or names already configured globally; 409 mcp_overlay_failed when an idle replacement could not be prepared (the previous overlay and attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means publication or reload was not confirmed within 15 seconds and may still complete. An identical reattach retries a failed reload. With editor-mcp enabled, publication awaiting reload blocks turns with 409 overlay_installed_reload_failed. A missing required overlay after restart blocks turns with 409 overlay_reattach_required; the editor must resume and resupply its servers. An empty overlay permits daemon-driven turns after daemon restart, but old editor tokens are invalid. Failed setup releases a newly acquired lease and retains a preexisting same-token lease. An empty list removes only the editor overlay.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /sessions/{session_id}/acp-attachment (the `AttachACPSession` operationId).
+	AttachACPSessionWithBody(ctx context.Context, sessionID ID, params *AttachACPSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachACPSession Attach this ACP connection as the session's single writer
+	//
+	// Attach or re-attach with the same token. 409 not_acp_session for a session created without kind acp; 409 workspace_mismatch unless workspace equals the session's canonical workspace exactly; 409 attachment_held while another token holds a live lease (never stolen); 409 session_busy when the session has an active turn and the overlay differs from the installed one (nothing changes); 409 mcp_overlay_conflict for duplicate names or names already configured globally; 409 mcp_overlay_failed when an idle replacement could not be prepared (the previous overlay and attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means publication or reload was not confirmed within 15 seconds and may still complete. An identical reattach retries a failed reload. With editor-mcp enabled, publication awaiting reload blocks turns with 409 overlay_installed_reload_failed. A missing required overlay after restart blocks turns with 409 overlay_reattach_required; the editor must resume and resupply its servers. An empty overlay permits daemon-driven turns after daemon restart, but old editor tokens are invalid. Failed setup releases a newly acquired lease and retains a preexisting same-token lease. An empty list removes only the editor overlay.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /sessions/{session_id}/acp-attachment (the `AttachACPSession` operationId).
+	AttachACPSession(ctx context.Context, sessionID ID, params *AttachACPSessionParams, body AttachACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenewACPSessionWithBody Extend this connection's attachment lease
+	//
+	// 409 attachment_lost when this token no longer holds the attachment (expired, released, or the daemon restarted). Renewal never re-attaches; the client must attach again.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
+	RenewACPSessionWithBody(ctx context.Context, sessionID ID, params *RenewACPSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenewACPSession Extend this connection's attachment lease
+	//
+	// 409 attachment_lost when this token no longer holds the attachment (expired, released, or the daemon restarted). Renewal never re-attaches; the client must attach again.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
+	RenewACPSession(ctx context.Context, sessionID ID, params *RenewACPSessionParams, body RenewACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetActiveOutputContent Read unfinished output at a captured snapshot cutoff
 	//
@@ -5313,7 +5541,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /sessions/{session_id}/inputs/{input_id} (the `PutInput` operationId).
-	PutInputWithBody(ctx context.Context, sessionID ID, inputID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutInputWithBody(ctx context.Context, sessionID ID, inputID UUIDv7, params *PutInputParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutInput Admit immutable identified input
 	//
@@ -5322,25 +5550,25 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /sessions/{session_id}/inputs/{input_id} (the `PutInput` operationId).
-	PutInput(ctx context.Context, sessionID ID, inputID UUIDv7, body PutInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutInput(ctx context.Context, sessionID ID, inputID UUIDv7, params *PutInputParams, body PutInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelInputWithBody Cancel or interrupt only this input
 	//
-	// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input.
+	// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input. ACP sessions require the current attachment token.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
-	CancelInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CancelInputWithBody(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelInput Cancel or interrupt only this input
 	//
-	// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input.
+	// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input. ACP sessions require the current attachment token.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
-	CancelInput(ctx context.Context, sessionID ID, inputID ID, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CancelInput(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// InterruptSessionWithBody Interrupt a captured run and waiting prefix
 	//
@@ -7263,7 +7491,7 @@ func (c *Client) GetSession(ctx context.Context, sessionID ID, params *GetSessio
 
 // PatchSessionWithBody Edit configuration or move workspace
 //
-// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry.
+// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
 //
 // Takes any type of body and a specified content type.
 //
@@ -7282,7 +7510,7 @@ func (c *Client) PatchSessionWithBody(ctx context.Context, sessionID ID, params 
 
 // PatchSessionWithApplicationMergePatchPlusJSONBody Edit configuration or move workspace
 //
-// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry.
+// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
@@ -7327,6 +7555,99 @@ func (c *Client) CreateSessionWithBody(ctx context.Context, sessionID UUIDv7, pa
 // Corresponds with PUT /sessions/{session_id} (the `CreateSession` operationId).
 func (c *Client) CreateSession(ctx context.Context, sessionID UUIDv7, params *CreateSessionParams, body CreateSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateSessionRequest(c.Server, sessionID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseACPSession Release this connection's attachment
+//
+// Idempotent. Never cancels accepted inputs, the active turn, or the MCP overlay.
+//
+// Corresponds with DELETE /sessions/{session_id}/acp-attachment (the `ReleaseACPSession` operationId).
+func (c *Client) ReleaseACPSession(ctx context.Context, sessionID ID, params *ReleaseACPSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseACPSessionRequest(c.Server, sessionID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachACPSessionWithBody Attach this ACP connection as the session's single writer
+//
+// Attach or re-attach with the same token. 409 not_acp_session for a session created without kind acp; 409 workspace_mismatch unless workspace equals the session's canonical workspace exactly; 409 attachment_held while another token holds a live lease (never stolen); 409 session_busy when the session has an active turn and the overlay differs from the installed one (nothing changes); 409 mcp_overlay_conflict for duplicate names or names already configured globally; 409 mcp_overlay_failed when an idle replacement could not be prepared (the previous overlay and attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means publication or reload was not confirmed within 15 seconds and may still complete. An identical reattach retries a failed reload. With editor-mcp enabled, publication awaiting reload blocks turns with 409 overlay_installed_reload_failed. A missing required overlay after restart blocks turns with 409 overlay_reattach_required; the editor must resume and resupply its servers. An empty overlay permits daemon-driven turns after daemon restart, but old editor tokens are invalid. Failed setup releases a newly acquired lease and retains a preexisting same-token lease. An empty list removes only the editor overlay.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /sessions/{session_id}/acp-attachment (the `AttachACPSession` operationId).
+func (c *Client) AttachACPSessionWithBody(ctx context.Context, sessionID ID, params *AttachACPSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachACPSessionRequestWithBody(c.Server, sessionID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachACPSession Attach this ACP connection as the session's single writer
+//
+// Attach or re-attach with the same token. 409 not_acp_session for a session created without kind acp; 409 workspace_mismatch unless workspace equals the session's canonical workspace exactly; 409 attachment_held while another token holds a live lease (never stolen); 409 session_busy when the session has an active turn and the overlay differs from the installed one (nothing changes); 409 mcp_overlay_conflict for duplicate names or names already configured globally; 409 mcp_overlay_failed when an idle replacement could not be prepared (the previous overlay and attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means publication or reload was not confirmed within 15 seconds and may still complete. An identical reattach retries a failed reload. With editor-mcp enabled, publication awaiting reload blocks turns with 409 overlay_installed_reload_failed. A missing required overlay after restart blocks turns with 409 overlay_reattach_required; the editor must resume and resupply its servers. An empty overlay permits daemon-driven turns after daemon restart, but old editor tokens are invalid. Failed setup releases a newly acquired lease and retains a preexisting same-token lease. An empty list removes only the editor overlay.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /sessions/{session_id}/acp-attachment (the `AttachACPSession` operationId).
+func (c *Client) AttachACPSession(ctx context.Context, sessionID ID, params *AttachACPSessionParams, body AttachACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachACPSessionRequest(c.Server, sessionID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenewACPSessionWithBody Extend this connection's attachment lease
+//
+// 409 attachment_lost when this token no longer holds the attachment (expired, released, or the daemon restarted). Renewal never re-attaches; the client must attach again.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
+func (c *Client) RenewACPSessionWithBody(ctx context.Context, sessionID ID, params *RenewACPSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewACPSessionRequestWithBody(c.Server, sessionID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenewACPSession Extend this connection's attachment lease
+//
+// 409 attachment_lost when this token no longer holds the attachment (expired, released, or the daemon restarted). Renewal never re-attaches; the client must attach again.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
+func (c *Client) RenewACPSession(ctx context.Context, sessionID ID, params *RenewACPSessionParams, body RenewACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewACPSessionRequest(c.Server, sessionID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7615,8 +7936,8 @@ func (c *Client) GetInput(ctx context.Context, sessionID ID, inputID ID, reqEdit
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /sessions/{session_id}/inputs/{input_id} (the `PutInput` operationId).
-func (c *Client) PutInputWithBody(ctx context.Context, sessionID ID, inputID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutInputRequestWithBody(c.Server, sessionID, inputID, contentType, body)
+func (c *Client) PutInputWithBody(ctx context.Context, sessionID ID, inputID UUIDv7, params *PutInputParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutInputRequestWithBody(c.Server, sessionID, inputID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7634,8 +7955,8 @@ func (c *Client) PutInputWithBody(ctx context.Context, sessionID ID, inputID UUI
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /sessions/{session_id}/inputs/{input_id} (the `PutInput` operationId).
-func (c *Client) PutInput(ctx context.Context, sessionID ID, inputID UUIDv7, body PutInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutInputRequest(c.Server, sessionID, inputID, body)
+func (c *Client) PutInput(ctx context.Context, sessionID ID, inputID UUIDv7, params *PutInputParams, body PutInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutInputRequest(c.Server, sessionID, inputID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7648,13 +7969,13 @@ func (c *Client) PutInput(ctx context.Context, sessionID ID, inputID UUIDv7, bod
 
 // CancelInputWithBody Cancel or interrupt only this input
 //
-// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input.
+// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input. ACP sessions require the current attachment token.
 //
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
-func (c *Client) CancelInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCancelInputRequestWithBody(c.Server, sessionID, inputID, contentType, body)
+func (c *Client) CancelInputWithBody(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelInputRequestWithBody(c.Server, sessionID, inputID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7667,13 +7988,13 @@ func (c *Client) CancelInputWithBody(ctx context.Context, sessionID ID, inputID 
 
 // CancelInput Cancel or interrupt only this input
 //
-// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input.
+// Never interrupts a later unrelated turn. shared_running leaves a shared turn running; retry only inspects or acts on this same input. ACP sessions require the current attachment token.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
-func (c *Client) CancelInput(ctx context.Context, sessionID ID, inputID ID, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCancelInputRequest(c.Server, sessionID, inputID, body)
+func (c *Client) CancelInput(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelInputRequest(c.Server, sessionID, inputID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11903,6 +12224,18 @@ func NewListSessionsRequest(server string, params *ListSessionsParams) (*http.Re
 
 		}
 
+		if params.Acp != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "acp", *params.Acp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Sort != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sort", *params.Sort, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -12222,6 +12555,17 @@ func NewPatchSessionRequestWithBody(server string, sessionID ID, params *PatchSe
 
 		req.Header.Set("If-Match", headerParam0)
 
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam1)
+		}
+
 	}
 
 	return req, nil
@@ -12281,6 +12625,184 @@ func NewCreateSessionRequestWithBody(server string, sessionID UUIDv7, params *Cr
 		}
 
 		req.Header.Set("If-None-Match", headerParam0)
+
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewReleaseACPSessionRequest constructs an http.Request for the ReleaseACPSession method
+func NewReleaseACPSessionRequest(server string, sessionID ID, params *ReleaseACPSessionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/acp-attachment", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Albedo-Attachment-Token", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewAttachACPSessionRequest calls the generic AttachACPSession builder with application/json body
+func NewAttachACPSessionRequest(server string, sessionID ID, params *AttachACPSessionParams, body AttachACPSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAttachACPSessionRequestWithBody(server, sessionID, params, "application/json", bodyReader)
+}
+
+// NewAttachACPSessionRequestWithBody constructs an http.Request for the AttachACPSession method, with any body, and a specified content type
+func NewAttachACPSessionRequestWithBody(server string, sessionID ID, params *AttachACPSessionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/acp-attachment", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Albedo-Attachment-Token", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewRenewACPSessionRequest calls the generic RenewACPSession builder with application/json body
+func NewRenewACPSessionRequest(server string, sessionID ID, params *RenewACPSessionParams, body RenewACPSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenewACPSessionRequestWithBody(server, sessionID, params, "application/json", bodyReader)
+}
+
+// NewRenewACPSessionRequestWithBody constructs an http.Request for the RenewACPSession method, with any body, and a specified content type
+func NewRenewACPSessionRequestWithBody(server string, sessionID ID, params *RenewACPSessionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/acp-attachment/renew", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Albedo-Attachment-Token", headerParam0)
 
 	}
 
@@ -13161,18 +13683,18 @@ func NewGetInputRequest(server string, sessionID ID, inputID ID) (*http.Request,
 }
 
 // NewPutInputRequest calls the generic PutInput builder with application/json body
-func NewPutInputRequest(server string, sessionID ID, inputID UUIDv7, body PutInputJSONRequestBody) (*http.Request, error) {
+func NewPutInputRequest(server string, sessionID ID, inputID UUIDv7, params *PutInputParams, body PutInputJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewPutInputRequestWithBody(server, sessionID, inputID, "application/json", bodyReader)
+	return NewPutInputRequestWithBody(server, sessionID, inputID, params, "application/json", bodyReader)
 }
 
 // NewPutInputRequestWithBody constructs an http.Request for the PutInput method, with any body, and a specified content type
-func NewPutInputRequestWithBody(server string, sessionID ID, inputID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+func NewPutInputRequestWithBody(server string, sessionID ID, inputID UUIDv7, params *PutInputParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13211,22 +13733,37 @@ func NewPutInputRequestWithBody(server string, sessionID ID, inputID UUIDv7, con
 
 	req.Header.Add("Content-Type", contentType)
 
+	if params != nil {
+
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam0)
+		}
+
+	}
+
 	return req, nil
 }
 
 // NewCancelInputRequest calls the generic CancelInput builder with application/json body
-func NewCancelInputRequest(server string, sessionID ID, inputID ID, body CancelInputJSONRequestBody) (*http.Request, error) {
+func NewCancelInputRequest(server string, sessionID ID, inputID ID, params *CancelInputParams, body CancelInputJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCancelInputRequestWithBody(server, sessionID, inputID, "application/json", bodyReader)
+	return NewCancelInputRequestWithBody(server, sessionID, inputID, params, "application/json", bodyReader)
 }
 
 // NewCancelInputRequestWithBody constructs an http.Request for the CancelInput method, with any body, and a specified content type
-func NewCancelInputRequestWithBody(server string, sessionID ID, inputID ID, contentType string, body io.Reader) (*http.Request, error) {
+func NewCancelInputRequestWithBody(server string, sessionID ID, inputID ID, params *CancelInputParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13264,6 +13801,21 @@ func NewCancelInputRequestWithBody(server string, sessionID ID, inputID ID, cont
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }

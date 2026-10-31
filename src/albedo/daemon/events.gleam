@@ -9,7 +9,6 @@ import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_activity
 import albedo/daemon/tool_progress as progress
-import albedo/daemon/tool_status
 import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/compaction
@@ -58,6 +57,7 @@ pub type Event {
     trace: Option(json.Json),
     progress_id: String,
     position: Int,
+    failed: Bool,
   )
   Note(entry_id: String, origin: String, text: String, mail: Option(json.Json))
   Retry(run_id: String, attempt: Int, reason: String, delay_ms: Int)
@@ -150,9 +150,9 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "tool_progress",
       json.object([#("progress", json.nullable(value, progress))]),
     )
-    Tool(call, output, trace, progress_id, position) -> #(
+    Tool(call, output, trace, progress_id, position, failed) -> #(
       "tool",
-      tool(session, call, output, trace, progress_id, position),
+      tool(session, call, output, trace, progress_id, position, failed),
     )
     Note(id, origin, text, letter) -> #(
       "note",
@@ -257,6 +257,7 @@ fn tool(
   trace: Option(json.Json),
   progress_id: String,
   position: Int,
+  failed: Bool,
 ) -> json.Json {
   // A large completed argument document is fetched from its durable entry;
   // live publication never parses it merely to discard the value.
@@ -270,7 +271,12 @@ fn tool(
     http_api.encoded_size(arguments)
     + result_bytes
     + { option.map(trace, http_api.encoded_size) |> option.unwrap(0) }
-  let complete = string.byte_size(call.arguments) <= 65_536 && size <= 65_536
+  // ACP snapshots have their own bounded allowance; a one-line edit should
+  // not force clients to fetch the same result again from history.
+  let snapshot_bytes = option.map(trace, snapshot_size) |> option.unwrap(0)
+  let complete =
+    string.byte_size(call.arguments) <= 65_536
+    && size <= 65_536 + int.min(snapshot_bytes, 262_144)
   json.object([
     #("tool_call_id", json.string(call.id)),
     #("progress_call_id", json.string(progress_id)),
@@ -289,7 +295,13 @@ fn tool(
       False -> json.null()
     }),
     #("content_complete", json.bool(complete)),
-    #("status", json.string(tool_status.classify(output))),
+    #(
+      "status",
+      json.string(case failed {
+        True -> "failed"
+        False -> "completed"
+      }),
+    ),
     #("reference", case complete {
       True -> json.null()
       False ->
@@ -305,6 +317,26 @@ fn tool(
         ])
     }),
   ])
+}
+
+fn snapshot_size(trace: json.Json) -> Int {
+  let text_size =
+    decode.map(decode.optional(decode.string), fn(text) {
+      json.nullable(text, json.string) |> http_api.encoded_size
+    })
+  let change = {
+    use old <- decode.optional_field("old_text", 0, text_size)
+    use new <- decode.optional_field("new_text", 0, text_size)
+    decode.success(old + new)
+  }
+  json.parse(
+    json.to_string(trace),
+    decode.field("changes", decode.list(change), decode.success),
+  )
+  |> result.map(fn(sizes) {
+    list.fold(sizes, 0, fn(total, size) { total + size })
+  })
+  |> result.unwrap(0)
 }
 
 pub fn kernel(facts: KernelFacts) -> json.Json {
@@ -664,7 +696,7 @@ pub fn observe(
         _ -> projection
       }
     }
-    Tool(_, output, _, _, _) -> {
+    Tool(_, output, _, _, _, _) -> {
       let text =
         json.parse(
           output,

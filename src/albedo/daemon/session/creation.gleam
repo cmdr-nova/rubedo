@@ -2,6 +2,7 @@
 //// HTTP syntax validation belongs to http_api; resolution and effects belong
 //// to the registry. This module owns canonical intent and rejection policy.
 
+import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/store
 import albedo/harness/location
@@ -33,6 +34,13 @@ pub type Intent {
     task: String,
     model: Option(String),
     effort: Option(String),
+  )
+  /// An editor's session over ACP. The servers carry literal secrets and
+  /// never reach the encoded intent; their identities do.
+  AcpSession(
+    workspace: String,
+    servers: List(acp.McpServer),
+    identities: List(acp.Identity),
   )
 }
 
@@ -72,6 +80,11 @@ pub fn encode(intent: Intent) -> json.Json {
       #("task", json.string(task)),
       #("model", json.nullable(model, json.string)),
       #("effort", json.nullable(effort, json.string)),
+    ]
+    AcpSession(workspace, _, identities) -> [
+      #("kind", json.string("acp")),
+      #("workspace", json.string(workspace)),
+      #("mcp_servers", acp.encode_identities(identities)),
     ]
   })
 }

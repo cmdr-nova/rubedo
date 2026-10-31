@@ -1,6 +1,7 @@
 //// Protocol 3 HTTP admission and wire values. Domain owners decide effects;
 //// this module validates client syntax and encodes bounded HTTP responses.
 
+import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/session/creation
 import albedo/harness/context_limits
@@ -111,6 +112,11 @@ pub type Input {
     arguments: Dynamic,
     client_id: Option(String),
   )
+  AcpPromptInput(blocks: List(acp.Block))
+}
+
+pub type AcpAttach {
+  AcpAttach(workspace: String, servers: List(acp.McpServer))
 }
 
 pub type Interrupt {
@@ -556,11 +562,17 @@ pub fn creation(
     [
       "kind", "workspace", "name", "provider_profile", "model", "effort",
       "context_window", "source_session_id", "checkpoint_id", "parent_id",
-      "address", "initial_input_id", "task",
+      "address", "initial_input_id", "task", "client_id", "mcp_servers",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
   case kind {
+    "acp" ->
+      body(req, ["kind", "workspace", "mcp_servers"], {
+        use workspace <- decode.field("workspace", bounded_string(4096, True))
+        use servers <- decode.field("mcp_servers", mcp_servers())
+        decode.success(creation.AcpSession(workspace, servers, []))
+      })
     "new" ->
       body(
         req,
@@ -641,16 +653,207 @@ pub fn creation(
   }
 }
 
+pub fn acp_attach(
+  req: request.Request(BitArray),
+) -> Result(AcpAttach, Failure) {
+  body(req, ["workspace", "mcp_servers"], {
+    use workspace <- decode.field("workspace", bounded_string(4096, True))
+    use servers <- decode.field("mcp_servers", mcp_servers())
+    decode.success(AcpAttach(workspace, servers))
+  })
+}
+
+/// The ACP attachment token header, as the digest the daemon keeps.
+pub fn attachment_token(
+  req: request.Request(a),
+) -> Result(Option(acp.Digest), Failure) {
+  case request.get_header(req, "albedo-attachment-token") {
+    Error(_) -> Ok(None)
+    Ok(token) ->
+      acp.digest(token)
+      |> result.map(Some)
+      |> result.replace_error(invalid("attachment token is malformed"))
+  }
+}
+
+pub fn require_attachment_token(
+  req: request.Request(a),
+) -> Result(acp.Digest, Failure) {
+  use token <- result.try(attachment_token(req))
+  option.to_result(
+    token,
+    Failure(400, "attachment_token_required", "an attachment token is required"),
+  )
+}
+
+fn mcp_servers() -> decode.Decoder(List(acp.McpServer)) {
+  use servers <- decode.then(
+    decode.list(
+      object(["name", "command", "args", "env"], {
+        use name <- decode.field("name", mcp_name())
+        use command <- decode.field("command", bounded_string(4096, True))
+        use args <- decode.field(
+          "args",
+          decode.list(bounded_string(32_768, False)),
+        )
+        use env <- decode.field(
+          "env",
+          decode.list(
+            object(["name", "value"], {
+              use name <- decode.field("name", env_name())
+              use value <- decode.field("value", bounded_string(32_768, False))
+              decode.success(acp.EnvVariable(name, value))
+            }),
+          ),
+        )
+        decode.success(acp.McpServer(name, command, args, env))
+      }),
+    ),
+  )
+  case
+    list.length(servers) <= 32
+    && list.all(servers, fn(server) {
+      list.length(server.args) <= 256 && list.length(server.env) <= 128
+    })
+  {
+    True -> decode.success(servers)
+    False -> decode.failure(servers, "bounded MCP servers")
+  }
+}
+
+fn mcp_name() -> decode.Decoder(String) {
+  use name <- decode.then(decode.string)
+  let length = string.byte_size(name)
+  case
+    length >= 1
+    && length <= 64
+    && string.to_graphemes(name)
+    |> list.all(fn(char) {
+      string.contains(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
+        char,
+      )
+    })
+  {
+    True -> decode.success(name)
+    False -> decode.failure(name, "MCP server name")
+  }
+}
+
+fn env_name() -> decode.Decoder(String) {
+  use name <- decode.then(decode.string)
+  let chars = string.to_graphemes(name)
+  let word = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+  case chars {
+    [first, ..rest] ->
+      case
+        string.contains(word, first)
+        && list.length(chars) <= 128
+        && list.all(rest, fn(char) {
+          string.contains(word <> "0123456789", char)
+        })
+      {
+        True -> decode.success(name)
+        False -> decode.failure(name, "environment variable name")
+      }
+    [] -> decode.failure(name, "environment variable name")
+  }
+}
+
+fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
+  let optional_text = fn(key, maximum, next) {
+    decode.optional_field(
+      key,
+      None,
+      decode.optional(bounded_string(maximum, False)),
+      next,
+    )
+  }
+  let optional_dynamic = fn(key, next) {
+    decode.optional_field(key, None, decode.map(decode.dynamic, Some), next)
+  }
+  use blocks <- decode.then(
+    decode.list({
+      use kind <- decode.field("type", decode.string)
+      case kind {
+        "text" ->
+          object(["type", "text", "annotations", "meta"], {
+            use text <- decode.field("text", bounded_string(1_048_576, False))
+            use annotations <- optional_dynamic("annotations")
+            use meta <- optional_dynamic("meta")
+            decode.success(acp.TextBlock(text, annotations, meta))
+          })
+        "resource_link" ->
+          object(
+            [
+              "type", "uri", "name", "title", "description", "mime_type", "size",
+              "annotations", "meta",
+            ],
+            {
+              use uri <- decode.field("uri", bounded_string(8192, True))
+              use name <- decode.field("name", bounded_string(4096, False))
+              use title <- optional_text("title", 4096)
+              use description <- optional_text("description", 16_384)
+              use mime_type <- optional_text("mime_type", 256)
+              use size <- decode.optional_field(
+                "size",
+                None,
+                decode.optional({
+                  use size <- decode.then(decode.int)
+                  case size >= 0 {
+                    True -> decode.success(size)
+                    False -> decode.failure(0, "nonnegative resource size")
+                  }
+                }),
+              )
+              let path_decoder =
+                decode.then(decode.success(acp.file_path(uri)), fn(path) {
+                  case path {
+                    Ok(path) -> decode.success(path)
+                    Error(_) -> decode.failure(None, "valid resource URI")
+                  }
+                })
+              use path <- decode.then(path_decoder)
+              use annotations <- optional_dynamic("annotations")
+              use meta <- optional_dynamic("meta")
+              decode.success(acp.ResourceLink(
+                uri,
+                name,
+                title,
+                description,
+                mime_type,
+                size,
+                path,
+                annotations,
+                meta,
+              ))
+            },
+          )
+        _ -> decode.failure(acp.TextBlock("", None, None), "ACP prompt block")
+      }
+    }),
+  )
+  case blocks != [] && list.length(blocks) <= 256 {
+    True -> decode.success(blocks)
+    False -> decode.failure(blocks, "one to 256 ACP prompt blocks")
+  }
+}
+
 pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
   use kind <- result.try(body(
     req,
     [
       "kind", "text", "images", "pastes", "client_id", "candidate_id",
-      "catalog_revision", "arguments", "command_id",
+      "catalog_revision", "arguments", "command_id", "blocks",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
   case kind {
+    "acp_prompt" ->
+      body(req, ["kind", "blocks"], {
+        use blocks <- decode.field("blocks", acp_blocks())
+        decode.success(AcpPromptInput(blocks))
+      })
     "message" ->
       body(req, ["kind", "text", "images", "pastes", "client_id"], {
         use text <- decode.field("text", decode.string)
@@ -770,6 +973,11 @@ pub fn input_intent(input: Input) -> json.Json {
         #("command_id", json.string(command)),
         #("arguments", dynamic_json(arguments)),
       ])
+    AcpPromptInput(blocks) ->
+      json.object([
+        #("kind", json.string("acp_prompt")),
+        #("blocks", acp.encode_blocks(blocks, dynamic_json)),
+      ])
   }
 }
 
@@ -781,6 +989,26 @@ pub fn failure(code: String) -> Failure {
   case code {
     "active_output_unavailable" ->
       Failure(503, code, "unfinished output is unavailable")
+    "overlay_reattach_required" ->
+      Failure(
+        409,
+        code,
+        "the editor MCP overlay was lost after a restart; resume from the editor to resupply it",
+      )
+    "overlay_installed_reload_failed" ->
+      Failure(
+        409,
+        code,
+        "the installed editor MCP overlay requires a reload; resume from the editor to retry",
+      )
+    "attachment_lost" ->
+      Failure(
+        409,
+        code,
+        "this connection no longer holds the session's attachment",
+      )
+    "creation_conflict" ->
+      Failure(409, code, "an ACP session with this identity has another intent")
     "image_invalid" -> Failure(400, code, "image payload is invalid")
     "message is empty" -> Failure(400, "message_empty", code)
     "configuration_changed" | "family_changed" ->

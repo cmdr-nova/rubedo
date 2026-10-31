@@ -99,6 +99,12 @@ The `/mcp` form and the capability toggle stay strict: saving or turning on a se
 
 Tool calls may have side effects, so a failed or interrupted call is never retried automatically. Transport loss is reported as an unknown outcome, which the model must inspect before acting again.
 
+## Editor servers over ACP
+
+The default-enabled `editor-mcp` extension exposes editor-supplied servers as model tools, independently of `mcp`. They do not appear in the Python `mcp` binding. Credentials and catalogues stay in daemon memory. See [ACP overlays](acp.md#mcp-overlays) for lifecycle and recovery.
+
+Set `"editor-mcp": false` under `enabled` in `$ALBEDO_HOME/extensions.json` to disable it by default. A session's extension choice overrides that default. Creation and attachment still validate and discover servers, but their tools are hidden and missing editor state no longer blocks execution after restart.
+
 ## From Python
 
 With the extension enabled, `await mcp.tools()` lists live operations and `await mcp.describe(name)` returns one operation and its parameter schema. `await mcp.call(name, arguments=None, **kwargs)` accepts an advertised name or `server/tool`; methods minted at kernel boot are also available as `await mcp.<server>.<tool>(**arguments)`. Results are records: check `r.isError`, because a tool-reported error does not raise. MCP responses are untrusted data; use `await asyncio.gather(..., return_exceptions=True)` to keep successful results when one call fails.

@@ -607,7 +607,14 @@ pub fn execute(
   use _ <- result.try(owned_by(runtime, session.owner))
   use id <- result.try(journal.begin(runtime.ledger, session.id, code))
   let outcome =
-    python.execute_saved(session.kernel, id, code, timeout_ms, types.any_images)
+    python.execute_saved(
+      session.kernel,
+      id,
+      code,
+      timeout_ms,
+      types.any_images,
+      False,
+    )
     |> result.map(fn(ran) { ran.0 })
   use _ <- result.try(journal.settle(runtime.ledger, id, outcome))
   Ok(Execution(id, outcome))
@@ -1232,19 +1239,26 @@ pub fn invoke(
   session: Session,
   call: types.ToolCall,
   images: types.ImageLimits,
-) -> Result(types.Input, String) {
+) -> Result(#(types.Input, Bool), String) {
   use _ <- result.try(owned_by(runtime, session.owner))
   case tool_call(runtime, session, call, images) {
     Error(_) ->
-      Ok(refusal(
-        call,
-        "no such tool; every capability is exposed through the python kernel, so call it inside a python cell",
+      Ok(#(
+        refusal(
+          call,
+          "no such tool; every capability is exposed through the python kernel, so call it inside a python cell",
+        ),
+        True,
       ))
     Ok(#(tool, context)) ->
       case extension.invoke(tool, context, call.arguments) {
-        Ok(output) -> Ok(types.ToolOutput(call.id, output.text, output.images))
+        Ok(output) ->
+          Ok(#(
+            types.ToolOutput(call.id, output.text, output.images),
+            output.failed,
+          ))
         // A refusal is this call's answer; only `Fatal` ends the turn.
-        Error(extension.Refused(message)) -> Ok(refusal(call, message))
+        Error(extension.Refused(message)) -> Ok(#(refusal(call, message), True))
         Error(extension.Fatal(message)) -> Error(message)
       }
   }
@@ -1318,19 +1332,24 @@ pub fn recover(
   session: Session,
   call: types.ToolCall,
   images: types.ImageLimits,
-) -> types.Input {
+) -> #(types.Input, Bool) {
   let saved = case tool_call(runtime, session, call, images) {
     Ok(#(tool, context)) -> extension.recover(tool, context)
     Error(_) -> None
   }
   case saved {
-    Some(output) -> types.ToolOutput(call.id, output.text, output.images)
-    None ->
+    Some(output) -> #(
+      types.ToolOutput(call.id, output.text, output.images),
+      output.failed,
+    )
+    None -> #(
       types.ToolOutput(
         call.id,
         "execution interrupted; outcome unknown. Inspect effects before any retry.",
         [],
-      )
+      ),
+      True,
+    )
   }
 }
 

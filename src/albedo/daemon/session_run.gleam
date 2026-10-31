@@ -500,6 +500,7 @@ pub fn start(
           }),
         )
       },
+      turn.exclusive(state.active_submissions),
     )
   let pid =
     process.spawn_unlinked(fn() {

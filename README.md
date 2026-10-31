@@ -84,6 +84,14 @@ Cleanup shows a preview and asks for confirmation. To permanently delete session
 use `albedo storage prune --session SESSION_ID`, repeating `--session` for each
 full ID. Add `--yes` to skip confirmation in scripts.
 
+## Editor usage
+
+Configure your ACP editor to run `albedo acp`. Use an absolute executable path if `albedo` is not on the editor's `PATH`.
+
+The editor uses your existing provider configuration. Run `albedo login` in a terminal if no provider is configured. Execution requires a local daemon and workspace. File tools use saved files, and closing the editor leaves accepted work running.
+
+The [ACP reference](robot-docs/acp.md) covers model selection, sessions, cancellation, and editor MCP servers.
+
 ## Web usage
 
 The web client is a canvas of chat windows on a desktop and one chat at a

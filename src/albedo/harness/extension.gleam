@@ -69,11 +69,11 @@ pub type Failure {
 
 /// A tool result: text, plus images the provider shows the model beside it.
 pub type Output {
-  Output(text: String, images: List(types.Image))
+  Output(text: String, images: List(types.Image), failed: Bool)
 }
 
 pub fn text(value: String) -> Output {
-  Output(value, [])
+  Output(value, [], False)
 }
 
 /// `tool` run on `arguments`, with a crash answered as a refusal: an

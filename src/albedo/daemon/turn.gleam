@@ -29,6 +29,9 @@ pub type Source {
   /// change. `origin` labels it in the transcript.
   Note(origin: String)
   Continue
+  /// An editor prompt through an ACP attachment. It is the only member of
+  /// its turn: it never steers a running turn, and nothing joins its own.
+  Acp
 }
 
 pub type Submission {
@@ -184,6 +187,7 @@ pub fn source_name(source: Source) -> String {
     Mail(..) -> "mail"
     Note(origin) -> origin
     Continue -> "continue"
+    Acp -> "acp"
   }
 }
 
@@ -198,7 +202,8 @@ type SourceRule {
 fn source_rule(source: Source) -> SourceRule {
   case source {
     JobWake -> RefusedWhenBusy
-    Mail(_, mail.Webhook) | Mail(_, mail.Event(mail.AfterTurn)) -> WaitsForTurn
+    Mail(_, mail.Webhook) | Mail(_, mail.Event(mail.AfterTurn)) | Acp ->
+      WaitsForTurn
     Note(_) -> SteersOnly
     _ -> StartsTurn
   }
@@ -208,6 +213,23 @@ fn source_rule(source: Source) -> SourceRule {
 /// boundary; the rest wait for the turn to end and start the next together.
 pub fn steers(submission: Submission) -> Bool {
   source_rule(submission.source) != WaitsForTurn
+}
+
+/// Whether these submissions form an ACP turn, which cannot be steered.
+pub fn exclusive(members: List(Submission)) -> Bool {
+  list.any(members, fn(submission) { submission.source == Acp })
+}
+
+/// The submissions that start the next turn together, and the rest, which
+/// keep waiting. An ACP prompt goes alone; everything queued ahead of it
+/// goes first, without it.
+pub fn next_batch(
+  queued: List(Submission),
+) -> #(List(Submission), List(Submission)) {
+  case queued {
+    [Submission(source: Acp, ..) as first, ..rest] -> #([first], rest)
+    _ -> list.split_while(queued, fn(submission) { submission.source != Acp })
+  }
 }
 
 pub fn admit(
@@ -251,7 +273,7 @@ fn bounded(submission: Submission) -> Bool {
 pub fn starts_turn(queued: List(Submission)) -> Bool {
   list.any(queued, fn(submission) {
     case submission.source {
-      Chat | Continue | Mail(..) | JobWake -> True
+      Chat | Continue | Mail(..) | JobWake | Acp -> True
       Note(_) -> False
     }
   })

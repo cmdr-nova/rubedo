@@ -69,7 +69,8 @@ def _ignored(ok: bool = True, detail: str = "") -> None:
 
 
 class Trace:
-    def __init__(self):
+    def __init__(self, snapshots: bool = False):
+        self.snapshots = snapshots
         self.activities: dict[tuple[str, str], dict[str, object]] = {}
         self.before: dict[str, str | SnapshotState] = {}
         self.truncated: bool = False
@@ -222,12 +223,13 @@ class Trace:
                 size = len((old_text or "").encode("utf-8")) + len(
                     after.encode("utf-8")
                 )
-                if not budget_spent and snapshot_bytes + size <= SNAPSHOT_BUDGET:
-                    change["old_text"] = old_text
-                    change["new_text"] = after
-                    snapshot_bytes += size
-                else:
-                    budget_spent = True
+                if self.snapshots:
+                    if not budget_spent and snapshot_bytes + size <= SNAPSHOT_BUDGET:
+                        change["old_text"] = old_text
+                        change["new_text"] = after
+                        snapshot_bytes += size
+                    else:
+                        budget_spent = True
                 changes.append(change)
             return {
                 "activities": [

@@ -41,6 +41,63 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]
 
+    def test_large_file_edit_keeps_live_result_inline_without_snapshots(self):
+        original = "".join(
+            f"line {index:04d}: existing source text\n" for index in range(1300)
+        )
+        (self.app.workspace / "source.txt").write_text(original)
+        session = self.app.session()
+        before = self.app.stream_page(session)
+        self.run_cell(
+            "files.edit('source.txt', 'line 0650:', 'changed 0650:')", session
+        )
+        live = next(
+            event["data"]
+            for event in self.app.stream_page(session, before)["events"]
+            if event["type"] == "tool"
+        )
+        self.assertTrue(live["content_complete"], live)
+        self.assertIn("changed 0650:", live["trace"]["changes"][0]["diff"])
+        result = self.run_cell(
+            "previous = (await cells.list(limit=2))[-1]\n"
+            "print(json.dumps(await cells.trace(previous['id'])))",
+            session,
+        )
+        change = json.loads(result["output"])["changes"][0]
+        self.assertNotIn("old_text", change)
+        self.assertNotIn("new_text", change)
+
+    def test_interrupted_cell_reports_failure_live_and_in_history(self):
+        self.assert_cell_failure({"code": "raise KeyboardInterrupt()"})
+
+    def test_deadline_cell_reports_failure_live_and_in_history(self):
+        self.assert_cell_failure(
+            {"code": "await asyncio.Event().wait()", "timeout_ms": 25}
+        )
+
+    def assert_cell_failure(self, arguments):
+        session = self.app.session()
+        self.arguments = arguments
+        before = self.app.stream_page(session)
+        self.app.prompt(session, "run interrupted cell").close()
+        self.app.idle(session)
+        self.assert_failed_tool(session, before)
+
+    def assert_failed_tool(self, session, before):
+        live = next(
+            event["data"]
+            for event in self.app.stream_page(session, before)["events"]
+            if event["type"] == "tool"
+        )
+        history = next(
+            entry
+            for entry in self.app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+        )
+        self.assertEqual(json.loads(live["result"])["status"], "interrupted")
+        self.assertEqual(live["status"], "failed")
+        self.assertEqual(history["tool"]["status"], "failed")
+
     def execute(self, code):
         return self.run_cell(code, self.app.session())["output"]
 
