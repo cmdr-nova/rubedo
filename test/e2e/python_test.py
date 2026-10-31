@@ -41,6 +41,32 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(results[-1]["status"], "ok", results[-1])
         return results[-1]
 
+    def test_large_file_edit_keeps_live_result_inline_without_snapshots(self):
+        original = "".join(
+            f"line {index:04d}: existing source text\n" for index in range(1300)
+        )
+        (self.app.workspace / "source.txt").write_text(original)
+        session = self.app.session()
+        before = self.app.stream_page(session)
+        self.run_cell(
+            "files.edit('source.txt', 'line 0650:', 'changed 0650:')", session
+        )
+        live = next(
+            event["data"]
+            for event in self.app.stream_page(session, before)["events"]
+            if event["type"] == "tool"
+        )
+        self.assertTrue(live["content_complete"], live)
+        self.assertIn("changed 0650:", live["trace"]["changes"][0]["diff"])
+        result = self.run_cell(
+            "previous = (await cells.list(limit=2))[-1]\n"
+            "print(json.dumps(await cells.trace(previous['id'])))",
+            session,
+        )
+        change = json.loads(result["output"])["changes"][0]
+        self.assertNotIn("old_text", change)
+        self.assertNotIn("new_text", change)
+
     def execute(self, code):
         return self.run_cell(code, self.app.session())["output"]
 

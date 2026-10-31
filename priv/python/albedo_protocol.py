@@ -8,6 +8,7 @@ class Execute(TypedDict):
     id: str
     code: str
     durable: NotRequired[bool]
+    snapshots: NotRequired[bool]
     max_edge: NotRequired[int]
     timeout_ms: NotRequired[int]
 

@@ -38,7 +38,7 @@ Each ACP prompt runs as its own turn; mail and scheduled input cannot merge into
 
 Live and durable output reconcile by identity and streamed-prefix hashes, never text equality. Provider-only records cannot claim visible text. Reconciliation state is bounded and cleared at turn completion. An unprovable replacement requires resume because ACP cannot retract delivered chunks.
 
-Tool identities and outcomes survive live delivery and replay. Displayed results include recorded arguments, failures, locations, and genuine before/after diffs. Missing snapshots produce explanatory text; unified diffs never reconstruct full files. Snapshots are bounded to 128 KiB per file and 256 KiB per trace. Tool display is limited to 256 KiB of encoded JSON, with explicit truncation; durable history is unchanged.
+Tool identities and outcomes survive live delivery and replay. Displayed results include recorded arguments, failures, locations, and genuine before/after diffs. Missing snapshots produce explanatory text; unified diffs never reconstruct full files. Snapshots are produced only for ACP sessions and are bounded to 128 KiB per file and 256 KiB per trace. Their encoded text has a separate 256 KiB live-event allowance, so a small edit of a large file stays inline; larger encoded traces use history references. Tool display is limited to 256 KiB of encoded JSON, with explicit truncation; durable history is unchanged.
 
 ## MCP overlays
 

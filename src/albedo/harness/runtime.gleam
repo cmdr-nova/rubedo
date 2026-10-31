@@ -607,7 +607,14 @@ pub fn execute(
   use _ <- result.try(owned_by(runtime, session.owner))
   use id <- result.try(journal.begin(runtime.ledger, session.id, code))
   let outcome =
-    python.execute_saved(session.kernel, id, code, timeout_ms, types.any_images)
+    python.execute_saved(
+      session.kernel,
+      id,
+      code,
+      timeout_ms,
+      types.any_images,
+      False,
+    )
     |> result.map(fn(ran) { ran.0 })
   use _ <- result.try(journal.settle(runtime.ledger, id, outcome))
   Ok(Execution(id, outcome))

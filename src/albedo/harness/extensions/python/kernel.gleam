@@ -164,7 +164,7 @@ pub fn execute(
   code: String,
   timeout_ms: Int,
 ) -> Result(Outcome, Error) {
-  run(kernel, id, code, timeout_ms, False, types.max_image_edge)
+  run(kernel, id, code, timeout_ms, False, types.max_image_edge, False)
   |> result.map(fn(ran) { ran.0 })
 }
 
@@ -178,8 +178,9 @@ pub fn execute_saved(
   code: String,
   timeout_ms: Int,
   images: types.ImageLimits,
+  snapshots: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
-  run(kernel, id, code, timeout_ms, True, images.max_edge)
+  run(kernel, id, code, timeout_ms, True, images.max_edge, snapshots)
 }
 
 fn run(
@@ -189,6 +190,7 @@ fn run(
   timeout_ms: Int,
   durable: Bool,
   max_edge: Int,
+  snapshots: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
   let size = string.byte_size(code)
   case timeout_ms < 1 || timeout_ms > 3_600_000 || size > 1_048_576 {
@@ -202,6 +204,7 @@ fn run(
           #("code", json.string(code)),
           #("durable", json.bool(durable)),
           #("max_edge", json.int(max_edge)),
+          #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])
         |> json.to_string

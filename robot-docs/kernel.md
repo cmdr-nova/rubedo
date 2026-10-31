@@ -57,6 +57,13 @@ later cells. The process-wide `builtins` module is unchanged. Plugin instances
 are owned by this kernel's API, not module-level singletons. This fallback is
 built once after plugins load and is not serialized with user state.
 
+## file-change traces
+
+Every session records bounded unified diffs. ACP sessions additionally retain whole-file
+before/after text in `cell_traces` for editor diff rendering and replay: a small edit
+can store roughly twice the file size, up to 256 KiB of snapshot text per trace,
+until session deletion. Ordinary sessions do not produce or store these snapshots.
+
 ## images
 
 `show_image(source, *sources)` returns PNG, JPEG, or WebP bytes or paths with the

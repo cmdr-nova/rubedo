@@ -870,6 +870,36 @@ class AcpOverlayFailureTest(unittest.TestCase):
 
 @exclusive
 class AcpTraceSnapshotsTest(unittest.TestCase):
+    def test_large_file_edit_keeps_snapshots_inline(self):
+        def script(request):
+            if request["messages"][-1].get("role") == "user":
+                return python("files.edit('source.txt', 'line 0650:', 'changed 0650:')")
+            return text("done")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            original = "".join(
+                f"line {index:04d}: existing source text\n" for index in range(1300)
+            )
+            (app.workspace / "source.txt").write_text(original)
+            editor = AcpClient(app)
+            session, _ = editor.create()
+            before = app.stream_page(session)
+            editor.prompt(session, [{"type": "text", "text": "edit source"}])
+            app.idle(session)
+            live = next(
+                event["data"]
+                for event in app.stream_page(session, before)["events"]
+                if event["type"] == "tool"
+            )
+            self.assertTrue(live["content_complete"], live)
+            change = live["trace"]["changes"][0]
+            self.assertEqual(change["old_text"], original)
+            self.assertEqual(
+                change["new_text"], original.replace("line 0650:", "changed 0650:")
+            )
+
     def test_history_preserves_snapshots_and_large_trace_reference(self):
         def script(request):
             if request["messages"][-1].get("role") == "user":
@@ -898,9 +928,9 @@ class AcpTraceSnapshotsTest(unittest.TestCase):
                 for event in app.stream_page(session, before)["events"]
                 if event["type"] == "tool"
             )
-            self.assertFalse(live["content_complete"])
-            self.assertIsNone(live["trace"])
-            self.assertIsNotNone(live["reference"])
+            self.assertTrue(live["content_complete"])
+            self.assertIsNotNone(live["trace"])
+            self.assertIsNone(live["reference"])
             tool = next(
                 e for e in app.history(session)["items"] if e["kind"] == "tool_result"
             )

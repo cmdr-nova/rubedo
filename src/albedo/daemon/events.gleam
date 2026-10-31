@@ -270,7 +270,12 @@ fn tool(
     http_api.encoded_size(arguments)
     + result_bytes
     + { option.map(trace, http_api.encoded_size) |> option.unwrap(0) }
-  let complete = string.byte_size(call.arguments) <= 65_536 && size <= 65_536
+  // ACP snapshots have their own bounded allowance; a one-line edit should
+  // not force clients to fetch the same result again from history.
+  let snapshot_bytes = option.map(trace, snapshot_size) |> option.unwrap(0)
+  let complete =
+    string.byte_size(call.arguments) <= 65_536
+    && size <= 65_536 + int.min(snapshot_bytes, 262_144)
   json.object([
     #("tool_call_id", json.string(call.id)),
     #("progress_call_id", json.string(progress_id)),
@@ -305,6 +310,26 @@ fn tool(
         ])
     }),
   ])
+}
+
+fn snapshot_size(trace: json.Json) -> Int {
+  let text_size =
+    decode.map(decode.optional(decode.string), fn(text) {
+      json.nullable(text, json.string) |> http_api.encoded_size
+    })
+  let change = {
+    use old <- decode.optional_field("old_text", 0, text_size)
+    use new <- decode.optional_field("new_text", 0, text_size)
+    decode.success(old + new)
+  }
+  json.parse(
+    json.to_string(trace),
+    decode.field("changes", decode.list(change), decode.success),
+  )
+  |> result.map(fn(sizes) {
+    list.fold(sizes, 0, fn(total, size) { total + size })
+  })
+  |> result.unwrap(0)
 }
 
 pub fn kernel(facts: KernelFacts) -> json.Json {

@@ -1,5 +1,6 @@
 //// The single model-facing tool. Host capabilities are ordinary Python functions.
 
+import albedo/daemon/conversation
 import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
@@ -90,6 +91,10 @@ fn invoke(
             code,
             timeout_ms,
             context.images,
+            case conversation.acp_marker(context.store, context.session) {
+              Ok(Some(_)) -> True
+              _ -> False
+            },
           )
         Error(Nil) ->
           Error(python.Invalid(
