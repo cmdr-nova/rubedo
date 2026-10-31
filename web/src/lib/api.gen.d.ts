@@ -4148,6 +4148,11 @@ export interface components {
             truncated: boolean;
             error: string | null;
             history_seq: number | null;
+            /**
+             * @description Whether this receipt was included in a model request whose response has started. Pending does not wake an idle agent; unknown is legacy tracking, detached is removed by rewind. Execution status is independent.
+             * @enum {string}
+             */
+            delivery: "unknown" | "pending" | "delivered" | "detached";
         };
         ShellCommandResponse: {
             shell_command: components["schemas"]["ShellCommand"];

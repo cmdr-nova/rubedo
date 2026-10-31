@@ -330,16 +330,22 @@ Snapshot previews are at most 4096 UTF-8 bytes per command; direct reads retain
 at most 65536 preview bytes. `output_bytes` always describes retained capture.
 
 At idle, one writer transaction appends a labeled ordinary user context row and
-anchors its typed metadata to that transcript position. Canonical history shows
-kind `shell_command`, content `{kind:"json",field:"shell_command",value:...}`.
-Clients reconcile by command ID and `history_seq`; there are no fabricated tool
-calls. A null `history_seq` means the result is not attached to the current
-transcript: it may be waiting for the idle boundary or detached by a rewind.
-Only results awaiting insertion appear in the snapshot's `shell_commands` list;
-detached receipts remain readable for retry recovery without being reinserted. The model reads an at-most-16-KiB output excerpt, with
+anchors its typed metadata to that transcript position. During a turn, a completed
+receipt is attached and returned as a user-context input at the next `DrainSteering`
+safe point. Canonical history shows kind `shell_command`, content
+`{kind:"json",field:"shell_command",value:...}`. `history_seq` records transcript
+attachment; required `delivery` is `unknown` (legacy), `pending` (not yet
+acknowledged, whether running or completed), `delivered` (included in a request
+whose provider emitted `Started`), or `detached` (removed by rewind). The request
+wrapper captures its exact shell context before sending; its first `Started` marks
+only matching attached pending receipts delivered, in one transaction, and emits
+`shell_command` updates. A failed request before `Started` leaves them pending.
+Neither attachment nor delivery creates input ownership or a fabricated tool call.
+Detached receipts remain readable for retry recovery without being reinserted. The
+model reads an at-most-16-KiB output excerpt, with
 `await output.read_shell("command-id", offset=0, limit=4000)` for full capture.
-A completion never starts generation, and an active turn's commits precede any
-shell completion waiting for the idle boundary.
+A completion while idle never starts generation. Idle attachment alone does not
+imply model delivery; the next ordinary request includes it without reinjection.
 
 A fresh noninteractive login shell is chosen from `$SHELL`, the passwd login
 shell, then `/bin/sh`. It runs from the captured session workspace with stdin

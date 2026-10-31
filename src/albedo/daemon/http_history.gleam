@@ -67,7 +67,12 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
           c.history_seq == Some(row.source.seq)
         })
       {
-        Ok(command) -> [shell_entry(command, row.entry.timestamp)]
+        Ok(command) -> [
+          Entry(
+            ..shell_entry(command, row.entry.timestamp),
+            turn_id: ownership.turn_id,
+          ),
+        ]
         Error(_) -> project_row(row, ownership, page.tools, page.traces)
       }
     })

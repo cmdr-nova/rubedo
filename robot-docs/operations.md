@@ -53,7 +53,10 @@ Shell commands use their own UUIDv7 resource, not the input queue. The session
 actor calls `shell_commands.admit` on the core writer before starting a helper.
 New shell commands are refused in ACP-owned sessions (`409 acp_owned`).
 Repeated immutable intent returns the durable original; changed command bytes
-conflict. Status/output may settle during a model turn, but `history_seq` and the
-bounded model-facing transcript row are committed together only after that turn
-ends. Durable running records become interrupted on cold boot, never restarted.
+conflict. Status/output settle independently of model delivery. `history_seq`
+records transcript attachment; `delivery` is `unknown` for legacy records,
+`pending` until acknowledged, `delivered` when the provider emits `Started` for
+a request containing that receipt, or `detached` after rewind. Idle attachment
+does not itself prove a model read. Durable running records become interrupted on
+cold boot, never restarted.
 See [session shell commands](sessions.md#human-shell-commands) for limits and lifetime.

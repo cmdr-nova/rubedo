@@ -46,6 +46,7 @@ fn messages() -> session_run.Messages(Owner) {
     drain: fn(_, _) { Unused },
     pin: fn(_, _, _) { Unused },
     sent: fn(_, _, _) { Unused },
+    shell_delivery: fn(_, _, _) { Unused },
     compacting: fn(_, _) { Unused },
     finished: fn(_, _) { Unused },
     collect: Unused,

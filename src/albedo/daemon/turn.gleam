@@ -28,6 +28,8 @@ pub type Source {
   /// Something an extension tells the agent, such as a user's work ledger
   /// change. `origin` labels it in the transcript.
   Note(origin: String)
+  /// A finished human shell receipt: steers a run but never starts one.
+  Shell(id: String)
   Continue
   /// An editor prompt through an ACP attachment. It is the only member of
   /// its turn: it never steers a running turn, and nothing joins its own.
@@ -186,6 +188,7 @@ pub fn source_name(source: Source) -> String {
     Mail(_, mail.Event(_)) -> "event"
     Mail(..) -> "mail"
     Note(origin) -> origin
+    Shell(_) -> "shell"
     Continue -> "continue"
     Acp -> "acp"
   }
@@ -204,7 +207,7 @@ fn source_rule(source: Source) -> SourceRule {
     JobWake -> RefusedWhenBusy
     Mail(_, mail.Webhook) | Mail(_, mail.Event(mail.AfterTurn)) | Acp ->
       WaitsForTurn
-    Note(_) -> SteersOnly
+    Note(_) | Shell(_) -> SteersOnly
     _ -> StartsTurn
   }
 }
@@ -274,7 +277,7 @@ pub fn starts_turn(queued: List(Submission)) -> Bool {
   list.any(queued, fn(submission) {
     case submission.source {
       Chat | Continue | Mail(..) | JobWake | Acp -> True
-      Note(_) -> False
+      Note(_) | Shell(_) -> False
     }
   })
 }

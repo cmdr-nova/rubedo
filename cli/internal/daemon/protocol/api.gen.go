@@ -3360,7 +3360,10 @@ type SettingsRead = json.RawMessage
 
 // ShellCommand defines model for ShellCommand.
 type ShellCommand struct {
-	Command    string  `json:"command"`
+	Command string `json:"command"`
+
+	// Delivery Whether this receipt was included in a model request whose response has started. Pending does not wake an idle agent; unknown is legacy tracking, detached is removed by rewind. Execution status is independent.
+	Delivery   string  `json:"delivery"`
 	Error      *string `json:"error" nullable:"true"`
 	ExitCode   *int64  `json:"exit_code" nullable:"true"`
 	HistorySeq *int64  `json:"history_seq" nullable:"true"`

@@ -322,6 +322,7 @@ pub type Message {
   /// The worker's turn call succeeded; the session's extensions hear it.
   /// Fire-and-forget, like the pin report.
   ReportSent(String, extension.SentCall, Subject(Nil))
+  ReportShellDelivery(String, List(String), Subject(Nil))
   /// The worker started compacting ahead of a request; fire-and-forget. The
   /// request's recorded context ends it.
   ReportCompacting(String, Subject(Nil))
@@ -1487,6 +1488,7 @@ fn handle(
               ],
             )
             |> session_state.emit(view.ShellCommand(command))
+            |> queue_shell(command)
             |> flush_shell
           answer(state, reply, Ok(Nil))
         }
@@ -1503,6 +1505,7 @@ fn handle(
           ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
         ])
         |> session_state.emit(view.ShellCommand(command))
+        |> queue_shell(command)
         |> flush_shell
       answer(state, reply, Nil)
     }
@@ -2212,6 +2215,7 @@ fn handle(
               Some(state.info.provider),
               turn.letters(queued),
               session_submission.commits(queued, 0),
+              session_submission.shells(queued, 0),
               id,
               state.info.cwd,
               [],
@@ -2234,7 +2238,12 @@ fn handle(
                     queued,
                   ),
                 )
-                  |> session_submission.membership(id),
+                  |> session_submission.membership(id)
+                  |> publish_steered_shells(
+                    session_submission.shells(queued, 0),
+                    id,
+                    timestamp,
+                  ),
                 reply,
                 Ok(inputs),
               )
@@ -2279,6 +2288,30 @@ fn handle(
           }
         _, _, _ -> actor.continue(state)
       }
+    }
+    ReportShellDelivery(id, texts, reply) -> {
+      let state = case turn.live(state.activity, id) {
+        False -> state
+        True ->
+          case
+            conversation.acknowledge_shells(
+              runtime.ledger(state.host),
+              state.info.id,
+              texts,
+            )
+          {
+            Error(error) ->
+              session_state.emit(
+                state,
+                view.error("shell delivery acknowledgment failed: " <> error),
+              )
+            Ok(commands) ->
+              list.fold(commands, state, fn(state, command) {
+                session_state.emit(state, view.ShellCommand(command))
+              })
+          }
+      }
+      answer(state, reply, Nil)
     }
     ReportSent(id, call, reply) -> {
       process.send(reply, Nil)
@@ -2707,7 +2740,72 @@ fn start_shell(
   }
 }
 
-/// Publication is immediate, but model history only changes outside a run.
+/// Finished shell outputs enter the same FIFO as human steering, but carry
+/// no ordinary input identity and cannot start a turn while idle.
+fn queue_shell(state: State, command: shell_commands.Command) -> State {
+  case turn.running(state.activity), command.status {
+    Some(turn.Run(work: turn.Turn(..), ..)), status if status != "running" -> {
+      let already_queued =
+        list.any(state.steering, fn(submission) {
+          submission.source == turn.Shell(command.id)
+        })
+      case already_queued {
+        True -> state
+        False ->
+          session_state.State(
+            ..state,
+            steering: list.append(state.steering, [
+              Submission(
+                command.command,
+                shell_commands.model_text(state.info.id, command),
+                "shell",
+                turn.Shell(command.id),
+                [],
+                None,
+                None,
+              ),
+            ]),
+          )
+      }
+    }
+    _, _ -> state
+  }
+}
+
+fn publish_steered_shells(
+  state: State,
+  shells: List(#(Int, String)),
+  run_id: String,
+  timestamp: Int,
+) -> State {
+  let ids = list.map(shells, fn(shell) { shell.1 })
+  let state =
+    session_state.State(
+      ..state,
+      shell_commands: list.filter(state.shell_commands, fn(command) {
+        !list.contains(ids, command.id)
+      }),
+    )
+  list.fold(ids, state, fn(state, id) {
+    case shell_commands.read(runtime.ledger(state.host), state.info.id, id) {
+      Error(error) -> session_state.emit(state, view.error(error))
+      Ok(command) ->
+        state
+        |> session_state.emit(
+          view.Message(
+            http_history.Entry(
+              ..http_history.shell_entry(command, Some(timestamp)),
+              turn_id: Some(run_id),
+            ),
+            [],
+          ),
+        )
+        |> session_state.emit(view.ShellCommand(command))
+    }
+  })
+}
+
+/// Idle publication attaches context without ever starting a model turn.
 /// This function never submits input or starts a model turn.
 fn flush_shell(state: State) -> State {
   case turn.running(state.activity), state.closing {
@@ -2729,6 +2827,9 @@ fn flush_shell(state: State) -> State {
                 session_state.State(
                   ..state,
                   history: None,
+                  steering: list.filter(state.steering, fn(submission) {
+                    submission.source != turn.Shell(committed.id)
+                  }),
                   shell_commands: list.filter(state.shell_commands, fn(c) {
                     c.id != committed.id
                   }),
@@ -4097,6 +4198,7 @@ fn prepare_turn_pipeline(
       Some(state.info.provider),
       turn.letters(submissions),
       session_submission.commits(submissions, list.length(recovered)),
+      session_submission.shells(submissions, list.length(recovered)),
       run_id,
       state.info.cwd,
       list.filter_map(recovered, fn(result) {
@@ -4847,6 +4949,7 @@ fn run_messages() -> session_run.Messages(Message) {
     DrainSteering,
     ReportPin,
     ReportSent,
+    ReportShellDelivery,
     ReportCompacting,
     Finished,
     Collect,

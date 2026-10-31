@@ -107,6 +107,21 @@ pub fn commits(
   list.reverse(reversed_commits)
 }
 
+/// Shell rows share the steering transaction without claiming ordinary input identities.
+pub fn shells(
+  submissions: List(Submission),
+  offset: Int,
+) -> List(#(Int, String)) {
+  let #(_, shells) =
+    list.fold(submissions, #(offset, []), fn(acc, submission) {
+      #(acc.0 + 1, case submission.source {
+        turn.Shell(id) -> [#(acc.0, id), ..acc.1]
+        _ -> acc.1
+      })
+    })
+  list.reverse(shells)
+}
+
 /// What `submissions` commit, one row each. A continuation commits its prompt
 /// too: the model read it, so every later request must carry it in place.
 pub fn inputs(submissions: List(Submission)) -> List(types.Input) {

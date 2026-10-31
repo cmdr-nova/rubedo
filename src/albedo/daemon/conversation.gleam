@@ -29,6 +29,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import sqlight
 
@@ -2547,7 +2548,53 @@ pub fn append_note_in(
   index_entry_in(db, id, position, input)
 }
 
-/// A human command becomes model-visible only at an idle transcript boundary.
+/// A response started for this exact request. Only attached pending shell rows
+/// whose persisted user text was in that request can change delivery state.
+/// Comparing the persisted row also handles forked resource URLs and compaction.
+pub fn acknowledge_shells(
+  ledger: store.Store,
+  session: String,
+  texts: List(String),
+) -> Result(List(shell_commands.Command), String) {
+  case texts {
+    [] -> Ok([])
+    _ -> {
+      let sent = set.from_list(texts)
+      store.query(ledger, fn(db) {
+        store.transaction(db, fn() {
+          use pending <- result.try(
+            store.rows(
+              db,
+              "SELECT c.id,t.payload FROM shell_commands c JOIN transcript t ON t.seq=c.history_seq AND t.session=c.session WHERE c.session=? AND c.delivery='pending' AND c.history_seq>0 AND c.status!='running'",
+              [sqlight.text(session)],
+              {
+                use id <- decode.field(0, decode.string)
+                use payload <- decode.field(1, decode.bit_array)
+                decode.success(#(id, payload))
+              },
+            ),
+          )
+          pending
+          |> list.filter_map(fn(row) {
+            case unpack(row.1, unread) {
+              Ok(types.User(text)) ->
+                case set.contains(sent, text) {
+                  True -> Ok(row.0)
+                  False -> Error(Nil)
+                }
+              _ -> Error(Nil)
+            }
+          })
+          |> list.try_map(fn(id) {
+            shell_commands.mark_delivered_in(db, session, id)
+          })
+        })
+      })
+    }
+  }
+}
+
+/// A human command becomes model-visible at an idle or steering boundary.
 /// The outcome reference and transcript row commit together on the core writer.
 pub fn commit_shell(
   ledger: store.Store,
@@ -2623,6 +2670,7 @@ pub fn commit_from(
     None,
     [],
     [],
+    [],
     None,
     None,
     [],
@@ -2659,6 +2707,7 @@ pub fn commit_response(
     thought_ms,
     [],
     [],
+    [],
     Some(#(run_id, None)),
     tool,
     [],
@@ -2674,6 +2723,7 @@ pub fn commit_operations(
   provider: Option(String),
   letters: List(String),
   commits: List(operations.Commit),
+  shells: List(#(Int, String)),
   turn_id: String,
   workspace: String,
   tool_outcomes: List(#(String, Bool)),
@@ -2687,6 +2737,7 @@ pub fn commit_operations(
     None,
     letters,
     commits,
+    shells,
     Some(#(turn_id, Some(workspace))),
     None,
     tool_outcomes,
@@ -2703,6 +2754,7 @@ fn commit_with_letters(
   thought_ms: Option(Int),
   letters: List(String),
   commits: List(operations.Commit),
+  shells: List(#(Int, String)),
   turn: Option(#(String, Option(String))),
   tool: Option(ToolIdentity),
   tool_outcomes: List(#(String, Bool)),
@@ -2710,6 +2762,16 @@ fn commit_with_letters(
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
   let read = images.reader(store)
+  let shell_offsets = set.from_list(list.map(shells, fn(shell) { shell.0 }))
+  let titled_inputs =
+    inputs
+    |> list.index_map(fn(input, index) { #(input, index) })
+    |> list.filter_map(fn(indexed) {
+      case set.contains(shell_offsets, indexed.1) {
+        True -> Error(Nil)
+        False -> Ok(indexed.0)
+      }
+    })
   store.query(store, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(case turn {
@@ -2804,6 +2866,11 @@ fn commit_with_letters(
         seq,
         turn_id,
       ))
+      use _ <- result.try(
+        list.try_each(shells, fn(shell) {
+          shell_commands.attach_in(db, id, shell.1, previous_seq + 1 + shell.0)
+        }),
+      )
       use _ <- result.try(settle_results_in(db, id, inputs))
       // COALESCE keeps the old title when no new user message suggests one,
       // and a title the model chose is kept whatever the person says next.
@@ -2812,7 +2879,10 @@ fn commit_with_letters(
         "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
         [
           sqlight.text(stage_name(stage)),
-          sqlight.nullable(sqlight.text, option.map(latest_user(inputs), title)),
+          sqlight.nullable(
+            sqlight.text,
+            option.map(latest_user(titled_inputs), title),
+          ),
           sqlight.int(timestamp),
           sqlight.int(advances_assistant),
           sqlight.text(id),

@@ -15,8 +15,10 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 pub type Messages(message) {
   Messages(
@@ -59,6 +61,7 @@ pub type Messages(message) {
     drain: fn(String, Subject(Result(List(types.Input), String))) -> message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
+    shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
     compacting: fn(String, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
@@ -419,6 +422,42 @@ fn new_id() -> String
 @external(erlang, "albedo_inspect", "label")
 fn label(kind: String, id: String) -> Nil
 
+/// Observe actual response starts, not preparation or a completed generation.
+/// The closure captures only this request's shell texts, never session state.
+fn delivery_client(
+  client: extension.Upstream,
+  owner: Subject(message),
+  run_id: String,
+  messages: Messages(message),
+) -> extension.Upstream {
+  extension.Upstream(..client, stream: fn(request: types.Request, on_event) {
+    let receipts =
+      list.filter_map(request.input, fn(input) {
+        case input {
+          types.User(text) ->
+            case
+              string.starts_with(
+                text,
+                "[Human shell command; not a model tool call]\n$ ",
+              )
+            {
+              True -> Ok(text)
+              False -> Error(Nil)
+            }
+          _ -> Error(Nil)
+        }
+      })
+    client.stream(request, fn(event) {
+      case event, receipts {
+        types.Started(_), [_, ..] ->
+          report(owner, messages.shell_delivery(run_id, receipts, _))
+        _, _ -> Nil
+      }
+      on_event(event)
+    })
+  })
+}
+
 pub fn start(
   state: session_state.State(message),
   prepared: runtime.Prepared,
@@ -434,6 +473,10 @@ pub fn start(
   }
   let owner = state.self
   let stop = turn.latch()
+  let client = case work {
+    turn.Turn(..) -> delivery_client(client, owner, run_id, messages)
+    _ -> client
+  }
   let client = stoppable(client, owner, stop)
   // The worker's closures must capture these fields, never `state`: a spawn
   // copies everything its closure references, and the session state carries

@@ -30,6 +30,7 @@ pub type Command {
     truncated: Bool,
     error: Option(String),
     history_seq: Option(Int),
+    delivery: String,
   )
 }
 
@@ -41,11 +42,25 @@ pub type Frame {
 pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
   use _ <- result.try(store.exec(
     db,
-    "CREATE TABLE IF NOT EXISTS shell_commands(session TEXT NOT NULL REFERENCES sessions(id),id TEXT NOT NULL,command TEXT NOT NULL,status TEXT NOT NULL,exit_code INTEGER,output TEXT NOT NULL DEFAULT '',output_bytes INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,error TEXT,history_seq INTEGER,PRIMARY KEY(session,id)); CREATE INDEX IF NOT EXISTS shell_commands_pending ON shell_commands(session,history_seq); CREATE TABLE IF NOT EXISTS shell_command_output(session TEXT NOT NULL,id TEXT NOT NULL,offset INTEGER NOT NULL,content BLOB NOT NULL,PRIMARY KEY(session,id,offset),FOREIGN KEY(session,id) REFERENCES shell_commands(session,id) ON DELETE CASCADE);",
+    "CREATE TABLE IF NOT EXISTS shell_commands(session TEXT NOT NULL REFERENCES sessions(id),id TEXT NOT NULL,command TEXT NOT NULL,status TEXT NOT NULL,exit_code INTEGER,output TEXT NOT NULL DEFAULT '',output_bytes INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,error TEXT,history_seq INTEGER,delivery TEXT NOT NULL DEFAULT 'unknown',PRIMARY KEY(session,id)); CREATE INDEX IF NOT EXISTS shell_commands_pending ON shell_commands(session,history_seq); CREATE TABLE IF NOT EXISTS shell_command_output(session TEXT NOT NULL,id TEXT NOT NULL,offset INTEGER NOT NULL,content BLOB NOT NULL,PRIMARY KEY(session,id,offset),FOREIGN KEY(session,id) REFERENCES shell_commands(session,id) ON DELETE CASCADE);",
   ))
+  use columns <- result.try(store.rows(
+    db,
+    "PRAGMA table_info(shell_commands)",
+    [],
+    decode.field(1, decode.string, decode.success),
+  ))
+  use _ <- result.try(case list.contains(columns, "delivery") {
+    True -> Ok(Nil)
+    False ->
+      store.exec(
+        db,
+        "ALTER TABLE shell_commands ADD COLUMN delivery TEXT NOT NULL DEFAULT 'unknown'",
+      )
+  })
   store.exec(
     db,
-    "UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
+    "CREATE INDEX IF NOT EXISTS shell_commands_delivery ON shell_commands(session,delivery,history_seq); UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
   )
 }
 
@@ -59,6 +74,7 @@ fn decoder() -> decode.Decoder(Command) {
   use truncated <- decode.field(6, decode.int)
   use error <- decode.field(7, decode.optional(decode.string))
   use history_seq <- decode.field(8, decode.optional(decode.int))
+  use delivery <- decode.field(9, decode.string)
   decode.success(Command(
     id,
     command,
@@ -69,11 +85,12 @@ fn decoder() -> decode.Decoder(Command) {
     truncated != 0,
     error,
     history_seq,
+    delivery,
   ))
 }
 
 const columns =
-  "id,command,status,exit_code,output,output_bytes,truncated,error,history_seq"
+  "id,command,status,exit_code,output,output_bytes,truncated,error,history_seq,delivery"
 
 pub fn read_in(
   db: sqlight.Connection,
@@ -116,6 +133,41 @@ pub fn pending(
   session: String,
 ) -> Result(List(Command), String) {
   store.snapshot(ledger, pending_in(_, session))
+}
+
+/// Attach the finished result to the user row written by the steering transaction.
+pub fn attach_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+  seq: Int,
+) -> Result(Nil, String) {
+  use current <- result.try(read_in(db, session, id))
+  case current.status, current.history_seq {
+    "running", _ -> Error("shell command is still running")
+    _, Some(_) -> Error("shell command is already attached")
+    _, None ->
+      store.run(
+        db,
+        "UPDATE shell_commands SET history_seq=? WHERE session=? AND id=?",
+        [sqlight.int(seq), sqlight.text(session), sqlight.text(id)],
+      )
+  }
+}
+
+pub fn mark_delivered_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+) -> Result(Command, String) {
+  use _ <- result.try(
+    store.run(
+      db,
+      "UPDATE shell_commands SET delivery='delivered' WHERE session=? AND id=? AND delivery='pending' AND history_seq>0 AND status!='running'",
+      [sqlight.text(session), sqlight.text(id)],
+    ),
+  )
+  read_in(db, session, id)
 }
 
 pub fn history_in(
@@ -192,7 +244,7 @@ pub fn admit(
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO shell_commands(session,id,command,status) VALUES(?,?,?,'running')",
+              "INSERT INTO shell_commands(session,id,command,status,delivery) VALUES(?,?,?,'running','pending')",
               [sqlight.text(session), sqlight.text(id), sqlight.text(command)],
             ),
           )
@@ -374,6 +426,7 @@ pub fn encode(c: Command) -> json.Json {
         json.int,
       ),
     ),
+    #("delivery", json.string(c.delivery)),
   ])
 }
 
@@ -444,7 +497,7 @@ pub fn copy_in(
   use _ <- result.try(
     store.run(
       db,
-      "INSERT INTO shell_commands(session,id,command,status,exit_code,output,output_bytes,truncated,error,history_seq) SELECT ?,id,command,status,exit_code,output,output_bytes,truncated,error,? FROM shell_commands WHERE session=? AND history_seq=?",
+      "INSERT INTO shell_commands(session,id,command,status,exit_code,output,output_bytes,truncated,error,history_seq,delivery) SELECT ?,id,command,status,exit_code,output,output_bytes,truncated,error,?,delivery FROM shell_commands WHERE session=? AND history_seq=?",
       [
         sqlight.text(branch),
         sqlight.int(new),

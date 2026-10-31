@@ -11871,7 +11871,11 @@ components:
         history_seq:
           type: [integer, 'null']
           minimum: 1
-      required: [id, command, status, exit_code, output, output_bytes, truncated, error, history_seq]
+        delivery:
+          description: Whether this receipt was included in a model request whose response has started. Pending does not wake an idle agent; unknown is legacy tracking, detached is removed by rewind. Execution status is independent.
+          type: string
+          enum: [unknown, pending, delivered, detached]
+      required: [id, command, status, exit_code, output, output_bytes, truncated, error, history_seq, delivery]
       additionalProperties: false
     ShellCommandResponse:
       type: object
