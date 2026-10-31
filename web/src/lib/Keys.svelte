@@ -1,6 +1,6 @@
 <script lang="ts">
   import Gesture, { drawn } from './Gesture.svelte';
-  import { canvasKeys, command, option, redo, shortcut } from './keys';
+  import { canvasKeys, command, commandsKey, option, redo, shortcut } from './keys';
 
   // Every key the board answers, grouped, for `?`: the palette lists the
   // commands with their keys too, the canvas's view bar its gestures. Keep
@@ -55,7 +55,8 @@
     {
       name: 'everywhere',
       keys: [
-        [[shortcut('K')], 'search and commands'],
+        [[shortcut('K')], 'search: > commands, @ sessions'],
+        [[commandsKey], 'commands'],
         [['['], 'sessions'],
         [['/'], 'filter sessions'],
         [['A'], 'artifacts'],

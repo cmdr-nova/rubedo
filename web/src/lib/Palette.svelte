@@ -10,15 +10,15 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { keepFocus } from './popover';
   import SearchCard from './SearchCard.svelte';
 
   // Opens and closes without animation: it is used many times a day and
   // should feel like part of the keyboard.
-  let { placeholder, search, onclose }: { placeholder: string; search: (query: string) => Item[]; onclose: () => void } = $props();
+  let { placeholder, search, onclose, start = '' }: { placeholder: string; search: (query: string) => Item[]; onclose: () => void; start?: string } = $props();
 
-  let query = $state('');
+  let query = $state(untrack(() => start));
   let active = $state(0);
   let list = $state<HTMLElement>();
   const items = $derived(search(query));

@@ -13,6 +13,9 @@ export function option(key = ''): string {
   return mac ? `⌥${key}` : `Alt${key && ` ${key}`}`;
 }
 
+/** The palette opened for commands only, as VS Code's. */
+export const commandsKey = mac ? '⇧⌘P' : 'Ctrl Shift P';
+
 /** Redo, the other half of `shortcut('Z')`. */
 export const redo = mac ? '⇧⌘Z' : 'Ctrl Y';
 

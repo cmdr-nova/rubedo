@@ -29,6 +29,8 @@
   const RAIL_KEY = 'albedo.rail';
   let railOpen = $state(localStorage.getItem(RAIL_KEY) !== 'closed');
   let paletteOpen = $state(false);
+  /** What the palette opens with typed: `>` from ⌘⇧P, for commands only. */
+  let paletteStart = $state('');
   let settingsOpen = $state(false);
   /** The pane under the (?): the about card, or the keys. */
   let help = $state<'about' | 'keys' | null>(null);
@@ -238,7 +240,15 @@
     const reopen = boards.closed.map((entry) => ({ label: `open board: ${entry.name}`, run: () => boards.show(entry.id) }));
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
     const actions = rank([...offered, ...reopen], query, (command) => command.label).map<Item>((command) => ({ key: `command:${command.label}`, kind: 'command', ...command }));
-    return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...actions, ...found];
+    return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
+  }
+
+  /** The palette's search: everything, or after `>` only commands, after `@` only sessions, as in VS Code's quick open. */
+  function searchPalette(query: string): Item[] {
+    const [mark, rest] = [query[0], query.slice(1).trimStart()];
+    if (mark === '>') return searchEverything(rest).filter((item) => item.kind === 'command');
+    if (mark === '@') return searchEverything(rest).filter((item) => item.kind === 'session');
+    return searchEverything(query);
   }
 
   /** The pane a key acts on: the selected one, else the window under the pointer, else the board's only window. */
@@ -456,6 +466,13 @@
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
+      paletteStart = '';
+      paletteOpen = !paletteOpen;
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
+      event.preventDefault();
+      paletteStart = '>';
       paletteOpen = !paletteOpen;
       return;
     }
@@ -571,7 +588,7 @@
 {/if}
 
 {#if paletteOpen}
-  <Palette placeholder="open a session or run a command…" search={searchEverything} onclose={() => (paletteOpen = false)} />
+  <Palette placeholder="open a session or run a command… (> commands, @ sessions)" search={searchPalette} start={paletteStart} onclose={() => ((paletteOpen = false), (paletteStart = ''))} />
 {/if}
 
 {#if gallery}
