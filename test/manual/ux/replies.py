@@ -1,0 +1,135 @@
+"""Canned replies for a UI review of the web client, served by fake_provider.py.
+
+The last user message picks one by keyword: hang, slow, fail, tool, edit,
+think, code, table, long. Anything else gets a short markdown answer.
+
+    python3 test/e2e/fake_provider.py test/manual/ux/replies.py
+"""
+
+from fake_provider import Reply, error, python, text
+
+MD = """## what i found
+
+The **tiled board** keeps every window mounted, and a move only changes *where* it shows.
+
+- splits hold any tile: a window, tabs, a canvas
+- a `section` is a tile with a name
+  - unnamed ones stay plain
+  - named ones get a slim header
+- notes tie to a passage and follow it
+
+> a quote, to see how block quotes sit next to lists
+
+1. first
+2. second, with a [link](https://example.com) and `inline code`
+3. third
+
+That's the short version (\u30fb\u03c9\u30fb)"""
+
+CODE = """Here's the helper in three languages.
+
+```ts
+export function clamp(value: number, low: number, high: number): number {
+  return Math.min(Math.max(value, low), high);
+}
+```
+
+```python
+def clamp(value, low, high):
+    return min(max(value, low), high)
+```
+
+```gleam
+pub fn clamp(value: Int, low: Int, high: Int) -> Int {
+  int.min(int.max(value, low), high)
+}
+```
+
+And one very long line, to see how wide code scrolls:
+
+```ts
+const veryLongIdentifierName = someFunction(argumentOne, argumentTwo, argumentThree, argumentFour, argumentFive);
+```
+"""
+
+WRAP = "a longer note that wraps across the cell "
+TABLE = "| file | added | removed | note |\n|---|---:|---:|---|\n" + "\n".join(
+    f"| web/src/lib/tiles/file{i}.ts | {7 * i} | {3 * i} | {WRAP * (1 + i % 3)}|"
+    for i in range(1, 9)
+)
+
+PARAGRAPH = (
+    "This paragraph is here to make the chat long, so passages can scroll far "
+    "out of sight and notes on them pile up at the edge. "
+) * 4
+
+
+def long_text(parts: int) -> str:
+    return "\n\n".join(f"### part {i}\n\n{PARAGRAPH}" for i in range(1, parts + 1))
+
+
+TOOL = """import platform
+for i in range(3):
+    print('step', i, platform.system())"""
+
+JOBS = """quiet = run("sleep", "600")
+chatty = run("python3", "-u", "-c", "import time\\nfor i in range(600): print(i); time.sleep(1)")
+done = run("echo", "done")
+print(await done.text())  # read, so its end does not wake the session"""
+
+AGENTS = """model = (await agents.models())[0]
+for task, name in [("hi", "resting"), ("hang please", "working")]:
+    await agents.self.spawn(task, name=name, model=model)
+done = await agents.self.spawn("hi", name="closed", model=model)
+await done.close()
+print('started 3 agents, closed one')"""
+
+EDIT = """from pathlib import Path
+Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
+Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
+print('edited 2 files')"""
+
+
+def last_user_text(request: dict) -> str:
+    for message in reversed(request.get("messages", [])):
+        if message.get("role") == "user":
+            content = message.get("content")
+            if isinstance(content, list):
+                content = " ".join(
+                    part.get("text", "") for part in content if isinstance(part, dict)
+                )
+            return content or ""
+    return ""
+
+
+def script(request: dict) -> Reply:
+    messages = request.get("messages", [])
+    if messages and messages[-1].get("role") == "tool":
+        return text("Done: the cell ran, its output is above.\n\n" + MD)
+    ask = last_user_text(request).lower()
+    if "hang" in ask:
+        return text("", hang=True)
+    if "slow" in ask:
+        # about twenty seconds of streaming, ending on a whole paragraph
+        return text(long_text(3), delay=0.15)
+    if "fail" in ask:
+        return error(500, "the fake model failed on purpose")
+    if "tool" in ask:
+        return python(TOOL)
+    if "start jobs" in ask:
+        return python(JOBS)
+    if "start agents" in ask:
+        return python(AGENTS)
+    if "edit" in ask:
+        return python(EDIT)
+    if "think" in ask:
+        return text(
+            MD, reasoning="Let me think about which tile this belongs in. " * 20
+        )
+    if "code" in ask:
+        return text(CODE)
+    if "table" in ask:
+        return text(TABLE)
+    if "long" in ask:
+        return text(long_text(30))
+    return text(MD)
