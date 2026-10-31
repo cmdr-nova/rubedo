@@ -60,11 +60,14 @@ func (a *adapter) setConfigOption(message request) {
 	defer current.mu.Unlock()
 	current.configuring = false
 	if err != nil {
-		if api, ok := errors.AsType[*daemon.APIError](err); !ok || api.StatusCode >= 500 {
+		if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](err); uncertain {
 			current.lose("observation_uncertain", "Model selection may have changed; resume the session")
 		}
 		a.respond(message.ID, nil, err)
 		return
+	}
+	if models.Available == nil {
+		models = current.models.WithCurrent(models.Current)
 	}
 	current.models = models
 	a.respond(message.ID, map[string]any{"configOptions": modelOptions(models)}, nil)

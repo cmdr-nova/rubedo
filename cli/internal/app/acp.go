@@ -46,6 +46,7 @@ func (a *ACPConnection) CurrentModel(ctx context.Context, id string) (string, er
 	return session.Provider + "/" + session.Model, err
 }
 
+// SetModel returns the selected model; nil Available keeps the adapter's cached choices.
 func (a *ACPConnection) SetModel(ctx context.Context, id, value string) (ACPModels, error) {
 	profiles, err := daemon.ProviderProfiles(ctx, a.connection)
 	if err != nil {
@@ -63,10 +64,9 @@ func (a *ACPConnection) SetModel(ctx context.Context, id, value string) (ACPMode
 	}
 	models, err := a.Models(ctx)
 	if err != nil {
-		return ACPModels{}, err
+		return ACPModels{Current: value}, nil
 	}
-	current, err := a.CurrentModel(ctx, id)
-	return models.WithCurrent(current), err
+	return models.WithCurrent(value), nil
 }
 
 func (s *Service) ConnectACP(ctx context.Context, token string) (*ACPConnection, error) {

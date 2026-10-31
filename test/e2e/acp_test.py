@@ -19,6 +19,7 @@ import urllib.error
 from pathlib import Path
 from urllib.parse import quote
 
+from acp_fault_support import DaemonProxy
 from acp_support import AcpClient
 from provider_events import responses_events
 from harness import (
@@ -569,6 +570,71 @@ class AcpModelTests(AcpSessionCase):
             self.assertEqual(
                 loaded["configOptions"][0]["currentValue"], selection["value"]
             )
+
+    def test_only_unknown_model_write_outcomes_require_resume(self):
+        proxy = DaemonProxy(self.daemon)
+        self.addCleanup(proxy.close)
+        client = self.connect(env=proxy.env)
+        self.initialize(client)
+        for phase in ("providers", "configuration", "refresh", "write"):
+            with self.subTest(phase=phase):
+                session = self.new_session(client)
+                selection = {
+                    "sessionId": session,
+                    "configId": "model",
+                    "value": "second/other-model",
+                }
+                path = (
+                    "/settings"
+                    if phase in ("providers", "refresh")
+                    else f"/sessions/{session}?view=configuration"
+                )
+                failed = proxy.failed
+                writes = sum(method == "PATCH" for method, _ in proxy.requests)
+                proxy.fail(
+                    "PATCH" if phase == "write" else "GET",
+                    path,
+                    skip=1 if phase == "refresh" else 0,
+                    after_write=phase == "write",
+                )
+                response = client.request("session/set_config_option", selection)
+                self.assertEqual(proxy.failed, failed + 1)
+                if phase == "refresh":
+                    selector = self.result(response)["configOptions"][0]
+                    self.assertEqual(selector["currentValue"], selection["value"])
+                    self.assertIn(
+                        "first/fixture-model", {m["value"] for m in selector["options"]}
+                    )
+                else:
+                    self.assertError(response, -32603)
+                expected = (
+                    "other-model" if phase in ("refresh", "write") else "fixture-model"
+                )
+                self.assertEqual(self.snapshot(session)["model"], expected)
+                if phase == "write":
+                    self.assertError(
+                        self.prompt(client, session, text_block("must resume")),
+                        -32603,
+                        "observation_uncertain",
+                    )
+                    continue
+                if phase != "refresh":
+                    self.assertEqual(
+                        sum(method == "PATCH" for method, _ in proxy.requests), writes
+                    )
+                self.assertEqual(
+                    self.stop_reason(
+                        self.prompt(client, session, text_block("still attached"))
+                    ),
+                    "end_turn",
+                )
+                self.assertEqual(self.provider.requests[-1]["model"], expected)
+                switched = self.result(
+                    client.request("session/set_config_option", selection)
+                )
+                self.assertEqual(
+                    switched["configOptions"][0]["currentValue"], selection["value"]
+                )
 
     def test_model_switch_is_refused_while_a_turn_runs(self):
         client = self.connect()
