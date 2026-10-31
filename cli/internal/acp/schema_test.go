@@ -4,12 +4,14 @@
 package acp
 
 import (
-	"albedo/cli/internal/app"
-	"albedo/cli/internal/daemon"
 	"encoding/json"
-	"github.com/google/jsonschema-go/jsonschema"
 	"os"
 	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"albedo/cli/internal/app"
+	"albedo/cli/internal/daemon"
 )
 
 func TestPinnedSchema(t *testing.T) {
