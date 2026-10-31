@@ -812,7 +812,12 @@ class DaemonTest(unittest.TestCase):
                 session = app.session()
                 app.prompt(session, "hello").close()
                 app.idle(session)
-                missed.update(loaded(app) - before - recorded)
+                after = loaded(app)
+                self.assertFalse(
+                    {"albedo@daemon@acp_session", "albedo@daemon@http_acp"} & after,
+                    "ordinary text turns must not load the ACP stack",
+                )
+                missed.update(after - before - recorded)
         self.assertLessEqual(len(missed), 3, sorted(missed))
 
     @exclusive

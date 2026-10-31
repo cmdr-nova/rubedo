@@ -56,4 +56,4 @@ With editor MCP enabled, publication awaiting reload blocks execution; new promp
 
 `cli/internal/acp` owns framing, session state, replay, and output. `cli/internal/app` owns workflows; `cli/internal/daemon` owns HTTP calls. The pinned ACP schema is under `cli/internal/acp/testdata`.
 
-On the daemon, `acp_attachments.gleam` owns leases and memory-only overlays, `acp_session.gleam` owns publication and readiness, and `http_acp.gleam` owns routes. Session actors serialize admission, model selection, publication, and capture of durable and live boundaries.
+On the daemon, `acp_attachments.gleam` owns leases and memory-only overlays, `acp_session.gleam` owns publication and readiness, and `http_acp.gleam` owns routes. Session actors serialize admission, model selection, publication, and capture of durable and live boundaries. Each actor retains its immutable ACP marker at startup; ordinary turns skip editor readiness work. HTTP and editor-MCP preparation check the durable marker before entering ACP modules, keeping that stack lazy for ordinary sessions.

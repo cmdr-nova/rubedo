@@ -44,6 +44,7 @@ pub type State(message) {
   State(
     active_output: active_output.Projection,
     info: conversation.Info,
+    acp: Bool,
     host: runtime.Runtime,
     kernel: Option(runtime.Session),
     /// The kernel the idle sweep released, whose composition stays prepared

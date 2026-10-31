@@ -151,6 +151,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
   session_state.State(
     active_output: active_output.new(home, info.id, "fixture"),
     info: info,
+    acp: False,
     host: host,
     kernel: None,
     released: None,

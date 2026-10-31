@@ -73,14 +73,11 @@ pub fn guard(
 /// Input to an ACP session must be an ACP prompt from the attachment's
 /// holder; an ACP prompt to any other session is refused.
 pub fn guard_input(
-  ledger: store.Store,
+  marker: Option(String),
   id: String,
   input: http_api.Input,
   token: Option(acp.Digest),
 ) -> Result(Nil, http_api.Failure) {
-  use marker <- result.try(
-    conversation.acp_marker(ledger, id) |> result.map_error(http_api.failure),
-  )
   case marker, input, token {
     None, http_api.AcpPromptInput(..), _ -> Error(not_acp())
     None, _, _ -> Ok(Nil)
@@ -95,14 +92,8 @@ pub fn guard_input(
 
 /// The `acp` member of a session representation, present only for ACP
 /// sessions.
-pub fn state_field(
-  ledger: store.Store,
-  id: String,
-) -> List(#(String, json.Json)) {
-  case conversation.acp_marker(ledger, id) {
-    Ok(Some(_)) -> [#("acp", state(id))]
-    _ -> []
-  }
+pub fn state_field(id: String) -> List(#(String, json.Json)) {
+  [#("acp", state(id))]
 }
 
 fn state(id: String) -> json.Json {

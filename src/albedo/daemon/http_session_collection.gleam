@@ -2,8 +2,8 @@
 
 import albedo/clock
 import albedo/daemon/bus
-import albedo/daemon/http_acp
 import albedo/daemon/http_api
+import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/http_wire
 import albedo/daemon/registry.{type Config, type Message}
@@ -226,7 +226,10 @@ pub fn read(
               durable,
               live,
               usage.now(),
-              http_acp.state_field(runtime.ledger(host), durable.info.id),
+              http_session_resource.acp_field(
+                runtime.ledger(host),
+                durable.info.id,
+              ),
             ))
           }),
         )

@@ -21,6 +21,17 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 
+/// ACP attachment state is read only for sessions with a durable ACP marker.
+pub fn acp_field(
+  ledger: store.Store,
+  id: String,
+) -> List(#(String, json.Json)) {
+  case conversation.acp_marker(ledger, id) {
+    Ok(Some(_)) -> http_acp.state_field(id)
+    _ -> []
+  }
+}
+
 pub fn creation(
   record: conversation.CreationRecord,
 ) -> Result(json.Json, http_api.Failure) {
@@ -193,7 +204,7 @@ pub fn encode(
   let summary =
     list.append(
       http_wire.summary_fields(capture),
-      http_acp.state_field(ledger, capture.info.id),
+      acp_field(ledger, capture.info.id),
     )
   Ok(
     json.object(

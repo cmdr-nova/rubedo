@@ -104,17 +104,15 @@ pub fn ready(
   }
 }
 
-/// Resolve the editor overlay only when its extension is enabled. Ordinary
-/// sessions return before consulting attachment state.
+/// Resolve an ACP session's editor overlay when its extension is enabled.
 pub fn resolve_overlay(
-  ledger: store.Store,
+  marker: Option(String),
   id: String,
   enabled: Bool,
 ) -> Result(Option(acp_attachments.Overlay), String) {
   case enabled {
     False -> Ok(None)
     True -> {
-      use marker <- result.try(conversation.acp_marker(ledger, id))
       case marker {
         None -> Ok(None)
         Some(identities) ->

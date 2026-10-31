@@ -3,12 +3,14 @@
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
+import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/extension
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/rpc
 import albedo/harness/settings
 import albedo/openai_api/types
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -200,7 +202,9 @@ fn prepare_editor(
   session: String,
   workspace: String,
 ) -> Result(extension.Managed, String) {
-  use overlay <- result.try(acp_session.resolve_overlay(ledger, session, True))
+  use marker <- result.try(conversation.acp_marker(ledger, session))
+  use <- bool.guard(option.is_none(marker), Ok(extension.empty()))
+  use overlay <- result.try(acp_session.resolve_overlay(marker, session, True))
   case overlay {
     None -> Ok(extension.empty())
     Some(overlay) -> open_editor(session, overlay, workspace)

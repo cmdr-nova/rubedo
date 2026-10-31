@@ -53,6 +53,7 @@ import albedo/harness/protect
 import albedo/harness/runtime
 import albedo/harness/ssh
 import albedo/openai_api/types
+import gleam/bool
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
@@ -439,6 +440,10 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
+    use marker <- result.try(conversation.acp_marker(
+      runtime.ledger(host),
+      info.id,
+    ))
     use pinned <- result.try(conversation.prompt_pin(
       runtime.ledger(host),
       info.id,
@@ -467,6 +472,7 @@ pub fn start(
       session_state.State(
         active_output: active_output.new(home, info.id, generation),
         info: info,
+        acp: option.is_some(marker),
         host: host,
         kernel: None,
         released: None,
@@ -3856,6 +3862,7 @@ fn prepare_turn_pipeline(
 }
 
 fn editor_ready(state: State) -> Result(Nil, String) {
+  use <- bool.guard(!state.acp, Ok(Nil))
   let ledger = runtime.ledger(state.host)
   use selected <- result.try(selection.enabled(
     ledger,
@@ -3864,8 +3871,10 @@ fn editor_ready(state: State) -> Result(Nil, String) {
     state.info.id,
   ))
   let enabled = list.any(selected, fn(item) { item.name == "editor-mcp" })
+  use <- bool.guard(!enabled, Ok(Nil))
   use _ <- result.try(acp_session.ready(ledger, state.info.id, enabled))
-  acp_session.resolve_overlay(ledger, state.info.id, enabled)
+  use marker <- result.try(conversation.acp_marker(ledger, state.info.id))
+  acp_session.resolve_overlay(marker, state.info.id, enabled)
   |> result.replace(Nil)
 }
 

@@ -633,7 +633,15 @@ pub fn input(
     use _ <- result.try(case prior {
       Some(_) -> Ok(Nil)
       None -> {
-        use _ <- result.try(http_acp.guard_input(ledger, id, input, token))
+        use marker <- result.try(
+          conversation.acp_marker(ledger, id)
+          |> result.map_error(http_api.failure),
+        )
+        use _ <- result.try(case marker, input {
+          None, http_api.AcpPromptInput(..) | Some(_), _ ->
+            http_acp.guard_input(marker, id, input, token)
+          None, _ -> Ok(Nil)
+        })
         let prepared = {
           use worker <- result.try(registry.lookup(registry, id))
           use prepared <- result.try(prepare_input(
