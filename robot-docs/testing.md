@@ -1,6 +1,6 @@
 # test execution
 
-`test/resources.py` owns test concurrency. `test.sh` and `test/quick.sh` source `test/resources.sh` before starting work. That freezes one plan so later suites do not each budget the same remaining memory again. Standalone Python E2E and Gleam runners read the same policy.
+`test/resources.py` owns test concurrency. `test.sh` and `test/quick.sh` source `test/resources.sh` before starting work. That freezes one plan so later suites do not each budget the same remaining memory again. The full gate starts unit and E2E suites together within that plan. Standalone Python E2E and Gleam runners read the same policy.
 
 The planner uses Linux `MemAvailable`, limited by `memory.max - memory.current` for the current cgroup and every ancestor. On macOS it uses free, inactive and speculative VM pages. Unknown hosts receive a conservative 2 GiB budget. A quarter remains outside the test budget. CPU affinity bounds scenarios; Linux CPU quota also bounds active build threads.
 

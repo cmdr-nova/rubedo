@@ -104,9 +104,6 @@ suite "web command parsing" node --test web/scripts/commands.test.mjs
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$ALBEDO_TEST_GO_JOBS"
 if $full; then
-  # On a machine with fewer cores (CI's VM) the e2e suites' daemon boots starve
-  # the unit suites' startup timeouts, so they run after them.
-  settle
   suite "web check" npm --prefix web run check
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
   suite "python e2e" python3 test/e2e/run.py
