@@ -1835,13 +1835,7 @@ class AcpLoadTests(AcpSessionCase):
         replay = loaded.updates(session)
         self.assertEqual(chunk_text(replay, "agent_message_chunk"), "ok" * 51)
         self.assertEqual(chunk_text(replay, "user_message_chunk"), "same" * 51 + "work")
-        self.assertError(
-            loaded.request(
-                "session/prompt", {"sessionId": session, "prompt": [text_block("busy")]}
-            ),
-            -32602,
-            "busy",
-        )
+        successor = self.send_prompt(loaded, session, text_block("after load"))
         self.release(gate)
         loaded.wait_for(
             lambda: chunk_text(loaded.updates(session), "agent_message_chunk").endswith(
@@ -1850,9 +1844,10 @@ class AcpLoadTests(AcpSessionCase):
             30,
             "live text after load",
         )
+        self.assertEqual(self.stop_reason(loaded.response(successor)), "end_turn")
         self.assertEqual(
             chunk_text(loaded.updates(session), "agent_message_chunk"),
-            "ok" * 51 + "after-load",
+            "ok" * 51 + "after-load" * 2,
         )
 
     def test_commit_racing_load_is_delivered_exactly_once(self):
