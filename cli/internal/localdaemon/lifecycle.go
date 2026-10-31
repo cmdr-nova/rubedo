@@ -17,7 +17,10 @@ import (
 )
 
 const (
-	pollInterval       = 10 * time.Millisecond
+	pollInterval = 10 * time.Millisecond
+	// daemon.json appears only at readiness, so a launched daemon is watched
+	// closely: a missing file costs one failed open.
+	launchPollInterval = 2 * time.Millisecond
 	startupTimeout     = 30 * time.Second
 	startupIdleTimeout = time.Minute
 	startupLimit       = 5 * time.Minute
@@ -480,7 +483,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 				return nil, parent.Err()
 			}
 			return nil, startupWaitError(options.HomeDir, logPath, contended, "did not finish within "+startupDelay(startupLimit).String())
-		case <-time.After(pollInterval):
+		case <-time.After(launchPollInterval):
 			if progress.stalled() {
 				return nil, startupWaitError(options.HomeDir, logPath, contended, "made no log progress for "+startupDelay(startupIdleTimeout).String())
 			}
