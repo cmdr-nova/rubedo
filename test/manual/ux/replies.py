@@ -1,7 +1,7 @@
 """Canned replies for a UI review of the web client, served by fake_provider.py.
 
 The last user message picks one by keyword: hang, slow, fail, tool, edit,
-think, code, table, long. Anything else gets a short markdown answer.
+make an artifact, think, code, table, long. Anything else gets a short markdown answer.
 
     python3 test/e2e/fake_provider.py test/manual/ux/replies.py
 """
@@ -84,6 +84,11 @@ done = await agents.self.spawn("hi", name="closed", model=model)
 await done.close()
 print('started 3 agents, closed one')"""
 
+ARTIFACT = """page = '<h1 style="font-family: system-ui">a page from the fake model</h1>'
+made = await artifacts.create("fake page", page)
+await artifacts.update(made["id"], page.replace("page", "second page"))
+print("made", made["id"])"""
+
 EDIT = """from pathlib import Path
 Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
 Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
@@ -120,6 +125,8 @@ def script(request: dict) -> Reply:
         return python(JOBS)
     if "start agents" in ask:
         return python(AGENTS)
+    if "make an artifact" in ask:
+        return python(ARTIFACT)
     if "edit" in ask:
         return python(EDIT)
     if "think" in ask:
