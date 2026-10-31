@@ -1513,6 +1513,23 @@ supervise(S, Targets, TermMs, KillMs) ->
     end.
 
 discover(Home, Known) ->
+    Runs = filename:join(Home, <<"run">>),
+    case file:list_dir(Runs) of
+        {error, enoent} -> {ok, []};
+        {ok, Entries} ->
+            Recorded = maps:from_keys(Known, true),
+            AllKnown = lists:all(fun(Entry) ->
+                maps:is_key(filename:join(Runs, Entry), Recorded)
+            end, Entries),
+            case AllKnown of
+                true -> {ok, []};
+                false -> discover_unknown(Home, Known)
+            end;
+        _ -> discover_unknown(Home, Known)
+    end.
+
+%% Keep identity and process-group validation in the Python owner.
+discover_unknown(Home, Known) ->
     case local_paths() of
         {ok, {Python, Script}} ->
             Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),

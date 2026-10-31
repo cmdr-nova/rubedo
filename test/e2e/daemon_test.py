@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import resource
 import shutil
+import shlex
 import socket
 import sqlite3
 import subprocess
@@ -174,6 +175,36 @@ def delayed_request(app, method, path, body, headers):
 
 
 class DaemonTest(unittest.TestCase):
+    @exclusive
+    def test_empty_kernel_discovery_does_not_start_an_interpreter(self):
+        def prepare(app):
+            original = shutil.which("python3", path=app.env["PATH"])
+            assert original is not None, "python3 is required by the E2E harness"
+            directory = app.root / "probe-bin"
+            directory.mkdir()
+            wrapper = directory / "python3"
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$*\" >> {shlex.quote(str(app.root / 'python-calls'))}\n"
+                f'exec {shlex.quote(original)} "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            app.env.update(
+                PATH=f"{directory}{os.pathsep}{app.env['PATH']}",
+                ALBEDO_KERNEL_SPARES="0",
+            )
+
+        with Albedo(prepare=prepare) as app:
+            calls = app.root / "python-calls"
+            self.assertFalse(
+                calls.exists(), calls.read_text() if calls.exists() else ""
+            )
+            (app.home / "run").mkdir(exist_ok=True)
+            app.restart()
+            self.assertFalse(
+                calls.exists(), calls.read_text() if calls.exists() else ""
+            )
+
     def test_history_pages_recover_older_turns_once(self):
         provider = Provider(lambda _request: text("answer"))
         self.addCleanup(provider.close)

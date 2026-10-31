@@ -492,7 +492,10 @@ home, run directory, cwd, pid, process group and leader start time, never its to
 The link atomically refreshes it under its lock when a job group starts or ends,
 so recovery retains the kernel's job groups too.
 At startup the python extension scans this home's run directories, skipping every
-linked, staged or orphaned kernel. A matching live process identity with no record
+linked, staged or orphaned kernel. The native discovery entry point lists the run
+directory first and avoids starting an interpreter when it is absent, empty, or
+contains only those recorded paths. Unknown entries still go through Python's
+full identity validation before any ownership record is created. A matching live process identity with no record
 is recorded in `kernel_orphans` for the ordinary idle-limit reaper. Old kernels
 without an identity file, stale identities and other homes are left alone.
 
