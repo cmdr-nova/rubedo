@@ -909,6 +909,47 @@ class AcpCancelTests(AcpSessionCase):
         client.notify("session/cancel", {"sessionId": session})
         self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
 
+    def test_cancel_still_returns_cancelled_when_the_daemon_crashes(self):
+        gate = self.workspace / "cancel-gate"
+        started = self.workspace / "cancel-started"
+        os.mkfifo(gate)
+        code = (
+            "import signal, pathlib\n"
+            "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+            f"pathlib.Path({str(started)!r}).touch()\n"
+            f"open({str(gate)!r}, 'rb').read(1)\n"
+        )
+        self.script = lambda request: python(code)
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        pending = self.send_prompt(client, session, text_block("hold through cancel"))
+        wait_until(started.exists, 30, "the cancellation-resistant tool to start")
+        client.notify("session/cancel", {"sessionId": session})
+        self.result(client.request("session/list", {"cwd": str(self.workspace)}))
+        self.app.restart(crash=True)
+        self.assertEqual(self.stop_reason(client.response(pending)), "cancelled")
+        self.assertError(
+            self.prompt(client, session, text_block("before resume")),
+            -32603,
+            "observation_uncertain",
+        )
+        self.result(
+            client.request(
+                "session/resume",
+                {
+                    "sessionId": session,
+                    "cwd": str(self.workspace),
+                    "mcpServers": [],
+                },
+            )
+        )
+        self.script = lambda request: text("recovered")
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("after resume"))),
+            "end_turn",
+        )
+
     def test_cancel_while_queued_behind_a_system_turn_returns_cancelled(self):
         gate = self.workspace / "job-gate"
         os.mkfifo(gate)

@@ -331,6 +331,9 @@ func (s *session) finish(reason string, failure error) {
 	if prompt == nil || prompt.finishing {
 		return
 	}
+	if prompt.cancelling && failure != nil {
+		reason, failure = "cancelled", nil
+	}
 	prompt.finishing = true
 	barrier, err := s.adapter.writer.enqueue(s.adapter.response(prompt.request.ID, map[string]any{"stopReason": reason}, failure), true)
 	if err != nil {
