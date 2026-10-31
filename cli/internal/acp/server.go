@@ -208,7 +208,7 @@ func (a *adapter) setup(message request) {
 		SessionID  string            `json:"sessionId"`
 		MCPServers []json.RawMessage `json:"mcpServers"`
 	}
-	if decodeParams(message.Params, &params) != nil || !filepath.IsAbs(params.Cwd) || params.MCPServers == nil {
+	if decodeParams(message.Params, &params) != nil || !filepath.IsAbs(params.Cwd) || params.MCPServers == nil && message.Method != "session/resume" {
 		a.respond(message.ID, nil, problem(-32602, "invalid_params", "cwd must be absolute and mcpServers must be an array"))
 		return
 	}
@@ -216,9 +216,15 @@ func (a *adapter) setup(message request) {
 	for _, raw := range params.MCPServers {
 		var fields map[string]json.RawMessage
 		var server protocol.ACPMCPServer
-		if json.Unmarshal(raw, &fields) != nil || fields["type"] != nil || json.Unmarshal(raw, &server) != nil || server.Name == "" || !filepath.IsAbs(server.Command) || server.Args == nil || server.Env == nil {
+		if json.Unmarshal(raw, &fields) != nil || fields["type"] != nil || json.Unmarshal(raw, &server) != nil || server.Name == "" || !filepath.IsAbs(server.Command) || fields["args"] == nil || fields["env"] == nil {
 			a.respond(message.ID, nil, problem(-32602, "invalid_params", "Only valid stdio MCP servers are supported"))
 			return
+		}
+		if server.Args == nil {
+			server.Args = []string{}
+		}
+		if server.Env == nil {
+			server.Env = []protocol.ACPEnvVariable{}
 		}
 		servers = append(servers, server)
 	}

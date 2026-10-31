@@ -1189,6 +1189,29 @@ class AcpAttachmentTests(AcpSessionCase):
             -32002,
         )
 
+    def test_resume_accepts_an_omitted_or_null_mcp_server_list(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        for optional in ({}, {"mcpServers": None}):
+            with self.subTest(optional=optional):
+                self.result(
+                    client.request(
+                        "session/resume",
+                        {
+                            "sessionId": session,
+                            "cwd": str(self.workspace),
+                            **optional,
+                        },
+                    )
+                )
+                self.assertEqual(
+                    self.stop_reason(
+                        self.prompt(client, session, text_block("resumed"))
+                    ),
+                    "end_turn",
+                )
+
     def test_resume_of_an_idle_session_accepts_a_new_prompt(self):
         self.script = lambda request: text("first answer")
         first = self.connect()
@@ -1382,6 +1405,32 @@ class AcpMcpTests(AcpSessionCase):
             )
             if not answered(request)
             else text("done")
+        )
+
+    def test_stdio_server_accepts_null_args_and_env(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(
+            client,
+            servers=[
+                {
+                    "name": "overlay",
+                    "command": str(overlay_server(self.app.root)),
+                    "args": None,
+                    "env": None,
+                }
+            ],
+        )
+        self.call_overlay_tool()
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("call tool"))),
+            "end_turn",
+        )
+        self.assertTrue(
+            any(
+                name.startswith("mcp_overlay")
+                for name in tool_names(self.provider.requests[0]["request"])
+            )
         )
 
     def test_prompt_after_failed_reattach_returns_the_resume_remedy(self):

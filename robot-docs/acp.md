@@ -26,7 +26,7 @@ New, loaded, and resumed sessions return a `configOptions` model selector with `
 
 `session/set_config_option` accepts `configId: "model"` and an advertised value. Switching requires an idle session, affects only that session, and rechecks attachment ownership inside the daemon actor. Resume refreshes choices and the current selection.
 
-`session/list` discovers ACP sessions without acquiring ownership. It supports an exact `cwd` filter and opaque pagination. Load and resume require full session IDs, matching workspaces, and the intended MCP configuration. Competing writers cannot attach.
+`session/list` discovers ACP sessions without acquiring ownership. It supports an exact `cwd` filter and opaque pagination. Load and resume require full session IDs, matching workspaces, and the intended MCP configuration. Resume defaults an omitted or null `mcpServers` to an empty list. Stdio server `args` and `env` remain required, but null values default to empty lists. These defaults follow `ResumeSessionRequest` and `McpServerStdio` in the [pinned ACP schema](../cli/internal/acp/testdata/acp-schema-v1.27.0.json). Competing writers cannot attach.
 
 Load replays durable user messages, replies, thoughts, and tools in order, then delivers buffered live activity. History pages follow the daemon's opaque `newer` token, including entries that share the cutoff row's position. It excludes internal provider records and system input. Replay failure returns an error and releases the attachment. Resume delivers future activity without replay. Resuming running work permits cancellation and holds one successor prompt until the inherited work ends. Further prompts return busy while that slot is occupied.
 
