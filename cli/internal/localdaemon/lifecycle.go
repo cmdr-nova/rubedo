@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -270,13 +269,13 @@ type startupProgress struct {
 	logSize      int64
 }
 
-// startupDelay matches the daemon's opt-in test timer scale.
+// startupScale divides the startup budgets. Only this package's tests raise it:
+// a CLI under test must keep its real budgets even when the daemon's timers are
+// scaled, or a slow boot on a busy machine reads as a stall.
+var startupScale time.Duration = 1
+
 func startupDelay(delay time.Duration) time.Duration {
-	scale, err := strconv.ParseInt(os.Getenv("ALBEDO_TEST_TIME_SCALE"), 10, 64)
-	if err != nil || scale <= 1 {
-		return delay
-	}
-	return max(time.Millisecond, delay/time.Duration(scale))
+	return max(time.Millisecond, delay/startupScale)
 }
 
 func watchStartup(home string) startupProgress {

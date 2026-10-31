@@ -22,6 +22,9 @@ func TestStartupHelperProcess(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	if scale, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_SCALE")); err == nil {
+		startupScale = time.Duration(scale)
+	}
 	home := os.Getenv("ALBEDO_HOME")
 	if err := os.WriteFile(filepath.Join(home, "helper.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 		panic(err)
@@ -59,6 +62,13 @@ func TestStartupHelperProcess(t *testing.T) {
 	}
 }
 
+// scaleStartup runs this test's startup budgets, and its helper's, ten times faster.
+func scaleStartup(t *testing.T) {
+	startupScale = 10
+	t.Cleanup(func() { startupScale = 1 })
+	t.Setenv("ALBEDO_STARTUP_TEST_SCALE", "10")
+}
+
 func startupHelper(t *testing.T, mode string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -89,7 +99,7 @@ func startupHelper(t *testing.T, mode string) string {
 }
 
 func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
-	t.Setenv("ALBEDO_TEST_TIME_SCALE", "10")
+	scaleStartup(t)
 	home := startupHelper(t, "progress")
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
@@ -115,7 +125,7 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 }
 
 func TestLaunchReportsStalledStartup(t *testing.T) {
-	t.Setenv("ALBEDO_TEST_TIME_SCALE", "10")
+	scaleStartup(t)
 	home := startupHelper(t, "stall")
 	_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
 	var local *LocalError
