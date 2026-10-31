@@ -24,6 +24,9 @@ case "${1:-}" in
 esac
 source test/resources.sh
 export ALBEDO_NO_BROWSER=1
+# gleam test walks test/ while the Python suites run; bytecode written into the
+# tree can vanish mid-walk and fail it, so Python caches it outside.
+export PYTHONPYCACHEPREFIX="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/pycache"
 # a detached kernel a suite left behind ends soon after, not in an hour
 export ALBEDO_KERNEL_GRACE_SECONDS=20
 
