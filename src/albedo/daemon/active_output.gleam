@@ -62,10 +62,6 @@ pub fn namespace(projection: Projection, message_id: String) -> String {
   <> message_id
 }
 
-pub fn ids(projection: Projection) -> List(String) {
-  list.map(projection.segments, fn(segment) { segment.message_id })
-}
-
 /// Each provisional segment's id with its kind, `text` or `thinking`.
 pub fn kinds(projection: Projection) -> List(#(String, String)) {
   list.map(projection.segments, fn(segment) {

@@ -76,7 +76,7 @@ func toolDisplay(event daemon.StreamEvent) map[string]any {
 	if len(encodedLocations) > toolDisplayLimit/4 {
 		delete(update, "locations")
 	}
-	update["title"] = boundedToolText(title, 4096)
+	update["title"] = boundedText(title, 4096)
 	text := event.ToolResult
 	for {
 		update["content"] = []any{textContent(text + "\n" + toolTruncationMarker)}
@@ -85,7 +85,7 @@ func toolDisplay(event daemon.StreamEvent) map[string]any {
 		if len(encoded) <= toolDisplayLimit {
 			return update
 		}
-		text = boundedToolText(text, len(text)/2)
+		text = boundedText(text, len(text)/2)
 	}
 }
 
@@ -93,7 +93,7 @@ func textContent(text string) map[string]any {
 	return map[string]any{"type": "content", "content": map[string]string{"type": "text", "text": text}}
 }
 
-func boundedToolText(text string, limit int) string {
+func boundedText(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}

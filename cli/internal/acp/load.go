@@ -22,8 +22,7 @@ func (a *adapter) list(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	backend := a.backend
-	page, err := backend.List(a.ctx, params.Cwd, params.Cursor)
+	page, err := a.backend.List(a.ctx, params.Cwd, params.Cursor)
 	if err != nil {
 		a.respond(message.ID, nil, err)
 		return
@@ -163,7 +162,7 @@ func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) e
 			piece := event
 			switch event.Type {
 			case daemon.EventUser, daemon.EventMessage, daemon.EventText, daemon.EventThinking:
-				piece.Text = boundedToolText(event.Text, 128*1024)
+				piece.Text = boundedText(event.Text, 128*1024)
 				event.Text = event.Text[len(piece.Text):]
 			default:
 				event.Text = ""
