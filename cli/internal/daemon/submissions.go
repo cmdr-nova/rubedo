@@ -61,9 +61,13 @@ func InterruptSession(ctx context.Context, conn *Connection, id string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return interruptCaptured(ctx, conn, id, session.wire.Status.RunID, session.wire.InputOrder)
+	interrupted, _, err := interruptCaptured(ctx, conn, id, session.wire.Status.RunID, session.wire.InputOrder)
+	return interrupted, err
 }
-func interruptCaptured(ctx context.Context, conn *Connection, id string, runID *string, inputOrder int64) (bool, error) {
+
+// interruptCaptured also returns the ids of the queued inputs the daemon
+// cancelled with the run.
+func interruptCaptured(ctx context.Context, conn *Connection, id string, runID *string, inputOrder int64) (bool, []string, error) {
 	var result protocol.Interruption
 	err := executeMutation(ctx, conn, operation{Name: "interrupt session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewInterruptSessionRequestWithBody(base, id, "application/json", body)
@@ -77,7 +81,7 @@ func interruptCaptured(ctx context.Context, conn *Connection, id string, runID *
 		}
 		return fieldError("interruption state")
 	})
-	return result.State == "requested", err
+	return result.State == "requested", result.CancelledInputIDs, err
 }
 
 func (c *ChatClient) PrepareTurn(content string, images []ImageAttachment, pastes []string, continuation bool) (*OperationHandle, error) {
@@ -160,6 +164,6 @@ func (c *ChatClient) PrepareCommand(commandID string, arguments map[string]json.
 	}
 	return NewSubmission(c.agentID, SubmissionRequest{ClientID: c.clientID, Type: "command", Name: commandID, CommandArguments: payload})
 }
-func (c *ChatClient) InterruptObserved(ctx context.Context, status AgentStatus) (bool, error) {
+func (c *ChatClient) InterruptObserved(ctx context.Context, status AgentStatus) (bool, []string, error) {
 	return interruptCaptured(ctx, c.conn, c.agentID, status.RunID, status.InputOrder)
 }

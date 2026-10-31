@@ -101,6 +101,23 @@ func (a *attachments[T, K]) restore(items []T) {
 	}
 }
 
+// adopt keeps items numbered after the ones held and returns text, whose
+// markers number them 1..n, renumbered to match.
+func (a *attachments[T, K]) adopt(text string, items []T) string {
+	offset := a.next
+	for _, item := range items {
+		a.add(item)
+	}
+	pattern := a.kind.pattern()
+	return pattern.ReplaceAllStringFunc(text, func(marker string) string {
+		n, _ := strconv.Atoi(pattern.FindStringSubmatch(marker)[1])
+		if n < 1 || n > len(items) {
+			return marker
+		}
+		return a.kind.marker(offset+n, items[n-1])
+	})
+}
+
 // referenced returns the numbers of the items text still marks, in reading
 // order, each once.
 func (a attachments[T, K]) referenced(text string) []int {

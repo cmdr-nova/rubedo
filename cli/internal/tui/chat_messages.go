@@ -168,6 +168,7 @@ type ChatInterruptMsg struct {
 	SessionID   string
 	Generation  int64
 	Interrupted bool
+	Cancelled   []string // queued inputs the daemon cancelled with the run
 }
 
 // ChatOpenFolderPickerMsg asks for the folder picker; Retry is the turn a

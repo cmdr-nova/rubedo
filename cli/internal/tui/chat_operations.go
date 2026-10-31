@@ -90,9 +90,35 @@ func (m *ChatModel) interruptCmd() tea.Cmd {
 	client, id, gen := m.client, m.SessionID, m.Generation
 	status := m.Status
 	return func() tea.Msg {
-		ok, err := client.InterruptObserved(context.Background(), status)
-		return ChatInterruptMsg{SessionID: id, Generation: gen, Interrupted: ok, Err: err}
+		ok, cancelled, err := client.InterruptObserved(context.Background(), status)
+		return ChatInterruptMsg{SessionID: id, Generation: gen, Interrupted: ok, Cancelled: cancelled, Err: err}
 	}
+}
+
+// restoreCancelled puts the queued messages the daemon cancelled back in the
+// composer after what is typed, a paragraph each, in the order they were sent.
+func (m *ChatModel) restoreCancelled(ids []string) {
+	var parts []string
+	if typed := strings.TrimRight(m.TextArea.Value(), " \t\n"); strings.TrimSpace(typed) != "" {
+		parts = append(parts, typed)
+	}
+	kept := m.pendingUsers[:0]
+	for _, pending := range m.pendingUsers {
+		if !slices.Contains(ids, pending.OperationID) {
+			kept = append(kept, pending)
+			continue
+		}
+		text := m.Images.adopt(pending.Text, unseen(pending.Images))
+		parts = append(parts, m.Pastes.adopt(text, pending.Pastes))
+	}
+	restored := len(m.pendingUsers) - len(kept)
+	m.pendingUsers = kept
+	if restored == 0 {
+		return
+	}
+	m.TextArea.SetValue(strings.Join(parts, "\n\n"))
+	m.syncLayout()
+	m.refreshViewportContent()
 }
 
 func (m ChatModel) pendingSendCount() int {
@@ -275,6 +301,7 @@ func (m *ChatModel) handleOperationResults(msg tea.Msg) (tea.Cmd, bool) {
 				m.appendSettledEntry(HistoryEntry{Kind: EntryError, Text: "Could not stop the current reply: " + msg.Err.Error()})
 			}
 		}
+		m.restoreCancelled(msg.Cancelled)
 		m.reconcileStopped()
 		return nil, true
 	}

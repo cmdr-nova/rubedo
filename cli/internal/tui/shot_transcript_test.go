@@ -69,6 +69,16 @@ func init() {
 				}
 			})
 		}},
+		shotState{name: "stopped-restored", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.TextArea.SetValue("and the narrow one too")
+				m.pendingUsers = []PendingUserTurn{
+					{OperationID: "op-1", Text: "and check the narrow layout", Queued: true},
+					{OperationID: "op-2", Text: "then commit it", Queued: true},
+				}
+				m.restoreCancelled([]string{"op-1", "op-2"})
+			})
+		}},
 		shotState{name: "composer-multiline", view: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.TextArea.SetValue("make the footer say when it polled\n\n- keep the counts out\n- under a minute, say just now")
