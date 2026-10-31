@@ -13,7 +13,9 @@ it never restores what it changed. An ``@exclusive_class`` class's tests take
 turns on private daemons instead: the first test's prepare boots one, each
 later test's prepare must leave its environment and settings as they are, and
 a test that restarts it, changes its settings or fails hands the next one a
-fresh daemon. ``providers={}`` leaves it unconfigured.
+fresh daemon. ``daemon_resource(name, make)`` gives the tests on one private
+daemon one fake server, so its address in their settings stays the same.
+``providers={}`` leaves it unconfigured.
 Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
 daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
 validate readiness without listing or formatting every stored session; scenarios
@@ -98,6 +100,19 @@ def exclusive(target):
     change global settings or restart the daemon."""
     target._e2e_exclusive = True
     return target
+
+
+def daemon_resource(name, make):
+    """The resource ``make()`` built for this test's private daemon, such as a
+    fake server whose address a prepare step writes into its settings: the
+    tests that take turns on one daemon share it, and it closes, if it can,
+    with the daemon. A test resets what it records before relying on it."""
+    daemon = current_daemon()
+    assert not daemon.concurrent, "a shared daemon's tests each own their servers"
+    with daemon.lock:
+        if name not in daemon.resources:
+            daemon.resources[name] = make()
+        return daemon.resources[name]
 
 
 def exclusive_class(target):
@@ -212,6 +227,8 @@ class Daemon:
         # Whether a serial daemon must not serve another test.
         self.spent = False
         self._settings = None
+        # What daemon_resource built for this daemon's tests, by name.
+        self.resources = {}
         self.lock = threading.RLock()
         # Resolved, so a path the daemon reports through a symlink (macOS /tmp) matches.
         self.root = Path(tempfile.mkdtemp(prefix=f"{name}-")).resolve()
@@ -486,6 +503,10 @@ class Daemon:
                 if command.poll() is None:
                     command.kill()
                 command.wait()
+            for resource in self.resources.values():
+                if hasattr(resource, "close"):
+                    resource.close()
+            self.resources.clear()
             shutil.rmtree(self.root, ignore_errors=True)
         with _daemons_lock:
             if self in _daemons:

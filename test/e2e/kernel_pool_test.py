@@ -13,7 +13,17 @@ import time
 import unittest
 import urllib.parse
 
-from harness import Albedo, Provider, alive, exclusive, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    alive,
+    daemon_resource,
+    exclusive,
+    exclusive_class,
+    python,
+    text,
+    wait_until,
+)
 from inspect_support import Inspection
 from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 
@@ -36,7 +46,8 @@ exec env -i HOME={home} PATH="$path" SHELL={old}/loginsh /bin/sh -c "$*"
 """
 
 
-@exclusive
+# exclusive: boots an editable daemon copy with its spare pool configured
+@exclusive_class
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
@@ -49,7 +60,9 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             return text("ok")
 
         def prepare(app):
-            launcher, self.bundle = editable_daemon(app.root)
+            launcher, self.bundle = daemon_resource(
+                "editable daemon", lambda: editable_daemon(app.root)
+            )
             app.env.update(
                 ALBEDO_DAEMON=str(launcher),
                 ALBEDO_INSPECT="1",
@@ -132,9 +145,13 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertEqual(result["status"], "ok", result)
         return ast.literal_eval(result["value"])
 
+    # exclusive: boots with the zygote off
+    @exclusive
     def test_spare_process_name_changes_on_adoption(self):
         self.assert_adopted_name("0")
 
+    # exclusive: boots with the zygote on
+    @exclusive
     @unittest.skipUnless(sys.platform == "linux", "fork names use Linux prctl")
     def test_forked_process_name_changes_on_adoption(self):
         self.assert_adopted_name("1")
@@ -266,6 +283,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.value("await _browser.close()\ndel _page, _browser\n42")
         wait_until(lambda: not alive(pid), 15, "a closed browser pinned its kernel")
 
+    # exclusive: boots with a fake ssh on its PATH
+    @exclusive
     def test_open_remote_connection_survives_turn_end(self):
         self.boot(ssh=True)
         self.ready()
@@ -363,6 +382,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         ).stdout
         return int(parent) if "albedo_zygote.py" in command else None
 
+    # exclusive: boots with the zygote on and edits the bundle
+    @exclusive
     def test_zygote_forks_spares_and_is_recycled_after_a_bundle_edit(self):
         self.boot(zygote="1")
         [spare] = self.ready()
@@ -380,6 +401,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(zygote), 15, "the stale zygote outlived its bundle"
         )
 
+    # exclusive: boots with the zygote on
+    @exclusive
     def test_opens_past_the_spares_fork_from_the_zygote(self):
         self.boot(zygote="1")
         [spare] = self.ready()
@@ -404,12 +427,16 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             pids.append(ast.literal_eval(result["value"]))
         self.assertEqual(set(pids), {zygote})
 
+    # exclusive: boots with no spares
+    @exclusive
     def test_an_empty_pool_uses_a_cold_kernel(self):
         self.boot(spares=0)
         pid = self.value("import os\nos.getpid()")
         self.assertTrue(alive(pid))
         self.assertEqual(self.spare_pids(), set())
 
+    # exclusive: edits the bundle
+    @exclusive
     def test_a_changed_bundle_is_not_adopted(self):
         self.boot()
         before = self.ready()
@@ -426,6 +453,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             "the stale spare survived its rejected adoption",
         )
 
+    # exclusive: boots with the zygote off and restarts
+    @exclusive
     def test_replacing_a_record_keeps_the_old_kernel_owned_until_reaped(self):
         self.boot(zygote="0")
         self.ready()
@@ -447,6 +476,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(adopted), 20, "the replaced kernel was never reaped"
         )
 
+    # exclusive: boots with no spares and restarts
+    @exclusive
     def test_startup_recovers_only_unrecorded_matching_kernel_identities(self):
         self.boot(spares=0)
         orphaned_session = self.session
@@ -499,6 +530,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertTrue(alive(stale), "a stale identity killed a live process")
         self.assertEqual(self.value("(os.getpid(), sentinel)"), (linked, 41))
 
+    # exclusive: boots with the zygote off and restarts
+    @exclusive
     def test_killed_daemon_stops_unadopted_spares(self):
         self.boot(zygote="0")
         ready = self.ready()

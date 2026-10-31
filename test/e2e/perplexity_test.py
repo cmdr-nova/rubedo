@@ -19,7 +19,17 @@ import urllib.parse
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from harness import Albedo, Provider, error, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    daemon_resource,
+    error,
+    exclusive,
+    exclusive_class,
+    operation_id,
+    python,
+    text,
+)
 
 MODEL = "openai/gpt-5.6-sol"
 
@@ -146,11 +156,11 @@ def scripting(replies):
     return reply
 
 
-@exclusive
+@exclusive_class
 class PerplexityTests(unittest.TestCase):
     def setUp(self):
-        self.search = FakeSearch()
-        self.addCleanup(self.search.close)
+        self.search = daemon_resource("search", FakeSearch)
+        self.search.requests.clear()
 
     def start(self, replies, *, key=True, prepare=None):
         provider = Provider(
@@ -368,6 +378,8 @@ class PerplexityTests(unittest.TestCase):
             any("choose another in /model" in text for text in errors), errors
         )
 
+    # exclusive: its profile has no key, unlike the class daemon's
+    @exclusive
     def test_a_saved_key_account_serves_the_agent_api(self):
         app, provider = self.start([text("keyed")], key=False)
         # The account's own endpoint is where a pinned key sends its requests.
@@ -401,6 +413,8 @@ class PerplexityTests(unittest.TestCase):
         self.assertEqual(listed, [MODEL, "perplexity/kimi-k3"])
         self.assertNotIn("sonar-retired", listed)
 
+    # exclusive: prepares its own web-search settings
+    @exclusive
     def test_search_answers_with_the_search_apis_sources(self):
         def prepare(app):
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))

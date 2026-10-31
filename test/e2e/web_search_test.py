@@ -16,7 +16,7 @@ import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, daemon_resource, exclusive_class, python, text
 
 COLLECTION = "/extensions/web-search/providers"
 
@@ -98,11 +98,11 @@ def last_output(app, session):
     return results[-1]["output"]
 
 
-@exclusive
+@exclusive_class
 class WebSearchTests(unittest.TestCase):
     def setUp(self):
-        self.exa = FakeExa()
-        self.addCleanup(self.exa.close)
+        self.exa = daemon_resource("exa", FakeExa)
+        self.exa.requests.clear()
 
     def start(self, cells):
         provider = scripting(cells)

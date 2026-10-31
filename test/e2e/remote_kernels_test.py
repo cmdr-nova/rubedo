@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -22,7 +23,15 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    exclusive_class,
+    operation_id,
+    python,
+    text,
+)
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -183,8 +192,9 @@ def wait_for(predicate, timeout=15, message="condition not met"):
 HOLD = "hold = run('sleep', '120')\n"
 
 
-# exclusive: sets daemon PATH for loopback SSH and local Python wrappers
-@exclusive
+# exclusive: sets daemon PATH for loopback SSH and local Python wrappers; each
+# test points the wrappers at a fake host of its own
+@exclusive_class
 class RemoteKernelTests(unittest.TestCase):
     remote_home: Path
     ssh_log: Path
@@ -206,9 +216,12 @@ class RemoteKernelTests(unittest.TestCase):
             return text("ok")
 
         def prepare(app):
-            root = app.root
-            self.remote_home = root / "remote-home"
-            self.remote_home.mkdir()
+            # The fake host's logs and switches are this test's; the
+            # wrappers on the daemon's PATH are rewritten to point here.
+            root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+            # The daemon remembers the host's home, so it stays the daemon's.
+            self.remote_home = app.root / "remote-home"
+            self.remote_home.mkdir(exist_ok=True)
             self.ssh_log = root / "ssh.log"
             self.local_signals = root / "local-signals.jsonl"
             self.down = root / "fakehost-down"
@@ -220,12 +233,12 @@ class RemoteKernelTests(unittest.TestCase):
             self.mux = root / "cm-muxed"
             real = shutil.which("python3") or sys.executable
             local, remote, old = (
-                root / "local-bin",
+                app.root / "local-bin",
                 root / "remote-bin",
                 root / "old-bin",
             )
             for directory in (local, remote, old):
-                directory.mkdir()
+                directory.mkdir(exist_ok=True)
             write(
                 local / "ssh",
                 FAKE_SSH.format(
@@ -249,8 +262,8 @@ class RemoteKernelTests(unittest.TestCase):
             )
             write(remote / "loginsh", LOGIN_SHELL)
             os.symlink(real, remote / "python3")
-            ssh_config = root / "user-home" / ".ssh"
-            ssh_config.mkdir()
+            ssh_config = app.root / "user-home" / ".ssh"
+            ssh_config.mkdir(exist_ok=True)
             (ssh_config / "config").write_text(
                 "Host configured-box\n  User someone\nHost *\n  ServerAliveInterval 30\n"
                 "Include extra.conf\n"
@@ -264,8 +277,7 @@ class RemoteKernelTests(unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-        self.project = self.remote_home / "proj"
-        self.project.mkdir()
+        self.project = Path(tempfile.mkdtemp(prefix="proj-", dir=self.remote_home))
 
     def create(self, workspace):
         session = operation_id()
@@ -394,6 +406,8 @@ class RemoteKernelTests(unittest.TestCase):
 
     def test_remote_job_output_is_not_a_silently_shortened_patch(self):
         session = self.create(str(self.app.workspace))["id"]
+        spills = self.remote_home / ".albedo-remote" / "output"
+        earlier = set(spills.iterdir()) if spills.is_dir() else set()
         result = self.cell(
             session,
             r"""import sys
@@ -509,8 +523,7 @@ print('complete output preserved for all three job kinds')
         self.assertIn("refusals preserve destinations", result["output"])
         # Spills stay in the remote user's home: a shared /tmp directory another
         # user owns would refuse them all.
-        spills = self.remote_home / ".albedo-remote" / "output"
-        self.assertTrue(spills.is_dir() and any(spills.iterdir()), spills)
+        self.assertTrue(spills.is_dir() and set(spills.iterdir()) - earlier, spills)
 
     def test_job_spill_is_live_and_failures_preserve_artifacts(self):
         session = self.create(str(self.app.workspace))["id"]
@@ -618,6 +631,8 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(result["status"], "ok", result)
         self.assertIn("pruning verified", result["output"])
 
+    # exclusive: needs the daemon's first visit to the host
+    @exclusive
     def test_a_first_visit_says_it_is_copying_the_kernel(self):
         self.slow_stage.touch()  # each copy of the bundle takes 3 s
         session = self.create(f"fakehost:{self.project}")["id"]
@@ -704,7 +719,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertFalse((self.remote_home / ".albedo").exists())
 
         # The same project checked out here, linked: it reads the remote one.
-        checkout = self.app.root / "checkout"
+        checkout = self.project.parent / f"checkout-{self.project.name}"
         checkout.mkdir()
         local = self.create(str(checkout))["id"]
         merged = self.merge(checkout, remote)
@@ -713,7 +728,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertIn(f"[{remote}] memory.md:1: the gate runs", found["output"])
 
     def test_a_linked_remote_folder_is_checked_on_its_host(self):
-        checkout = self.app.root / "checkout"
+        checkout = self.project.parent / f"checkout-{self.project.name}"
         checkout.mkdir()
         self.create(str(checkout))
 
@@ -766,7 +781,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertNotIn(f"{present} (its folder is gone)", instructions)
 
     def test_linked_hosts_are_checked_side_by_side(self):
-        checkout = self.app.root / "quick-checkout"
+        checkout = self.project.parent / f"quick-checkout-{self.project.name}"
         checkout.mkdir()
         self.create(str(checkout))
 
@@ -795,10 +810,10 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual([row["host"]["state"] for row in rows], ["unreachable"] * 2)
 
     def test_a_remote_home_is_resolved_and_stored_absolute(self):
-        created = self.create("fakehost:~/proj")
+        created = self.create(f"fakehost:~/{self.project.name}")
         self.assertEqual(created["workspace"], f"fakehost:{self.project}")
         with self.assertRaises(urllib.error.HTTPError) as refused:
-            self.create("gone:~/proj")
+            self.create(f"gone:~/{self.project.name}")
         self.assertEqual(refused.exception.code, 503)
         self.assertIn("Connection refused", refused.exception.read().decode())
 
@@ -875,8 +890,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         job_pids = processes("sleep 7777")
         self.assertTrue(job_pids)
         remote_pids.update(job_pids)
-        elsewhere = self.remote_home / "elsewhere"
-        elsewhere.mkdir()
+        elsewhere = Path(tempfile.mkdtemp(prefix="elsewhere-", dir=self.remote_home))
         with self.app.api(f"/sessions/{session}?view=configuration") as response:
             response.read()
             revision = response.headers["ETag"]
@@ -1241,7 +1255,7 @@ print('fallback stdin, output, and exit status preserved')
             )
 
     def make_tree(self, name):
-        tree = self.remote_home / name
+        tree = self.remote_home / f"{name}-{self.project.name}"
         (tree / "src" / "deep").mkdir(parents=True)
         (tree / "docs").mkdir()
         (tree / "src" / "main.py").write_text("print('hi')\n" * 40)
@@ -1284,7 +1298,7 @@ print('fallback stdin, output, and exit status preserved')
         # A ~ path lists the remote home.
         listed = self.browse("fakehost:~")
         self.assertEqual(listed["directory"], f"fakehost:{self.remote_home}")
-        self.assertIn("proj", [entry["name"] for entry in listed["items"]])
+        self.assertIn(self.project.name, [entry["name"] for entry in listed["items"]])
 
     def read_file(self, session, path):
         query = urllib.parse.urlencode({"path": path})
