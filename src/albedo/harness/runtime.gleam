@@ -26,6 +26,7 @@ import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/openai_api/types
 import albedo/shared
+import albedo/startup
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
@@ -171,7 +172,10 @@ pub fn observe_loaded(
 }
 
 pub fn start(database: String) -> Result(Runtime, actor.StartError) {
-  start_with_config(database, extensions.defaults())
+  start_with_config(
+    database,
+    startup.measure("extension declarations", extensions.defaults),
+  )
 }
 
 pub fn start_with_extensions(
@@ -198,17 +202,21 @@ pub fn start_with_config(
   actor.new_with_initialiser(60_000, fn(subject) {
     runtime_state.label("albedo_runtime", database)
     use ledger <- result.try(
-      store.start(
-        database,
-        "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
-      )
+      startup.measure("open connections", fn() {
+        store.start(
+          database,
+          "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
+        )
+      })
       |> result.map_error(fn(error) {
         "could not open storage: " <> string.inspect(error)
       }),
     )
     // A failed install still owns the ledger: close it before the error escapes.
     use installation <- result.try(
-      extension.install(installed, default_enabled, ledger)
+      startup.measure("extensions", fn() {
+        extension.install(installed, default_enabled, ledger)
+      })
       |> result.map_error(fn(error) {
         store.close(ledger)
         error

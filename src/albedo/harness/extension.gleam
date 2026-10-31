@@ -19,6 +19,7 @@ import albedo/harness/settings
 import albedo/harness/settings/declared as declared_settings
 import albedo/harness/web_search
 import albedo/openai_api/types
+import albedo/startup
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process
@@ -493,7 +494,10 @@ pub fn install(
       protect.guarded(fn() {
         list.try_each(extension.plugins, fn(plugin) {
           case plugin {
-            StartupPlugin(start) -> start(ledger)
+            StartupPlugin(start) ->
+              startup.measure("startup " <> extension.name, fn() {
+                start(ledger)
+              })
             _ -> Ok(Nil)
           }
         })

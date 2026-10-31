@@ -2,6 +2,7 @@
 
 import albedo/actor_call
 import albedo/clock
+import albedo/startup
 
 import albedo/daemon/acp
 import albedo/daemon/agents
@@ -470,7 +471,11 @@ pub fn prepare_storage(
     }),
   )
   let initialise = fn() {
-    use _ <- result.try(conversation.initialise(ledger))
+    use _ <- result.try(
+      startup.measure("conversation schema", fn() {
+        conversation.initialise(ledger)
+      }),
+    )
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
     family.initialise(ledger)
@@ -485,11 +490,23 @@ pub fn prepare_storage(
     <> "/backups/albedo-before-image-store-"
     <> int.to_string(usage.now())
     <> ".sqlite"
-  use moved <- result.try(migrations.run(runtime.ledger(host), backup))
-  use upgraded <- result.try(runtime.migrate(host, backup))
+  use moved <- result.try(
+    startup.measure("core data migrations", fn() {
+      migrations.run(runtime.ledger(host), backup)
+    }),
+  )
+  use upgraded <- result.try(
+    startup.measure("extension data migrations", fn() {
+      runtime.migrate(host, backup)
+    }),
+  )
   // Before anything reattaches: kernels another daemon booted stay its own.
   use disowned <- result.try(link.disown(runtime.ledger(host)))
-  use _ <- result.try(python.recover_staged(runtime.ledger(host)))
+  use _ <- result.try(
+    startup.measure("recover staged", fn() {
+      python.recover_staged(runtime.ledger(host))
+    }),
+  )
   list.each(upgraded, fn(migration) {
     case migration.1 {
       0 -> Nil
@@ -517,7 +534,11 @@ pub fn prepare_storage(
         <> " transcript rows",
       )
   }
-  case credentials.migrate(config.home, int.to_string(usage.now())) {
+  case
+    startup.measure("credentials migration", fn() {
+      credentials.migrate(config.home, int.to_string(usage.now()))
+    })
+  {
     Ok([]) -> Nil
     Ok(moved) ->
       io.println(
@@ -532,10 +553,11 @@ pub fn prepare_storage(
       conversation.assign_provider(runtime.ledger(host), provider.name)
     Error(_) -> Ok(Nil)
   })
-  use _ <- result.try(session_preferences.migrate(
-    config.home,
-    runtime.inventory(host),
-  ))
+  use _ <- result.try(
+    startup.measure("preference migration", fn() {
+      session_preferences.migrate(config.home, runtime.inventory(host))
+    }),
+  )
   Ok(Nil)
 }
 

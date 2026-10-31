@@ -71,6 +71,20 @@ exits restart it after a doubling pause: `Always` for the daemon's own port,
 `Bounded(attempts, stopped)` for the webhook intake, which stops and runs
 `stopped` after that many failed starts in a row.
 
+## boot timing
+
+`ALBEDO_BOOT_TIMING=1` adds monotonic elapsed milliseconds to the daemon log
+for home setup, code preservation, extension declarations, storage connections,
+extension installation and startup workers, core storage, migrations, services,
+build identity and readiness publication.
+Each line includes its finish time in epoch milliseconds. Nested stages overlap;
+do not sum a parent with its children.
+`test/manual/boot_probe.py <snapshot-launcher> <output.json> [repetitions]`
+measures fresh and existing empty homes through discovery-file publication, with
+spares and code preload disabled. Wrap it in `test/manual/stress.py` to compare
+CPU and fsync load. Its wall time includes VM and application startup before
+Gleam main; the stage timers do not.
+
 ## local CLI startup
 
 `cli/internal/localdaemon` serializes launchers with `launcher.lock`; the daemon

@@ -23,6 +23,7 @@ import albedo/harness/credentials
 import albedo/harness/extension
 import albedo/harness/runtime
 import albedo/harness/usage_feed
+import albedo/startup
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -58,7 +59,9 @@ pub fn start(
   // that owns it stays linked to the daemon; everything above it is supervised.
   io.println("startup: opening storage and installing extensions")
   use host <- result.try(
-    runtime.start(config.home <> "/albedo.sqlite")
+    startup.measure("runtime", fn() {
+      runtime.start(config.home <> "/albedo.sqlite")
+    })
     |> result.map_error(fn(error) {
       case error {
         actor.InitFailed(reason) -> "could not start runtime: " <> reason
@@ -70,8 +73,13 @@ pub fn start(
     }),
   )
   io.println("startup: preparing core storage")
-  use _ <- result.try(registry.prepare_storage(config, host))
+  use _ <- result.try(
+    startup.measure("core storage", fn() {
+      registry.prepare_storage(config, host)
+    }),
+  )
   io.println("startup: starting services")
+  let services_began = clock.monotonic_ms()
   active_output.maintenance(config.home)
   let name = process.new_name("albedo_registry")
   use _ <- result.try(
@@ -127,6 +135,7 @@ pub fn start(
       intake_route(config, registry, boundary, _),
     ),
   )
+  startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
 }
@@ -709,7 +718,8 @@ fn daemon_route(
 }
 
 pub fn main() -> Nil {
-  let assert Ok(#(home, token)) = defaults()
+  startup.finished("main entry", clock.monotonic_ms())
+  let assert Ok(#(home, token)) = startup.measure("defaults", defaults)
   let config =
     Config(
       home,
@@ -723,13 +733,13 @@ pub fn main() -> Nil {
     )
   // Pressure is known from the first kernel, not from the first sweep.
   set_kernel_budget(config.budget_kb)
-  case claim_home(home) {
+  case startup.measure("home lock", fn() { claim_home(home) }) {
     Ok(_) -> Nil
     Error(sqlight.SqlightError(code: sqlight.Busy, ..))
     | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) -> refuse_home(home)
     Error(error) -> panic as error.message
   }
-  preserve_code(home)
+  startup.measure("preserve code", fn() { preserve_code(home) })
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case
     start(
@@ -744,7 +754,11 @@ pub fn main() -> Nil {
   // Before readiness, so a client that sees the daemon can already inspect it.
   inspect(home)
   watch_stalls()
-  let assert Ok(_) = ready(home, port, webhook_port, token)
+  let _ = startup.measure("build digest", build_digest)
+  let assert Ok(_) =
+    startup.measure("publish readiness", fn() {
+      ready(home, port, webhook_port, token)
+    })
   // A failed disk snapshot falls back to background preloading.
   preload_code()
   watch_parent(env("ALBEDO_PARENT_PID"))
