@@ -58,7 +58,7 @@ func (a *ACPConnection) SetModel(ctx context.Context, id, value string) (ACPMode
 	if provider+"/"+model != value {
 		return ACPModels{}, &daemon.APIError{StatusCode: 400, Code: "model_unavailable", Message: "The selected provider is no longer configured; resume to refresh models"}
 	}
-	if err := switchModel(ctx, a.connection, id, modelChoice{provider, model}, a.token); err != nil {
+	if err = switchModel(ctx, a.connection, id, modelChoice{provider, model}, a.token); err != nil {
 		return ACPModels{}, err
 	}
 	models, err := a.Models(ctx)
