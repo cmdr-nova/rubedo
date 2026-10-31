@@ -81,8 +81,7 @@ pub fn publish(
   }
 }
 
-/// Ordinary sessions do not depend on the attachment actor. ACP sessions keep
-/// the publication fence until an editor reattach successfully reloads it.
+/// ACP turns require their editor overlay, not a live writer attachment.
 pub fn ready(
   ledger: store.Store,
   id: String,
@@ -91,11 +90,17 @@ pub fn ready(
   use marker <- result.try(conversation.acp_marker(ledger, id))
   case marker, enabled {
     None, _ | _, False -> Ok(Nil)
-    Some(_), True ->
-      case acp_attachments.read(id).0.reload_pending {
-        True -> Error("overlay_installed_reload_failed")
-        False -> Ok(Nil)
+    Some(identities), True -> {
+      let #(view, overlay) = acp_attachments.read(id)
+      case view.readiness, overlay {
+        acp_attachments.ReattachRequired, _ ->
+          Error("overlay_reattach_required")
+        _, None if identities != "[]" -> Error("overlay_reattach_required")
+        acp_attachments.ReloadPending, _ ->
+          Error("overlay_installed_reload_failed")
+        acp_attachments.Ready, _ -> Ok(Nil)
       }
+    }
   }
 }
 
@@ -114,10 +119,7 @@ pub fn resolve_overlay(
         None -> Ok(None)
         Some(identities) ->
           case acp_attachments.read(id).1 {
-            None if identities != "[]" ->
-              Error(
-                "the editor's MCP servers are missing after a restart; resume the session from the editor",
-              )
+            None if identities != "[]" -> Error("overlay_reattach_required")
             overlay -> Ok(overlay)
           }
       }

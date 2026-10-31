@@ -989,6 +989,12 @@ pub fn failure(code: String) -> Failure {
   case code {
     "active_output_unavailable" ->
       Failure(503, code, "unfinished output is unavailable")
+    "overlay_reattach_required" ->
+      Failure(
+        409,
+        code,
+        "the editor MCP overlay was lost after a restart; resume from the editor to resupply it",
+      )
     "overlay_installed_reload_failed" ->
       Failure(
         409,

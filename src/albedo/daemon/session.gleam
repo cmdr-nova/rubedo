@@ -1505,7 +1505,8 @@ fn handle(
         True, Ok(_) -> admit_operation(state, operation, submission, reply)
       }
     PublishACPOverlay(digest, generation, candidate, reply) -> {
-      let pending = acp_attachments.read(state.info.id).0.reload_pending
+      let pending =
+        acp_attachments.read(state.info.id).0.readiness != acp_attachments.Ready
       case
         candidate,
         pending,
@@ -1534,15 +1535,19 @@ fn handle(
             Ok(_) -> {
               let #(state, outcome) =
                 session_extensions.reload(state, "editor MCP overlay replaced")
-              answer(
-                state,
-                reply,
-                outcome
-                  |> result.map(fn(_) {
-                    acp_attachments.reloaded(state.info.id)
-                  })
-                  |> result.map_error(acp_session.ReloadFailed),
-              )
+              case outcome {
+                Ok(_) -> {
+                  acp_attachments.reloaded(state.info.id)
+                  process.send(state.self, StartQueued)
+                  answer(
+                    session_state.State(..state, blocked_until: 0),
+                    reply,
+                    Ok(Nil),
+                  )
+                }
+                Error(reason) ->
+                  answer(state, reply, Error(acp_session.ReloadFailed(reason)))
+              }
             }
           }
         }

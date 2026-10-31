@@ -1507,8 +1507,10 @@ paths:
         attachment stay as they were). 503 overlay_installed_reload_failed means publication succeeded but
         runtime reload failed; the replacement remains installed. 503 overlay_update_uncertain means
         publication or reload was not confirmed within 15 seconds and may still complete. An identical
-        reattach retries a failed reload. With editor-mcp enabled, turns wait for a successful editor reattach; new ACP prompts receive
-        409 overlay_installed_reload_failed before admission.
+        reattach retries a failed reload. With editor-mcp enabled, publication awaiting reload blocks turns
+        with 409 overlay_installed_reload_failed. A missing required overlay after restart blocks turns
+        with 409 overlay_reattach_required; the editor must resume and resupply its servers.
+        An empty overlay permits daemon-driven turns after daemon restart, but old editor tokens are invalid.
         Failed setup releases a newly acquired lease
         and retains a preexisting same-token lease. An empty list removes only the editor overlay.
       parameters:

@@ -744,14 +744,7 @@ class AcpOverlayTest(unittest.TestCase):
             )
         )
 
-    def test_disabled_editor_mcp_does_not_block_mail_after_restart(self):
-        session, _ = self.editor.create(servers=[fake_server()])
-        path = self.app.home / "extensions.json"
-        settings = json.loads(path.read_text()) if path.exists() else {}
-        settings.setdefault("enabled", {})["editor-mcp"] = False
-        path.write_text(json.dumps(settings))
-        self.app.restart()
-
+    def send_fixture_mail(self, session):
         def script(request):
             inputs = request.get("input", [])
             if any(item.get("type") == "function_call_output" for item in inputs):
@@ -764,6 +757,68 @@ class AcpOverlayTest(unittest.TestCase):
         sender = self.app.session()
         self.app.prompt(sender, "send fixture mail").close()
         self.app.idle(sender)
+        return sender
+
+    def test_missing_overlay_blocks_mail_until_the_editor_reattaches(self):
+        session, _ = self.editor.create(servers=[fake_server()])
+        self.app.restart()
+        self.send_fixture_mail(session)
+        wait_until(
+            lambda: (
+                "overlay_reattach_required"
+                in json.dumps(session_read(self.app, session)["activity"])
+            ),
+            15,
+            "missing overlay to require editor reattachment",
+        )
+        self.assertEqual(self.app.history(session)["items"], [])
+        self.editor.attach(session, servers=[fake_server()])
+        wait_until(
+            lambda: any(
+                row["kind"] == "assistant" for row in self.app.history(session)["items"]
+            ),
+            15,
+            "pending mail to run after editor reattachment",
+        )
+
+    def test_empty_overlay_accepts_mail_after_restart_without_reattachment(self):
+        session, _ = self.editor.create()
+        self.app.restart()
+        self.assertEqual(attachment_state(self.app, session), "detached")
+        refused(
+            self,
+            lambda: self.editor.prompt(
+                session, [{"type": "text", "text": "stale editor prompt"}]
+            ),
+            409,
+            "attachment_lost",
+        )
+
+        sender = self.send_fixture_mail(session)
+        try:
+            wait_until(
+                lambda: any(
+                    row["kind"] == "assistant"
+                    for row in self.app.history(session)["items"]
+                ),
+                15,
+                "mail turn to finish with an empty editor overlay",
+            )
+        except AssertionError:
+            self.fail(
+                f"recipient activity: {session_read(self.app, session)['activity']}; "
+                f"sender history: {self.app.history(sender)}"
+            )
+
+    def test_disabled_editor_mcp_does_not_block_mail_after_restart(self):
+        session, _ = self.editor.create(servers=[fake_server()])
+        path = self.app.home / "extensions.json"
+        settings = json.loads(path.read_text()) if path.exists() else {}
+        settings.setdefault("enabled", {})["editor-mcp"] = False
+        path.write_text(json.dumps(settings))
+        self.app.restart()
+
+        self.send_fixture_mail(session)
         wait_until(
             lambda: any(
                 row["kind"] == "assistant" for row in self.app.history(session)["items"]

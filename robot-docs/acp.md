@@ -48,7 +48,9 @@ Commands run directly, without a shell, in the session workspace. Literal enviro
 
 Servers must initialize and finish discovery before publication. Preparation failure returns `409 mcp_overlay_failed` without changing the previous overlay. After confirmed publication, reload failure returns `503 overlay_installed_reload_failed` and keeps the replacement installed. An unanswered publication returns `503 overlay_update_uncertain`; installation may still complete. An identical reattach reconciles or retries reload. Active turns accept only identical overlays.
 
-With editor MCP enabled, publication awaiting reload blocks execution; new prompts are refused before admission. Daemon or attachment-owner restart requires reattachment even for an empty overlay. Disabling editor MCP removes that execution dependency. Empty configuration removes only the editor overlay.
+With editor MCP enabled, publication awaiting reload blocks execution; new prompts are refused before admission. A daemon restart drops editor ownership: old editor prompts fail with `attachment_lost`, and other clients still cannot submit prompts. Mail, schedules, and job wakes may run without an editor attachment when the durable overlay is empty. A nonempty overlay lost at restart blocks those turns with `overlay_reattach_required`; the editor must resume and resupply its servers. A successful reattachment reload resumes blocked inputs immediately. Interrupted ACP prompts are never replayed. Disabling editor MCP removes the overlay execution dependency. Empty configuration removes only the editor overlay.
+
+`acp_attachments` tracks `Ready`, `ReloadPending`, and `ReattachRequired` separately. Its module-keyed VM-lifetime started bit distinguishes daemon startup from a supervised attachment-owner restart. A fresh daemon has no cached editor tools, so an absent empty overlay is ready. An attachment-owner restart can leave cached runtimes alive, so even an empty overlay requires reattachment and reload before execution. Failed publication reloads retain `ReloadPending` and report `overlay_installed_reload_failed`.
 
 ## Implementation
 

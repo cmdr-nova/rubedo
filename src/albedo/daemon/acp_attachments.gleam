@@ -9,6 +9,7 @@ import albedo/actor_call
 import albedo/clock
 import albedo/daemon/acp
 import gleam/dict.{type Dict}
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -24,9 +25,15 @@ pub type Lease {
   Lease(heartbeat_ms: Int, lease_ms: Int)
 }
 
+pub type Readiness {
+  Ready
+  ReloadPending
+  ReattachRequired
+}
+
 /// The attachment as other clients see it.
 pub type View {
-  View(attached: Bool, reload_pending: Bool)
+  View(attached: Bool, readiness: Readiness)
 }
 
 /// Each tuple is a server name, configuration fingerprint, and encoded catalogue.
@@ -54,12 +61,12 @@ type Entry {
   Entry(
     attachment: Option(Attachment),
     overlay: Option(Overlay),
-    reload_pending: Bool,
+    readiness: Readiness,
   )
 }
 
 type State {
-  State(entries: Dict(String, Entry))
+  State(entries: Dict(String, Entry), default_readiness: Readiness)
 }
 
 pub opaque type Message {
@@ -102,8 +109,23 @@ fn subject() -> Subject(Message) {
   process.named_subject(name())
 }
 
+@external(erlang, "persistent_term", "get")
+fn started(key: #(String, String), default: Bool) -> Bool
+
+@external(erlang, "persistent_term", "put")
+fn mark_started(key: #(String, String), value: Bool) -> Atom
+
 pub fn start() -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  actor.new(State(dict.new()))
+  let key = #("albedo_acp_attachments", "started")
+  // Cached runtimes survive this actor's restart, but never a new daemon VM.
+  let default_readiness = case started(key, False) {
+    True -> ReattachRequired
+    False -> {
+      let _ = mark_started(key, True)
+      Ready
+    }
+  }
+  actor.new(State(dict.new(), default_readiness))
   |> actor.on_message(handle)
   |> actor.named(name())
   |> actor.start
@@ -147,7 +169,7 @@ pub fn holds(session: String, digest: acp.Digest) -> Bool {
 /// The attachment and the overlay the daemon holds for the session.
 pub fn read(session: String) -> #(View, Option(Overlay)) {
   call(Read(session, _))
-  |> result.unwrap(#(View(False, True), None))
+  |> result.unwrap(#(View(False, ReattachRequired), None))
 }
 
 /// The accepted overlay remains fenced across session-actor crashes until reload succeeds.
@@ -266,8 +288,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Read(session, reply) -> {
       let entry = entry(state, session)
       let view = case entry.attachment {
-        Some(held) if held.deadline > now -> View(True, entry.reload_pending)
-        _ -> View(False, entry.reload_pending)
+        Some(held) if held.deadline > now -> View(True, entry.readiness)
+        _ -> View(False, entry.readiness)
       }
       reply_with(state, reply, #(view, entry.overlay))
     }
@@ -291,7 +313,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
             put(
               state,
               session,
-              Entry(..entry, reload_pending: True, overlay: case servers {
+              Entry(..entry, readiness: ReloadPending, overlay: case servers {
                 [] -> None
                 _ -> Some(overlay)
               }),
@@ -306,15 +328,13 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Reloaded(session) ->
       case dict.get(state.entries, session) {
         Ok(entry) ->
-          actor.continue(put(
-            state,
-            session,
-            Entry(..entry, reload_pending: False),
-          ))
+          actor.continue(put(state, session, Entry(..entry, readiness: Ready)))
         Error(_) -> actor.continue(state)
       }
     Forget(session) ->
-      actor.continue(State(entries: dict.delete(state.entries, session)))
+      actor.continue(
+        State(..state, entries: dict.delete(state.entries, session)),
+      )
     SaveCatalogue(session, revision, server, fingerprint, catalogue) -> {
       let entry = entry(state, session)
       case entry.overlay {
@@ -351,11 +371,12 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 }
 
 fn entry(state: State, session: String) -> Entry {
-  dict.get(state.entries, session) |> result.unwrap(Entry(None, None, True))
+  dict.get(state.entries, session)
+  |> result.unwrap(Entry(None, None, state.default_readiness))
 }
 
 fn put(state: State, session: String, entry: Entry) -> State {
-  State(entries: dict.insert(state.entries, session, entry))
+  State(..state, entries: dict.insert(state.entries, session, entry))
 }
 
 fn live(entry: Entry, digest: acp.Digest, now: Int) -> Option(Attachment) {
