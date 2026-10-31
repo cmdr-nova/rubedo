@@ -108,8 +108,9 @@ daemon code reads priv through it, never through `code:priv_dir(albedo)`.
 
 After readiness, a short-lived worker loads only the modules observed during a
 first text turn on Chat Completions and Responses. `priv/boot-modules.txt` is the
-union recorded by `test/manual/record_boot_modules.py`; the daemon E2E suite
-allows at most three newly loaded modules outside that list. This warm adds
+union recorded by `test/manual/record_boot_modules.py`, plus timing-sensitive
+maintenance and active-output modules retained from earlier recordings. The daemon
+E2E suite allows at most three newly loaded modules outside that list. This warm adds
 about 2.5 MiB of code, replacing the first turn's approximately 100 ms cold-load
 penalty. Other modules stay lazy. The worker runs at low priority and yields between
 two-module batches; readiness and requests never wait for it.

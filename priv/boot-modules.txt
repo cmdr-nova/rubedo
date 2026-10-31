@@ -44,9 +44,11 @@ albedo@harness@cache_ttl
 albedo@harness@capabilities
 albedo@harness@capability_catalog
 albedo@harness@extension@composition
+albedo@harness@extensions@openai@fast
 albedo@harness@extensions@python@place
 albedo@harness@extensions@schedule@service
 albedo@harness@extensions@skills@catalog
+albedo@harness@extensions@skills@service
 albedo@harness@extensions@work@service
 albedo@harness@hook
 albedo@harness@instruction_files
@@ -83,7 +85,6 @@ albedo_images
 albedo_key_accounts
 albedo_location
 albedo_memory
-albedo_mistral
 albedo_models
 albedo_native
 albedo_openai
@@ -95,7 +96,6 @@ albedo_runtime_catalog
 albedo_sessions
 albedo_settings_read
 albedo_sse_bytes
-base64
 dict
 gleam@crypto
 gleam@set
