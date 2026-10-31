@@ -7,6 +7,27 @@
  * The fallbacks here are the defaults, madoromi's spring
  * (https://madoromi.moonwit.ch/), for the first paint.
  */
+/*
+ * Every layer one component stacks against another, back to front. A window
+ * is a stacking context of its own, so the z-indexes inside it (its header,
+ * composer, menus) only order its own parts and never reach these. The board
+ * is one too, so its layers never meet the app's.
+ */
+:root {
+  /* on the board */
+  --z-window: 0;
+  --z-tethers: 1;
+  --z-floats: 2;
+  --z-window-menu: 3;
+  --z-board-controls: 4;
+  /* over the board */
+  --z-peek: 20;
+  --z-zen: 40;
+  --z-pane: 50;
+  --z-docking: 60;
+  --z-palette: 100;
+}
+
 :root {
   color-scheme: light;
   --seed-bg: #f6eff8;
@@ -50,6 +71,11 @@
   --shadow: 0 1px 2px color-mix(in oklab, var(--shade) 7%, transparent), 0 10px 28px -8px color-mix(in oklab, var(--shade) 16%, transparent);
   --shadow-raised: 0 2px 4px color-mix(in oklab, var(--shade) 8%, transparent), 0 22px 48px -12px color-mix(in oklab, var(--shade) 26%, transparent);
   --shadow-lg: 0 4px 12px color-mix(in oklab, var(--shade) 9%, transparent), 0 32px 72px -16px color-mix(in oklab, var(--shade) 34%, transparent);
+  /* A section's ground: sunk below the board, a tray its windows sit in, and a step toward `--section-lift` for each section round it (`--depth`). */
+  --section-base: 9%;
+  --section-lift: #000;
+  --section-step: 5%;
+  --section-sunk: inset 0 1px 3px color-mix(in oklab, var(--shade) 14%, transparent);
   /* Text size, as ratios of the 13px base: every font size reads through one.
      The canvas follows the chrome unless the settings give it its own size. */
   --ui-scale: 1;
@@ -83,6 +109,11 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --shadow-raised: 0 2px 4px rgb(0 0 0 / 0.45), 0 24px 56px -12px rgb(0 0 0 / 0.75);
   --shadow-lg: 0 4px 12px rgb(0 0 0 / 0.5), 0 32px 80px -16px rgb(0 0 0 / 0.8);
+  /* Near black every step darker looks the same, so in the dark a section in a section lifts. */
+  --section-base: 38%;
+  --section-lift: var(--text);
+  --section-step: 10%;
+  --section-sunk: inset 0 1px 3px rgb(0 0 0 / 0.45);
   --rail-stripe: color-mix(in oklab, var(--rail), var(--shade) calc(19% * var(--k)));
   --open-tint: color-mix(in oklab, var(--rail), var(--accent) 18%);
 }
@@ -219,4 +250,18 @@ input:focus-visible,
   overflow: hidden;
   border-radius: 12px;
   box-shadow: var(--shadow);
+}
+
+/* A section's frame, in the tiles (tiles/TileView.svelte) or a group on a canvas (nodes/SlotNode.svelte):
+   a tray sunk below the board, and one step on for each section round it. */
+.tray {
+  background: color-mix(in oklab, color-mix(in oklab, var(--bg), #000 var(--section-base)), var(--section-lift) calc(var(--depth, 0) * var(--section-step)));
+  border-radius: 16px;
+  box-shadow: var(--section-sunk);
+}
+/* A section in a section is edged too: its step alone is slight. */
+.tray.nested {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--text) 14%, transparent),
+    var(--section-sunk);
 }

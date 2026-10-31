@@ -1,36 +1,54 @@
 <script lang="ts">
-  import { anchorPoint, pick, selectionLines, targetBox, targetLines, textRange, textTarget } from './anchors';
-  import { chipForWindow, type Board, type NoteWindow } from './board.svelte';
+  import { anchorPoint, intersect, pick, selectionLines, showTarget, targetBox, targetLines, textRange, textTarget } from './anchors';
+  import { chipForWindow, slotOf, type Board, type NoteWindow, type Target } from './board.svelte';
   import { selection, tying } from './tie.svelte';
 
   // The lines from notes to what they are about. Targets live inside windows
   // that scroll and redraw on their own, so the lines are measured in screen
-  // space every frame while any note is tied, and drawn over the canvas.
+  // space, frame by frame while anything could have moved them, and drawn
+  // over the canvas.
   let { board }: { board: Board } = $props();
   let element = $state<SVGSVGElement>();
+  // Notes lie over the lines: each note's box is cut out of them, drawn by a
+  // mask and, for the lines a click follows, clipped too, since a mask still
+  // takes the pointer.
+  const uid = $props.id();
+  let holes = $state.raw<Box[]>([]);
   // Each tie is a line and, where its target is a passage, a tint over it,
   // so a note and what it is about read as one even with several on screen.
   // The note in hand (selected or under the pointer) draws strongest.
   type Box = { x: number; y: number; width: number; height: number };
-  let paths = $state<{ id: string; d: string; sent: boolean; lit: boolean; box: Box | null; lines: Box[] | null }[]>([]);
-  let chipPaths = $state<{ id: string; d: string }[]>([]);
-  let preview = $state<string | null>(null);
+  // A note out of its canvas's view draws its line from the canvas's edge;
+  // several whose lines would lie on one another draw one, counted at that
+  // edge (`ids`, `count`). A line fades the further its passage is scrolled
+  // out of sight, against all there is to scroll (`fade`), and lines that end
+  // on one spot, their passages scrolled away, count there (`piles`); a
+  // click on the count scrolls to the nearest of them. A click on a line
+  // from the canvas's edge shows its notes and scrolls to the nearest of
+  // their passages too (`passages`).
+  type Point = { x: number; y: number };
+  let paths = $state.raw<{ id: string; d: string | null; dot: Point; sent: boolean; lit: boolean; away: boolean; fade: number; ids: string[]; passages: Passage[]; count: Point | null; box: Box | null; lines: Box[] | null }[]>([]);
+  type Passage = { target: Target; far: number };
+  type Pile = Point & { away: Passage[] };
+  let piles = $state.raw<Pile[]>([]);
+  let chipPaths = $state.raw<{ id: string; d: string }[]>([]);
+  let preview = $state.raw<string | null>(null);
   // While a tie is drawn, what it would land on.
-  let landing = $state<{ x: number; y: number; width: number; height: number; window: boolean } | null>(null);
+  let landing = $state.raw<{ x: number; y: number; width: number; height: number; window: boolean } | null>(null);
 
   // Which note the pointer is over, read from the canvas rather than asked of each note.
   let hovered = $state<string | null>(null);
   $effect(() => {
     const over = (event: PointerEvent) => {
-      hovered = (event.target as Element | null)?.closest<HTMLElement>('.svelte-flow__node-note')?.dataset.id ?? null;
+      hovered = (event.target as Element | null)?.closest<HTMLElement>('.window-slot[data-type="note"]')?.dataset.id ?? null;
     };
     document.addEventListener('pointerover', over);
     return () => document.removeEventListener('pointerover', over);
   });
 
-  const tied = $derived(board.nodes.filter((node): node is NoteWindow => node.type === 'note' && !!node.data.target));
+  const tied = $derived(board.list.filter((node): node is NoteWindow => node.type === 'note' && !!node.data.target));
   const chipTied = $derived(
-    board.nodes.flatMap((node) => {
+    board.list.flatMap((node) => {
       if (node.type === 'note' || !node.data.parent) return [];
       const kind = chipForWindow(node);
       if (!kind || !board.hasChip(node.data.parent, kind)) return [];
@@ -58,7 +76,7 @@
   // about exactly that. The page an artifact shows reports its own
   // selection through its bridge (artifacts.svelte.ts).
   let pressed = false;
-  let offer = $state<{ x: number; y: number } | null>(null);
+  let offer = $state.raw<{ x: number; y: number } | null>(null);
   // When the current selection first appeared: the note button waits for it
   // to settle, so it is never under the pointer the moment a drag ends.
   let offerSince: number | null = null;
@@ -108,21 +126,89 @@
     if (chosen.range) document.getSelection()?.removeAllRanges();
   }
 
+  /** How far a line goes on into a window past its edge, toward the passage. */
+  const STUB = 14;
+  /** About as wide as the selection's note button. */
+  const PILL = 72;
+  /** Past every edge the lines can reach: the bounds of the notes' mask. */
+  const FAR = 100_000;
+
   function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
     const bend = Math.max(24, Math.abs(b.x - a.x) / 2);
     const direction = b.x >= a.x ? 1 : -1;
     return `M${a.x} ${a.y} C${a.x + bend * direction} ${a.y} ${b.x - bend * direction} ${b.y} ${b.x} ${b.y}`;
   }
 
-  function noteEnd(id: string, toward: number) {
-    const rect = document.querySelector(`.svelte-flow__node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect();
-    if (!rect) return null;
-    return { x: toward < rect.left + rect.width / 2 ? rect.left : rect.right, y: rect.top + 16 };
+  function overlaps(a: DOMRect, b: DOMRect | undefined) {
+    return !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   }
 
+  /**
+   * Where a note's line leaves it. A note panned out of its canvas's view is
+   * reached at the canvas's edge (`away`): the edge facing what the line goes
+   * to when that is outside the canvas, level with it, so the line never
+   * crosses the canvas; else the edge nearest the note.
+   */
+  function noteEnd(id: string, toward: { x: number; y: number }) {
+    const { rect, view } = measure(id) ?? {};
+    if (!rect) return null;
+    const x = toward.x < rect.left + rect.width / 2 ? rect.left : rect.right;
+    const y = rect.top + 16;
+    if (!view || (x >= view.left && x <= view.right && y >= view.top && y <= view.bottom)) return { x, y, away: false };
+    const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+    if (toward.x < view.left || toward.x > view.right) return { x: clamp(toward.x, view.left, view.right), y: clamp(toward.y, view.top + 16, view.bottom - 16), away: true };
+    if (toward.y < view.top || toward.y > view.bottom) return { x: clamp(toward.x, view.left + 16, view.right - 16), y: clamp(toward.y, view.top, view.bottom), away: true };
+    return { x: clamp(x, view.left, view.right), y: clamp(y, view.top, view.bottom), away: true };
+  }
+
+  /** Slots measured this frame: each window's box, and its canvas's when it is on one. */
+  let measured = new Map<string, { rect: DOMRect; view: DOMRect | undefined } | null>();
+
+  function measure(id: string) {
+    if (!measured.has(id)) {
+      const slot = slotOf(id);
+      const rect = slot?.getBoundingClientRect();
+      measured.set(id, rect ? { rect, view: viewOf(slot!) } : null);
+    }
+    return measured.get(id)!;
+  }
+
+  /** What of a window's canvas is on screen: its canvas's box, cut by every canvas round it (an empty box at its corner when none of it shows). */
+  function viewOf(slot: Element): DOMRect | undefined {
+    let view: DOMRect | undefined;
+    for (let canvas = slot.closest('.canvas-tile'); canvas; canvas = canvas.parentElement?.closest('.canvas-tile') ?? null) {
+      const box = canvas.getBoundingClientRect();
+      view = view ? (intersect(view, box) ?? new DOMRect(view.x, view.y, 0, 0)) : box;
+    }
+    return view;
+  }
+
+  function nearest(passages: Passage[]): Target {
+    return passages.reduce((a, b) => (b.far < a.far ? b : a)).target;
+  }
+
+  /** Shows the notes a line from the canvas's edge stands for, and what the nearest is about. */
+  function reach(ids: string[], passages: Passage[]) {
+    if (ids.length > 1) board.revealTogether(ids);
+    else board.focus(ids[0]);
+    const away = passages.filter((passage) => passage.far);
+    if (away.length) showTarget(nearest(away));
+  }
+
+  /** Frames in a row that draw nothing new before the lines wait for something to move them. */
+  const SETTLE = 3;
+  const active = $derived(!!element && (tied.length > 0 || chipTied.length > 0 || !!tying.note || !!selection.current));
+
+  // Targets move without any state of ours changing (a chat scrolls or
+  // streams, a canvas pans, a page's bridge answers), so the lines are drawn
+  // from whatever could have moved them: input, a scroll, a resize, the
+  // board's DOM changing, a message from a page. Each wakes the frames, which
+  // run until a few in a row draw nothing new.
   $effect(() => {
-    if (!element || (!tied.length && !chipTied.length && !tying.note && !selection.current)) {
+    if (!active) {
       paths = [];
+      holes = [];
+      piles = [];
       chipPaths = [];
       preview = null;
       landing = null;
@@ -131,7 +217,21 @@
       return;
     }
     let frame = 0;
-    const draw = () => {
+    let still = 0;
+    let shown = '';
+    let reason = '';
+    const wake = (why: Event | MutationRecord[] | string = 'start') => {
+      reason = typeof why === 'string' ? why : Array.isArray(why) ? 'mutation' : why.type;
+      still = 0;
+      frame ||= requestAnimationFrame(tick);
+    };
+    const tick = () => {
+      frame = 0;
+      draw();
+    };
+    // `audit` only compares: what the frame would draw against what is drawn.
+    const draw = (audit = false) => {
+      measured = new Map();
       const origin = element!.getBoundingClientRect();
       const local = (point: { x: number; y: number }) => ({ x: point.x - origin.left, y: point.y - origin.top });
       const shift = (rect: DOMRect) => ({ x: rect.left - origin.left, y: rect.top - origin.top, width: rect.width, height: rect.height });
@@ -139,12 +239,11 @@
       const nextChips: typeof chipPaths = [];
       const ranges: typeof painted = { normal: [], lit: [], sent: [] };
       for (const item of chipTied) {
-        const chipEl = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(item.chipNodeId)}"]`);
-        const targetEl = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(item.id)}"]`);
-        if (!chipEl || !targetEl) continue;
+        const chipEl = slotOf(item.chipNodeId);
+        const targetRect = measure(item.id)?.rect;
+        if (!chipEl || !targetRect) continue;
         const rowEl = chipEl.querySelector<HTMLElement>(`[data-chip-target="${CSS.escape(item.id)}"]`);
         const chipRect = chipEl.getBoundingClientRect();
-        const targetRect = targetEl.getBoundingClientRect();
         const listEl = chipEl.querySelector<HTMLElement>('.list.inline');
         const listRect = listEl?.getBoundingClientRect() ?? chipRect;
         const rowRect = rowEl?.getBoundingClientRect();
@@ -170,66 +269,167 @@
         }
         nextChips.push({ id: `${item.chipNodeId}->${item.id}`, d });
       }
-      chipPaths = nextChips;
+      const drawn: { start: Point; end: Point; tie: (typeof next)[number] }[] = [];
+      const held: Pile[] = [];
+      const near = (a: Point, b: Point) => Math.abs(a.x - b.x) < 12 && Math.abs(a.y - b.y) < 12;
       for (const note of tied) {
-        const rect = document.querySelector(`.svelte-flow__node[data-id="${CSS.escape(note.id)}"]`)?.getBoundingClientRect();
+        const rect = measure(note.id)?.rect;
         if (!rect) continue;
-        const centre = { x: rect.left + rect.width / 2, y: rect.top + 16 };
+        // A note lying on the window it is about needs no line to it.
+        if (note.data.target!.kind === 'window' && overlaps(rect, measure(note.data.target!.window)?.rect)) continue;
+        // A note out of view is reached from its canvas's edge, so that edge picks the passage's side.
+        const middle = { x: rect.left + rect.width / 2, y: rect.top + 16 };
+        const seen = noteEnd(note.id, middle);
+        const centre = seen?.away ? seen : middle;
         const box = targetBox(note.data.target!);
-        // A visible passage takes the line right to its own edge.
+        // A visible passage takes the line to its window's edge, level with
+        // it, and a short stub in toward it, so the line never crosses the
+        // window's text.
         const point = anchorPoint(note.data.target!, centre);
-        const end = point && box ? { x: centre.x > box.left + box.width / 2 ? box.right : box.left, y: Math.min(box.bottom - 2, Math.max(box.top + 2, point.y)) } : point;
-        const start = end && noteEnd(note.id, end.x);
-        const lit = !!note.selected || hovered === note.id;
+        const end = point && box ? { x: point.x, y: Math.min(box.bottom - 2, Math.max(box.top + 2, point.y)) } : point;
+        const start = end && noteEnd(note.id, end);
+        const lit = board.selected === note.id || hovered === note.id;
         const target = note.data.target!;
         const range = highlights && target.kind === 'text' ? textRange(target) : null;
         if (range) ranges[note.data.sent ? 'sent' : lit ? 'lit' : 'normal'].push(range);
         // A passage that cannot be found any more is tinted as the block it was in.
         const lines = range ? null : targetLines(target);
         const words = lines?.length ? lines.map(shift) : null;
-        if (end && start) next.push({ id: note.id, d: curve(local(start), local(end)), sent: !!note.data.sent, lit, box: box && !range && !words ? shift(box) : null, lines: words });
+        if (!point || !end || !start) continue;
+        const dot = local(end);
+        if (box) dot.x += Math.max(-STUB, Math.min(STUB, (centre.x > box.left + box.width / 2 ? box.right : box.left) - end.x));
+        const tie = { id: note.id, d: curve(local(start), local(end)) + (box ? ` L ${dot.x} ${dot.y}` : ''), dot, sent: !!note.data.sent, lit, away: start.away, fade: 1 - 0.7 * point.far, ids: [note.id], passages: [{ target, far: point.far }], count: null, box: box && !range && !words ? shift(box) : null, lines: words };
+        const under = start.away ? drawn.find((other) => near(other.start, start) && near(other.end, end)) : undefined;
+        if (under) {
+          const shared = under.tie;
+          shared.ids.push(note.id);
+          shared.passages.push({ target, far: point.far });
+          shared.lit ||= lit;
+          shared.sent &&= tie.sent;
+          shared.fade = Math.max(shared.fade, tie.fade);
+          shared.count = local(start);
+          next.push({ ...tie, d: null });
+        } else {
+          drawn.push({ start, end, tie });
+          next.push(tie);
+        }
+        if (point.far && !start.away) {
+          const pile = held.find((other) => near(other, end)) ?? held[held.push({ ...end, away: [] }) - 1];
+          pile.away.push({ target, far: point.far });
+        }
       }
-      paths = next;
+      const nextHoles = board.list.flatMap((node) => {
+        const { rect, view } = (node.type === 'note' && measure(node.id)) || {};
+        const seen = rect && (view ? intersect(rect, view) : rect);
+        return seen ? [shift(seen)] : [];
+      });
+      const nextPiles = held.filter((pile) => pile.away.length > 1).map((pile) => ({ ...pile, ...local(pile) }));
       if (highlights) paint(ranges);
-      // Above the start of the selection, and only once it has settled for a
-      // beat, so a press meant to start or grow a selection never lands on
-      // the button; kept on the canvas, so it shows wherever the window sits.
+      // Under the end of the selection, so it covers none of the text chosen
+      // or above it, held inside the window; and only once the selection has
+      // settled for a beat, so a press meant to start or grow a selection
+      // never lands on the button. Kept on the canvas, so it shows wherever
+      // the window sits.
       const chosen = !tying.note && !pressed && selectionLines();
-      const first = chosen && chosen[0];
-      if (chosen && offerSince === null) offerSince = performance.now();
-      if (!chosen) offerSince = null;
+      const last = chosen && chosen.at(-1);
+      if (last && offerSince === null) offerSince = performance.now();
+      if (!last) offerSince = null;
       const settled = offerSince !== null && performance.now() - offerSince > 400;
-      const below = first ? first.top - origin.top < 38 : false;
-      offer = first && settled
+      const right = last ? (measure(selection.current!.target.window)?.rect.right ?? origin.right) : 0;
+      const nextOffer = last && settled
         ? {
-            x: Math.max(8, Math.min(first.left - origin.left, origin.width - 72)),
-            y: Math.max(8, below ? first.bottom - origin.top + 6 : first.top - origin.top - 30),
+            x: Math.max(8, Math.min(Math.min(last.right - 6, right - PILL - 8) - origin.left, origin.width - PILL)),
+            y: Math.max(8, Math.min(last.bottom + 4 - origin.top, origin.height - 32)),
           }
         : null;
-      if (tying.note && !board.nodes.some((node) => node.id === tying.note)) tying.note = null;
-      if (tying.note) {
-        const start = noteEnd(tying.note, tying.x);
-        preview = start ? curve(local(start), local({ x: tying.x, y: tying.y })) : null;
-        const found = pick(tying.x, tying.y);
-        const rect = found?.rect;
-        landing = rect ? { x: rect.left - origin.left, y: rect.top - origin.top, width: rect.width, height: rect.height, window: found!.target.kind === 'window' } : null;
-      } else [preview, landing] = [null, null];
-      frame = requestAnimationFrame(draw);
+      if (tying.note && !board.windows[tying.note]) tying.note = null;
+      const start = tying.note && noteEnd(tying.note, tying);
+      const found = tying.note ? pick(tying.x, tying.y) : undefined;
+      const nextPreview = start ? curve(local(start), local({ x: tying.x, y: tying.y })) : null;
+      const nextLanding = found ? { ...shift(found.rect), window: found.target.kind === 'window' } : null;
+      const now = JSON.stringify([nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding]);
+      if (now !== shown) {
+        if (audit) {
+          const was = shown ? (JSON.parse(shown) as unknown[]) : [];
+          const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+          const differ = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding].flatMap((part, at) =>
+            same(part, was[at]) ? [] : at === 1 ? next.filter((path, index) => !same(path, (was[1] as unknown[] | undefined)?.[index])).map((path) => path.id) : ['chips', 'paths', 'holes', 'piles', 'offer', 'preview', 'landing'][at],
+          );
+          ((window as any).__albedoStale ??= []).push({ at: Math.round(performance.now()), differ, reason });
+          wake('audit');
+        }
+        shown = now;
+        still = 0;
+        [chipPaths, paths, holes, piles, offer, preview, landing] = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding];
+      }
+      // Nothing wakes the frames when the note button's beat is up, so they wait it out.
+      if (!audit && (++still < SETTLE || (last && !settled))) frame = requestAnimationFrame(tick);
     };
-    draw();
-    return () => cancelAnimationFrame(frame);
+    // The kit sets the flag: a changed frame found at rest is a line that went stale.
+    const audited = (window as any).__albedoAudit ? setInterval(() => !frame && still >= SETTLE && draw(true), 500) : 0;
+    const move = () => tying.note && wake();
+    const wakers = ['scroll', 'pointerdown', 'pointerup', 'pointerover', 'keydown', 'selectionchange', 'transitionstart', 'transitionend', 'animationstart', 'animationend', 'load'];
+    for (const name of wakers) document.addEventListener(name, wake, { capture: true, passive: true });
+    document.addEventListener('pointermove', move, { capture: true, passive: true });
+    window.addEventListener('resize', wake);
+    window.addEventListener('message', wake);
+    const changes = new MutationObserver(wake);
+    changes.observe(element!.parentElement!, { subtree: true, childList: true, attributes: true, characterData: true });
+    wake();
+    return () => {
+      clearInterval(audited);
+      cancelAnimationFrame(frame);
+      for (const name of wakers) document.removeEventListener(name, wake, { capture: true });
+      document.removeEventListener('pointermove', move, { capture: true });
+      window.removeEventListener('resize', wake);
+      window.removeEventListener('message', wake);
+      changes.disconnect();
+    };
   });
 </script>
 
 <svg class="tethers" bind:this={element} aria-hidden="true">
+  <defs>
+    <mask id="{uid}-notes" maskUnits="userSpaceOnUse" x={-FAR} y={-FAR} width={2 * FAR} height={2 * FAR}>
+      <rect x={-FAR} y={-FAR} width={2 * FAR} height={2 * FAR} fill="white" />
+      {#each holes as hole, index (index)}<rect x={hole.x} y={hole.y} width={hole.width} height={hole.height} rx="12" fill="black" />{/each}
+    </mask>
+    <clipPath id="{uid}-clear">
+      <path clip-rule="evenodd" d="M{-FAR} {-FAR}H{FAR}V{FAR}H{-FAR}Z{holes.map((hole) => `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`).join('')}" />
+    </clipPath>
+  </defs>
   {#each chipPaths as path (path.id)}
     <path d={path.d} class="chip-tether" />
   {/each}
-  {#each paths as path (path.id)}
-    {#if path.box}<rect class="passage" class:lit={path.lit} class:sent={path.sent} x={path.box.x} y={path.box.y} width={path.box.width} height={path.box.height} rx="3" />{/if}
-    {#each path.lines ?? [] as line, index (index)}<rect class="passage words" class:lit={path.lit} class:sent={path.sent} x={line.x} y={line.y} width={line.width} height={line.height} rx="2" />{/each}
-    <path d={path.d} class:sent={path.sent} class:lit={path.lit} />
-    <circle cx={path.d.split(' ').at(-2)} cy={path.d.split(' ').at(-1)} r={path.lit ? 3.5 : 2.5} class:sent={path.sent} />
+  <g mask="url(#{uid}-notes)">
+    {#each paths as path (path.id)}
+      {#if path.box}<rect class="passage" class:lit={path.lit} class:sent={path.sent} x={path.box.x} y={path.box.y} width={path.box.width} height={path.box.height} rx="3" />{/if}
+      {#each path.lines ?? [] as line, index (index)}<rect class="passage words" class:lit={path.lit} class:sent={path.sent} x={line.x} y={line.y} width={line.width} height={line.height} rx="2" />{/each}
+      {#if path.d}
+        <g style:opacity={path.fade < 1 ? path.fade : undefined}>
+          <path d={path.d} class:sent={path.sent} class:lit={path.lit} class:away={path.away} />
+          <circle cx={path.dot.x} cy={path.dot.y} r={path.lit ? 3.5 : 2.5} class:sent={path.sent} />
+        </g>
+        {#if path.away}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the notes are on their canvas for the keyboard too) -->
+          <g class="reach" clip-path="url(#{uid}-clear)" onclick={() => reach(path.ids, path.passages)}>
+            <title>{path.ids.length > 1 ? `show the ${path.ids.length} notes` : 'show the note'}</title>
+            <path d={path.d} />
+            {#if path.count}
+              <circle class="count" cx={path.count.x} cy={path.count.y} r="8" />
+              <text x={path.count.x} y={path.count.y}>{path.ids.length}</text>
+            {/if}
+          </g>
+        {/if}
+      {/if}
+    {/each}
+  </g>
+  {#each piles as pile, index (index)}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (a pointer shortcut: the chat scrolls for the keyboard too) -->
+    <g class="reach" clip-path="url(#{uid}-clear)" mask="url(#{uid}-notes)" onclick={() => showTarget(nearest(pile.away))}>
+      <title>scroll to the nearest of {pile.away.length}</title>
+      <circle class="count" cx={pile.x} cy={pile.y} r="8" /><text x={pile.x} y={pile.y}>{pile.away.length}</text>
+    </g>
   {/each}
   {#if landing}<rect class="landing" class:whole={landing.window} x={landing.x - 2} y={landing.y - 1} width={landing.width + 4} height={landing.height + 2} rx="6" />{/if}
   {#if preview}<path d={preview} class="preview" />{/if}
@@ -249,7 +449,7 @@
     height: 100%;
     overflow: visible;
     pointer-events: none;
-    z-index: 4;
+    z-index: var(--z-tethers);
   }
   path {
     fill: none;
@@ -264,6 +464,29 @@
   path.lit {
     stroke: var(--accent);
     stroke-width: 2.25;
+  }
+  /* From a note out of its canvas's view: the line stops at the canvas's edge, and a click on it goes to the note. */
+  path.away {
+    stroke-dasharray: 3 5;
+  }
+  .reach {
+    cursor: pointer;
+  }
+  .reach path {
+    stroke: transparent;
+    stroke-width: 14;
+    pointer-events: stroke;
+  }
+  .reach .count {
+    pointer-events: all;
+  }
+  .reach text {
+    fill: var(--surface);
+    font-size: 10px;
+    font-weight: 650;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
   }
   .passage {
     fill: color-mix(in oklab, var(--accent) 10%, transparent);
@@ -308,7 +531,7 @@
   /* Under the end of the selection; the note itself goes beside the window. */
   .selection-note {
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-board-controls);
     display: flex;
     align-items: center;
     gap: 4px;

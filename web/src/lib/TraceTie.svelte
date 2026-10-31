@@ -63,7 +63,7 @@
     height: 100%;
     overflow: visible;
     pointer-events: none;
-    z-index: 4;
+    z-index: var(--z-tethers);
   }
   path {
     fill: none;

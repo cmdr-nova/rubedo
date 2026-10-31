@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
-  import type { PtyWindow } from '../board.svelte';
+  import type { PtyWindow, WindowProps } from '../board.svelte';
+  import type { TerminalReady } from '../terminals.svelte';
   import { place } from '../format';
-  import { deleteTerminal, type TerminalReady } from '../terminals.svelte';
+  import { shells, windowTitle } from '../tiles/title';
   import PtyView from '../views/PtyView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
-  let { id, data, selected }: NodeProps<PtyWindow> = $props();
+  let { id, data, selected }: WindowProps<PtyWindow> = $props();
 
   let ready = $state<TerminalReady | null>(null);
   let exitCode = $state<number | null>(null);
@@ -15,17 +15,11 @@
   const cwd = $derived(ready?.cwd ?? data.cwd ?? '');
   const shell = $derived(ready?.shell ?? 'sh');
   const running = $derived(ready ? ready.state === 'running' : true);
-  const title = $derived(data.title ? `terminal · ${data.title}` : cwd ? `terminal · ${place(cwd)}` : `terminal · ${shell}`);
+  const title = $derived(windowTitle({ type: 'pty', data }));
 
-  $effect(() => {
-    return () => {
-      // Clean up backend terminal when window is removed
-      deleteTerminal(data.terminalId);
-    };
-  });
 </script>
 
-<WindowFrame {id} selected={!!selected} {title} minWidth={420} minHeight={260}>
+<WindowFrame {id} selected={!!selected} {title}>
   {#snippet meta()}
     {#if cwd}
       <span class="place" title={cwd}><span class="place-text">{place(cwd)}</span></span>
@@ -41,7 +35,10 @@
     terminalId={data.terminalId}
     cwd={data.cwd}
     sessionId={data.sessionId}
-    onready={(found) => (ready = found)}
+    onready={(found) => {
+      ready = found;
+      if (data.terminalId) shells.set(data.terminalId, { cwd: found.cwd, shell: found.shell });
+    }}
     onexit={(code) => (exitCode = code)}
   />
 </WindowFrame>

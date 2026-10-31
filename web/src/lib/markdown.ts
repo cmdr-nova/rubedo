@@ -1,4 +1,4 @@
-import { Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
+import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
 // Transcripts carry text from models and tools, so nothing in them may run
 // in this page: raw HTML is shown as text, links keep only web and mail
@@ -77,6 +77,12 @@ const marked = new Marked({
     code({ text, lang }: Tokens.Code) {
       if (lang?.trim().toLowerCase() !== 'mermaid') return false;
       return `<div class="diagram" data-source="${escapeHtml(text)}"><pre><code>${escapeHtml(text)}</code></pre></div>`;
+    },
+    // A cell of prose keeps a reading width (Markdown.svelte), so a narrow
+    // chat scrolls a table sideways instead of wrapping it a few letters a line.
+    tablecell(token: Tokens.TableCell) {
+      const cell = Renderer.prototype.tablecell.call(this, token);
+      return /\s/.test(token.text.trim()) && token.text.length > 24 ? cell.replace(/^<t[dh]/, '$& class="prose"') : cell;
     },
     image({ href, text }: Tokens.Image) {
       const safe = safeHref(href);

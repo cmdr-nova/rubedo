@@ -1,77 +1,93 @@
 <script lang="ts">
-  import { Handle, NodeResizer, Position } from '@xyflow/svelte';
   import type { Snippet } from 'svelte';
-  import { SIZE, WINDOW_ZOOM } from '../board.svelte';
+  import { WINDOW_ZOOM } from '../board.svelte';
   import { boards } from '../boards.svelte';
+  import Fold from '../Fold.svelte';
+  import { option } from '../keys';
+  import { layout } from '../layout.svelte';
+  import { popOut, popup } from '../popouts.svelte';
+  import { prefs } from '../prefs.svelte';
+  import ExpandIcon from '../tiles/ExpandIcon.svelte';
 
   // The frame every window shares: a title bar to drag it by, a close
-  // button, edges and corners that resize it, and a body that scrolls and
-  // selects text instead of moving the canvas. Later views (file, diff,
-  // terminal) supply only the parts.
+  // button, and a body that scrolls and selects text instead of moving the
+  // canvas. On a canvas, the slot around it (SlotNode) has the edges and
+  // corners that resize it. Later views (file, diff, terminal) supply only
+  // the parts.
   let {
     id,
     selected,
     title,
+    place,
     meta,
     autoHeight = false,
-    minWidth = SIZE.minWidth,
-    minHeight = SIZE.minHeight,
     children,
   }: {
     id: string;
     selected: boolean;
     title: string;
+    place?: string;
     meta?: Snippet;
     autoHeight?: boolean;
-    minWidth?: number;
-    minHeight?: number;
     children: Snippet;
   } = $props();
 
-  let resizing = $state(false);
-
   const zoom = $derived(boards.board?.windowZoom(id) ?? 1);
   const percent = $derived(Math.round(zoom * 100));
+  const expandable = $derived(!!boards.board?.expandable(id));
+  const expanded = $derived(boards.board?.expanded === id);
+
+  /** A double-click on the bar itself, not on a control in it, fills the board with the window or puts it back. */
+  function dblclick(event: MouseEvent) {
+    if (expandable && !(event.target as Element).closest('button, input, .nodrag')) boards.board?.toggleExpanded(id);
+  }
+
+  // A bar too narrow for its chips and zoom folds them behind one button,
+  // keeping room for the title.
+  const KEEP = 150;
+  let width = $state(0);
 </script>
 
-<NodeResizer
-  {minWidth}
-  {minHeight}
-  lineClass="window-edge"
-  handleClass="window-corner"
-  onResizeStart={() => (resizing = true)}
-  onResizeEnd={() => (resizing = false)}
-/>
-<!-- Where the lines between a window and the views it opened meet it; nothing to grab. -->
-{#each [Position.Left, Position.Right, Position.Top, Position.Bottom] as position}
-  <Handle id={position} type="target" {position} isConnectable={false} class="tether-end" />
-  <Handle id={position} type="source" {position} isConnectable={false} class="tether-end" />
-{/each}
+{#snippet controls()}
+  {#if meta}<span class="meta">{@render meta()}</span>{/if}
+  <!-- The level shows beside the steps: while they are pointed at, or for good once the window is zoomed. -->
+  <div class="zoom nodrag" class:scaled={percent !== 100} role="group" aria-label="Window zoom">
+    <button
+      class="level"
+      aria-label={percent === 100 ? 'Window at 100%' : `Window at ${percent}%, back to 100%`}
+      title={percent === 100 ? 'Window zoom' : 'Back to 100% (⌥0)'}
+      tabindex={percent === 100 ? -1 : 0}
+      onclick={() => boards.board?.zoomWindow(id, 1)}
+    >{percent}%</button>
+    <span class="steps">
+      <button class="step" aria-label="Zoom window out" title="Zoom window out (⌥−)" disabled={zoom <= WINDOW_ZOOM.min} onclick={() => boards.board?.stepWindowZoom(id, -1)}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+      </button>
+      <button class="step" aria-label="Zoom window in" title="Zoom window in (⌥+)" disabled={zoom >= WINDOW_ZOOM.max} onclick={() => boards.board?.stepWindowZoom(id, 1)}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 8h8M8 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+      </button>
+    </span>
+  </div>
+{/snippet}
 
-<article class="window" class:selected class:resizing class:auto-height={autoHeight}>
-  <header class="window-handle">
-    <h2 {title}>{title}</h2>
-    {#if meta}<span class="meta">{@render meta()}</span>{/if}
-    <!-- The level shows beside the steps: while they are pointed at, or for good once the window is zoomed. -->
-    <div class="zoom nodrag" class:scaled={percent !== 100} role="group" aria-label="Window zoom">
-      <button
-        class="level"
-        aria-label={percent === 100 ? 'Window at 100%' : `Window at ${percent}%, back to 100%`}
-        title={percent === 100 ? 'Window zoom' : 'Back to 100% (⌥0)'}
-        tabindex={percent === 100 ? -1 : 0}
-        onclick={() => boards.board?.zoomWindow(id, 1)}
-      >{percent}%</button>
-      <span class="steps">
-        <button class="step" aria-label="Zoom window out" title="Zoom window out (⌥−)" disabled={zoom <= WINDOW_ZOOM.min} onclick={() => boards.board?.stepWindowZoom(id, -1)}>
-          <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-        </button>
-        <button class="step" aria-label="Zoom window in" title="Zoom window in (⌥+)" disabled={zoom >= WINDOW_ZOOM.max} onclick={() => boards.board?.stepWindowZoom(id, 1)}>
-          <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4 8h8M8 4v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-        </button>
-      </span>
-    </div>
-    <button class="close nodrag" aria-label="Close window" title="Close window (W)" onclick={() => boards.board?.remove(id)}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+<article class="window" class:selected class:auto-height={autoHeight} class:slim={prefs.compactBars}>
+  <!-- svelte-ignore a11y_no_static_element_interactions (the focus button in it does the same from the keyboard) -->
+  <header class="window-handle" bind:clientWidth={width} ondblclick={dblclick}>
+    <h2 title={place ? `${title} in ${place}` : title}>{title}{#if place}<span class="in">in {place}</span>{/if}</h2>
+    <Fold room={width} keep={KEEP} label="Window controls">{@render controls()}</Fold>
+    {#if !popup && !layout.phone}
+      <button class="pop-out nodrag" aria-label="Pop out window" title="Pop out into a window of its own" onclick={() => popOut(id)}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    {/if}
+    {#if expandable}
+      <button class="expand nodrag" aria-label={expanded ? 'Unfocus window' : 'Focus window'} aria-pressed={expanded} title={expanded ? 'Back to the board (esc)' : `Focus: fill the board with it (${option('F')})`} onclick={() => boards.board?.toggleExpanded(id)}>
+        <ExpandIcon {expanded} />
+      </button>
+    {/if}
+    <!-- A popped-out window's page closes to put the window back on its board. -->
+    <button class="close nodrag" aria-label={popup ? 'Back to the board' : 'Close window'} title={popup ? 'Back to the board' : 'Close window (W)'} onclick={() => (popup ? close() : boards.board?.remove(id))}>
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
     </button>
   </header>
   <div class="body nodrag" style:zoom={zoom !== 1 ? zoom : undefined} style:--window-zoom={zoom}>
@@ -95,13 +111,15 @@
   .window.selected {
     box-shadow: var(--shadow-raised);
   }
-  .window.auto-height {
+  /* Alone on a canvas a chip window is as tall as its list; in a tile or a group it fills its place like any other. */
+  :global(.window-slot[data-place='canvas']) .window.auto-height {
     height: auto;
   }
-  .window.auto-height .body {
+  :global(.window-slot[data-place='canvas']) .window.auto-height .body {
     overflow: visible;
   }
   header {
+    --fold-gap: 10px;
     position: relative;
     z-index: 10;
     display: flex;
@@ -134,10 +152,32 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .in {
+    margin-left: 0.35em;
+    color: var(--faint);
+    font-weight: 400;
+  }
+  /* A compact bar: the title, the zoom steps and close, the chips under the composer. */
+  .slim header {
+    --fold-button: 20px;
+    gap: 6px;
+    height: 24px;
+    padding: 0 4px 0 12px;
+  }
+  .slim h2 {
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  .slim .level {
+    height: 20px;
+  }
+  .slim .close {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+  }
   .meta {
     display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: none;
     align-items: center;
     gap: 6px;
     color: var(--muted);
@@ -215,6 +255,15 @@
   /* At 100% it floats beside the steps, over the chips, so pointing at it moves nothing.
      A ring of the title bar's tone keeps it clear of what it covers; the short delay
      keeps it from flashing as the pointer crosses the bar. */
+  :global(.fold-pane) .zoom:not(.scaled) .level {
+    position: static;
+    opacity: 1;
+    box-shadow: none;
+    transform: none;
+  }
+  :global(.fold-pane) .zoom:not(.scaled) .level::before {
+    display: none;
+  }
   .zoom:not(.scaled) .level {
     position: absolute;
     right: calc(100% + 4px);
@@ -245,6 +294,49 @@
       transform: none;
     }
   }
+  /* The fold's pane hangs from the bar, not its button, so it stays inside the window however narrow it is. */
+  :global(.fold-pane) .meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .expand,
+  .pop-out {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-right: -6px;
+    padding: 0;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .expand:hover,
+  .expand[aria-pressed='true'],
+  .pop-out:hover {
+    color: var(--text);
+  }
+  .expand:hover,
+  .pop-out:hover {
+    background: var(--hover);
+  }
+  .expand:active,
+  .pop-out:active {
+    transform: scale(0.94);
+  }
+  .slim .expand,
+  .slim .pop-out {
+    width: 20px;
+    height: 20px;
+    margin-right: -4px;
+    border-radius: 6px;
+  }
   .close {
     display: grid;
     flex: none;
@@ -271,7 +363,8 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
+    /* Clipped, not scrollable: focusing something sticking out (a popover's field) cannot slide the window's content. */
+    overflow: clip;
     border-radius: 0 0 14px 14px;
     cursor: auto;
     user-select: text;

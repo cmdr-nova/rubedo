@@ -3,6 +3,7 @@
   import { parse, suggest, type Command } from '../commands';
   import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
   import type { Draft } from './drafts';
+  import Fold from '../Fold.svelte';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
   // sent, in `draft`, which outlives this composer. Images come by paste,
@@ -42,6 +43,7 @@
     tools?: Snippet;
   } = $props();
   let stopping = $state(false);
+  let toolsWidth = $state(0);
 
   async function stop() {
     if (!onstop || stopping) return;
@@ -195,7 +197,12 @@
 
   onMount(() => {
     renderToDom(text, false);
-    return () => clearTimeout(hoverTimer);
+    const show = (next: string) => setText(next, false);
+    draft.show = show;
+    return () => {
+      clearTimeout(hoverTimer);
+      if (draft.show === show) draft.show = null;
+    };
   });
 
   function setText(next: string, focusEnd = false) {
@@ -286,19 +293,23 @@
     if (!editor) return;
     editor.focus();
     const sel = document.getSelection();
-    if (!sel || !sel.rangeCount || !editor.contains(sel.anchorNode)) {
-      editor.append(document.createTextNode(plain));
-      placeCaretAtEnd();
-    } else {
+    if (!sel) return;
+    const node = document.createTextNode(plain);
+    if (!sel.rangeCount || !editor.contains(sel.anchorNode)) editor.append(node);
+    else {
       const range = sel.getRangeAt(0);
       range.deleteContents();
-      const node = document.createTextNode(plain);
       range.insertNode(node);
-      range.setStartAfter(node);
-      range.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(range);
     }
+    // A newline last in the field draws no line until something follows it; a trailing <br> (which serialize skips) does.
+    let after = node.nextSibling;
+    while (after instanceof Text && !after.length) after = after.nextSibling;
+    if (plain.endsWith('\n') && !after) editor.append(document.createElement('br'));
+    const range = document.createRange();
+    range.setStart(node, node.length);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
     text = serialize(editor);
   }
 
@@ -455,7 +466,7 @@
     <button type="button" class="tool" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
     </button>
-    {#if tools}<span class="tools">{@render tools()}</span>{/if}
+    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold></span>{/if}
     {#if onpopout}
       <button
         type="button"
@@ -791,6 +802,7 @@
     margin-left: -6px;
   }
   .tools {
+    --fold-gap: 4px;
     display: flex;
     flex: 1;
     align-items: center;

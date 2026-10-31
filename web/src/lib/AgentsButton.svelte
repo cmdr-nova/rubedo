@@ -9,10 +9,11 @@
   // icon, with how many are working, that lists them (closed ones too) and
   // opens the tree of the whole family. Nothing shows until the session has
   // started an agent.
-  let { sessionId, rootId, busy = false, inline = false, onopen, ontree }: { sessionId: string; rootId: string; busy?: boolean; inline?: boolean; onopen: (agent: Session) => void; ontree: () => void } = $props();
+  let { sessionId, rootId, busy = false, up = false, inline = false, onopen, ontree }: { sessionId: string; rootId: string; busy?: boolean; up?: boolean; inline?: boolean; onopen: (agent: Session) => void; ontree: () => void } = $props();
   let family = $state.raw<Session[]>([]);
   let listed = $state(false);
-  const agents = $derived(descendants(family, sessionId));
+  const order = { working: 0, idle: 1, closed: 2 };
+  const agents = $derived(descendants(family, sessionId, (agent) => [order[stateOf(agent)], agent.activity_at ? -Date.parse(agent.activity_at) : 0]));
   /** How far down the family this window's own session is, so the list indents what is below it, not what is below the root. */
   const own = $derived(family.find((session) => session.id === sessionId)?.depth ?? 0);
   const working = $derived(agents.filter((agent) => stateOf(agent) === 'working').length);
@@ -29,12 +30,12 @@
 </script>
 
 {#if agents.length || inline}
-  <MenuButton label="agents" count={working} live={working > 0} {inline} bind:open={listed}>
+  <MenuButton label="agents" count={working} live={working > 0} {up} {inline} bind:open={listed}>
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /><circle cx="3" cy="8" r="1.4" fill="currentColor" /><circle cx="13" cy="4" r="1.4" fill="currentColor" /><circle cx="13" cy="12" r="1.4" fill="currentColor" /></svg>
     {/snippet}
-    <li data-chip-target="agents:{rootId}">
-      <button onclick={() => ((listed = false), ontree())}>
+    <li class="tree" data-chip-target="agents:{rootId}">
+      <button class="open" onclick={() => ((listed = false), ontree())}>
         <span class="name">open tree</span>
         <span class="state">{agents.length} {agents.length === 1 ? 'agent' : 'agents'}</span>
       </button>
@@ -65,5 +66,23 @@
   }
   .state.working {
     color: var(--accent);
+  }
+  /* Opening the tree is an action, not one of the agents: it stays on top and reads as a button. */
+  .tree {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-bottom: 4px;
+    background: var(--surface);
+  }
+  .tree > .open {
+    color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 10%, transparent);
+  }
+  .tree > .open:hover {
+    background: color-mix(in oklab, var(--accent) 16%, transparent);
+  }
+  .tree .state {
+    color: inherit;
   }
 </style>

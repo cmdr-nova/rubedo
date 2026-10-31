@@ -40,6 +40,8 @@
   let problem = $state('');
   let query = $state('');
   let highlighted = $state(0);
+  /** An arrow moved the highlight, so it is drawn with no filter too: Enter picks it. */
+  let keyed = $state(false);
   // svelte-ignore state_referenced_locally
   const pinFirst = currentProfile ?? profile;
 
@@ -196,12 +198,14 @@
     if (event.key === 'ArrowDown') {
       if (!flat.length) return;
       event.preventDefault();
+      keyed = true;
       highlighted = (highlighted + 1) % flat.length;
       return;
     }
     if (event.key === 'ArrowUp') {
       if (!flat.length) return;
       event.preventDefault();
+      keyed = true;
       highlighted = (highlighted + flat.length - 1) % flat.length;
       return;
     }
@@ -239,7 +243,7 @@
         role="option"
         class="row"
         class:selected={isSelected}
-        class:highlighted={item.flatIndex === highlighted && query.trim().length > 0}
+        class:highlighted={item.flatIndex === highlighted && (keyed || query.trim().length > 0)}
         aria-selected={isSelected}
         onpointerenter={() => (highlighted = item.flatIndex)}
         onclick={() => selectRow(item.profile, item.model)}

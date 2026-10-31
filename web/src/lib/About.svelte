@@ -1,9 +1,12 @@
 <script lang="ts">
+  import Keys from './Keys.svelte';
+  import { dismissal } from './popover';
+
   // A pane under the (?) beside settings: what albedo is, who makes it (on
   // tiles two to a row, an odd one centred under them), and whose work it is
-  // built on (pills in centred rows). Like settings, it is not modal; Escape
-  // or a click elsewhere closes it.
-  let { onclose }: { onclose: () => void } = $props();
+  // built on (pills in centred rows); or, from `?`, the keys. Like settings,
+  // it is not modal; Escape or a click elsewhere closes it.
+  let { view = $bindable('about'), onclose }: { view?: 'about' | 'keys'; onclose: () => void } = $props();
   let pane = $state<HTMLElement>();
 
   const REPO = 'https://tangled.org/okami.mom/albedo';
@@ -27,22 +30,18 @@
     { name: 'madoromi', url: 'https://madoromi.moonwit.ch/', license: 'MPL-2.0' },
   ];
 
-  $effect(() => {
-    const away = (event: PointerEvent) => {
-      const target = event.target as HTMLElement;
-      if (!pane?.contains(target) && !target.closest('[data-about-toggle]')) onclose();
-    };
-    // Marked as taken, so the full-screen chat under the pane keeps its own state.
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && (event.preventDefault(), onclose());
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('keydown', key);
-    };
-  });
+  $effect(() => dismissal((target) => !!pane?.contains(target) || !!target.closest('[data-about-toggle]'), onclose));
 </script>
 
+{#if view === 'keys'}
+<div class="pane keys" bind:this={pane} role="dialog" aria-label="keys">
+  <header class="row">
+    <h2>keys</h2>
+    <button class="link" onclick={() => (view = 'about')}>about albedo</button>
+  </header>
+  <Keys />
+</div>
+{:else}
 <div class="pane" bind:this={pane} role="dialog" aria-label="about albedo">
   <header>
     <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
@@ -84,6 +83,7 @@
     </p>
   </section>
 </div>
+{/if}
 
 <style>
   /* Under its button, wherever the top bar puts that. */
@@ -95,7 +95,7 @@
     position: fixed;
     top: 50px;
     right: 10px;
-    z-index: 50;
+    z-index: var(--z-pane);
     display: grid;
     gap: 20px;
     width: 320px;
@@ -107,6 +107,29 @@
     border-radius: 14px;
     box-shadow: var(--shadow-lg);
     scrollbar-width: thin;
+  }
+  .pane.keys {
+    gap: 14px;
+    width: 600px;
+    max-width: calc(100vw - 20px);
+  }
+  .row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .link {
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    font-size: calc(12px * var(--ui-scale));
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   h2 {
     margin: 0;

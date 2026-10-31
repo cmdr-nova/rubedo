@@ -177,12 +177,16 @@ export function uuidv7(): string {
 }
 
 /**
- * Stops the session's running turn and any inputs waiting behind it. The run
- * and input order are read fresh, so a stop never reaches a later run.
+ * Stops the session's running turn and any inputs waiting behind it, and
+ * returns the ids of the inputs it cancelled. The run and input order are read
+ * fresh, so a stop never reaches a later run.
  */
-export async function interruptSession(sessionId: string): Promise<void> {
+export async function interruptSession(sessionId: string): Promise<string[]> {
   const session = await get<components['schemas']['Session']>(`/sessions/${sessionId}`);
-  await request('POST', `/sessions/${sessionId}/interrupt`, { body: { run_id: session.status.run_id, through_input_order: session.input_order } });
+  const stopped = await request<components['schemas']['Interruption']>('POST', `/sessions/${sessionId}/interrupt`, {
+    body: { run_id: session.status.run_id, through_input_order: session.input_order },
+  });
+  return stopped.cancelled_input_ids;
 }
 
 /** One background job as the kernel's job book keeps it; times are wall-clock milliseconds. */

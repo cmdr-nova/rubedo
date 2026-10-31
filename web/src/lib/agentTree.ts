@@ -20,9 +20,22 @@ function childrenOf(family: Session[]): Map<string, Session[]> {
   return children;
 }
 
-/** Every agent below a session, depth first, oldest first. */
-export function descendants(family: Session[], id: string): Session[] {
+/**
+ * Every agent below a session, depth first, oldest first; with `rank`,
+ * siblings go lowest rank first (ranks compare item by item), a branch ranked
+ * by the lowest in it, so a working agent's parents come up with it.
+ */
+export function descendants(family: Session[], id: string, rank?: (session: Session) => number[]): Session[] {
   const children = childrenOf(family);
+  if (rank) {
+    const best = new Map<string, number[]>();
+    const branch = (session: Session): number[] => {
+      let low = best.get(session.id);
+      if (!low) best.set(session.id, (low = [rank(session), ...(children.get(session.id) ?? []).map(branch)].reduce((a, b) => (lower(b, a) < 0 ? b : a))));
+      return low;
+    };
+    for (const list of children.values()) list.sort((a, b) => lower(branch(a), branch(b)));
+  }
   const found: Session[] = [];
   const walk = (parent: string) => {
     for (const child of children.get(parent) ?? []) {
@@ -32,6 +45,11 @@ export function descendants(family: Session[], id: string): Session[] {
   };
   walk(id);
   return found;
+}
+
+function lower(a: number[], b: number[]): number {
+  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) return a[at] - b[at];
+  return 0;
 }
 
 /**

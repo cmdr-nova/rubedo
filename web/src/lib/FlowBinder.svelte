@@ -3,12 +3,12 @@
   import type { Board } from './board.svelte';
 
   // Renders nothing: it sits inside <SvelteFlow> so it can reach the flow's
-  // helpers and hand them to the board while the board is on screen.
-  let { board }: { board: Board } = $props();
+  // helpers and hand them to the board while its canvas is on screen.
+  let { board, canvas }: { board: Board; canvas: string } = $props();
   const flow = useSvelteFlow();
 
   $effect(() => {
-    board.attach(flow);
-    return () => board.detach();
+    board.attach(canvas, flow);
+    return () => board.detach(canvas, flow);
   });
 </script>

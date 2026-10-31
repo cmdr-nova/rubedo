@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { dismissal, fitted } from './popover';
 
   // A title-bar icon that lists things: the session's background jobs, the
   // artifacts it made, the agents it started. The list closes on a pick, a click elsewhere or Escape;
@@ -16,32 +17,8 @@
     children,
   }: { label: string; count?: number; live?: boolean; up?: boolean; inline?: boolean; open?: boolean; icon: Snippet; children: Snippet } = $props();
   let element = $state<HTMLElement>();
-  let list = $state<HTMLElement>();
-  // The list hangs left from the icon's right edge, moved right by as much as
-  // it would otherwise stick out past the left edge of its window.
-  let shift = $state(0);
 
-  $effect(() => {
-    if (!open || inline || up || !list || !element) return;
-    const frame = (element.closest('.svelte-flow__node') ?? document.body).getBoundingClientRect();
-    const icon = element.getBoundingClientRect();
-    // The canvas scales a window; CSS lengths are unscaled.
-    const scale = icon.width / element.offsetWidth || 1;
-    const past = frame.left + 8 - (icon.right - list.getBoundingClientRect().width);
-    shift = Math.max(0, past) / scale;
-  });
-
-  $effect(() => {
-    if (!open || inline) return;
-    const away = (event: Event) => event.target instanceof Node && !element?.contains(event.target) && (open = false);
-    const escape = (event: KeyboardEvent) => event.key === 'Escape' && (open = false);
-    addEventListener('pointerdown', away, true);
-    addEventListener('keydown', escape);
-    return () => {
-      removeEventListener('pointerdown', away, true);
-      removeEventListener('keydown', escape);
-    };
-  });
+  $effect(() => (open && !inline ? dismissal((target) => !!element?.contains(target), () => (open = false)) : undefined));
 </script>
 
 {#if inline}
@@ -50,12 +27,16 @@
   </ul>
 {:else}
   <span class="menu nodrag" class:open bind:this={element}>
-    <button class="icon" class:live aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
+    <button class="icon" class:live aria-haspopup="true" aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
       {@render icon()}
       {#if count}<span class="count">{count}</span>{/if}
     </button>
     {#if open}
-      <ul class="list nowheel holds-wheel" class:up style:right={shift ? `${-shift}px` : undefined} bind:this={list}>
+      <ul
+        class="list nowheel holds-wheel"
+        class:up
+        {@attach fitted(up)}
+      >
         {@render children()}
       </ul>
     {/if}
@@ -112,6 +93,10 @@
     border-radius: 12px;
     box-shadow: var(--shadow-raised);
   }
+  /* Alone on a canvas the list is as tall as itself, up to a cap; in a tile or a group it fills its place. */
+  :global(.window-slot[data-place='canvas']) .list.inline {
+    max-height: 280px;
+  }
   .list.up {
     top: auto;
     bottom: calc(100% + 6px);
@@ -120,8 +105,10 @@
   }
   .list.inline {
     position: static;
+    flex: 1 1 auto;
     width: 100%;
-    max-height: 280px;
+    max-height: none;
+    min-height: 0;
     padding: 4px 6px 8px;
     background: none;
     border-radius: 0 0 14px 14px;

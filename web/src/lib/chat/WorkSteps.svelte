@@ -5,11 +5,13 @@
   import Markdown from './Markdown.svelte';
   import ToolStep from './ToolStep.svelte';
   import { traceLink } from '../tracelink.svelte';
+  import { scrollToShow } from '../anchors';
 
   // A turn's thinking and tool use between two messages, read as one line of
   // what it did, the way the terminal writes it. The run still going stays
   // open, with albedo's face, so it can be watched.
   let {
+    block,
     steps,
     live,
     transcript,
@@ -17,6 +19,8 @@
     onreview,
     onartifact,
   }: {
+    /** The thread's key for this stretch, which the chat finds its place by. */
+    block: string;
     steps: Block[];
     live: boolean;
     transcript: Transcript;
@@ -84,12 +88,7 @@
     requestAnimationFrame(() => {
       const step = element?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry)}"]`);
       const scroller = step?.closest<HTMLElement>('.scroller');
-      if (!step || !scroller) return;
-      const view = scroller.getBoundingClientRect();
-      // The canvas scales the window, and scrolling counts unscaled pixels.
-      const scale = view.height / scroller.offsetHeight || 1;
-      const top = scroller.scrollTop + (step.getBoundingClientRect().top - view.top) / scale - scroller.clientHeight / 3;
-      scroller.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      if (step && scroller) scrollToShow(scroller, step.getBoundingClientRect());
     });
   });
 
@@ -105,7 +104,7 @@
   }
 </script>
 
-<div class="work" bind:this={element} data-tools={tools.map((tool) => tool.id).join(' ')}>
+<div class="work" bind:this={element} data-block={block} data-tools={tools.map((tool) => tool.id).join(' ')}>
   <div class="head">
   <button class="summary" onclick={() => (chosen = !open)} aria-expanded={open} title={summary.text}>
     <svg class="chevron" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>

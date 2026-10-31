@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { browse, createSession, recentWorkspaces, type Directory, type RecentWorkspace } from './api';
   import { boards } from './boards.svelte';
   import { homePath, rank } from './format';
   import ModelChoice from './ModelChoice.svelte';
+  import { keepFocus } from './popover';
   import SearchCard from './SearchCard.svelte';
   import { sessions } from './sessions.svelte';
 
@@ -21,6 +23,7 @@
   let problem = $state('');
   let starting = $state(false);
   let dialog = $state<HTMLDialogElement>();
+  onDestroy(keepFocus());
 
   const shown = $derived(rank(recent, query, (entry) => homePath(entry.location)).slice(0, 8));
   // A typed absolute or home path is a folder in itself.

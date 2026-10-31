@@ -116,7 +116,9 @@
   // Too small to use, the canvas is being moved, or a note's tie is drawn
   // over it: the page lets the pointer through, so the drag carries on over
   // it (the tie asks the page what it is over instead).
-  const resting = $derived(((boards.board?.viewport.zoom ?? 1) < READABLE && !inline && !fill) || !!tying.note);
+  /** The zoom of the canvas the window is on, 1 in a tile. */
+  const canvasZoom = () => (windowId ? boards.board?.zoomOf(windowId) : boards.board?.viewport.zoom) ?? 1;
+  const resting = $derived((canvasZoom() < READABLE && !inline && !fill) || !!tying.note);
   const height = $derived(inline && host.height ? Math.min(Math.max(host.height, 160), window.innerHeight * 0.7) : null);
 
   // On the canvas the page is zoomed, not scaled: the frame takes the
@@ -126,9 +128,9 @@
   // it scrolls. Each zoom change draws the page again, so mid-zoom the
   // frame catches up only once it is a tenth off, and settles on the
   // canvas's zoom once that holds still; until then the page is scaled.
-  const zoom = $derived(fill ? 1 : (boards.board?.viewport.zoom ?? 1));
+  const zoom = $derived(fill ? 1 : canvasZoom());
   // svelte-ignore state_referenced_locally
-  let drawn = $state(fill ? 1 : (boards.board?.viewport.zoom ?? 1));
+  let drawn = $state(fill ? 1 : canvasZoom());
   let across = $state(0);
   let down = $state(0);
   $effect(() => {
@@ -231,8 +233,8 @@
     transform-origin: 0 0;
   }
   iframe.resting,
-  :global(.canvas:is(.hand, .panning, .carrying, .alt)) iframe,
-  :global(.svelte-flow:has(.svelte-flow__node.dragging, .window.resizing)) iframe {
+  :global(.canvas:is(.hand, .panning, .carrying, .alt, .resizing)) iframe,
+  :global(.svelte-flow:has(.svelte-flow__node.dragging)) iframe {
     /* D3 listens in the parent window: an iframe must not swallow a resize's
        mousemove or mouseup, even when it belongs to a different window. */
     pointer-events: none;

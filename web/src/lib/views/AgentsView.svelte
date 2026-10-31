@@ -114,7 +114,7 @@
   const lineage = $derived(hoverLineage(tree.nodes, hoveredId));
   const working = $derived(new Set(family.filter(busy).map((session) => session.id)));
   // The agents that have a window on this board.
-  const shown = $derived(new Set(boards.board?.nodes.flatMap((node) => (node.type === 'session' ? [node.data.sessionId] : [])) ?? []));
+  const shown = $derived(new Set(boards.board?.list.flatMap((node) => (node.type === 'session' ? [node.data.sessionId] : [])) ?? []));
 
   // The window sizes itself to hold the active/core tree (`fitBox`, ignoring unfolded closed pills) with its room around it.
   $effect(() => {

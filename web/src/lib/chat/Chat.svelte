@@ -1,7 +1,48 @@
+<script lang="ts" module>
+  /**
+   * Where each window's chat was read when it unmounted (a board switch
+   * remounts the whole board): the block at the top of the thread and how
+   * far through it the reader was, as `reading` holds it. A chat left at its end keeps no place.
+   */
+  const places = new Map<string, { block: string; share: number }>();
+
+  type Piece = { kind: 'text' | 'quote' | 'code'; text: string };
+  /** Messages split by their text: the chat draws every bubble again for each token of a reply. */
+  const pieced = new Map<string, Piece[]>();
+
+  /**
+   * A message as you wrote it, with the quotes and fenced code a sent note
+   * carries (notes.ts `compose`) set apart from the words around them.
+   */
+  function pieces(text: string): Piece[] {
+    const known = pieced.get(text);
+    if (known) return known;
+    const found: { kind: 'text' | 'quote' | 'code'; lines: string[] }[] = [];
+    let fenced = false;
+    for (const line of text.split('\n')) {
+      if (line.startsWith('```')) {
+        fenced = !fenced;
+        if (fenced) found.push({ kind: 'code', lines: [] });
+        continue;
+      }
+      const kind = fenced ? 'code' : /^> ?/.test(line) ? 'quote' : 'text';
+      const body = kind === 'quote' ? line.replace(/^> ?/, '') : line;
+      const last = found.at(-1);
+      if (last?.kind === kind) last.lines.push(body);
+      else found.push({ kind, lines: [body] });
+    }
+    const split = found.map(({ kind, lines }) => ({ kind, text: kind === 'code' ? lines.join('\n') : lines.join('\n').replace(/^\n+|\s+$/g, '') })).filter((piece) => piece.text);
+    if (pieced.size >= 1000) pieced.clear();
+    pieced.set(text, split);
+    return split;
+  }
+</script>
+
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
+  import { popped } from '../board.svelte';
   import { copyText, interruptSession, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
@@ -40,8 +81,10 @@
     inline = false,
     full = false,
     handle,
+    chips,
     onusage,
     onopen,
+    onback,
   }: {
     sessionId: string;
     session: Session | undefined;
@@ -49,8 +92,12 @@
     inline?: boolean;
     full?: boolean;
     handle?: Snippet;
+    /** The window's chips, to sit under the composer instead of in its title bar. */
+    chips?: Snippet;
     onusage?: (usage: Usage | null, entries: HistoryEntry[]) => void;
     onopen?: (panel: Panel) => void;
+    /** The phone's way back to its session list, from the chat's header. */
+    onback?: () => void;
   } = $props();
 
   let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
@@ -89,6 +136,8 @@
     untrack(() => onusage?.(usage, entries));
   });
   let copied = $state<string | null>(null);
+  /** The failure row opened to all its error said. */
+  let unfolded = $state<string | null>(null);
 
   async function copy(key: string, text: string) {
     await copyText(text);
@@ -111,6 +160,7 @@
   const activity = $derived(session?.activity?.lines.findLast((line) => line.text.trim())?.text.trim() ?? '');
 
   let scroller = $state<HTMLElement>();
+  let thread = $state<HTMLElement>();
   let top = $state<HTMLElement>();
   let pinned = $state(true);
   let dockHeight = $state(0);
@@ -150,11 +200,43 @@
   onMount(() => {
     transcript
       .load()
-      .then(toBottom)
+      .then(restore)
       .finally(() => (settled = true));
     transcript.attach();
-    return () => transcript.detach();
+    return () => {
+      keep();
+      transcript.detach();
+    };
   });
+
+  function keep() {
+    // Unmounted before it got back to its place, it keeps the one it had.
+    if (!settled) return;
+    places.delete(windowId);
+    if (pinned || !reading) return;
+    places.set(windowId, { block: `[data-block="${CSS.escape(reading.block.getAttribute('data-block')!)}"]`, share: reading.share });
+    if (places.size > 64) places.delete(places.keys().next().value!);
+  }
+
+  /** Back to where the chat was read before it unmounted, reading earlier pages until that block is in; else its end. */
+  async function restore() {
+    const place = places.get(windowId);
+    if (!place) return toBottom();
+    let block: Element | null = null;
+    for (let pages = 0; ; pages++) {
+      await tick();
+      block = thread?.querySelector(place.block) ?? null;
+      if (block || !transcript.more || pages >= 20) break;
+      await transcript.loadOlder();
+    }
+    if (!block || !scroller) return toBottom();
+    holdAt(block, place.share);
+    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    if (!pinned) {
+      mark();
+      leftAt = end;
+    }
+  }
 
   // The stream says when history grows. Polling is the fallback while it is
   // down, quick while the session works.
@@ -200,11 +282,71 @@
     if (pinned) toBottom();
   });
 
+  // A reflow resizes the thread and its text rewraps: a chat at its end stays
+  // there, and one read further up stays as far through the block at its top
+  // as it was (holding that block's top still, as scroll anchoring does, moves
+  // everything after it as the block rewraps). The block is the top one of the
+  // transcript's own (`data-block`), so `places` can find it again.
+  let reading: { block: Element; share: number } | null = null;
+
+  function mark() {
+    const blocks = thread?.children;
+    if (!scroller || !blocks?.length) return;
+    const edge = scroller.getBoundingClientRect().top;
+    let low = 0;
+    let high = blocks.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (blocks[middle].getBoundingClientRect().top <= edge) low = middle;
+      else high = middle - 1;
+    }
+    let block: Element | null = blocks[low];
+    while (block && !block.hasAttribute('data-block')) block = block.nextElementSibling;
+    const rect = block?.getBoundingClientRect();
+    reading = block && rect?.height ? { block, share: (edge - rect.top) / rect.height } : null;
+  }
+
+  /** Scrolls the thread so its top edge is `share` of the way through `block`. */
+  function holdAt(block: Element, share: number) {
+    if (!scroller) return;
+    const rect = block.getBoundingClientRect();
+    scrollTo(scroller.scrollTop + (rect.top + share * rect.height - scroller.getBoundingClientRect().top) / zoom());
+  }
+
+  $effect(() => {
+    if (!scroller) return;
+    const view = scroller;
+    const observer = new ResizeObserver(() => {
+      if (pinned) return scrollTo(view.scrollHeight);
+      if (reading?.block.isConnected) holdAt(reading.block, reading.share);
+    });
+    observer.observe(view);
+    return () => observer.disconnect();
+  });
+
+  /**
+   * Screen pixels over the thread's own: the chat's zoom, a window's, a
+   * canvas's. Read off the whole thread, whose rounded height is off by far
+   * less than the scroller's would be over a long jump.
+   */
+  function zoom() {
+    return thread ? thread.getBoundingClientRect().height / thread.offsetHeight || 1 : 1;
+  }
+
   async function toBottom() {
     await tick();
+    if (scroller) scrollTo(scroller.scrollHeight);
+  }
+
+  /**
+   * Scrolls the thread for the reader: not their scroll, so it neither unpins
+   * nor moves where they are reading, even when a resize lays the thread out
+   * again before its scroll event arrives.
+   */
+  function scrollTo(top: number) {
     if (!scroller) return;
     autoScrolling = true;
-    scroller.scrollTop = scroller.scrollHeight;
+    scroller.scrollTop = top;
     requestAnimationFrame(() => (autoScrolling = false));
   }
 
@@ -216,36 +358,16 @@
     if (pinned) toBottom();
   });
 
-  let scrolling = $state(false);
-  let selecting = $state(false);
   let autoScrolling = false;
-  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 
   function scrolled() {
-    if (!scroller) return;
-    if (inline && settled && !autoScrolling) {
-      scrolling = true;
-      clearTimeout(scrollTimer);
-      scrollTimer = setTimeout(() => (scrolling = false), 550);
-    }
+    if (!scroller || autoScrolling) return;
     const was = pinned;
     pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    if (!pinned) mark();
     if (was && !pinned) leftAt = end;
     else if (pinned) leftAt = null;
   }
-
-  $effect(() => {
-    if (!inline) return;
-    const checkSelection = () => {
-      const sel = document.getSelection();
-      selecting = Boolean(sel && sel.rangeCount > 0 && !sel.isCollapsed);
-    };
-    document.addEventListener('selectionchange', checkSelection);
-    return () => {
-      clearTimeout(scrollTimer);
-      document.removeEventListener('selectionchange', checkSelection);
-    };
-  });
 
   /** Back to the end at once. */
   function latest() {
@@ -259,9 +381,16 @@
   /** Moves the draft into a note beside the window, for writing at length. */
   function popout(text: string) {
     const board = boards.board;
-    const frame = scroller?.closest('.svelte-flow__node')?.getBoundingClientRect();
+    const frame = scroller?.closest('.window-slot')?.getBoundingClientRect();
     const spot = frame && board?.besideWindow(windowId, frame.bottom - 240);
-    if (board && spot) board.addNote(spot, { kind: 'window', window: windowId }, text);
+    board?.addNote(spot ? { x: spot.x, y: spot.y } : { x: 0, y: 0 }, { kind: 'window', window: windowId }, text, spot?.canvas);
+  }
+
+  /** Stops the turn; messages queued behind it were cancelled, so they come back to the composer. */
+  async function stop() {
+    const cancelled = await interruptSession(sessionId);
+    const sends = transcript.take(cancelled);
+    if (sends.length) draftOf(sessionId).restore(sends);
   }
 
   function send(text: string, images: Attached[]) {
@@ -326,14 +455,20 @@
 
 <div class="chat" class:inline class:full style:--dock={inline ? `${dockHeight}px` : undefined}>
   {#if inline && !full}
-    <div class="top-chips" class:hidden={scrolling || selecting}>
-      {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{:else}<span></span>{/if}
+    <header class="bar">
+      {#if onback}
+        <button class="back" aria-label="back to sessions" onclick={onback}>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      {/if}
+      <h1>{session?.name || 'untitled session'}</h1>
+      {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{/if}
       <span class="top-tools">
         <ArtifactsButton {sessionId} busy={running} onopen={(found) => (artifact = { id: found.id, version: found.version, title: found.title })} />
         <SkillsButton {sessionId} busy={running} />
         <JobsButton {sessionId} onopen={(job) => (terminal = { job, command: '' })} />
       </span>
-    </div>
+    </header>
   {/if}
   <div class="scroller nowheel" bind:this={scroller} onscroll={scrolled}>
     {#if !settled && !transcript.error}
@@ -348,7 +483,7 @@
         <span class="bar end"></span>
       </div>
     {/if}
-    <div class="thread" class:waiting={!settled} onpointerover={hover} onpointerleave={() => (hot = null)} role="presentation">
+    <div class="thread" class:waiting={!settled} bind:this={thread} onpointerover={hover} onpointerleave={() => (hot = null)} role="presentation">
       <div bind:this={top}></div>
       {#if transcript.loading}
         <span></span>
@@ -363,7 +498,7 @@
       {#each transcript.groups as group (group.key)}
         {#if group.kind === 'user'}
           {@const unseen = group.state === 'sending' || group.state === 'sent'}
-          <div class="user" class:failed={group.state === 'failed'} data-entry={group.key}>
+          <div class="user" class:failed={group.state === 'failed'} data-entry={group.key} data-block={group.key}>
             {#if group.from || group.gap}
               <span class="plate"><span class:you={!group.from}>{group.from ?? 'you'}</span>{#if group.gap}<span class="meta">{' · '}{group.gap}</span>{/if}</span>
             {/if}
@@ -377,7 +512,7 @@
               </div>
             {/if}
             {#if group.text.trim()}
-              <div class="bubble" class:unseen>{group.text}</div>
+              <div class="bubble" class:unseen>{#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>{piece.text}</blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>{piece.text}</p>{/if}{/each}</div>
             {/if}
             {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
               <span class="user-foot">
@@ -399,16 +534,16 @@
             {/if}
           </div>
         {:else if group.kind === 'assistant'}
-          <div class="assistant" data-entry={group.key}>
+          <div class="assistant" data-entry={group.key} data-block={group.key}>
             {#if group.plate}<span class="plate agent">albedo</span>{/if}
             <Markdown text={group.text} />
           </div>
         {:else if group.kind === 'work'}
-          <WorkSteps steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
+          <WorkSteps block={group.key} steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
         {:else if group.kind === 'end'}
           {@const metaText = [group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '', group.tools ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}` : ''].filter(Boolean).join(' · ')}
           {@const hasReview = !!(group.changed.files && group.turnId)}
-          <p class="end" class:hot={hot === group.key} data-end={group.key}>
+          <p class="end" class:hot={hot === group.key} data-end={group.key} data-block={group.key}>
             <span class="face kaomoji" title={group.mood}>{face(group.mood, group.seed)}</span>
             {#if metaText}
               <span class="meta">{metaText}</span>
@@ -438,9 +573,15 @@
             {/if}
           </p>
         {:else if group.kind === 'note'}
-          <p class="note">{group.text}</p>
+          <p class="note" data-block={group.key}>{group.text}</p>
+        {:else if group.kind === 'failure'}
+          {@const open = unfolded === group.key}
+          <button class="failure" class:open data-block={group.key} aria-expanded={open} title={open ? undefined : group.detail} onclick={() => (unfolded = open ? null : group.key)}>
+            <span class="kaomoji">(｡•︿•｡)</span>
+            <span class="why">this turn failed: {group.text}{#if open && group.detail !== group.text}<code>{group.detail}</code>{/if}</span>
+          </button>
         {:else if group.kind === 'compaction'}
-          <p class="note">{'(>_<)'} earlier context was compacted here</p>
+          <p class="note" data-block={group.key}>{'(>_<)'} earlier context was compacted here</p>
         {/if}
         {#if shown?.at === group.key}
           <section class="inline-review" aria-label="changes">
@@ -497,7 +638,7 @@
         </section>
       {/if}
     {/if}
-    <Composer tools={full ? tools : undefined} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline ? undefined : popout} onstop={() => interruptSession(sessionId)} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
 </div>
 
@@ -526,10 +667,10 @@
     position: relative;
     zoom: 1;
   }
-  /* The thread starts clear of the top chips and ends clear of the floating composer and handle. */
+  /* The thread ends clear of the floating composer and handle. */
   .inline .thread {
     gap: 12px;
-    padding: 46px 16px calc(var(--dock, 0px) + 32px);
+    padding: 14px 16px calc(var(--dock, 0px) + 16px);
     font-size: calc(16px * var(--canvas-scale));
     line-height: 1.55;
   }
@@ -558,29 +699,44 @@
     color: var(--text);
     background: var(--field);
   }
-  .top-chips {
-    position: absolute;
-    top: 10px;
-    right: 12px;
-    left: 12px;
-    z-index: 4;
+  /* The phone's chat says which session it is and leads back to the list. */
+  .bar {
     display: flex;
+    flex: none;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    pointer-events: none;
-    transition: opacity 200ms ease, transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+    gap: 6px;
+    height: 46px;
+    padding: 0 10px 0 4px;
+    box-shadow: 0 1px 0 color-mix(in oklab, var(--text) 7%, transparent);
   }
-  .top-chips > :global(*) {
-    pointer-events: auto;
+  .bar h1 {
+    flex: 1;
+    min-width: 0;
+    margin: 0 0 0 6px;
+    overflow: hidden;
+    font-size: calc(15px * var(--ui-scale));
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .top-chips.hidden {
-    opacity: 0;
-    transform: translateY(-10px);
-    pointer-events: none;
+  .back + h1 {
+    margin-left: 0;
   }
-  .top-chips.hidden > :global(*) {
-    pointer-events: none;
+  .back {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .back:active {
+    background: var(--hover);
   }
   .top-tools {
     display: flex;
@@ -588,18 +744,17 @@
     align-items: center;
     gap: 5px;
   }
-  /* Opaque floating pill surface so scrolling text underneath never collides with the chip ink. */
-  .top-chips :global(.model-chip),
-  .top-chips :global(.menu .icon) {
-    background: var(--field);
-    box-shadow: var(--shadow);
-  }
   .inline .dock {
     position: absolute;
     right: 0;
     bottom: 0;
     left: 0;
     padding: 0 10px 8px;
+  }
+  /* A band of the chat's ground under the handle and the composer, so the
+     thread fades out behind them instead of showing between them. */
+  .inline:not(.full) .dock {
+    background: linear-gradient(transparent, var(--surface) 16px);
   }
   /* Floats over the end of the thread while it is scrolled up, in the
      composer's tone; on a phone, above the drawer's handle. */
@@ -628,9 +783,6 @@
   }
   .latest svg {
     color: var(--accent);
-  }
-  .inline .latest {
-    bottom: calc(100% + 34px);
   }
   /* Until the first page is in and scrolled to its end, the thread stays
      unseen and the skeleton holds its place, so it never shows its top and
@@ -910,6 +1062,23 @@
     background: var(--bubble);
     border-radius: 16px 16px 4px 16px;
   }
+  .bubble > * {
+    margin: 0;
+  }
+  .bubble > * + * {
+    margin-top: 8px;
+  }
+  .bubble blockquote {
+    padding-left: 10px;
+    color: var(--muted);
+    border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  }
+  .bubble pre {
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 0.86em;
+    white-space: pre;
+  }
   .bubble.unseen,
   .pictures.unseen {
     opacity: 0.6;
@@ -955,6 +1124,42 @@
     font-size: calc(12px * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .failure {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+    margin: -4px 0 4px;
+    padding: 0;
+    color: var(--muted);
+    font: inherit;
+    font-size: calc(12px * var(--canvas-scale));
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .failure .kaomoji {
+    flex: none;
+    color: var(--danger);
+  }
+  .failure .why {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .failure.open .why {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .failure code {
+    display: block;
+    margin-top: 4px;
+    color: var(--faint);
+    font-family: var(--mono);
+    font-size: calc(11px * var(--canvas-scale));
   }
   .live {
     display: flex;

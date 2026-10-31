@@ -11,8 +11,22 @@
   let jobs = $state<Job[]>([]);
   let listed = $state(false);
   const running = $derived(jobs.filter((job) => job.state === 'running').length);
+  // When each job last wrote, as far as this list has seen: the record only
+  // counts bytes, so a count that grew between reads is output just now.
+  const heard = new Map<string, { bytes: number; at: number }>();
+  const lastOutput = (job: Job) => heard.get(job.id)?.at ?? job.started_at;
+  const listedJobs = $derived([...jobs].sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || lastOutput(b) - lastOutput(a)));
 
-  $effect(() => watchJobs(sessionId, (found) => (jobs = found)));
+  $effect(() =>
+    watchJobs(sessionId, (found) => {
+      const now = Date.now();
+      for (const job of found) {
+        const seen = heard.get(job.id);
+        if (!seen || seen.bytes !== job.bytes) heard.set(job.id, { bytes: job.bytes, at: seen ? now : (job.ended_at ?? job.started_at) });
+      }
+      jobs = found;
+    }),
+  );
 </script>
 
 {#if jobs.length || inline}
@@ -20,12 +34,12 @@
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M1.5 8.5h2.8l1.9-4.5 3.2 8 1.9-4.5h3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
     {/snippet}
-    {#each jobs as job (job.id)}
+    {#each listedJobs as job (job.id)}
       <li data-chip-target="terminal:{sessionId}:{job.id}">
         <button onclick={() => ((listed = false), onopen(job.id))}>
           <span class="command" title={job.command}>{headline(job.command)}</span>
           <span class="outcome" class:running={job.state === 'running'} class:failed={job.state === 'exited' && (job.exit_code !== 0 || job.timed_out)}>{outcome(job)}</span>
-          <span class="when">{ago(new Date(job.started_at).toISOString())}</span>
+          <span class="when">{ago(new Date(lastOutput(job)).toISOString())}</span>
         </button>
       </li>
     {/each}

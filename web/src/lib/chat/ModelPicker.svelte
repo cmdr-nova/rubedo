@@ -23,6 +23,7 @@
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import { acquireModelChoice, type ModelChoiceBinding } from './model-choice-state.svelte';
+  import { dismissal, fit, fitted, keepFocus } from '../popover';
 
   // The session's model, reasoning effort and context fill in one pill; it
   // opens a filterable palette of all providers and models to switch the
@@ -53,7 +54,6 @@
   let picker = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
   let tipEl = $state<HTMLElement>();
-  let shift = $state(0);
   let hoveredPill = $state(false);
   let hoveredSeg = $state<SegmentKey | null>(null);
 
@@ -251,34 +251,19 @@
     open = !open;
   }
 
-  function clampX(el: HTMLElement | undefined): number {
-    if (!el || !picker) return 0;
-    const win = picker.closest('.window:not(.auto-height)');
-    const box = (win ?? document.documentElement).getBoundingClientRect();
-    const rect = el.getBoundingClientRect();
-    if (rect.right > box.right - 8) return Math.round(box.right - 8 - rect.right);
-    if (rect.left < box.left + 8) return Math.round(box.left + 8 - rect.left);
-    return 0;
-  }
-
   $effect(() => {
     if (!hoveredPill || open || inline) return;
-    shift = 0;
-    queueMicrotask(() => (shift = clampX(tipEl)));
+    queueMicrotask(() => tipEl && fit(tipEl));
+  });
+
+  // Before the pane takes the focus, so closing it gives the chip its focus back.
+  $effect.pre(() => {
+    if (open) return keepFocus();
   });
 
   $effect(() => {
     if (!open) return;
-    shift = 0;
-    queueMicrotask(() => (shift = clampX(pane)));
-    const away = (event: PointerEvent) => !pane?.contains(event.target as Node) && !(event.target as Element).closest('.model-chip') && (open = false);
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && (open = false);
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('keydown', key);
-    };
+    return dismissal((target) => !!pane?.contains(target) || !!target.closest('.model-chip'), () => (open = false));
   });
 
   function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, closeAfter: boolean) {
@@ -368,7 +353,7 @@
       class="pane nowheel holds-wheel"
       class:down
       bind:this={pane}
-      style:transform={shift ? `translateX(${shift}px)` : undefined}
+      {@attach fitted(!down)}
       role="dialog"
       aria-label="model for this session"
     >
@@ -395,7 +380,7 @@
     {@render meterContent()}
     <div class="inline-controls">
       <div class="model-pick-wrap">
-        <button type="button" class="model-pick-row model-chip" aria-expanded={open} aria-label={label} onclick={show}>
+        <button type="button" class="model-pick-row model-chip" aria-haspopup="true" aria-expanded={open} aria-label={label} onclick={show}>
           <span class="mp-left">
             <span class="mp-name">{shownModel ?? 'model'}</span>
             {@render fastIndicator()}
@@ -433,6 +418,7 @@
       type="button"
       class="model-chip"
       class:has-effort={tier !== null}
+      aria-haspopup="true"
       aria-expanded={open}
       aria-label={label}
       onclick={show}
@@ -479,7 +465,6 @@
         class:down
         class:rich={percent !== null && size !== null && segments.length > 0}
         bind:this={tipEl}
-        style:transform={shift ? `translateX(${shift}px)` : undefined}
         role="tooltip"
       >
         {#if session.fast}<div>Fast mode on</div>{/if}

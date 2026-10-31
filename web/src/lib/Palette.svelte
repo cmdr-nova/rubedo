@@ -10,6 +10,8 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { keepFocus } from './popover';
   import SearchCard from './SearchCard.svelte';
 
   // Opens and closes without animation: it is used many times a day and
@@ -20,6 +22,7 @@
   let active = $state(0);
   let list = $state<HTMLElement>();
   const items = $derived(search(query));
+  onDestroy(keepFocus());
 
   $effect(() => {
     query;
@@ -90,7 +93,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    z-index: var(--z-palette);
     display: flex;
     align-items: center;
     justify-content: center;

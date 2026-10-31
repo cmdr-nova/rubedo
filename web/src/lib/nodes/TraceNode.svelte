@@ -1,13 +1,12 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
-  import type { TraceWindow } from '../board.svelte';
+  import type { TraceWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { sessions } from '../sessions.svelte';
   import TraceView from '../views/TraceView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   // A task's trace beside the chat it came from; its jobs and edits open beside it.
-  let { id, data, selected }: NodeProps<TraceWindow> = $props();
+  let { id, data, selected }: WindowProps<TraceWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
 </script>
 

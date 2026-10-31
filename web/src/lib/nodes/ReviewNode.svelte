@@ -1,11 +1,9 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
-  import type { NodeProps } from '@xyflow/svelte';
   import { tick } from 'svelte';
-  import { useViewport } from '@xyflow/svelte';
   import { diffKey, diffs, quoteLines } from '../anchors';
   import { sendMessage, uuidv7 } from '../api';
-  import type { ReviewWindow } from '../board.svelte';
+  import type { ReviewWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { sendNotes } from '../notes';
   import type { FileChanges } from '../review';
@@ -17,9 +15,8 @@
   // (drag for several) leaves a note out on the canvas beside the window,
   // tied to those lines; "send review" sends every note tied into this
   // review as one message.
-  let { id, data, selected }: NodeProps<ReviewWindow> = $props();
+  let { id, data, selected }: WindowProps<ReviewWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
-  const viewport = useViewport();
 
   let files = $state<FileChanges[] | null>(null);
   let body = $state<HTMLElement>();
@@ -42,7 +39,7 @@
   // behind the window, which is not meant to scroll at all.
   function scroll(target: HTMLElement) {
     if (!body) return;
-    const scale = body.clientHeight ? body.getBoundingClientRect().height / body.clientHeight : viewport.current.zoom || 1;
+    const scale = body.clientHeight ? body.getBoundingClientRect().height / body.clientHeight : (boards.board?.zoomOf(id) ?? 1);
     const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale - 8;
     pinned = body.scrollHeight - top - body.clientHeight < 40;
     body.scrollTop = top;
@@ -89,7 +86,7 @@
   function comment(path: string, change: number, range: SelectedLineRange) {
     const board = boards.board;
     const known = diffs.get(diffKey(id, path, change));
-    if (!board?.flow || !node || !known) return;
+    if (!board || !node || !known) return;
     const side = range.endSide ?? range.side ?? 'additions';
     const [start, end] = range.start <= range.end ? [range.start, range.end] : [range.end, range.start];
     board.noteBeside({ kind: 'lines', window: id, path, change, side, start, end, quote: quoteLines(known.diff, side, start, end) }, pointerY - 16);

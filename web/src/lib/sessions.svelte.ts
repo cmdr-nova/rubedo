@@ -2,6 +2,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, configureSession, getSession, listSessions, type PreferencePatch, type Session } from './api';
 import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
+import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -192,7 +193,11 @@ class Sessions {
           continue;
         }
         const current = patched[at];
-        const next: Session = { ...current, status: status ?? current.status, activity: activity ?? current.activity, activity_at: activity?.observed_at ?? current.activity_at };
+        const next: Session = { ...current, status: status ?? current.status, activity: activity ?? current.activity };
+        // `observed_at` is when the session last said anything, a kernel
+        // starting for a window that opened it too; only a turn in hand moves
+        // the session, as the daemon's own `activity_at` counts it.
+        if (busy(current) || busy(next)) next.activity_at = activity?.observed_at ?? current.activity_at;
         notifications.changed(current, next);
         patched = patched.map((session, index) => (index === at ? next : session));
       } else if (event.type === 'mail') notifications.mail(event.data, patched);

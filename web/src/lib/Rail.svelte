@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Session } from './api';
+  import { flash } from './board.svelte';
   import { boards } from './boards.svelte';
   import { ago, homePath, matches, place } from './format';
   import { layout } from './layout.svelte';
@@ -35,7 +36,13 @@
       })
       .filter((section) => section.rows.length);
   });
-  const onBoard = $derived(new Set(boards.board?.nodes.flatMap((node) => (node.type === 'note' || node.type === 'artifact' ? [] : [node.data.sessionId]))));
+  // The session whose chat is the board's selected window reads as current.
+  const current = $derived.by(() => {
+    const board = boards.board;
+    const window = board?.selected ? board.windows[board.selected] : undefined;
+    return window?.type === 'session' ? window.data.sessionId : null;
+  });
+  const onBoard = $derived(new Set(boards.board?.list.flatMap((node) => (node.type === 'note' || node.type === 'artifact' ? [] : [node.data.sessionId]))));
 
   // Pinned rows move among themselves: dragged, or with Alt and the arrow keys.
   let dragging = $state<string | null>(null);
@@ -73,6 +80,15 @@
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (visible[0]) boards.openSession(visible[0]);
+  }
+
+  // An open session's window is shown and selected, and pulses once, so it
+  // can be found wherever it sits.
+  function open(session: Session) {
+    const id = `session:${session.id}`;
+    const known = !!boards.board?.windows[id];
+    boards.openSession(session);
+    if (known && !layout.phone) flash(id);
   }
 
   // Full screen is the session as a plain chat over the canvas; the window
@@ -128,6 +144,7 @@
   <div
     class="row"
     class:open={onBoard.has(session.id)}
+    class:current={current === session.id}
     class:archived={session.preferences.archived}
     class:dragging={dragging === session.id}
     class:before={over?.id === session.id && !over.after}
@@ -141,7 +158,7 @@
   >
     <button
       class="main"
-      onclick={() => boards.openSession(session)}
+      onclick={() => open(session)}
       onkeydown={(event) => nudge(event, session)}
       title="{session.name}\n{homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
     >
@@ -362,11 +379,16 @@
   .row:hover {
     background-image: linear-gradient(var(--selected), var(--selected));
   }
-  /* Open on the board: one flat tint of the accent, opaque so the stripes
-     don't show through it and a run of open rows reads as one block, its
-     meeting corners squared. Hover still lays its step over it. */
+  /* Open on the board: one flat tint of the accent, full for the selected
+     window's session and half for the rest, opaque so the stripes don't
+     show through it and a run of open rows reads as one block, its meeting
+     corners squared. Hover still lays its step over it. */
   .rows > .row.open {
-    background-color: var(--open-tint);
+    --tint: color-mix(in oklab, var(--rail), var(--open-tint) 50%);
+    background-color: var(--tint);
+  }
+  .rows > .row.current {
+    --tint: var(--open-tint);
   }
   .row.open:has(+ .row.open) {
     border-bottom-right-radius: 0;
@@ -377,7 +399,7 @@
   .row.open + .row.open {
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    box-shadow: 0 -1px 0 var(--open-tint);
+    box-shadow: 0 -1px 0 var(--tint);
   }
   .name {
     grid-area: name;

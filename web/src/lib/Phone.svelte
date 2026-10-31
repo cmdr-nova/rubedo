@@ -238,7 +238,7 @@
     {#if layout.session}
       {#key layout.session}
         <div class="chat" bind:this={chat} class:covered={drawer} style:--composer={raised === null ? undefined : 1 - swap}>
-          <Chat sessionId={layout.session} {session} windowId="phone:{layout.session}" inline>
+          <Chat sessionId={layout.session} {session} windowId="phone:{layout.session}" inline onback={() => layout.back()}>
             {#snippet handle()}
               <button
                 class="handle"
@@ -368,12 +368,8 @@
     height: 28px;
     margin: -6px 0 0;
   }
-  /* The chat's handle floats over the end of the thread, just above the composer. */
+  /* The chat's handle sits on the composer, at the top of its dock. */
   .chat .handle {
-    position: absolute;
-    right: 0;
-    bottom: 100%;
-    left: 0;
     width: 72px;
     height: 24px;
     margin: 0 auto;

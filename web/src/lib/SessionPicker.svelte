@@ -3,6 +3,7 @@
   import { boards } from './boards.svelte';
   import { ago, place, rank } from './format';
   import { busy } from './live.svelte';
+  import { layout } from './layout.svelte';
   import LiveFace from './LiveFace.svelte';
   import { sessions } from './sessions.svelte';
 
@@ -38,7 +39,7 @@
       {#if tiles.length}
         <div class="tiles">
           {#each tiles as session (session.id)}
-            <button class="tile" onclick={() => boards.openSession(session)}>
+            <button class="tile" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
               <span class="name">{session.name || 'untitled session'}</span>
               <span class="foot">
                 <span class="where">{place(session.workspace)}</span>
@@ -68,7 +69,7 @@
 </div>
 
 {#snippet row(session: Session)}
-  <button class="row" onclick={() => boards.openSession(session)}>
+  <button class="row" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
     <span class="name">{session.name || 'untitled session'}</span>
     {#if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
   </button>
@@ -162,6 +163,11 @@
      as tiles; three dots under the tiles. */
   .row:nth-of-type(odd) {
     background-color: color-mix(in oklab, var(--well) 45%, transparent);
+  }
+  /* The chat you are in: a calm tint of the accent over the tile's or row's own tone, as the rail marks its current row. */
+  .tile.current,
+  .row.current {
+    background-color: color-mix(in oklab, var(--well), var(--accent) 11%);
   }
   .dots {
     width: 36px;

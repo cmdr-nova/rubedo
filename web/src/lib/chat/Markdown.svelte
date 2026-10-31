@@ -145,6 +145,7 @@
     overflow-x: auto;
     font-size: 0.92em;
     border-collapse: collapse;
+    scrollbar-width: thin;
   }
   /* A table scrolls sideways rather than squeezing its columns: cells keep
      their words whole, headers and inline code stay on one line. */
@@ -157,6 +158,9 @@
     text-align: left;
     vertical-align: top;
     border: 1px solid var(--line);
+  }
+  .markdown :global(.prose) {
+    min-width: 18ch;
   }
   .markdown :global(th),
   .markdown :global(td code) {

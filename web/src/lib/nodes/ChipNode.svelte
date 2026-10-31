@@ -1,8 +1,7 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
-  import { CHIP, type ChipWindow } from '../board.svelte';
+  import { type ChipWindow, type WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import JobsButton from '../JobsButton.svelte';
@@ -14,7 +13,7 @@
   // A chat title-bar chip torn off onto the canvas, tied to the chat window it
   // came from. Closing it removes the window and docks the chip back into the
   // chat's title bar.
-  let { id, data, selected }: NodeProps<ChipWindow> = $props();
+  let { id, data, selected }: WindowProps<ChipWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
   const working = $derived(busy(session));
   const rootId = $derived(session?.root_id ?? data.sessionId);
@@ -26,7 +25,7 @@
   });
 </script>
 
-<WindowFrame {id} selected={!!selected} {title} autoHeight minWidth={CHIP.minWidth} minHeight={CHIP.minHeight}>
+<WindowFrame {id} selected={!!selected} {title} autoHeight>
   {#if data.chip === 'model'}
     {#if session}
       <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down inline />

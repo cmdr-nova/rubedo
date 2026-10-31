@@ -1,8 +1,7 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
   import { frameUrl, latestFrameUrl } from '../api';
   import { artifacts } from '../artifacts.svelte';
-  import type { ArtifactWindow } from '../board.svelte';
+  import type { ArtifactWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { ago } from '../format';
   import ArtifactView from '../views/ArtifactView.svelte';
@@ -10,7 +9,7 @@
 
   // A page the agent made, beside the chat it came from. It follows the
   // newest version unless pinned to one from the version menu.
-  let { id, data, selected }: NodeProps<ArtifactWindow> = $props();
+  let { id, data, selected }: WindowProps<ArtifactWindow> = $props();
   const detail = $derived(artifacts.get(data.artifact));
   const shown = $derived(data.version ?? detail?.version);
   const entry = $derived(detail?.history.find((item) => item.version === shown)?.entry ?? detail?.entry ?? 'index.html');

@@ -6,6 +6,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { PtyClient, type TerminalReady } from '../terminals.svelte';
   import { prefs } from '../prefs.svelte';
+  import { option } from '../keys';
 
   let {
     terminalId,
@@ -136,6 +137,14 @@
     terminal.open(container);
     applyTheme();
 
+    // The shell gets every key, Esc and Tab too, so the app's keys need one
+    // way out: ⌥Esc leaves the focus to the board, the window still selected.
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (event.key !== 'Escape' || !event.altKey) return true;
+      if (event.type === 'keydown') terminal.blur();
+      return false;
+    });
+
     terminal.onData((data) => {
       client?.sendInput(data);
     });
@@ -221,6 +230,7 @@
   <footer class="terminal-bar">
     <span class="dims">{cols} × {rows}</span>
     <div class="actions">
+      <span class="leave">{option('esc')} leave</span>
       <button class="action-btn" title="Send Ctrl+C to running process" onclick={interrupt}>^C</button>
       <button class="action-btn" title="Clear terminal screen" onclick={clear}>clear</button>
       <button class="action-btn" title="Restart shell session" onclick={restart}>restart</button>
@@ -328,30 +338,6 @@
     user-select: none;
   }
 
-  .indicator {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--mono);
-    font-size: calc(11px * var(--canvas-scale));
-  }
-
-  .indicator .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--muted);
-  }
-
-  .indicator.running .dot {
-    background: var(--added);
-    box-shadow: 0 0 6px color-mix(in oklab, var(--added) 60%, transparent);
-  }
-
-  .indicator.exited .dot {
-    background: var(--danger);
-  }
-
   .dims {
     font-variant-numeric: tabular-nums;
     opacity: 0.75;
@@ -361,6 +347,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .leave {
+    margin-right: 4px;
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--canvas-scale));
+    opacity: 0.75;
   }
 
   .action-btn {

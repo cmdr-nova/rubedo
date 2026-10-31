@@ -1,7 +1,6 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
   import type { Session } from '../api';
-  import { SIZE, type AgentsWindow } from '../board.svelte';
+  import { SIZE, type AgentsWindow, type WindowProps } from '../board.svelte';
   import { refit } from '../agentTree';
   import { boards } from '../boards.svelte';
   import { sessions } from '../sessions.svelte';
@@ -12,9 +11,9 @@
   // an agent picked in it opens as a chat window beside the tree. The window
   // is as big as its tree needs until the person resizes it; the size it was
   // last fitted to is kept on the window, so a reload still tells the two apart.
-  let { id, data, selected }: NodeProps<AgentsWindow> = $props();
+  let { id, data, selected }: WindowProps<AgentsWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
-  const node = $derived(boards.board?.nodes.find((candidate) => candidate.id === id));
+  const placed = $derived(boards.board?.placedOf(id) ?? null);
 
   /** The title bar's height (WindowFrame's), and the most a window grows to however big the tree. */
   const HEADER = 42;
@@ -22,13 +21,13 @@
   let content = $state<{ width: number; height: number } | null>(null);
 
   $effect(() => {
-    if (!content || node?.type !== 'agents') return;
+    if (!content || !placed) return;
     const want = {
       width: Math.round(Math.min(MOST.width, Math.max(SIZE.minWidth, content.width))),
       height: Math.round(Math.min(MOST.height, Math.max(SIZE.minHeight, content.height + HEADER))),
     };
-    const size = { width: node.width ?? 0, height: node.height ?? 0 };
-    const fitted = refit(size, node.data.fit, want);
+    const size = { width: placed.width, height: placed.height ?? 0 };
+    const fitted = refit(size, data.fit, want);
     if (fitted) boards.board?.fitAgents(id, fitted.width, fitted.height);
   });
 

@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { withoutMarkers, type Attached } from './attachments';
+import { marker, withoutMarkers, type Attached } from './attachments';
 
 // What was typed in a chat's composer and not yet sent. The composer is
 // destroyed with its window when another board is shown or the page goes, so
@@ -62,6 +62,22 @@ export class Draft {
     this.#text = value;
     unsaved.add(this);
     timer ??= setTimeout(flush, SAVE_AFTER_MS);
+  }
+
+  /** Shows the draft's text in a composer that is open; set by it while it is. */
+  show: ((text: string) => void) | null = null;
+
+  /** Appends cancelled messages after what is typed, each a paragraph, their images renumbered after the draft's. */
+  restore(sends: { text: string; images: Attached[] }[]) {
+    const parts = this.#text.trim() ? [this.#text.trimEnd()] : [];
+    for (const send of sends) {
+      const offset = this.next;
+      send.images.forEach((image, index) => this.images.set(offset + index + 1, image));
+      this.next += send.images.length;
+      parts.push(send.text.replace(/\[Image #(\d+)\]/g, (_, n) => marker(Number(n) + offset)));
+    }
+    this.text = parts.join('\n\n');
+    this.show?.(this.#text);
   }
 
   save() {

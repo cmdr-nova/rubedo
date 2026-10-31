@@ -2,37 +2,55 @@
   import { tick } from 'svelte';
   import { boards } from './lib/boards.svelte';
   import { sendAllNotes } from './lib/notes';
-  import Canvas from './lib/Canvas.svelte';
+  import BoardView from './lib/tiles/BoardView.svelte';
+  import { focusToward, nearest, type Direction } from './lib/tiles/focus';
+  import Marks from './lib/tiles/Marks.svelte';
+  import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
+  import { frameOf, paneTrail } from './lib/tiles/tree';
   import { ago, place, rank } from './lib/format';
-  import { mac, shortcut, typing } from './lib/keys';
+  import { command, option, redo, shortcut, typing } from './lib/keys';
   import Palette, { type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
   import About from './lib/About.svelte';
   import { layout } from './lib/layout.svelte';
-  import Gesture, { drawn } from './lib/Gesture.svelte';
   import NewSession from './lib/NewSession.svelte';
   import FocusChat from './lib/FocusChat.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
   import Settings from './lib/Settings.svelte';
   import { sessions } from './lib/sessions.svelte';
+  import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
   import { artifacts } from './lib/artifacts.svelte';
+  import * as popouts from './lib/popouts.svelte';
 
   const RAIL_KEY = 'albedo.rail';
-  const MINIMAP_KEY = 'albedo.minimap';
   let railOpen = $state(localStorage.getItem(RAIL_KEY) !== 'closed');
-  let minimap = $state(localStorage.getItem(MINIMAP_KEY) === 'on');
   let paletteOpen = $state(false);
   let settingsOpen = $state(false);
-  let aboutOpen = $state(false);
+  /** The pane under the (?): the about card, or the keys. */
+  let help = $state<'about' | 'keys' | null>(null);
   let newOpen = $state(false);
   let search = $state<HTMLInputElement>();
   /** The gallery of every artifact, in the palette: to open one, or to delete one. */
   let gallery = $state<'open' | 'delete' | null>(null);
   let shelf = $state<Artifact[]>([]);
+  /** The letters of ⌥/ while picking a window by them; `arming` waits for the arrow after ⌥P. */
+  let picks = $state.raw<Mark[] | null>(null);
+  let arming = $state(false);
+  let note = $state<string | null>(null);
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  const hint = $derived(
+    picks
+      ? boards.board?.presel
+        ? 'a letter: move that window into the preselection · esc'
+        : 'a letter: swap it with this one · ⇧ letter: join it as a tab · esc'
+      : arming
+        ? 'an arrow: preselect that side of this pane · esc'
+        : note,
+  );
 
   // The palette finds artifacts too, so the list is read whenever it opens.
   $effect(() => {
@@ -40,7 +58,6 @@
   });
 
   $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
-  $effect(() => localStorage.setItem(MINIMAP_KEY, minimap ? 'on' : 'off'));
 
   // With the sessions hidden, the pointer at the canvas's edge on their side
   // brings them out floating over it, at once. How near counts as the edge
@@ -101,42 +118,8 @@
     }, PEEK_LINGER_MS);
   }
 
-  // The view controls show while the view moves and for a while after, then
-  // fade; hovering or focusing them keeps them.
-  const VIEW_LINGER_MS = 4000;
-  // The keys the canvas answers that nothing on screen shows, as the
-  // terminal's footer lists them: the key and the mouse gesture with it
-  // (drawn, to keep the card short), then what it does.
-  const canvasHints = [
-    [['spc', 'grab'], 'pan'],
-    [[mac ? '⌥' : 'alt', 'move'], 'move window'],
-    [[mac ? 'cmd' : 'ctrl', 'scroll'], 'zoom'],
-    [[mac ? '⌥' : 'alt', 'scroll'], 'window zoom'],
-    [['⇧1'], 'fit all'],
-    [['⌥←→'], 'windows'],
-    [['S'], 'new session'],
-    [['T'], 'terminal'],
-    [['spc', 'click', 'click'], 'zoom at'],
-    [['click', 'click'], 'note'],
-  ] as const;
-  let viewShown = $state(false);
-  /** The overview map is as wide as the controls it sits on. */
-  let controlsWidth = $state(188);
-  let viewTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Whether an event's target is in the overview map, which shows and fades with the controls. */
-  function mapUnder(event: { target: EventTarget | null }) {
-    return !!(event.target as Element | null)?.closest?.('.svelte-flow__minimap');
-  }
-  function lingerView() {
-    viewShown = true;
-    clearTimeout(viewTimer);
-    viewTimer = setTimeout(() => (viewShown = false), VIEW_LINGER_MS);
-  }
-  $effect(() => {
-    boards.board?.viewport;
-    lingerView();
-  });
   sessions.start();
+  popouts.start();
 
   function focusFilter() {
     if (!railOpen) peek = true;
@@ -144,14 +127,19 @@
   }
 
   function openTerminal(cwd?: string, sessionId?: string) {
-    const selected = boards.board?.nodes.find((node) => node.selected);
+    const id = boards.board?.selected;
+    const selected = id ? boards.board?.windows[id] : undefined;
     const session = selected?.type === 'session' ? sessions.byId.get(selected.data.sessionId) : undefined;
     const targetCwd = cwd ?? session?.workspace ?? undefined;
     const targetSessionId = sessionId ?? session?.id ?? undefined;
     boards.board?.openPty({ cwd: targetCwd, sessionId: targetSessionId, parent: selected?.id });
   }
 
-  const commands: Omit<Item, 'kind' | 'key'>[] = [
+  const ARROWS: Record<Direction, string> = { left: '←', right: '→', up: '↑', down: '↓' };
+  const TOWARD: Record<string, Direction | undefined> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+
+  /** `canvas`: only offered on a board with a canvas, which it works on. */
+  const commands: (Omit<Item, 'kind' | 'key'> & { canvas?: boolean })[] = [
     { label: 'new session', hint: 'S', run: () => (newOpen = true) },
     { label: 'new terminal', hint: 'T', run: () => openTerminal() },
     { label: 'new board', hint: 'B', run: () => boards.create() },
@@ -162,16 +150,36 @@
     { label: 'delete board', run: () => boards.active && boards.delete(boards.active) },
     { label: 'new note', hint: 'N', run: () => boards.board?.noteAt() },
     { label: 'send all notes', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
-    { label: 'about albedo', hint: '?', run: () => (aboutOpen = true) },
-    { label: 'fit all windows', hint: '⇧1', run: () => boards.board?.fit() },
-    { label: 'zoom to 100%', hint: '⇧0', run: () => boards.board?.zoomTo(1) },
-    { label: 'zoom window in', hint: '⌥+', run: () => zoomSelectedWindow(1) },
-    { label: 'zoom window out', hint: '⌥−', run: () => zoomSelectedWindow(-1) },
-    { label: 'window zoom to 100%', hint: '⌥0', run: () => zoomSelectedWindow(0) },
-    { label: 'next window', hint: '⌥→', run: () => boards.board?.step(1) },
-    { label: 'previous window', hint: '⌥←', run: () => boards.board?.step(-1) },
-    { label: 'close window', hint: 'W', run: () => closeSelected() },
-    { label: 'toggle overview map', hint: 'M', run: () => (minimap = !minimap) },
+    { label: 'keyboard shortcuts', hint: '?', run: () => (help = 'keys') },
+    { label: 'about albedo', run: () => (help = 'about') },
+    { label: 'fit all windows', hint: '⇧1', canvas: true, run: () => boards.board?.fit() },
+    { label: 'zoom to 100%', hint: '⇧0', canvas: true, run: () => boards.board?.zoomTo(1) },
+    { label: 'zoom window in', hint: option('+'), run: () => zoomSelectedWindow(1) },
+    { label: 'zoom window out', hint: option('−'), run: () => zoomSelectedWindow(-1) },
+    { label: 'window zoom to 100%', hint: option('0'), run: () => zoomSelectedWindow(0) },
+    ...(Object.entries(ARROWS) as [Direction, string][]).flatMap(([toward, arrow]) => [
+      { label: `move pane ${toward}`, hint: option(`⇧${arrow}`), detail: 'past its neighbour, into tabs or a split, out at an edge', run: () => moveSelected(toward) },
+      { label: `swap window ${toward}`, hint: option(`⌃${arrow}`), detail: 'with the window that way', run: () => swapWindow(toward) },
+    ]),
+    { label: 'pick a window by letter', hint: option('/'), detail: 'a letter swaps it with this one, ⇧ letter joins it as a tab', run: () => startPick() },
+    { label: 'preselect where the next window goes', hint: option('P'), detail: 'then an arrow: that side of this pane', run: () => arm() },
+    { label: 'clear the preselection', hint: 'Esc', run: () => boards.board && (boards.board.presel = null) },
+    { label: 'focus pane', hint: option('F'), detail: 'it fills the board for now; the rest waits behind it', run: () => toggleExpanded() },
+    { label: 'unfocus', hint: 'Esc', detail: 'back to the whole board', run: () => boards.board?.collapse() },
+    { label: 'make section', hint: option('G'), detail: `of what is ${command}-clicked: title bars, section headers, a canvas`, run: () => makeSection() },
+    { label: 'undo layout change', hint: shortcut('Z'), run: () => boards.board?.undo() },
+    { label: 'redo layout change', hint: redo, run: () => boards.board?.redo() },
+    { label: 'next window', run: () => boards.board?.step(1) },
+    { label: 'previous window', run: () => boards.board?.step(-1) },
+    { label: 'layout: canvas', detail: 'windows anywhere on a plane', run: () => boards.board?.setRoot('canvas') },
+    { label: 'layout: tiles', detail: 'windows side by side, filling the board', run: () => boards.board?.setRoot('split') },
+    { label: 'layout: tabs', detail: 'one window at a time', run: () => boards.board?.setRoot('tabs') },
+    { label: 'new canvas beside this window', run: () => canvasBeside() },
+    { label: 'new canvas on this canvas', detail: 'panned and zoomed on its own; windows drag in and out', canvas: true, run: () => boards.board?.addCanvasOn() },
+    { label: 'close pane', hint: 'W', detail: 'the selected window, section or canvas, with everything in it', run: () => closeSelected() },
+    { label: 'move to a new board', detail: 'the picked or selected pane, with everything in it', run: () => toNewBoard() },
+    { label: 'pop out pane', detail: 'the selected window, section or canvas, into a browser window of its own; closing that puts it back', run: () => popOutSelected() },
+    { label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
     { label: 'toggle sessions', hint: '[', run: () => (railOpen = !railOpen) },
     { label: 'filter sessions', hint: '/', run: () => focusFilter() },
     { label: 'refresh sessions', hint: 'R', run: () => sessions.refresh() },
@@ -186,14 +194,14 @@
   /** Opens an artifact beside the chat it came from, when that chat is on the board. */
   function openArtifact(artifact: Artifact) {
     const chat = `session:${artifact.session_id}`;
-    const parent = boards.board?.nodes.some((node) => node.id === chat) ? chat : undefined;
+    const parent = boards.board?.windows[chat] ? chat : undefined;
     boards.board?.openArtifact(artifact.id, artifact.session_id, artifact.version, parent);
   }
 
   async function removeArtifact(artifact: Artifact) {
     await deleteArtifact(artifact.id);
     artifacts.forget(artifact.id);
-    boards.board?.remove(`artifact:${artifact.id}`);
+    boards.board?.remove(`artifact:${artifact.id}`, { undoable: false });
     shelf = shelf.filter((item) => item.id !== artifact.id);
   }
 
@@ -228,45 +236,212 @@
         run: () => boards.openSession(session),
       }));
     const reopen = boards.closed.map((entry) => ({ label: `open board: ${entry.name}`, run: () => boards.show(entry.id) }));
-    const actions = rank([...commands, ...reopen], query, (command) => command.label).map<Item>((command) => ({ key: `command:${command.label}`, kind: 'command', ...command }));
+    const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
+    const actions = rank([...offered, ...reopen], query, (command) => command.label).map<Item>((command) => ({ key: `command:${command.label}`, kind: 'command', ...command }));
     return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...actions, ...found];
   }
 
-  /** Zooms in or out by 5 points, landing on a multiple of 5. */
-  function zoomStep(by: 1 | -1) {
+  /** The pane a key acts on: the selected one, else the window under the pointer, else the board's only window. */
+  function targetPane(): string | null {
     const board = boards.board;
-    if (!board) return;
-    const percent = Math.round(board.viewport.zoom * 100);
-    const next = by > 0 ? Math.floor(percent / 5) * 5 + 5 : Math.ceil(percent / 5) * 5 - 5;
-    board.zoomTo(next / 100);
+    if (!board) return null;
+    if (board.selected) return board.selected;
+    const hovered = document.querySelector<HTMLElement>('.window-slot:hover')?.dataset.id;
+    if (hovered) return hovered;
+    return board.list.length === 1 ? board.list[0].id : null;
   }
 
   function targetWindowId(): string | null {
-    const board = boards.board;
-    if (!board) return null;
-    const selected = board.nodes.find((node) => node.selected);
-    if (selected) return selected.id;
-    const hovered = document.querySelector<HTMLElement>('.svelte-flow__node:hover')?.dataset.id;
-    if (hovered) return hovered;
-    return board.nodes.length === 1 ? board.nodes[0].id : null;
+    const id = targetPane();
+    return id && boards.board?.windows[id] ? id : null;
   }
 
   function zoomSelectedWindow(by: 1 | -1 | 0) {
     const id = targetWindowId();
-    if (!id) return;
+    if (!id) return say('select a window first');
     if (by === 0) boards.board?.zoomWindow(id, 1);
     else boards.board?.stepWindowZoom(id, by);
   }
 
+  /** Moves the focus to the window that way on screen, bringing it into view on its canvas. */
+  function focusWindow(direction: 'left' | 'right' | 'up' | 'down') {
+    const board = boards.board;
+    const id = board && focusToward(board, direction);
+    if (id) board.reveal(id);
+  }
+
+  function say(text: string) {
+    clearTimeout(noteTimer);
+    note = text;
+    noteTimer = setTimeout(() => (note = null), 1800);
+  }
+
+  /** Makes one layout change; the board refuses one that would leave a window too small to use. */
+  function arrange(change: (board: Board) => unknown, nothing: string) {
+    const board = boards.board;
+    if (!board) return;
+    const before = board.root;
+    if (change(board)) return say('no room: a window would get too small');
+    if (board.root === before) say(nothing);
+  }
+
+  function moveSelected(toward: Direction) {
+    const board = boards.board;
+    const id = board?.selected;
+    if (!board || !id) return;
+    const window = !!board.windows[id];
+    if (window && board.placeOf(id) === 'canvas') return say(`alone on a canvas: drag it, or ${option('⌃')} an arrow to swap`);
+    if (!window && paneTrail(board.root, id)?.at(-2)?.kind === 'canvas') return say('on a canvas: drag it by its header');
+    arrange((board) => {
+      const move = moveToward(board.root, id, sideOf[toward]);
+      return move && (window ? board.move(id, move.target, move.where, { index: move.index }) : board.moveTile(id, move.target, move.where, move.index));
+    }, 'already at the edge');
+  }
+
+  /** Trades places with the window that way on screen; notes are not in the layout to trade. */
+  function swapWindow(toward: Direction) {
+    const board = boards.board;
+    const window = board?.selected;
+    if (!board || !window) return;
+    if (!board.windows[window]) return say('only windows swap');
+    const other = nearest(board, toward, { skip: (id) => board.windows[id]?.type === 'note', beyond: true });
+    if (!other) return say('no window that way');
+    arrange((board) => board.swap(window, other), 'no window that way');
+  }
+
+  function startPick() {
+    const board = boards.board;
+    arming = false;
+    picks = board && !picks ? marks(board) : null;
+  }
+
+  function arm() {
+    picks = null;
+    arming = !!boards.board?.selected;
+  }
+
+  /** What a picked letter does: moves the picked window into the preselection, or swaps it with the selected one, or (with ⇧) joins the selected one to it as a tab. */
+  function pick(letter: string, join: boolean) {
+    const board = boards.board;
+    const picked = picks?.find((mark) => mark.letter === letter)?.window;
+    const window = board?.selected;
+    picks = null;
+    if (!board || !picked) return;
+    const presel = board.presel;
+    if (presel) {
+      board.presel = null;
+      const target = frameOf(board.root, presel.pane);
+      if (target && picked !== presel.pane) arrange((board) => board.move(picked, target.id, presel.side), 'it is already there');
+      return;
+    }
+    if (!window || picked === window) return say('that is this window');
+    if (!join && !board.windows[window]) return say('only windows swap');
+    if (!join) return arrange((board) => board.swap(window, picked), 'nothing to swap');
+    const target = frameOf(board.root, picked);
+    if (!target || target === frameOf(board.root, window)) return say('already together');
+    arrange((board) => (board.windows[window] ? board.move(window, target.id, 'tab') : board.moveTile(window, target.id, 'tab')), 'already together');
+  }
+
+  /** A canvas's key: on the canvas it works on, or a word that there is none. */
+  function onCanvas(run: (board: Board) => void) {
+    const board = boards.board;
+    if (board?.canvas) run(board);
+    else say('no canvas on this board');
+  }
+
+  /** Fills the board with the selected pane, or puts back whatever fills it. */
+  function toggleExpanded() {
+    const board = boards.board;
+    const id = board?.expanded ?? targetPane();
+    if (!board || !id) return say('select a pane first');
+    if (!board.expandable(id)) return say('nothing else to fill the board over');
+    board.toggleExpanded(id);
+  }
+
+  function makeSection() {
+    const problem = boards.board?.makeSection();
+    if (problem) say(problem);
+  }
+
+  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow, ⌥/ and its letters, ⌥P and its arrow, ⌥G, ⌥F, Esc. True when the key was theirs. */
+  function layoutKey(event: KeyboardEvent): boolean {
+    const toward = TOWARD[event.key];
+    if (event.key === 'Escape') {
+      if (picks) picks = null;
+      else if (arming) arming = false;
+      else if (boards.board?.picked.size) boards.board.unpick();
+      else if (boards.board?.presel) (boards.board.presel = null), say('preselection cleared');
+      else if (boards.board?.expanded) boards.board.collapse();
+      else return false;
+      return true;
+    }
+    if (picks && /^Key[A-Z]$/.test(event.code) && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      pick(event.code.slice(3).toLowerCase(), event.shiftKey);
+      return true;
+    }
+    if (arming && toward) {
+      const board = boards.board;
+      arming = false;
+      if (board?.selected) board.presel = { pane: board.selected, side: sideOf[toward] };
+      return true;
+    }
+    if (!event.altKey || event.metaKey) return false;
+    if (event.code === 'Slash') startPick();
+    else if (event.code === 'KeyP') arm();
+    else if (event.code === 'KeyG' && !event.shiftKey && !event.ctrlKey) makeSection();
+    else if (event.code === 'KeyF' && !event.shiftKey && !event.ctrlKey) toggleExpanded();
+    else if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
+    else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);
+    else return false;
+    return true;
+  }
+
+  /** ⌘Z or Ctrl+Z undoes a layout change; ⇧⌘Z, Ctrl+⇧Z or Ctrl+Y redoes it. */
+  function undoKey(event: KeyboardEvent): boolean {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+    if (event.code === 'KeyZ') event.shiftKey ? boards.board?.redo() : boards.board?.undo();
+    else if (event.code === 'KeyY' && event.ctrlKey) boards.board?.redo();
+    else return false;
+    return true;
+  }
+
+  /** Splits a new, empty canvas beside the selected pane, or beside the tabs it sits in. */
+  function canvasBeside() {
+    const board = boards.board;
+    const frame = board?.selected ? frameOf(board.root, board.selected) : null;
+    if (board && frame) board.addCanvas(frame.id, 'right');
+  }
+
+  function popOutSelected() {
+    const id = targetPane();
+    if (id) popouts.popOut(id);
+    else say('select a pane first');
+  }
+
+  /** Moves the one picked pane, else the selected one, onto a board of its own. */
+  function toNewBoard() {
+    const board = boards.board;
+    if (!board) return;
+    const picked = [...board.picked];
+    if (picked.length > 1) return say('pick just one to move to a new board');
+    const id = picked[0] ?? targetPane();
+    if (!id) return say('select a pane first');
+    board.unpick();
+    if (!boards.popToBoard(id)) say('that is the whole board already');
+  }
+
   function closeSelected() {
-    const selected = boards.board?.nodes.find((node) => node.selected);
-    if (selected) boards.board?.remove(selected.id);
+    const board = boards.board;
+    const selected = board?.selected;
+    if (!board || !selected) return;
+    if (board.windows[selected]) board.remove(selected);
+    else board.closeTile(selected);
   }
 
   function focusSelectedWindow(): boolean {
     const id = targetWindowId();
     if (!id) return false;
-    const node = document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(id)}"]`);
+    const node = slotOf(id);
     const field = node?.querySelector<HTMLElement>('.editor, textarea, input[type="search"], input[type="text"]');
     if (!field) return false;
     field.focus();
@@ -284,10 +459,12 @@
       paletteOpen = !paletteOpen;
       return;
     }
-    if (paletteOpen || gallery || newOpen || layout.focus || typing(event) || event.metaKey || event.ctrlKey) return;
+    if (paletteOpen || gallery || newOpen || layout.focus || typing(event)) return;
+    if (layoutKey(event) || undoKey(event)) return event.preventDefault();
+    if (event.metaKey || event.ctrlKey) return;
     if (event.altKey) {
-      if (event.key === 'ArrowRight') boards.board?.step(1);
-      else if (event.key === 'ArrowLeft') boards.board?.step(-1);
+      const toward = TOWARD[event.key];
+      if (toward) focusWindow(toward);
       else if (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+' || event.key === '=') zoomSelectedWindow(1);
       else if (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-' || event.key === '_') zoomSelectedWindow(-1);
       else if (event.code === 'Digit0' || event.code === 'Numpad0' || event.key === '0') zoomSelectedWindow(0);
@@ -298,8 +475,8 @@
     else if (event.key === '{') boards.step(-1);
     else if (event.key === '}') boards.step(1);
     else if (event.key === 'F2') boards.renaming = boards.active;
-    else if (event.key === '!' && event.code === 'Digit1') boards.board?.fit();
-    else if (event.key === ')' && event.code === 'Digit0') boards.board?.zoomTo(1);
+    else if (event.key === '!' && event.code === 'Digit1') onCanvas((board) => board.fit());
+    else if (event.key === ')' && event.code === 'Digit0') onCanvas((board) => board.zoomTo(1));
     else if (event.key === 's' || event.key === 'c' || event.key === 'N') newOpen = true;
     else if (event.key === 't' || event.key === 'T') openTerminal();
     else if (event.key === 'b') boards.create();
@@ -307,11 +484,11 @@
     else if (event.key === 'W') boards.active && boards.close(boards.active);
     else if (event.key === 'a') gallery = 'open';
     else if (event.key === 'r') sessions.refresh();
-    else if (event.key === '?') aboutOpen = !aboutOpen;
-    else if (event.key === 'm') minimap = !minimap;
+    else if (event.key === '?') help = help === 'keys' ? null : 'keys';
+    else if (event.key === 'm') onCanvas((board) => board.toggleMap());
     else if (event.key === 'n') boards.board?.noteAt();
-    else if (event.key === '+' || event.key === '=') zoomStep(1);
-    else if (event.key === '-' || event.key === '_') zoomStep(-1);
+    else if (event.key === '+' || event.key === '=') onCanvas((board) => board.stepZoom(1));
+    else if (event.key === '-' || event.key === '_') onCanvas((board) => board.stepZoom(-1));
     else if (event.key === '/') focusFilter();
     else if (event.key === 'Enter' && (event.target === document.body || (event.target as Element | null)?.closest('.svelte-flow'))) {
       if (!focusSelectedWindow()) return;
@@ -322,7 +499,7 @@
   const linkLabel = { connecting: 'connecting', online: 'connected', offline: 'daemon unreachable', unauthorized: 'signed out: open the link albedo web printed' };
 </script>
 
-<svelte:window onkeydown={keydown} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
+<svelte:window onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
 
 {#if layout.phone}
   <Phone onsettings={() => (settingsOpen = !settingsOpen)} onnew={() => (newOpen = true)} />
@@ -345,7 +522,7 @@
         <span>search</span>
         <kbd>{shortcut('K')}</kbd>
       </button>
-      <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={aboutOpen} title="about albedo (?)" onclick={() => (aboutOpen = !aboutOpen)}>
+      <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={help === 'about'} title="about albedo" onclick={() => (help = help === 'about' ? null : 'about')}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg>
       </button>
       <button class="icon" class:on={settingsOpen} data-settings-toggle aria-label="Settings" aria-expanded={settingsOpen} title="Settings ({shortcut(',')})" onclick={() => (settingsOpen = !settingsOpen)}>
@@ -356,12 +533,7 @@
 
   {#if railOpen}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
 
-  <main
-    class:quiet={!viewShown}
-    onpointermovecapture={edge}
-    onpointerover={(event) => mapUnder(event) && clearTimeout(viewTimer)}
-    onpointerout={(event) => mapUnder(event) && !mapUnder({ target: event.relatedTarget }) && lingerView()}
-  >
+  <main onpointermovecapture={edge}>
     {#if peek}
       <div
         class="peek"
@@ -373,37 +545,9 @@
     {/if}
     {#if boards.board}
       {#key boards.board}
-        <Canvas board={boards.board} {minimap} mapWidth={controlsWidth} onpalette={() => (paletteOpen = true)} onnew={() => (newOpen = true)} />
+        <BoardView board={boards.board} onpalette={() => (paletteOpen = true)} onnew={() => (newOpen = true)} />
+        <Marks board={boards.board} picks={picks ?? []} {hint} />
       {/key}
-      <div class="view" class:shown={viewShown} onpointerenter={() => clearTimeout(viewTimer)} onpointerleave={lingerView} role="presentation">
-        <p class="hints" aria-hidden="true">
-          {#each canvasHints as [keys, does] (does)}
-            <span class="hint">
-              <kbd>
-                {#each keys as key, at (at)}
-                  {#if drawn(key)}<Gesture kind={key} />{:else}{key}{/if}
-                {/each}
-              </kbd>
-              {does}
-            </span>
-          {/each}
-        </p>
-        <div class="controls" role="toolbar" aria-label="View" tabindex="-1" bind:offsetWidth={controlsWidth}>
-          <button aria-label="Zoom out" title="Zoom out (−)" onclick={() => zoomStep(-1)}>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-          </button>
-          <button class="level" title="Zoom to 100% (⇧0)" onclick={() => boards.board?.zoomTo(1)}>{Math.round((boards.board.viewport.zoom ?? 1) * 100)}%</button>
-          <button aria-label="Zoom in" title="Zoom in (+)" onclick={() => zoomStep(1)}>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 8h8M8 4v8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-          </button>
-          <button aria-label="Fit all windows" title="Fit all windows (⇧1)" onclick={() => boards.board?.fit()}>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 6V3.5a1 1 0 011-1H6M10 2.5h2.5a1 1 0 011 1V6M13.5 10v2.5a1 1 0 01-1 1H10M6 13.5H3.5a1 1 0 01-1-1V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-          </button>
-          <button aria-label="Overview map" aria-pressed={minimap} title="Overview map (M)" class:on={minimap} onclick={() => (minimap = !minimap)}>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="4.5" y="5.5" width="4" height="3" rx="0.75" fill="currentColor" /></svg>
-          </button>
-        </div>
-      </div>
     {/if}
   </main>
 </div>
@@ -422,8 +566,8 @@
   <NewSession onclose={() => (newOpen = false)} />
 {/if}
 
-{#if aboutOpen}
-  <About onclose={() => (aboutOpen = false)} />
+{#if help}
+  <About bind:view={() => help ?? 'about', (view) => (help = view)} onclose={() => (help = null)} />
 {/if}
 
 {#if paletteOpen}
@@ -600,7 +744,7 @@
     top: 8px;
     bottom: 8px;
     left: 8px;
-    z-index: 20;
+    z-index: var(--z-peek);
     display: flex;
     width: 264px;
     overflow: hidden;
@@ -613,119 +757,5 @@
   .right .peek {
     right: 8px;
     left: auto;
-  }
-  /* Hidden, it lets clicks through to whatever window sits under it. */
-  .view {
-    visibility: hidden;
-    opacity: 0;
-    transition: opacity 600ms ease, visibility 0s linear 600ms;
-    position: absolute;
-    right: 14px;
-    bottom: 14px;
-    left: 14px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    /* The stretch between the hints and the controls is still canvas. */
-    pointer-events: none;
-  }
-  .controls {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    pointer-events: auto;
-    padding: 4px;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
-  }
-  /* As the terminal's footer, the key standing out from what it does, each
-     pair on a surface of its own beside the controls. */
-  .hints {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
-    white-space: nowrap;
-    pointer-events: none;
-  }
-  /* Centred rather than on a baseline: a key that is all drawing has none. */
-  .hints .hint {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 10px;
-    background: var(--surface);
-    border-radius: 9px;
-    box-shadow: var(--shadow);
-  }
-  .hints kbd {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    min-width: 0;
-    height: auto;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    background: none;
-  }
-
-  main :global(.svelte-flow__minimap) {
-    transition: opacity 160ms ease, visibility 0s;
-  }
-  main.quiet :global(.svelte-flow__minimap) {
-    visibility: hidden;
-    opacity: 0;
-    transition: opacity 600ms ease, visibility 0s linear 600ms;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    main :global(.svelte-flow__minimap) {
-      transition: none !important;
-    }
-  }
-  .view.shown,
-  .view:focus-within {
-    visibility: visible;
-    opacity: 1;
-    transition: opacity 160ms ease, visibility 0s;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .view {
-      transition: none;
-    }
-  }
-  .view button {
-    display: grid;
-    place-items: center;
-    min-width: 30px;
-    height: 30px;
-    padding: 0 6px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(12px * var(--ui-scale));
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  .view button:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .view button:active {
-    transform: scale(0.95);
-  }
-  .view .on {
-    color: var(--accent);
-  }
-  .view .level {
-    min-width: 52px;
-    font-variant-numeric: tabular-nums;
   }
 </style>

@@ -1,7 +1,6 @@
 <script lang="ts">
-  import type { NodeProps } from '@xyflow/svelte';
-  import { describe, targetAt } from '../anchors';
-  import type { NoteWindow } from '../board.svelte';
+  import { describe, showTarget, targetAt } from '../anchors';
+  import type { NoteWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { sendable, sendNotes, windowName } from '../notes';
   import { tying } from '../tie.svelte';
@@ -13,14 +12,14 @@
   // chat's next message unless it is kept on its own, which the footer
   // toggles; ⌘↵ sends it alone. A sent note stays, faded, until it is
   // dismissed.
-  let { id, data, selected }: NodeProps<NoteWindow> = $props();
+  let { id, data, selected }: WindowProps<NoteWindow> = $props();
   const board = $derived(boards.board);
   let field = $state<HTMLTextAreaElement>();
   let sending = $state(false);
   let problem = $state('');
 
   const about = $derived(describe(data.target, (window) => (board ? windowName(board, window) : 'a closed window')));
-  const ready = $derived(!!board && !data.sent && sendable(board, { id, data } as NoteWindow));
+  const ready = $derived(!!board && !data.sent && sendable(board, { id, type: 'note', data }));
 
   // A note just made is for writing in. The canvas keeps a node hidden
   // until it has measured it, and a hidden field cannot take focus, so try
@@ -42,7 +41,7 @@
     sending = true;
     problem = '';
     try {
-      await sendNotes(board, [{ id, data } as NoteWindow]);
+      await sendNotes(board, [{ id, type: 'note', data }]);
     } catch (error) {
       problem = String((error as Error).message ?? error);
     } finally {
@@ -81,6 +80,18 @@
     document.addEventListener('pointercancel', stop, true);
   }
 
+  // A click on what the note is about shows it: its window brought into
+  // view, beside the note where they share a canvas, and scrolled to it. A
+  // press that moved was the note being dragged by its header.
+  let press: { x: number; y: number } | null = null;
+  function visit(event: MouseEvent) {
+    const target = data.target;
+    const still = event.detail === 0 || (!!press && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4);
+    if (!board || !target || !still) return;
+    board.revealTogether([id, target.window]);
+    requestAnimationFrame(() => showTarget(target));
+  }
+
   // A note dismissed mid-tie takes its tie with it.
   $effect(() => () => {
     if (tying.note === id) tying.note = null;
@@ -92,7 +103,11 @@
     <button class="grip nodrag" title="drag onto what this note is about" aria-label="tie this note to something" onpointerdown={tie}>
       <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="4" cy="12" r="2" fill="currentColor" /><path d="M5.5 10.5 12 4M8.5 4H12v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
     </button>
-    <span class="about" title={data.target?.kind === 'window' ? about : (data.target?.quote ?? about)}>{about}</span>
+    {#if data.target}
+      <button class="about" title={data.target.kind === 'window' ? about : data.target.quote} onpointerdown={(event) => (press = { x: event.clientX, y: event.clientY })} onclick={visit}>{about}</button>
+    {:else}
+      <span class="about">{about}</span>
+    {/if}
     <button class="dismiss nodrag" title="dismiss" aria-label="dismiss note" onclick={() => board?.remove(id)}>
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
     </button>
@@ -162,14 +177,28 @@
     margin: 0 -4px 2px;
     cursor: grab;
   }
-  .about {
+  /* Over the header's button look: a line of text that lights up when pointed at. */
+  .note .about {
+    display: block;
     flex: 1;
+    width: auto;
+    height: auto;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    cursor: inherit;
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
     font-size: calc(11px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .note .about:hover {
+    color: var(--text);
   }
   header button {
     display: grid;

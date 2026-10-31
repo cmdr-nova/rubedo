@@ -234,7 +234,7 @@
   .focus {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: var(--z-zen);
     display: flex;
     flex-direction: column;
     background: var(--surface);

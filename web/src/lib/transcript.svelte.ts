@@ -1,4 +1,4 @@
-import { readEntryContent, readHistory, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad } from './api';
+import { readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -9,6 +9,9 @@ import { formatGap, outcome, type Mood } from './moods';
 // pages; blocks are what the chat draws. Content a page only referenced is
 // fetched when it is needed: message text at once, tool output on opening.
 
+/** Why a turn failed: the error's own words, and all it said. */
+type Failure = { text: string; detail: string };
+
 export type Block =
   | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; at: number; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string; skill?: string }
   | { kind: 'assistant'; key: string; text: string; plate: boolean }
@@ -16,6 +19,7 @@ export type Block =
   | { kind: 'tool'; key: string; name: string; entry: HistoryEntry; done: boolean; trace?: Trace; failed: boolean }
   | { kind: 'note'; key: string; text: string }
   | { kind: 'compaction'; key: string; text: string }
+  | ({ kind: 'failure'; key: string } & Failure)
   | { kind: 'end'; key: string; turnId: string | null; from: number; mood: Mood; seed: number; elapsedMs: number; tools: number; text: string; changed: { files: number; added: number; removed: number } }
   | { kind: 'progress'; key: string; name: string; title?: string | null; preview: string };
 
@@ -128,6 +132,22 @@ function progressOf(progress: any): Progress {
   return { id: progress?.call_id ?? '', call: progress?.tool_call_id ?? '', name: progress?.name ?? 'tool', title: progress?.title ?? undefined, preview: progress?.preview?.text ?? '' };
 }
 
+/** An error as one line: the message inside the provider's JSON body when it carries one. */
+function failureLine(detail: string): string {
+  const body = detail.slice(detail.indexOf('{'), detail.lastIndexOf('}') + 1);
+  // The stream's error quotes the body inside the transport's own words.
+  for (const candidate of [body, body.replaceAll('\\"', '"')]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const message = parsed?.error?.message ?? parsed?.message;
+      if (typeof message === 'string' && message.trim()) return message.trim();
+    } catch {}
+  }
+  return detail.trim().split('\n')[0];
+}
+
+const failureOf = (detail: string): Failure => ({ text: failureLine(detail), detail: detail.trim() });
+
 const at = (entry: HistoryEntry) => (entry.created_at ? Date.parse(entry.created_at) : 0);
 
 function referenced(entry: HistoryEntry): boolean {
@@ -180,6 +200,18 @@ export class Transcript {
    */
   made = $state.raw<Made[]>([]);
 
+  /** Why turns failed, by run id: the stream's error, then the failed model call's own record. */
+  failures = $state.raw<Record<string, Failure>>({});
+  /**
+   * Whether each run's last model call read so far failed. A later call
+   * clears only a failure a call set: one the stream reported after a call
+   * that succeeded stays.
+   */
+  #calls = new Map<string, boolean>();
+  /** The first and last model calls read. */
+  #requestsFrom = Infinity;
+  #requestsAfter = 0;
+
   /** The newest request's usage, from the stream's snapshot and its usage events; null before the first. */
   usage = $state.raw<Usage | null>(null);
 
@@ -204,6 +236,7 @@ export class Transcript {
     } finally {
       this.loading = false;
     }
+    this.#readFailures().catch(() => {});
   }
 
   async loadOlder() {
@@ -213,6 +246,7 @@ export class Transcript {
     const known = new Set(this.entries.map((entry) => entry.id));
     this.#merge(await this.#hydrateText(page.items.filter((entry) => !known.has(entry.id))));
     this.more = page.older !== null;
+    this.#readFailures(true).catch(() => {});
   }
 
   /**
@@ -290,6 +324,9 @@ export class Transcript {
         case 'usage':
           this.usage = data;
           break;
+        case 'error':
+          if (data.run_id) this.failures = { ...this.failures, [data.run_id]: failureOf(data.message ?? '') };
+          break;
         case 'text':
         case 'thinking': {
           const at = this.live.findIndex((item) => item.id === data.message_id);
@@ -331,8 +368,46 @@ export class Transcript {
     this.#settle = setTimeout(async () => {
       await this.poll().catch(() => {});
       this.#clearReplaced();
-      if (this.phase === 'idle') [this.live, this.progress] = [[], []];
+      if (this.phase === 'idle') {
+        [this.live, this.progress] = [[], []];
+        await this.#readFailures().catch(() => {});
+      }
     }, 60);
+  }
+
+  /**
+   * Reads which turns failed from the session's model calls since the oldest
+   * loaded entry: a turn whose last call failed. The stream says so as it
+   * happens; this is what a chat opened later has. Reads on from the last
+   * call read, or, for an `older` page, the calls before the first one read.
+   */
+  async #readFailures(older = false) {
+    const since = this.entries[0]?.created_at;
+    if (this.loading || !since) return;
+    const last = new Map<string, string | null>();
+    const until = this.#requestsFrom;
+    let after = older ? 0 : this.#requestsAfter;
+    reading: for (;;) {
+      const page = await readRequests(this.sessionId, after, 200, undefined, after ? undefined : Date.parse(since));
+      for (const request of page.items) {
+        if (older && request.sequence >= until) break reading;
+        if (request.run_id) last.set(request.run_id, request.outcome === 'failed' ? (request.failure?.detail ?? '') : null);
+        this.#requestsFrom = Math.min(this.#requestsFrom, request.sequence);
+        after = request.sequence;
+      }
+      if (!page.next || !page.items.length) break;
+    }
+    if (!older) this.#requestsAfter = Math.max(this.#requestsAfter, after);
+    if (!last.size) return;
+    const failures = { ...this.failures };
+    for (const [run, detail] of last) {
+      // A later page already read how an older run ended.
+      if (older && this.#calls.has(run)) continue;
+      if (detail !== null) failures[run] = failureOf(detail);
+      else if (this.#calls.get(run)) delete failures[run];
+      this.#calls.set(run, detail !== null);
+    }
+    this.failures = failures;
   }
 
   #clearReplaced() {
@@ -359,9 +434,16 @@ export class Transcript {
     this.pending = this.pending.filter((send) => send.id !== id);
   }
 
+  /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
+  take(ids: string[]): { text: string; images: Attached[] }[] {
+    const taken = this.pending.filter((send) => ids.includes(send.id));
+    this.pending = this.pending.filter((send) => !ids.includes(send.id));
+    return taken;
+  }
+
   #receipt(): string | null {
     for (const block of this.blocks.toReversed()) {
-      if (block.kind === 'assistant') return null;
+      if (block.kind === 'assistant' || block.kind === 'failure') return null;
       if (block.kind === 'user' && !block.from) return block.key;
     }
     return null;
@@ -409,6 +491,9 @@ export class Transcript {
 
     // A turn signs off with a face once the next one starts or the session rests.
     const signOff = () => {
+      const id = turn?.id;
+      const failed = id ? this.failures[id] : undefined;
+      if (failed) blocks.push({ kind: 'failure', key: `failure:${id}`, ...failed });
       if (!turn || (!turn.answered && !turn.tools)) return;
       const elapsedMs = Math.max(0, turn.last - turn.start);
       const changed = { files: turn.files.size, added: turn.added, removed: turn.removed };

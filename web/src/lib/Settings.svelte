@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { copyText } from './api';
   import McpServers from './McpServers.svelte';
   import { notifications } from './notifications.svelte';
+  import { dismissal, keepFocus } from './popover';
   import { ACCENTS, DEFAULTS, FONT_FALLBACK, fontStack, prefs, readPalette, SEASONS, type Mode, type Palette, type Theme } from './prefs.svelte';
   import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from './type';
 
@@ -13,6 +15,7 @@
   let pane = $state<HTMLElement>();
   let editing = $state<Mode>(prefs.resolved);
   let notice = $state('');
+  onDestroy(keepFocus());
 
   const palette = $derived(prefs.palettes[editing]);
   // Choosing a theme edits the colours of the mode it shows.
@@ -36,21 +39,8 @@
     { key: 'added', label: 'additions' },
   ];
 
-  $effect(() => {
-    const away = (event: PointerEvent) => {
-      const target = event.target as HTMLElement;
-      if (!pane?.contains(target) && !target.closest('[data-settings-toggle]')) onclose();
-    };
-    // Marked as taken, so the full-screen chat under the pane keeps its own state.
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && (event.preventDefault(), onclose());
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', key);
-    pane?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('keydown', key);
-    };
-  });
+  $effect(() => dismissal((target) => !!pane?.contains(target) || !!target.closest('[data-settings-toggle]'), onclose));
+  $effect(() => pane?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
 
   function set(change: Partial<Palette>) {
     prefs.palettes[editing] = { ...palette, ...change };
@@ -316,6 +306,13 @@
     </label>
     <label class="toggle">
       <span>
+        <span class="label">compact title bars</span>
+        <span class="note">windows get a thin bar with just the title. a chat's model, artifacts, jobs and the rest move under its composer.</span>
+      </span>
+      <input type="checkbox" role="switch" bind:checked={prefs.compactBars} />
+    </label>
+    <label class="toggle">
+      <span>
         <span class="label">canvas on small screens</span>
         <span class="note">on a phone, albedo shows one chat at a time and opens changes inside it. turn this on for the canvas instead.</span>
       </span>
@@ -344,7 +341,7 @@
     position: fixed;
     top: 50px;
     right: 10px;
-    z-index: 50;
+    z-index: var(--z-pane);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 22px;

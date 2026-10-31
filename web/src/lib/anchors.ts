@@ -1,5 +1,5 @@
 import { pageHosts, type PageHost } from './artifacts.svelte';
-import type { Target } from './board.svelte';
+import { slotOf, type Target } from './board.svelte';
 import { locate, quoteAt, tidy } from './quote';
 import { parseDiff } from './review';
 import { selection } from './tie.svelte';
@@ -24,12 +24,12 @@ type TextTarget = Extract<Target, { kind: 'text' }>;
 type PassageTarget = Extract<Target, { kind: 'passage' }>;
 
 function windowOf(element: Element | null): string | null {
-  const node = element?.closest<HTMLElement>('.svelte-flow__node');
-  return node && !node.classList.contains('svelte-flow__node-note') ? (node.dataset.id ?? null) : null;
+  const slot = element?.closest<HTMLElement>('.window-slot');
+  return slot && slot.dataset.type !== 'note' ? (slot.dataset.id ?? null) : null;
 }
 
 function windowNode(window: string): Element | null {
-  return document.querySelector(`.svelte-flow__node[data-id="${CSS.escape(window)}"]`);
+  return slotOf(window);
 }
 
 /** The blocks of a message a dropped note picks out: what reads as one paragraph, item, code block or row. */
@@ -42,7 +42,7 @@ function union(rects: DOMRect[]): DOMRect | null {
   return new DOMRect(left, top, Math.max(...rects.map((rect) => rect.right)) - left, Math.max(...rects.map((rect) => rect.bottom)) - top);
 }
 
-function intersect(rect: DOMRect, frame: DOMRect): DOMRect | null {
+export function intersect(rect: DOMRect, frame: DOMRect): DOMRect | null {
   const top = Math.max(rect.top, frame.top);
   const bottom = Math.min(rect.bottom, frame.bottom);
   const left = Math.max(rect.left, frame.left);
@@ -50,11 +50,32 @@ function intersect(rect: DOMRect, frame: DOMRect): DOMRect | null {
   return bottom > top && right > left ? new DOMRect(left, top, right - left, bottom - top) : null;
 }
 
+/** What scrolls `element`, if anything does. */
+function scrollerOf(element: Element): HTMLElement | null {
+  const root = element.getRootNode();
+  return (root instanceof ShadowRoot ? root.host : element).closest<HTMLElement>('.nowheel');
+}
+
 /** What a target's on-screen box is held inside: whatever scrolls it, else its window. */
 function frameOf(element: Element): DOMRect | undefined {
   const root = element.getRootNode();
   const light = root instanceof ShadowRoot ? root.host : element;
-  return (light.closest('.nowheel') ?? light.closest('.svelte-flow__node'))?.getBoundingClientRect();
+  return (scrollerOf(element) ?? light.closest('.window-slot'))?.getBoundingClientRect();
+}
+
+/** Scrolls whatever scrolls `target` to show it, a third of the way down. */
+export function showTarget(target: Target) {
+  const anchor = anchorOf(target);
+  const view = anchor && scrollerOf(anchor);
+  if (anchor && view) scrollToShow(view, (target.kind === 'text' && textRange(target)?.getBoundingClientRect()) || anchor.getBoundingClientRect());
+}
+
+/** Scrolls `view` to show what is at `rect` on screen a third of the way down; a canvas may scale it, and scrolling counts unscaled pixels. */
+export function scrollToShow(view: HTMLElement, rect: DOMRect) {
+  const box = view.getBoundingClientRect();
+  const scale = box.height / view.clientHeight || 1;
+  const top = view.scrollTop + (rect.top - box.top) / scale - view.clientHeight / 3;
+  view.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 /** Where a passage was found: the entry it was in, else its whole window. */
@@ -157,7 +178,7 @@ export function pick(x: number, y: number): { target: Target; rect: DOMRect } | 
   const lines = chosen ? selectionLines() : [];
   if (chosen && lines.some((line) => x >= line.left - 4 && x <= line.right + 4 && y >= line.top - 2 && y <= line.bottom + 2)) return { target: chosen.target, rect: union(lines)! };
 
-  const hit = document.elementsFromPoint(x, y).find((element) => !element.closest('.svelte-flow__node-note'));
+  const hit = document.elementsFromPoint(x, y).find((element) => !element.closest('.window-slot[data-type="note"]'));
   if (!hit) return undefined;
   const window = windowOf(hit);
   if (!window) return undefined;
@@ -190,7 +211,7 @@ export function pick(x: number, y: number): { target: Target; rect: DOMRect } | 
     }
     return { target: { kind: 'entry', window, entry: entry.dataset.entry!, step, quote: excerpt(entry.innerText) }, rect: entry.getBoundingClientRect() };
   }
-  return { target: { kind: 'window', window }, rect: hit.closest('.svelte-flow__node')!.getBoundingClientRect() };
+  return { target: { kind: 'window', window }, rect: hit.closest('.window-slot')!.getBoundingClientRect() };
 }
 
 /** How far, in the page's pixels, the page's last answer may be from the pointer and still count. */
@@ -286,7 +307,7 @@ export function targetBox(target: Target): DOMRect | null {
   if (target.kind === 'text') {
     const range = textRange(target);
     if (range) rect = range.getBoundingClientRect();
-    else if (first.classList.contains('svelte-flow__node')) return null;
+    else if (first.classList.contains('window-slot')) return null;
   }
   if (target.kind === 'lines' && target.start !== target.end) {
     const top = anchorOf({ ...target, end: target.start })?.getBoundingClientRect();
@@ -298,26 +319,31 @@ export function targetBox(target: Target): DOMRect | null {
 
 /**
  * The point on screen a tie should end at: the target's left or right edge,
- * whichever faces the note, held inside the window and whatever scrolls it.
+ * whichever faces the note, held inside the window and whatever scrolls it;
+ * `far` is how far past that the target really is, scrolled out of sight, as
+ * a share of all there is to scroll (0 in sight, 1 a whole scroll away).
  */
-export function anchorPoint(target: Target, from: { x: number; y: number }): { x: number; y: number } | null {
+export function anchorPoint(target: Target, from: { x: number; y: number }): { x: number; y: number; far: number } | null {
   const anchor = anchorOf(target);
   if (!anchor) return null;
   if (target.kind === 'element' || target.kind === 'passage') {
     const node = anchor.getBoundingClientRect();
     const part = targetBox(target);
-    return { x: from.x > node.left + node.width / 2 ? node.right : node.left, y: part ? part.top + Math.min(part.height / 2, 12) : node.top + 22 };
+    return { x: from.x > node.left + node.width / 2 ? node.right : node.left, y: part ? part.top + Math.min(part.height / 2, 12) : node.top + 22, far: 0 };
   }
   const root = anchor.getRootNode();
   const light = root instanceof ShadowRoot ? root.host : anchor;
-  const node = light.closest('.svelte-flow__node')?.getBoundingClientRect();
+  const node = light.closest('.window-slot')?.getBoundingClientRect();
   const frame = frameOf(anchor);
   const rect = (target.kind === 'text' && textRange(target)?.getBoundingClientRect()) || anchor.getBoundingClientRect();
-  let y = target.kind === 'window' ? rect.top + 22 : rect.top + Math.min(rect.height / 2, 12);
-  if (frame) y = Math.min(frame.bottom - 6, Math.max(frame.top + 6, y));
+  const y = target.kind === 'window' ? rect.top + 22 : rect.top + Math.min(rect.height / 2, 12);
+  const held = frame ? Math.min(frame.bottom - 6, Math.max(frame.top + 6, y)) : y;
   const box = node ?? rect;
   const x = from.x > box.left + box.width / 2 ? box.right : box.left;
-  return { x, y };
+  const view = scrollerOf(anchor);
+  const scale = frame && view ? frame.height / view.clientHeight || 1 : 1;
+  const length = view ? (view.scrollHeight - view.clientHeight) * scale : 0;
+  return { x, y: held, far: length > 0 ? Math.min(1, Math.abs(y - held) / length) : 0 };
 }
 
 /** A passage or part as a few words, for a label. */

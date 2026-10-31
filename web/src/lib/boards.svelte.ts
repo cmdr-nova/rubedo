@@ -1,5 +1,5 @@
 import { uuidv7, type Session } from './api';
-import { Board } from './board.svelte';
+import { Board, popped } from './board.svelte';
 import { layout } from './layout.svelte';
 
 // A board is a named canvas of panels: sessions from any folders, arranged
@@ -46,9 +46,11 @@ class Boards {
     this.entries = saved.entries;
     this.active = this.tabs.some((tab) => tab.id === saved.active) ? saved.active : (this.tabs[0]?.id ?? null);
     if (!this.active) this.create();
-    $effect.root(() => {
-      $effect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify({ entries: this.entries, active: this.active })));
-    });
+    // A popped-out window's page reads the boards but never writes them.
+    if (!popped)
+      $effect.root(() => {
+        $effect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify({ entries: this.entries, active: this.active })));
+      });
   }
 
   #get(id: string) {
@@ -74,6 +76,16 @@ class Boards {
   show(id: string) {
     this.entries = this.entries.map((entry) => (entry.id === id ? { ...entry, open: true } : entry));
     this.active = id;
+  }
+
+  /** Moves window or tile `id` of the active board onto a new board, named after it, and shows that board. */
+  popToBoard(id: string): boolean {
+    const given = this.board?.give(id);
+    if (!given) return false;
+    this.create();
+    this.board!.receive(given);
+    if (given.name) this.rename(this.active!, given.name);
+    return true;
   }
 
   rename(id: string, name: string) {
@@ -122,7 +134,7 @@ class Boards {
   }
 
   #sessionBoard(id: string) {
-    return this.tabs.find((tab) => this.#get(tab.id).nodes.some((node) => node.type === 'session' && node.data.sessionId === id));
+    return this.tabs.find((tab) => this.#get(tab.id).list.some((node) => node.type === 'session' && node.data.sessionId === id));
   }
 
   hasSession(id: string) {
