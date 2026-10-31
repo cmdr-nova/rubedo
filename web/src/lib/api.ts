@@ -225,6 +225,11 @@ export function browse(location: string): Promise<Directory> {
   return get<Directory>(`/workspaces?location=${encodeURIComponent(location)}&limit=200`);
 }
 
+/** The ssh hosts the daemon knows of: ones sessions worked on and its ssh config's, with their cached probe state. */
+export function knownHosts(): Promise<components['schemas']['Host'][]> {
+  return get<components['schemas']['HostPage']>('/hosts?limit=200').then((page) => page.items);
+}
+
 /** A provider profile: an account and endpoint, with the model and effort a new session starts on. */
 export type Profile = Pick<components['schemas']['ProviderProfile'], 'extension' | 'model' | 'effort'> & { id: string };
 
