@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,11 +80,14 @@ class Owner:
 
     def wait_for(self, predicate, timeout=10.0):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             for index, frame in enumerate(self.buffered):
                 if predicate(frame):
                     return self.buffered.pop(index)
-            frame = self.recv(timeout=max(0.05, deadline - time.monotonic()))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            frame = self.recv(timeout=remaining)
             if frame is not None:
                 self.buffered.append(frame)
         raise AssertionError(
@@ -110,6 +114,18 @@ class Owner:
             )
             if reply.get("ok") is True or "error" in reply:
                 return reply
+
+
+class OwnerDeadlineTest(unittest.TestCase):
+    def test_a_received_frame_is_checked_before_the_deadline(self):
+        owner = object.__new__(Owner)
+        owner.buffered = []
+        frame = {"type": "call", "method": "jobs.completed"}
+        with (
+            patch.object(owner, "recv", return_value=frame),
+            patch.object(time, "monotonic", side_effect=[0.0, 0.0, 0.0, 10.0]),
+        ):
+            self.assertIs(owner.wait_for(lambda value: value is frame), frame)
 
 
 class WakeProtocolTest(unittest.TestCase):
