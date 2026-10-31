@@ -56,7 +56,7 @@ func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptR
 		sessionID = session.ID
 	} else {
 		if model != "" {
-			if switchErr := switchModel(ctx, conn, sessionID, choice); switchErr != nil {
+			if switchErr := switchModel(ctx, conn, sessionID, choice, ""); switchErr != nil {
 				return PromptResult{}, switchErr
 			}
 		}

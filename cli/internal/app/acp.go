@@ -19,29 +19,26 @@ type ACPModels struct {
 	Available []string
 }
 
-func (a *ACPConnection) Models(ctx context.Context, id string) (ACPModels, error) {
+func (a *ACPConnection) Models(ctx context.Context) (ACPModels, error) {
 	profiles, err := daemon.ProviderProfiles(ctx, a.connection)
 	if err != nil {
 		return ACPModels{}, err
 	}
-	provider := profiles.Active
-	model := profiles.Providers[provider].Model
-	models := ACPModels{Current: provider + "/" + model}
-	if id != "" {
-		models.Current, err = a.CurrentModel(ctx, id)
-		if err != nil {
-			return ACPModels{}, err
-		}
-	}
+	models := ACPModels{}
 	for _, catalog := range configuredModels(ctx, a.connection, profiles) {
 		for _, model := range catalog.models {
 			models.Available = append(models.Available, catalog.provider+"/"+model)
 		}
 	}
-	if !slices.Contains(models.Available, models.Current) {
-		models.Available = append(models.Available, models.Current)
-	}
 	return models, nil
+}
+
+func (models ACPModels) WithCurrent(current string) ACPModels {
+	models.Current = current
+	if !slices.Contains(models.Available, current) {
+		models.Available = append(models.Available, current)
+	}
+	return models
 }
 
 func (a *ACPConnection) CurrentModel(ctx context.Context, id string) (string, error) {
@@ -61,14 +58,15 @@ func (a *ACPConnection) SetModel(ctx context.Context, id, value string) (ACPMode
 	if provider+"/"+model != value {
 		return ACPModels{}, &daemon.APIError{StatusCode: 400, Code: "model_unavailable", Message: "The selected provider is no longer configured; resume to refresh models"}
 	}
-	configuration, err := daemon.GetSessionConfiguration(ctx, a.connection, id)
+	if err := switchModel(ctx, a.connection, id, modelChoice{provider, model}, a.token); err != nil {
+		return ACPModels{}, err
+	}
+	models, err := a.Models(ctx)
 	if err != nil {
 		return ACPModels{}, err
 	}
-	if err := daemon.SelectACPModel(ctx, a.connection, id, a.token, daemon.ModelSelectionRequest{Provider: provider, Model: model, ETag: configuration.ETag}); err != nil {
-		return ACPModels{}, err
-	}
-	return a.Models(ctx, id)
+	current, err := a.CurrentModel(ctx, id)
+	return models.WithCurrent(current), err
 }
 
 func (s *Service) ConnectACP(ctx context.Context, token string) (*ACPConnection, error) {

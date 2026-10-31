@@ -24,7 +24,7 @@ type setupBackend struct {
 	calls   chan string
 }
 
-func (b *setupBackend) Models(context.Context, string) (app.ACPModels, error) {
+func (b *setupBackend) Models(context.Context) (app.ACPModels, error) {
 	return app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model"}}, nil
 }
 
@@ -154,7 +154,7 @@ type refusedResumeBackend struct {
 	prior *session
 }
 
-func (b refusedResumeBackend) Models(context.Context, string) (app.ACPModels, error) {
+func (b refusedResumeBackend) Models(context.Context) (app.ACPModels, error) {
 	return app.ACPModels{}, nil
 }
 

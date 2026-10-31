@@ -19,7 +19,7 @@ import (
 )
 
 type Backend interface {
-	Models(context.Context, string) (app.ACPModels, error)
+	Models(context.Context) (app.ACPModels, error)
 	CurrentModel(context.Context, string) (string, error)
 	SetModel(context.Context, string, string) (app.ACPModels, error)
 	List(context.Context, *string, *string) (protocol.SessionPage, error)
@@ -237,7 +237,7 @@ func (a *adapter) setup(message request) {
 		return
 	}
 	// Provider discovery can be slow; do it before acquiring or pausing a lease.
-	models, err := a.backend.Models(a.ctx, params.SessionID)
+	models, err := a.backend.Models(a.ctx)
 	if err != nil {
 		a.respond(message.ID, nil, err)
 		return
@@ -259,7 +259,7 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	models.Current, err = a.backend.CurrentModel(a.ctx, attachment.SessionID)
+	currentModel, err := a.backend.CurrentModel(a.ctx, attachment.SessionID)
 	if err != nil {
 		if prior != nil {
 			prior.resumeObservation()
@@ -271,9 +271,7 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	if !slices.Contains(models.Available, models.Current) {
-		models.Available = append(models.Available, models.Current)
-	}
+	models = models.WithCurrent(currentModel)
 	a.stopPrior(attachment.SessionID)
 	a.mu.Lock()
 	current := newSession(a, attachment)

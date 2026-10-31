@@ -30,7 +30,7 @@ type CompactAtResult struct {
 	Message, ETag string
 }
 type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag string }
-type ModelSelectionRequest struct{ Model, Provider, Effort, ETag string }
+type ModelSelectionRequest struct{ Model, Provider, Effort, ETag, AttachmentToken string }
 type ModelChangeRequest struct {
 	Model, Provider, Effort, ETag, DefaultETag string
 	MakeDefault                                bool
@@ -102,7 +102,14 @@ func SelectModel(ctx context.Context, conn *Connection, id string, request Model
 	if request.Effort != "" {
 		body["effort"] = request.Effort
 	}
-	session, err := patchSession(ctx, conn, id, request.ETag, body)
+	headers, err := observedHeaders(request.ETag)
+	if err != nil {
+		return ModelSelection{}, err
+	}
+	if request.AttachmentToken != "" {
+		headers.Set("Albedo-Attachment-Token", request.AttachmentToken)
+	}
+	session, err := patchSessionWithHeaders(ctx, conn, id, headers, body)
 	return ModelSelection{Provider: session.Provider, Model: session.Model, Protocol: session.Protocol, Effort: session.Effort, ETag: session.ETag}, err
 }
 func ChangeModel(ctx context.Context, conn *Connection, id string, request ModelChangeRequest) (ModelSelection, error) {
