@@ -47,11 +47,21 @@ pub type Config {
   Config(extensions: List(extension.Extension), default_enabled: List(String))
 }
 
+/// The installed extensions: a sealed build's cached declarations, or the
+/// constructors' result.
 pub fn defaults() -> Config {
-  installed()
+  case sealed() {
+    Ok(config) -> config
+    Error(Nil) -> declared()
+  }
 }
 
-fn installed() -> Config {
+@external(erlang, "albedo_extension_cache", "load")
+fn sealed() -> Result(Config, Nil)
+
+/// Calls every extension's constructor. Declarations must not capture the
+/// environment: a sealed build caches this value.
+pub fn declared() -> Config {
   Config(
     [
       python.extension(),

@@ -102,7 +102,12 @@ valid_digest(_) -> false.
 seal_build(AppDir) ->
     case tree_digest(AppDir) of
         <<>> -> {error, unreadable_build};
-        Digest -> file:write_file(filename:join(AppDir, <<".build-digest">>), <<Digest/binary, $\n>>)
+        Digest ->
+            ok = file:write_file(filename:join(AppDir, <<".build-digest">>), <<Digest/binary, $\n>>),
+            case albedo_extension_cache:write(AppDir, Digest) of
+                ok -> ok;
+                {error, Reason} -> io:format(standard_error, "extension cache not written: ~p~n", [Reason]), ok
+            end
     end.
 
 tree_digest(AppDir) ->

@@ -21,12 +21,18 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
+/// Reads the user's home when a session composes, so the declaration holds no
+/// environment value.
 pub fn extension() -> harness_extension.Extension {
-  extension_at(catalog.native_home())
+  extension_with(catalog.native_home)
 }
 
 /// Explicit home keeps integration tests and embedders isolated.
 pub fn extension_at(home: String) -> harness_extension.Extension {
+  extension_with(fn() { home })
+}
+
+fn extension_with(home: fn() -> String) -> harness_extension.Extension {
   harness_extension.Extension(
     "skills",
     "Discover Agent Skills metadata and activate selected instructions or resources on demand.",
@@ -45,7 +51,7 @@ pub fn extension_at(home: String) -> harness_extension.Extension {
       harness_extension.ManagedPlugin(fn(ledger, session, workspace) {
         use discovered <- result.try(catalog.scan_at(
           workspace,
-          home,
+          home(),
           catalog.native_builtin(),
         ))
         use preferences <- result.try(

@@ -4,12 +4,18 @@ import albedo/harness/extension as harness_extension
 import albedo/harness/instruction_files
 import gleam/result
 
+/// Reads the user's home when a session composes, so the declaration holds no
+/// environment value.
 pub fn extension() -> harness_extension.Extension {
-  extension_at(instruction_files.home())
+  extension_with(instruction_files.home)
 }
 
 /// Explicit home keeps tests and embedders isolated from the process environment.
 pub fn extension_at(home: String) -> harness_extension.Extension {
+  extension_with(fn() { home })
+}
+
+fn extension_with(home: fn() -> String) -> harness_extension.Extension {
   harness_extension.Extension(
     "instructions",
     "Autoload AGENTS.md, CLAUDE.md, and Markdown instructions from project and user agent directories, then albedo's built-in ones.",
@@ -17,7 +23,7 @@ pub fn extension_at(home: String) -> harness_extension.Extension {
     [
       harness_extension.ManagedPlugin(fn(ledger, session, workspace) {
         use #(context, warnings) <- result.try(
-          instruction_files.load_selected(workspace, home, #(ledger, session)),
+          instruction_files.load_selected(workspace, home(), #(ledger, session)),
         )
         Ok(
           harness_extension.Managed(

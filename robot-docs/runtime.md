@@ -116,6 +116,15 @@ longer refer back to mutable checkout priv files. An editable copy must omit or
 remove its seal before changing files. Source checkout builds remain unsealed.
 The daemon still memoizes the identity it booted with.
 
+Sealing also writes `.extensions.etf`: the installed extension declarations
+(`extensions.declared()`) as an external term tagged with the seal's digest.
+`extensions.defaults()` decodes it instead of calling every extension's
+constructor, which on boot loaded about 75 modules. The builder constructs the
+declarations twice under different HOME, ALBEDO_HOME, USER, PATH, TMPDIR and
+XDG_CONFIG_HOME values and writes nothing if they differ, so a declaration must
+read the environment when it runs, not when it is built (instructions and
+skills read the user's home when a session composes).
+
 ## code loading
 
 Erlang loads modules on their first call. Before readiness, `albedo_code:prepare/1`
