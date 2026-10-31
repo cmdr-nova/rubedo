@@ -495,8 +495,8 @@ At startup the python extension scans this home's run directories, skipping ever
 linked, staged or orphaned kernel. The native discovery entry point lists the run
 directory first and avoids starting an interpreter when it is absent, empty, or
 contains only those recorded paths. Unknown entries still go through Python's
-full identity validation before any ownership record is created. A matching live process identity with no record
-is recorded in `kernel_orphans` for the ordinary idle-limit reaper. Old kernels
+full identity validation before any ownership record is created. A matching live
+process identity with no record is recorded in `kernel_orphans` for the ordinary idle-limit reaper. Old kernels
 without an identity file, stale identities and other homes are left alone.
 
 Replacing a published kernel after an attach failure first moves its record into

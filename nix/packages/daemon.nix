@@ -103,6 +103,12 @@ in
         --prefix PATH : ${lib.makeBinPath [erlang python311 bash coreutils ripgrep render chrome-headless-shell]}
       runHook postInstall
     '';
+    # Sealed last: fixup rewrites shebangs and strips files under priv.
+    postFixup = ''
+      ALBEDO_BUILD_APP="$out/lib/albedo/albedo" ${erlang}/bin/erl +S 2:2 \
+        -pa "$out/lib/albedo"/*/ebin -noshell \
+        -eval 'application:ensure_all_started(crypto), ok = albedo_daemon:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
+    '';
     meta = {
       description = "coding agent daemon with its runtime and native helpers";
       license = lib.licenses.mpl20;

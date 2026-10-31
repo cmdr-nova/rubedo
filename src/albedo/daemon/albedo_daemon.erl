@@ -1,6 +1,6 @@
 -module(albedo_daemon).
 -include_lib("kernel/include/file.hrl").
--export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,refuse_home/1,env/1,free_port/0,bind_failure/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1]).
+-export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,refuse_home/1,env/1,free_port/0,bind_failure/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
 env(Name) -> case os:getenv(binary_to_list(Name)) of false -> <<>>; Value -> unicode:characters_to_binary(Value) end.
 %% Home and authentication belong to the daemon, including direct starts.
 defaults() ->
@@ -53,7 +53,8 @@ read_config(Home) ->
 directory(Path) -> filename:pathtype(Path) =:= absolute andalso filelib:is_dir(Path).
 %% The content digest of this daemon's own build: sha256 over the sorted
 %% relative paths and bytes of every regular file under the albedo app's
-%% ebin/ and priv/ trees, symlinks followed. Memoized for the VM's life, so a
+%% ebin/ and priv/ trees, symlinks followed, or the builder's sealed sidecar.
+%% Memoized for the VM's life, so a
 %% tree edited under a running daemon keeps the digest it booted with. Empty
 %% when the tree cannot be read. The CLI hashes its candidate build with the
 %% same recipe (cli/cmd/albedo/build_identity.go); the shared fixture in
@@ -73,7 +74,35 @@ build_digest() ->
 compute_build_digest() ->
     case code:lib_dir(albedo) of
         {error, _} -> <<>>;
-        AppDir -> tree_digest(AppDir)
+        AppDir ->
+            case read_build_seal(AppDir) of
+                {ok, <<Digest:64/binary, $\n>>} ->
+                    case valid_digest(Digest) of
+                        true -> Digest;
+                        false -> tree_digest(AppDir)
+                    end;
+                _ -> tree_digest(AppDir)
+            end
+    end.
+
+read_build_seal(AppDir) ->
+    case file:open(filename:join(AppDir, <<".build-digest">>), [read, raw, binary]) of
+        {ok, File} ->
+            Result = file:read(File, 66),
+            _ = file:close(File),
+            Result;
+        Error -> Error
+    end.
+
+valid_digest(<<>>) -> true;
+valid_digest(<<C, Rest/binary>>) when C >= $0, C =< $9; C >= $a, C =< $f -> valid_digest(Rest);
+valid_digest(_) -> false.
+
+%% Builders seal the completed app; remove the sidecar before editing its files.
+seal_build(AppDir) ->
+    case tree_digest(AppDir) of
+        <<>> -> {error, unreadable_build};
+        Digest -> file:write_file(filename:join(AppDir, <<".build-digest">>), <<Digest/binary, $\n>>)
     end.
 
 tree_digest(AppDir) ->

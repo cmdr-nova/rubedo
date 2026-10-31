@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"albedo/cli/internal/daemon"
 )
@@ -70,13 +71,24 @@ func hasEbin(dir string) bool {
 	return err == nil && info.IsDir()
 }
 
-// digestTree hashes a build the way the daemon hashes its own running tree
+// digestTree reads a sealed build identity or hashes a mutable tree the way
+// the daemon hashes its own running tree
 // (albedo_daemon:build_digest/0): sha256 over the sorted relative paths and
 // bytes of every regular file under ebin/ and priv/, symlinks followed. An
 // unreadable path fails the whole digest, the call the daemon's walker makes
 // too, and the shared fixture in test/fixtures/build-digest pins both
 // implementations to one constant.
 func digestTree(appDir string) string {
+	if file, err := os.Open(filepath.Join(appDir, ".build-digest")); err == nil {
+		data, err := io.ReadAll(io.LimitReader(file, 66))
+		file.Close()
+		if err == nil && len(data) == 65 && data[64] == '\n' {
+			digest := string(data[:64])
+			if decoded, err := hex.DecodeString(digest); err == nil && len(decoded) == sha256.Size && digest == strings.ToLower(digest) {
+				return digest
+			}
+		}
+	}
 	var paths []string
 	for _, sub := range []string{"ebin", "priv"} {
 		root := filepath.Join(appDir, sub)

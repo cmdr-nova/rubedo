@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,25 @@ func TestDigestTreeFailsClosedOnUnreadablePaths(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(sealed, 0o600) })
 	if got := digestTree(root); got != "" {
 		t.Fatalf("digestTree(unreadable) = %q, want empty", got)
+	}
+}
+
+func TestDigestTreeUsesOnlyValidSealedIdentities(t *testing.T) {
+	root := t.TempDir()
+	beam := filepath.Join(root, "ebin", "module.beam")
+	write(t, beam, "original beam")
+	want := digestTree(root)
+	sidecar := filepath.Join(root, ".build-digest")
+	write(t, sidecar, want+"\n")
+	write(t, beam, "a mutable copy must discard its seal")
+	if got := digestTree(root); got != want {
+		t.Fatalf("sealed identity = %q, want %q", got, want)
+	}
+	for _, malformed := range []string{want, want + "\nextra", "z" + want[1:] + "\n", strings.ToUpper(want) + "\n"} {
+		write(t, sidecar, malformed)
+		if got := digestTree(root); got == want || got == "" {
+			t.Fatalf("malformed sidecar %q did not fall back to the changed tree: %q", malformed, got)
+		}
 	}
 }
 

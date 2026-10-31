@@ -20,15 +20,14 @@ for ebin in "$root"/build/dev/erlang/*/ebin; do
   name="$(basename "$package")"
   mkdir -p "$out/$name"
   cp -R "$ebin" "$out/$name/ebin"
-  # A priv that links to a source tree keeps pointing at it, as under
-  # `gleam run`. One the build itself holds (a dependency's NIF) is copied:
-  # a rebuild by another toolchain deletes it under a running daemon.
-  if [ -L "$package/priv" ]; then
-    ln -s "$(cd "$package/priv" && pwd -P)" "$out/$name/priv"
-  elif [ -d "$package/priv" ]; then
-    cp -R "$package/priv" "$out/$name/priv"
+  # A sealed snapshot owns its priv tree too; later source edits cannot change it.
+  if [ -d "$package/priv" ]; then
+    cp -RL "$package/priv" "$out/$name/priv"
   fi
 done
+# Python caches are build artifacts, not changes to a sealed snapshot.
+python3 -m compileall -q -f --invalidation-mode checked-hash "$out/albedo/priv/python"
+ALBEDO_BUILD_APP="$out/albedo" "$root/priv/bin/albedo-daemon" erl -pa "$out"/*/ebin -noshell -eval 'application:ensure_all_started(crypto), ok = albedo_daemon:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
 cat >"$out/albedo-daemon" <<EOF
 #!/bin/sh
 exec "$root/priv/bin/albedo-daemon" erl -pa "$out"/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra "\$@"

@@ -20,6 +20,8 @@ import unittest
 import urllib.error
 import urllib.parse
 
+import harness
+
 from inspect_support import Inspection
 from harness import (
     Albedo,
@@ -175,6 +177,15 @@ def delayed_request(app, method, path, body, headers):
 
 
 class DaemonTest(unittest.TestCase):
+    def test_server_reports_the_sealed_build_identity(self):
+        assert harness._executable is not None
+        stamp = Path(harness._executable).parent / "albedo" / ".build-digest"
+        expected = stamp.read_text().strip()
+        self.assertRegex(expected, r"^[0-9a-f]{64}$")
+        with Albedo() as app:
+            with app.api("/server") as response:
+                self.assertEqual(json.load(response)["digest"], expected)
+
     @exclusive
     def test_empty_kernel_discovery_does_not_start_an_interpreter(self):
         def prepare(app):

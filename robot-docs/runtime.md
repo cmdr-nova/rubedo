@@ -101,6 +101,21 @@ to match. Polling and HTTP probe budgets remain unchanged.
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.
 
+## sealed build identity
+
+An immutable application may carry `.build-digest` beside `ebin` and `priv`,
+outside the hashed roots. It contains the existing tree digest as 64 lowercase
+hex digits followed by one newline. `albedo_daemon:seal_build/1` writes it after
+the builder has finished the tree. The daemon and CLI read this identity instead
+of scanning every file. Missing or malformed sidecars fall back to the original
+sorted-path-and-bytes hash. Reads are bounded to 66 bytes.
+
+Nix packages seal after bytecode compilation and helper installation. Daemon
+snapshots copy their priv trees, compile Python bytecode, then seal; they no
+longer refer back to mutable checkout priv files. An editable copy must omit or
+remove its seal before changing files. Source checkout builds remain unsealed.
+The daemon still memoizes the identity it booted with.
+
 ## code loading
 
 Erlang loads modules on their first call. Before readiness, `albedo_code:prepare/1`
