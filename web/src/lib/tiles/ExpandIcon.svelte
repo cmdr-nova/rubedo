@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Arrows out to fill the board with a window or a tile, in again to put it back.
+  // Corners out to fill the board (or the screen) with something, in again to put it back.
   let { expanded, size = 13 }: { expanded: boolean; size?: number } = $props();
 </script>
 
 <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
-  <path d={expanded ? 'M9 3.5V7h3.5M7 12.5V9H3.5M9 7l4-4M7 9l-4 4' : 'M9.5 3H13v3.5M6.5 13H3V9.5M13 3 9 7M3 13l4-4'} fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d={expanded ? 'M2.5 6H5a1 1 0 0 0 1-1V2.5M13.5 6H11a1 1 0 0 1-1-1V2.5M2.5 10H5a1 1 0 0 1 1 1v2.5M13.5 10H11a1 1 0 0 0-1 1v2.5' : 'M6 2.5H3.5a1 1 0 0 0-1 1V6M10 2.5h2.5a1 1 0 0 1 1 1V6M6 13.5H3.5a1 1 0 0 1-1-1V10M10 13.5h2.5a1 1 0 0 0 1-1V10'} fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

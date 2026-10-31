@@ -4,6 +4,7 @@
   import type { ArtifactWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { ago } from '../format';
+  import MenuButton from '../MenuButton.svelte';
   import ArtifactView from '../views/ArtifactView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
@@ -17,10 +18,12 @@
   const tab = $derived(detail && shown ? (data.version === null ? latestFrameUrl(detail) : frameUrl(detail, shown, entry)) : null);
   let reloads = $state(0);
   let failures = $state<string[]>([]);
+  let listed = $state(false);
 
-  function choose(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    boards.board?.pinArtifact(id, value ? Number(value) : null);
+  /** Follows the newest version, or pins `version`. */
+  function pin(version: number | null) {
+    listed = false;
+    boards.board?.pinArtifact(id, version);
   }
 </script>
 
@@ -30,22 +33,36 @@
       <span class="failed" title={failures.join('\n')}>{failures.length === 1 ? 'an error' : `${failures.length} errors`}</span>
     {/if}
     {#if detail && shown}
-      <label class="version nodrag" title={data.version === null ? 'following the newest version' : 'pinned to this version'}>
-        <span>v{shown}</span>
-        {#if detail.versions > 1 && data.version !== null}<span class="how">pinned</span>{/if}
-        <select aria-label="version" value={data.version ?? ''} onchange={choose}>
-          <option value="">follow the newest (v{detail.version})</option>
+      <span class="page nodrag">
+        <MenuButton label={data.version === null ? 'version: following the newest' : 'version: pinned'} bind:open={listed}>
+          {#snippet icon()}
+            v{shown}{#if detail.versions > 1 && data.version !== null}<span class="how">pinned</span>{/if}
+          {/snippet}
+          <li>
+            <button class:on={data.version === null} onclick={() => pin(null)}>
+              <span>follow the newest</span><span class="when">v{detail.version}</span><span class="check">✓</span>
+            </button>
+          </li>
           {#each detail.history as item (item.version)}
-            <option value={item.version}>v{item.version} · {ago(new Date(item.created_at).toISOString())}</option>
+            <li>
+              <button class:on={data.version === item.version} onclick={() => pin(item.version)}>
+                <span>v{item.version}</span><span class="when">{ago(new Date(item.created_at).toISOString())}</span><span class="check">✓</span>
+              </button>
+            </li>
           {/each}
-        </select>
-      </label>
-      <button class="icon nodrag" aria-label="Reload the page" title="Reload the page" onclick={() => reloads++}>
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </MenuButton>
+        <a class="tab" href={tab} target="_blank" rel="noopener noreferrer" aria-label="Open in a browser tab" title={data.version === null ? 'Open in a browser tab, following new versions' : `Open v${shown} in a browser tab`}>
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </a>
+      </span>
+    {/if}
+  {/snippet}
+
+  {#snippet menu()}
+    {#if detail && shown}
+      <button class="item" role="menuitem" onclick={() => reloads++}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>reload the page
       </button>
-      <a class="icon nodrag" href={tab} target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab" title="Open in a new tab">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-      </a>
     {/if}
   {/snippet}
 
@@ -56,52 +73,45 @@
   .failed {
     color: var(--danger);
   }
-  .version {
-    position: relative;
-    display: flex;
+  /* The version and the tab it opens, one soft pill. */
+  .page {
+    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 8px;
-    font-variant-numeric: tabular-nums;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    height: 24px;
+    background: color-mix(in oklab, var(--text) 6%, transparent);
+    border-radius: 999px;
   }
-  .version:hover {
+  .page :global(.icon) {
+    height: 24px;
+    padding: 0 4px 0 10px;
+    background: none;
+    border-radius: 999px 0 0 999px;
+  }
+  .page :global(.icon:hover),
+  .page :global(.icon[aria-expanded='true']),
+  .tab:hover {
     color: var(--text);
     background: var(--hover);
   }
-  .version .how {
-    color: var(--faint);
-  }
-  /* The native menu, invisible over the label, so picking a version is the platform's own. */
-  .version select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    opacity: 0;
-    cursor: pointer;
-  }
-  .icon {
+  .tab {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    margin: 0 -6px;
+    width: 26px;
+    height: 24px;
+    padding-right: 2px;
     color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
+    border-radius: 0 999px 999px 0;
     transition: background-color 120ms ease, color 120ms ease;
   }
-  .icon:hover {
-    color: var(--text);
-    background: var(--hover);
+
+  .how {
+    color: var(--faint);
   }
-  .icon:active {
-    transform: scale(0.94);
+  .check {
+    visibility: hidden;
+    color: var(--accent);
+  }
+  .on .check {
+    visibility: visible;
   }
 </style>
