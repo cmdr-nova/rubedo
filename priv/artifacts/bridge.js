@@ -533,7 +533,10 @@
     post('errors', JSON.stringify(failure), false);
     send({ method: 'albedo/error', params: failure });
   }
+  // A ResizeObserver loop is the browser putting resize notes off a frame, not a fault in the page.
+  var benign = /^ResizeObserver loop/;
   window.addEventListener('error', function (event) {
+    if (benign.test(event.message)) return;
     if (event.error || event.message) {
       report(event.message, event.filename, event.lineno, event.colno, event.error && event.error.stack);
     } else if (event.target && event.target !== window) {
