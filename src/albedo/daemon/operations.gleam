@@ -125,7 +125,7 @@ pub fn initialise(db: sqlight.Connection) -> Result(Nil, String) {
   // Pending rows retained their original admission ordering before protocol 3.
   use _ <- result.try(store.exec(
     db,
-    "UPDATE operations SET acceptance_order=(SELECT seq FROM pending_inputs WHERE operation_id=operations.id) WHERE acceptance_order IS NULL AND id IN (SELECT operation_id FROM pending_inputs); UPDATE sessions SET input_order=MAX(input_order,COALESCE((SELECT MAX(acceptance_order) FROM operations WHERE target=sessions.id),0));",
+    "UPDATE operations SET acceptance_order=(SELECT seq FROM pending_inputs WHERE operation_id=operations.id) WHERE acceptance_order IS NULL AND id IN (SELECT operation_id FROM pending_inputs); UPDATE sessions SET input_order=latest.acceptance_order FROM (SELECT target,MAX(acceptance_order) AS acceptance_order FROM operations GROUP BY target) AS latest WHERE latest.target=sessions.id AND sessions.input_order<latest.acceptance_order;",
   ))
   Ok(Nil)
 }
