@@ -252,8 +252,8 @@ type StreamEvent struct {
 	// its first row (the cursor for the next older page), More whether one exists.
 	Before int64
 	More   bool
-	// Reason says why a reset replaced the history: initial for a new
-	// subscription, else generation_changed, replay_unavailable or recovery.
+	// Reason is the failure code or the reason a reset replaced the history:
+	// initial, generation_changed, replay_unavailable, or recovery.
 	Reason string
 	// Replayed marks an event from the transcript snapshot that follows a
 	// reset: history, which says nothing about what the session does now.

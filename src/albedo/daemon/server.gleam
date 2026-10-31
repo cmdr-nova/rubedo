@@ -1019,7 +1019,6 @@ fn protocol_server(
                 name,
                 json.int(case name {
                   "session_replay" -> 2
-                  // 2: session/list filtering, history_cutoff for load.
                   "acp_attachment" -> 3
                   _ -> 1
                 }),
