@@ -29,19 +29,24 @@ pub fn a_start_that_outlives_its_wait_never_comes_up_test() -> Nil {
 }
 
 pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
-  let trees = process.new_subject()
   let calls = process.new_subject()
   let stopped = process.new_subject()
+  // What the first call runs is started and loaded here, before the keeper's
+  // wait begins: under CI load, loading the tree's code inside that call
+  // outlasted the wait on its own.
+  let assert Ok(tree) =
+    static_supervisor.new(static_supervisor.OneForOne)
+    |> static_supervisor.start
+  process.unlink(tree.pid)
+  let _ = count("listener_test_calls")
+  let _ = clock.monotonic_ms()
   let start = fn() {
     // The start runs in the keeper, so its process dictionary counts calls.
     let call = count("listener_test_calls")
     process.send(calls, #(call, clock.monotonic_ms()))
     case call {
       1 -> {
-        let assert Ok(tree) =
-          static_supervisor.new(static_supervisor.OneForOne)
-          |> static_supervisor.start
-        process.send(trees, tree.pid)
+        process.link(tree.pid)
         Ok(tree)
       }
       _ -> Error(actor.InitFailed("port taken"))
@@ -54,9 +59,8 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
     listener.Bounded(2, fn() { process.send(stopped, Nil) }),
   )
   |> should.equal(Ok(Nil))
-  let assert Ok(tree) = process.receive(trees, 100)
   let killed = clock.monotonic_ms()
-  process.kill(tree)
+  process.kill(tree.pid)
   // The keeper pauses 750 ms in all; a miss says when each start ran.
   let gave_up = process.receive(stopped, 3000)
   let starts = drain(calls, [])
