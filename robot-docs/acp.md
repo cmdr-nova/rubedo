@@ -28,13 +28,13 @@ New, loaded, and resumed sessions return a `configOptions` model selector with `
 
 `session/list` discovers ACP sessions without acquiring ownership. It supports an exact `cwd` filter and opaque pagination. Load and resume require full session IDs, matching workspaces, and the intended MCP configuration. Competing writers cannot attach.
 
-Load replays durable user messages, replies, thoughts, and tools in order, then delivers buffered live activity. History pages follow the daemon's opaque `newer` token, including entries that share the cutoff row's position. It excludes internal provider records and system input. Replay failure returns an error and releases the attachment. Resume delivers future activity without replay. Resuming running work permits cancellation but blocks new prompts until it ends.
+Load replays durable user messages, replies, thoughts, and tools in order, then delivers buffered live activity. History pages follow the daemon's opaque `newer` token, including entries that share the cutoff row's position. It excludes internal provider records and system input. Replay failure returns an error and releases the attachment. Resume delivers future activity without replay. Resuming running work permits cancellation and holds one successor prompt until the inherited work ends. Further prompts return busy while that slot is occupied.
 
 ## Prompts and output
 
 Whole-prompt validation precedes admission and preserves block order. Local file links retain their URI and decoded path; other schemes remain references without fetching. Descriptions reach model context, and negative resource sizes are rejected. Opaque metadata affects retry identity but is not stored or shown to the model.
 
-Each ACP prompt runs as its own turn; mail and scheduled input cannot merge into it. One successor may wait once cancellation begins or the prior response is queued. Cancellation before admission is retained until admission is known. Queued cancellation uses its receipt; running cancellation waits for confirmed completion. If completion wins the race, its actual outcome is returned. All updates precede the final response.
+Each ACP prompt runs as its own turn; mail and scheduled input cannot merge into it. One successor may wait behind inherited work, once cancellation begins, or once the prior response is queued. Cancellation before admission is retained until admission is known. Queued cancellation uses its receipt; running cancellation waits for confirmed completion. If completion wins the race, its actual outcome is returned. All updates precede the final response.
 
 Live and durable output reconcile by identity and streamed-prefix hashes, never text equality. Provider-only records cannot claim visible text. Reconciliation state is bounded and cleared at turn completion. An unprovable replacement requires resume because ACP cannot retract delivered chunks.
 

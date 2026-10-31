@@ -201,7 +201,11 @@ func (s *session) prompt(message request, blocks []json.RawMessage) {
 		return
 	}
 	if s.turn != "" || len(s.inherited) > 0 {
-		s.adapter.respond(message.ID, nil, problem(-32602, "busy", "The session has pending work"))
+		if s.successor == nil {
+			s.successor = prompt
+		} else {
+			s.adapter.respond(message.ID, nil, problem(-32602, "busy", "A prompt is already waiting"))
+		}
 		return
 	}
 	s.admit(prompt)
@@ -272,6 +276,7 @@ func (s *session) cancelInput(id string, prompt *pendingPrompt) {
 		if prompt != nil && (s.active != prompt || prompt.finishing) {
 			return
 		}
+		defer s.admitSuccessor()
 		if err != nil {
 			s.lose("observation_uncertain", "Cancellation could not be reconciled")
 			return
@@ -349,16 +354,20 @@ func (s *session) finish(reason string, failure error) {
 		s.clearReconciliation()
 		s.turn = ""
 		s.failure = nil
-		if s.successor != nil {
-			next := s.successor
-			s.successor = nil
-			if s.uncertain {
-				s.adapter.respond(next.request.ID, nil, problem(-32603, "observation_uncertain", "Resume required"))
-			} else {
-				s.admit(next)
-			}
-		}
+		s.admitSuccessor()
 	}()
+}
+func (s *session) admitSuccessor() {
+	if s.successor == nil || s.active != nil || s.turn != "" || len(s.inherited) > 0 {
+		return
+	}
+	next := s.successor
+	s.successor = nil
+	if s.uncertain {
+		s.adapter.respond(next.request.ID, nil, problem(-32603, "observation_uncertain", "Resume required"))
+	} else {
+		s.admit(next)
+	}
 }
 func (s *session) complete(state string) {
 	switch state {
@@ -491,8 +500,10 @@ func (s *session) observe(event daemon.StreamEvent) {
 			s.complete(event.Source)
 		} else {
 			s.turn = ""
+			s.failure = nil
 		}
 		s.clearReconciliation()
+		s.admitSuccessor()
 	}
 }
 func (s *session) chunk(kind, id, text string) {

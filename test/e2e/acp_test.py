@@ -1219,7 +1219,7 @@ class AcpAttachmentTests(AcpSessionCase):
         }
         self.assertEqual(answered_ids, {1, 2})
 
-    def test_resume_rejects_prompts_while_the_inherited_turn_runs(self):
+    def test_resume_queues_one_prompt_until_the_inherited_turn_ends(self):
         first = self.connect()
         self.initialize(first)
         session = self.new_session(first)
@@ -1233,34 +1233,20 @@ class AcpAttachmentTests(AcpSessionCase):
                 {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
             )
         )
+        pending = self.send_prompt(second, session, text_block("next"))
+        # This answer proves stdin has processed the successor while the
+        # inherited turn is still held at the FIFO, not merely slow to finish.
+        self.result(second.request("session/list", {"cwd": str(self.workspace)}))
+        self.assertFalse(
+            any(message.get("id") == pending for message in second.messages())
+        )
         self.assertError(
-            second.request(
-                "session/prompt",
-                {"sessionId": session, "prompt": [text_block("early")]},
-            ),
-            -32602,
-            "busy",
+            self.prompt(second, session, text_block("one too many")), -32602, "busy"
         )
         self.release(gate)
-        second.wait_for(
-            lambda: (
-                chunk_text(second.updates(session), "agent_message_chunk")
-                == "after busy"
-            ),
-            30,
-            "the inherited turn to finish",
-        )
-        # Its text arrives before its completion does; once the daemon is
-        # idle, the adapter catches up within its next stream batch.
-        self.app.idle(session)
-        deadline = time.monotonic() + 10
-        while True:
-            exchange = self.prompt(second, session, text_block("late"))
-            busy = exchange.response.get("error", {}).get("data", {}).get("reason")
-            if busy != "busy" or time.monotonic() > deadline:
-                break
-            time.sleep(0.1)
-        self.assertEqual(self.stop_reason(exchange), "end_turn")
+        self.assertEqual(self.stop_reason(second.response(pending)), "end_turn")
+        self.assertIn("next", user_messages(self.provider.requests[-1]["request"]))
+        self.assertNotIn("one too many", self.history_json(session))
 
     def test_resume_cancel_interrupts_the_inherited_turn(self):
         self.hang_then("never-finished")
@@ -1278,7 +1264,9 @@ class AcpAttachmentTests(AcpSessionCase):
                 {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
             )
         )
+        queued = self.send_prompt(second, session, text_block("waiting"))
         second.notify("session/cancel", {"sessionId": session})
+        self.assertEqual(self.stop_reason(second.response(queued)), "cancelled")
         self.app.idle(session, timeout=30)
         # The interrupted turn never reaches the model again.
         self.assertEqual(len(self.provider.requests), 1)
