@@ -703,6 +703,8 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(after.get("status"), "ok", after)
         self.assertEqual(after["value"], f"(42, {first['value']})")
 
+    # exclusive: asserts the host's home has no ~/.albedo, which other tests leave
+    @exclusive
     def test_a_remote_sessions_memory_is_the_daemons_and_links_with_a_local_one(self):
         remote = f"fakehost:{self.project}"
         session = self.create(remote)["id"]
