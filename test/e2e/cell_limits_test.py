@@ -9,7 +9,7 @@ from harness import (
     Albedo,
     Provider,
     alive,
-    exclusive,
+    exclusive_class,
     latest_user,
     python,
     text,
@@ -119,7 +119,7 @@ PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 
 
 # exclusive: the memory cap is daemon environment
-@exclusive
+@exclusive_class
 class CellLimitsTests(unittest.TestCase):
     def setUp(self):
         self.results = []

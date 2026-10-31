@@ -19,6 +19,7 @@ from harness import (
     Provider,
     Reply,
     exclusive,
+    exclusive_class,
     latest_user,
     operation_id,
     python,
@@ -390,7 +391,7 @@ class Gate:
         return text(self.reply)
 
 
-@exclusive
+@exclusive_class
 class AcpTurnTest(unittest.TestCase):
     def setUp(self):
         self.gate = Gate()
@@ -879,7 +880,7 @@ class AcpOverlayFailureTest(unittest.TestCase):
             editor.attach(session_id, servers=[fake_server()])
 
 
-@exclusive
+@exclusive_class
 class AcpTraceSnapshotsTest(unittest.TestCase):
     def test_large_file_edit_keeps_snapshots_inline(self):
         def script(request):

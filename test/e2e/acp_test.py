@@ -28,6 +28,7 @@ from harness import (
     Reply,
     current_daemon,
     exclusive,
+    exclusive_class,
     latest_user,
     operation_id,
     python,
@@ -458,7 +459,7 @@ class AcpWireTests(AcpCase):
         self.assertEqual(len(client.messages()), before + 1)
 
 
-@exclusive
+@exclusive_class
 class AcpCreationTests(AcpSessionCase):
     """Validation of session/new: nothing is created when the request is refused."""
 
@@ -496,7 +497,7 @@ class AcpCreationTests(AcpSessionCase):
         self.assertEqual(self.session_ids(), before)
 
 
-@exclusive
+@exclusive_class
 class AcpModelTests(AcpSessionCase):
     """The editor's choice reaches the provider without changing global defaults."""
 
@@ -660,7 +661,7 @@ class AcpModelTests(AcpSessionCase):
         self.assertEqual(self.snapshot(session)["model"], "fixture-model")
 
 
-@exclusive
+@exclusive_class
 class AcpNoProviderTests(AcpSessionCase):
     """A home with no default provider answers auth_required and stays usable."""
 
@@ -689,7 +690,7 @@ class AcpNoProviderTests(AcpSessionCase):
         )
 
 
-@exclusive
+@exclusive_class
 class AcpPromptTests(AcpSessionCase):
     """Prompt admission, updates, and stop reasons for turns that finish."""
 
@@ -941,7 +942,7 @@ class AcpPromptTests(AcpSessionCase):
         self.assertGreaterEqual(len(message_ids), 2)
 
 
-@exclusive
+@exclusive_class
 class AcpCancelTests(AcpSessionCase):
     """Busy prompts, cancellation against queued and running turns, and the successor rule."""
 
@@ -1146,7 +1147,7 @@ class AcpCancelTests(AcpSessionCase):
         self.app.idle(session)
 
 
-@exclusive
+@exclusive_class
 class AcpAttachmentTests(AcpSessionCase):
     """Disconnects, the single attachment, resume from a second adapter, and other clients."""
 
@@ -1429,7 +1430,7 @@ class AcpAttachmentTests(AcpSessionCase):
         self.wait_detached(session)
 
 
-@exclusive
+@exclusive_class
 class AcpMcpTests(AcpSessionCase):
     """The per-session MCP overlay: what the server sees, and what is never stored."""
 
@@ -1625,7 +1626,7 @@ class AcpRestartTests(AcpSessionCase):
         )
 
 
-@exclusive
+@exclusive_class
 class AcpMultipleOutputTests(AcpSessionCase):
     """Live replacement identities must not collapse different output items."""
 
@@ -1697,7 +1698,7 @@ class AcpMultipleOutputTests(AcpSessionCase):
         )
 
 
-@exclusive
+@exclusive_class
 class AcpToolPresentationTests(AcpSessionCase):
     """Recorded tool evidence has the same presentation live and after load."""
 
@@ -1828,7 +1829,7 @@ class AcpToolPresentationTests(AcpSessionCase):
         self.assertEqual(loaded, live)
 
 
-@exclusive
+@exclusive_class
 class AcpLoadTests(AcpSessionCase):
     """History replay is bounded by the attachment capture and never owns listing."""
 

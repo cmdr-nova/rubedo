@@ -11,7 +11,7 @@ import json
 import sqlite3
 import unittest
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, exclusive, exclusive_class, python, text
 
 VENT = (
     "v = await vent('harness', 'a background job stopped responding',"
@@ -136,7 +136,7 @@ def rename(app, session, name):
     ).close()
 
 
-@exclusive
+@exclusive_class
 class PaperclipsTests(unittest.TestCase):
     def remove_vents(self, app, session, ids):
         """Keeps one test's vents out of the next test's global listing."""

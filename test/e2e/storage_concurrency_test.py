@@ -5,12 +5,21 @@ from pathlib import Path
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, ROOT, exclusive, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    ROOT,
+    exclusive,
+    exclusive_class,
+    python,
+    text,
+    wait_until,
+)
 from inspect_support import Inspection
 from storage_sync_support import StorageSync
 
 
-@exclusive
+@exclusive_class
 class StorageConcurrencyTest(unittest.TestCase):
     def setUp(self):
         self.provider = Provider(lambda _: text("committed while storage is reading"))
@@ -140,6 +149,8 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "readers gate did not close")
 
+    # exclusive: boots with a storage sync probe loaded
+    @exclusive
     def test_checkpoint_sync_does_not_hold_the_committing_writer(self):
         gates = []
 

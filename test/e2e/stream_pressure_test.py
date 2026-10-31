@@ -4,12 +4,12 @@ import json
 import threading
 import unittest
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive_class, text
 from stream_support import StreamProbe, unread_stream
 
 
 # exclusive: enables daemon inspection at startup and measures global subscribers
-@exclusive
+@exclusive_class
 class StreamPressureTest(unittest.TestCase):
     def setUp(self):
         self.provider = Provider(lambda _: text("model completed under pressure"))

@@ -8,7 +8,7 @@ from harness import (
     Albedo,
     Provider,
     Reply,
-    exclusive,
+    exclusive_class,
     latest_user,
     python,
     text,
@@ -25,7 +25,7 @@ def wait_for(predicate, timeout=40):
     raise AssertionError("background cell did not wake session")
 
 
-@exclusive
+@exclusive_class
 class CellBackgroundTests(unittest.TestCase):
     def setUp(self):
         self.results = []

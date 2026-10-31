@@ -5,7 +5,7 @@ import json
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive_class, text
 
 # Short enough that the test waits seconds, long enough to outlast a turn.
 UNLOAD_SECONDS = 2
@@ -28,7 +28,7 @@ def wait_for(condition, message):
 
 
 # exclusive: shortens the daemon's unload limit
-@exclusive
+@exclusive_class
 class SessionUnloadTests(unittest.TestCase):
     def setUp(self):
         self.provider = Provider(lambda _request: text("ok"))

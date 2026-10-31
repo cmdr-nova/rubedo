@@ -4,11 +4,11 @@ import json
 import threading
 import unittest
 
-from harness import Albedo, Provider, ROOT, exclusive, text
+from harness import Albedo, Provider, ROOT, exclusive_class, text
 from inspect_support import Inspection
 
 
-@exclusive
+@exclusive_class
 class SessionConfigureTest(unittest.TestCase):
     """Isolated global defaults, catalog, and inspection."""
 

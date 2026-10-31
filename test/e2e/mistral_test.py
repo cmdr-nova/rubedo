@@ -21,7 +21,7 @@ from harness import (
     Provider,
     Reply,
     error,
-    exclusive,
+    exclusive_class,
     operation_id,
     python,
     text,
@@ -134,7 +134,7 @@ def scripting(replies):
     return reply
 
 
-@exclusive
+@exclusive_class
 class MistralTests(unittest.TestCase):
     def start(self, replies, *, key=True, fixture=None):
         provider = Provider(fixture or scripting(list(replies)), catalog=API_MODELS)

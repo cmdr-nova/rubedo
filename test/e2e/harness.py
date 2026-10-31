@@ -9,7 +9,11 @@ provider route on one shared HTTP server, on the daemon the runner gave its
 test. Tests share one daemon and keep to their own profile; an ``@exclusive``
 test, which may change global settings or restart the daemon, gets a fresh one
 that boots after its fixture's ``prepare(app)`` and is discarded afterwards, so
-it never restores what it changed. ``providers={}`` leaves it unconfigured.
+it never restores what it changed. An ``@exclusive_class`` class's tests take
+turns on private daemons instead: the first test's prepare boots one, each
+later test's prepare must leave its environment and settings as they are, and
+a test that restarts it, changes its settings or fails hands the next one a
+fresh daemon. ``providers={}`` leaves it unconfigured.
 Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
 daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
 validate readiness without listing or formatting every stored session; scenarios
@@ -96,12 +100,23 @@ def exclusive(target):
     return target
 
 
+def exclusive_class(target):
+    """Run the class's tests one after another on private daemons they share:
+    each test needs the daemon to itself (it reads the active provider or
+    every session), but its prepare step sets what the first test's did. A
+    test that restarts the daemon, changes a global settings file, or fails
+    hands the next test a fresh daemon; one that is @exclusive gets its own."""
+    target._e2e_class_daemon = True
+    return target
+
+
 _daemons: list[Daemon] = []
 # The launcher of this run's daemon build; see snapshot_daemon().
 _executable = None
 _daemons_lock = threading.RLock()
 _current = threading.local()
 daemon_boots = 0
+boot_seconds = 0.0
 restart_seconds = 0.0
 # mist closes a keep-alive connection after 10 idle seconds; one idle for less
 # than this is reused, so a request never races the daemon closing it.
@@ -184,7 +199,7 @@ class Daemon:
     tests that each keep to their own provider profile; any other serves one
     test, which may change its global state or restart it."""
 
-    def __init__(self, name, *, concurrent=False):
+    def __init__(self, name, *, concurrent=False, serial=False):
         if not hasattr(sys.modules["__main__"], "__file__"):
             # A daemon lives until the process that booted it exits, which a
             # long-lived interpreter or agent kernel never does.
@@ -192,6 +207,11 @@ class Daemon:
                 "run E2E tests through test/e2e/run.py, not an interactive interpreter"
             )
         self.concurrent = concurrent
+        # A serial daemon serves one test at a time, a class's tests in turn.
+        self.serial = serial
+        # Whether a serial daemon must not serve another test.
+        self.spent = False
+        self._settings = None
         self.lock = threading.RLock()
         # Resolved, so a path the daemon reports through a symlink (macOS /tmp) matches.
         self.root = Path(tempfile.mkdtemp(prefix=f"{name}-")).resolve()
@@ -240,6 +260,9 @@ class Daemon:
         # A (soft, hard) open-file limit the CLI, and so the daemon it boots,
         # starts under; None passes on the test process's own.
         self.open_files = None
+        # The environment before any fixture prepared it, and as it booted.
+        self.pristine_env = dict(self.env)
+        self.booted_env = dict(self.env)
         self.connection = None
         self.base = None
         self._pid = None
@@ -256,13 +279,90 @@ class Daemon:
 
     def boot(self):
         """Start the daemon; the first fixture boots it after its prepare."""
+        global boot_seconds
         extensions = self.home / "extensions.json"
         if not extensions.exists():
             extensions.write_text(json.dumps(OFFLINE))
         if self.boot_action is not None:
             self.boot_action(self)
+        started = time.monotonic()
         self.cli("daemon")
         self._refresh()
+        with _daemons_lock:
+            boot_seconds += time.monotonic() - started
+        self.booted_env = dict(self.env)
+        self._settings = self.settings()
+
+    def settings(self):
+        """The global settings a test may change, by file name. Left out are
+        config.json, which every fixture writes for itself, and the model and
+        cache-TTL catalogs the daemon refreshes on its own."""
+        settings = {}
+        for path in self.home.glob("*.json"):
+            if path.name in ("config.json", "daemon.json", "cache-ttl-remote.json"):
+                continue
+            if path.name == "models.json" or path.name.endswith("-models.json"):
+                continue
+            try:
+                settings[path.name] = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                settings[path.name] = None
+        return settings
+
+    def family_revision(self, session_id):
+        """The family revision a workspace move or subtree deletion is
+        conditional on. The configuration resource carries none; the session
+        representation does."""
+        with self.api(f"/sessions/{session_id}?tail=0") as response:
+            return json.load(response)["family_revision"]
+
+    def delete_tree(self, session):
+        """Delete a session and its descendants; the outcome, or None when the
+        session is already gone."""
+        try:
+            with self.api(f"/sessions/{session}?view=configuration") as response:
+                response.read()
+                etag = response.headers["ETag"]
+            family = self.family_revision(session)
+            with self.api(
+                f"/sessions/{session}?view=configuration&scope=subtree"
+                f"&family_revision={family}",
+                method="DELETE",
+                headers={"If-Match": etag},
+            ) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as refused:
+            if refused.code in (404, 410):
+                return None
+            raise
+
+    def reuse(self):
+        """Let a serial daemon serve its next test: stop the finished test's
+        sessions and commands, put back the environment it booted with, and
+        give the daemon up when the test changed its settings or process."""
+        for command in self._commands:
+            if command.poll() is None:
+                command.kill()
+            command.wait()
+        self._commands.clear()
+        try:
+            with self.api("/sessions?scope=all") as response:
+                listing = json.load(response)
+            for session in listing["items"]:
+                outcome = self.delete_tree(session["id"])
+                if outcome and outcome["state"] != "complete":
+                    self.spent = True
+            if listing.get("next"):
+                self.spent = True
+        except (OSError, ValueError, http.client.HTTPException, urllib.error.URLError):
+            self.spent = True
+        # The CLI reads the environment too, so a test may change it; the
+        # running daemon never saw that.
+        self.env.clear()
+        self.env.update(self.booted_env)
+        settings = self.settings()
+        if settings != self._settings:
+            self.spent = True
 
     def start_launcher(self):
         """Run the real launcher directly, retaining its log and process owner."""
@@ -334,6 +434,8 @@ class Daemon:
             prepare()
         self.cli("daemon")
         self._refresh()
+        # A daemon that restarted is no longer the one the class prepared.
+        self.spent = True
         with _daemons_lock:
             restart_seconds += time.monotonic() - started
 
@@ -678,6 +780,10 @@ def finish_test():
                     fixture.cleanup()
                 except Exception as error:
                     failures.append(error)
+        elif daemon.serial and daemon.booted and not daemon.spent:
+            daemon.reuse()
+            for fixture in _current.fixtures:
+                shutil.rmtree(fixture.workspace, ignore_errors=True)
         else:
             daemon.discard()
     finally:
@@ -735,8 +841,33 @@ class Albedo:
             self.workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=self.root))
             _current.fixtures.append(self)
             self._concurrent = daemon.concurrent
+            reused = daemon.booted and daemon.serial
+            if reused:
+                # The prepare step must arrive where the first test's did,
+                # starting from where that one started.
+                before = daemon.settings()
+                daemon.env.clear()
+                daemon.env.update(daemon.pristine_env)
             if self.prepare:
                 self.prepare(self)
+            if reused:
+                after = daemon.settings()
+                env = daemon.env.keys() | daemon.booted_env.keys()
+                changed = sorted(
+                    {k for k in env if daemon.env.get(k) != daemon.booted_env.get(k)}
+                    | {
+                        k
+                        for k in after.keys() | before.keys()
+                        if after.get(k) != before.get(k)
+                    }
+                )
+                daemon.env.clear()
+                daemon.env.update(daemon.booted_env)
+                if changed:
+                    raise AssertionError(
+                        f"prepare set {changed} unlike the first test on this "
+                        "daemon its class shares; mark the test @exclusive"
+                    )
             if not (self.home / "extensions.json").exists():
                 self.write_extensions({})
             default_name = (
@@ -888,31 +1019,10 @@ class Albedo:
             return json.load(response)
 
     def family_revision(self, session_id):
-        """The family revision a workspace move or subtree deletion is
-        conditional on. The configuration resource carries none; the session
-        representation does."""
-        with self.api(f"/sessions/{session_id}?tail=0") as response:
-            return json.load(response)["family_revision"]
+        return self.daemon.family_revision(session_id)
 
     def delete_tree(self, session):
-        """Delete a session and its descendants; the outcome, or None when the
-        session is already gone."""
-        try:
-            with self.api(f"/sessions/{session}?view=configuration") as response:
-                response.read()
-                etag = response.headers["ETag"]
-            family = self.family_revision(session)
-            with self.api(
-                f"/sessions/{session}?view=configuration&scope=subtree"
-                f"&family_revision={family}",
-                method="DELETE",
-                headers={"If-Match": etag},
-            ) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as refused:
-            if refused.code in (404, 410):
-                return None
-            raise
+        return self.daemon.delete_tree(session)
 
     def cleanup(self):
         failures = []

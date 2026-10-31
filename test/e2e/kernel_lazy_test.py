@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, exclusive, exclusive_class, python, text
 from kernel_support import editable_daemon
 
 IDLE_SECONDS = 2
@@ -56,7 +56,7 @@ def prompt_of(request):
 
 # exclusive: lazy kernels and the idle timeout are daemon-wide, and the tests
 # count every kernel the daemon runs
-@exclusive
+@exclusive_class
 class KernelLazyTests(unittest.TestCase):
     def setUp(self):
         self.model_gate = threading.Event()
@@ -204,6 +204,8 @@ class KernelLazyTests(unittest.TestCase):
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("lock", notes[0])
 
+    # exclusive: boots an edited kernel bundle
+    @exclusive
     def test_interrupt_while_the_kernel_starts_runs_no_cell(self):
         slow = Path("/tmp") / f"albedo-slow-{time.monotonic_ns()}"
         self.addCleanup(lambda: slow.unlink(missing_ok=True))
@@ -251,6 +253,8 @@ class KernelLazyTests(unittest.TestCase):
             )
         )
 
+    # exclusive: boots with the spare pool on
+    @exclusive
     def test_a_long_model_wait_mid_turn_releases_and_restores_the_kernel(self):
         # A zero memory budget is constant pressure, under which a long model
         # wait releases the kernel; the time scale makes the 3 s rest 30 ms.
@@ -291,6 +295,8 @@ class KernelLazyTests(unittest.TestCase):
         )
         self.assertTrue(any("again 7" in output for output in outputs), outputs)
 
+    # exclusive: boots an edited kernel bundle
+    @exclusive
     def test_a_kernel_that_dies_while_starting_fails_only_its_call(self):
         crash = Path("/tmp") / f"albedo-crash-{time.monotonic_ns()}"
         self.addCleanup(lambda: crash.unlink(missing_ok=True))

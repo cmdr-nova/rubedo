@@ -11,7 +11,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, exclusive_class, operation_id, text
 
 KNOWN = "anthropic.claude-opus-4-6-v1"
 UNKNOWN = "unknown-thinking-model"
@@ -22,7 +22,7 @@ VERIFIED = ["low", "medium", "high", "max"]
 
 
 # exclusive: seeds the global model cache and saved API-mode profiles
-@exclusive
+@exclusive_class
 class BedrockEffortCatalogTests(unittest.TestCase):
     calls: Path
 

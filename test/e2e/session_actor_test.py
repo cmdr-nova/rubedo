@@ -10,6 +10,7 @@ from harness import (
     Albedo,
     Provider,
     exclusive,
+    exclusive_class,
     latest_user,
     operation_id,
     python,
@@ -18,7 +19,7 @@ from harness import (
 from inspect_support import Inspection
 
 
-@exclusive
+@exclusive_class
 class SessionActorStallTests(unittest.TestCase):
     def prepare(self, app):
         app.daemon.env["ALBEDO_INSPECT"] = "1"

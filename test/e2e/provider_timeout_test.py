@@ -11,7 +11,7 @@ that stalls before or after its headers shows these.
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, exclusive
+from harness import Albedo, Provider, Reply, exclusive_class
 
 BUDGET_MS = "1000"
 
@@ -21,7 +21,7 @@ def capped(app):
     app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
 
 
-@exclusive
+@exclusive_class
 class ProviderTimeoutTest(unittest.TestCase):
     def run_turn(self, reply):
         provider = Provider(lambda _request: reply)

@@ -3,12 +3,12 @@
 from pathlib import Path
 import unittest
 
-from harness import Albedo, exclusive
+from harness import Albedo, exclusive, exclusive_class
 from inspect_support import Inspection
 from kernel_support import editable_daemon
 
 
-@exclusive
+@exclusive_class
 class KernelSpareTests(unittest.TestCase):
     def test_unused_spares_end_on_stop_and_owner_death(self):
         with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
@@ -17,6 +17,8 @@ class KernelSpareTests(unittest.TestCase):
             )
             self.assertTrue(probe.call_json("stop_json")["stopped"])
 
+    # exclusive: boots an edited daemon bundle
+    @exclusive
     def test_stale_spare_is_cleaned_before_cold_fallback(self):
         def prepare(app):
             launcher, app.bundle = editable_daemon(app.root)

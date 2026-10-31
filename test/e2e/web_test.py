@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from harness import Albedo, exclusive
+from harness import Albedo, exclusive_class
 
 # A tailscale CLI on PATH that keeps its serve config in $FAKE_TAILSCALE, so
 # --tailnet-https runs end to end without touching a real tailnet.
@@ -48,7 +48,7 @@ if lost:
 """
 
 
-@exclusive
+@exclusive_class
 class WebTest(unittest.TestCase):
     def setUp(self):
         self.app = Albedo(providers={}).__enter__()
