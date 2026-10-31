@@ -33,7 +33,7 @@ func TestStartupHelperProcess(t *testing.T) {
 	if mode == "progress" {
 		for range 62 {
 			fmt.Println("startup: controlled progress")
-			time.Sleep(time.Second)
+			time.Sleep(startupDelay(time.Second))
 		}
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -89,9 +89,11 @@ func startupHelper(t *testing.T, mode string) string {
 }
 
 func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
+	t.Setenv("ALBEDO_TEST_TIME_SCALE", "10")
 	home := startupHelper(t, "progress")
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
+	started := time.Now()
 	finished := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -107,9 +109,13 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 			t.Errorf("healthy progressing daemon did not finish startup: %v", err)
 		}
 	}
+	if time.Since(started) < startupDelay(startupIdleTimeout) {
+		t.Fatal("startup did not outlast the idle budget")
+	}
 }
 
 func TestLaunchReportsStalledStartup(t *testing.T) {
+	t.Setenv("ALBEDO_TEST_TIME_SCALE", "10")
 	home := startupHelper(t, "stall")
 	_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
 	var local *LocalError

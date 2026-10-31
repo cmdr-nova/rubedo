@@ -15,6 +15,7 @@ import (
 )
 
 func TestStoragePreviewAndOfflinePrune(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	setup := `import sqlite3,sys
 c=sqlite3.connect(sys.argv[1])
@@ -109,6 +110,7 @@ c.close()`
 }
 
 func TestStorageRequiresDatabaseForOrphanCleanup(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if _, err := testService(home).PlanCleanup(t.Context(), CleanupOptions{OldKernels: true}); err == nil {
 		t.Fatalf("unsafe cleanup without database: %v", err)
@@ -119,6 +121,7 @@ func TestStorageRequiresDatabaseForOrphanCleanup(t *testing.T) {
 }
 
 func TestStorageRefusesSymlinkDirectory(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(home, "kernels")); err != nil {
@@ -136,8 +139,10 @@ func testService(home string) *Service {
 // Candidate races occur during the confirmation wait. Force them locally so
 // their timing does not depend on a real daemon, terminal, or filesystem clock.
 func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"daemon started", "candidate added", "same-size replacement", "symlink replacement"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			home := t.TempDir()
 			backups := filepath.Join(home, "backups")
 			if err := os.Mkdir(backups, 0700); err != nil {
@@ -208,6 +213,7 @@ func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
 // Session deletion must use daemon authority even when its reported files are
 // inaccessible to this client. Local mutation plans still revalidate locally.
 func TestSessionDeletionPlanNeverInspectsDaemonReportedPaths(t *testing.T) {
+	t.Parallel()
 	id := strings.Repeat("a", 32)
 	home := filepath.Join(t.TempDir(), "not-local-storage")
 	if err := os.WriteFile(home, []byte("cannot inspect as a home"), 0600); err != nil {
@@ -242,6 +248,7 @@ func TestSessionDeletionPlanNeverInspectsDaemonReportedPaths(t *testing.T) {
 }
 
 func TestKernelCleanupRefusesDatabaseLostAfterPreview(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	database := filepath.Join(home, "albedo.sqlite")
 	setup := `import sqlite3,sys

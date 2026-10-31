@@ -14,8 +14,10 @@ import (
 )
 
 func TestMaintenanceOwnershipAndRelease(t *testing.T) {
+	t.Parallel()
 	for _, ending := range []string{"success", "cancel", "cancel before helper kill", "helper killed", "input EOF", "replacement", "vacuum failure", "deletion failure", "no free pages"} {
 		t.Run(ending, func(t *testing.T) {
+			t.Parallel()
 			if ending == "deletion failure" && os.Geteuid() == 0 {
 				t.Skip("root can unlink files in a directory without write permission")
 			}
@@ -116,6 +118,7 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 }
 
 func TestCleanupRequiresOwnershipBeforeRevalidation(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	service := testService(home)
 	plan, err := service.PlanCleanup(t.Context(), CleanupOptions{Backups: true})

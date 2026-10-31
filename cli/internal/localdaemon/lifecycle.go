@@ -1,3 +1,4 @@
+// Package localdaemon discovers and launches the daemon for a local home.
 package localdaemon
 
 import (
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,9 +36,9 @@ const (
 )
 
 type Discovery struct {
-	Kind     DiscoveryKind
-	Snapshot daemon.ConnectionSnapshot
 	Server   daemon.ServerInfo
+	Snapshot daemon.ConnectionSnapshot
+	Kind     DiscoveryKind
 }
 
 type LocalOptions struct {
@@ -60,9 +62,9 @@ const (
 )
 
 type LocalError struct {
+	Cause   error
 	Kind    LocalErrorKind
 	HomeDir string
-	Cause   error
 }
 
 func (e *LocalError) Error() string {
@@ -95,7 +97,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		return fail(InvalidDiscovery, errors.New("daemon.json exceeds 64 KiB"))
 	}
 	var snapshot daemon.ConnectionSnapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
+	if err = json.Unmarshal(data, &snapshot); err != nil {
 		return fail(InvalidDiscovery, err)
 	}
 	if snapshot.Pid <= 0 || snapshot.Port < 1 || snapshot.Port > 65535 || snapshot.Token == "" || snapshot.Version <= 0 {
@@ -262,10 +264,19 @@ func waitForPoll(ctx context.Context) error {
 }
 
 type startupProgress struct {
-	logPath      string
-	logSize      int64
 	lastProgress time.Time
 	lastCheck    time.Time
+	logPath      string
+	logSize      int64
+}
+
+// startupDelay matches the daemon's opt-in test timer scale.
+func startupDelay(delay time.Duration) time.Duration {
+	scale, err := strconv.ParseInt(os.Getenv("ALBEDO_TEST_TIME_SCALE"), 10, 64)
+	if err != nil || scale <= 1 {
+		return delay
+	}
+	return max(time.Millisecond, delay/time.Duration(scale))
 }
 
 func watchStartup(home string) startupProgress {
@@ -277,7 +288,7 @@ func watchStartup(home string) startupProgress {
 }
 
 func (progress *startupProgress) stalled() bool {
-	if time.Since(progress.lastCheck) < 250*time.Millisecond {
+	if time.Since(progress.lastCheck) < startupDelay(250*time.Millisecond) {
 		return false
 	}
 	progress.lastCheck = time.Now()
@@ -287,7 +298,7 @@ func (progress *startupProgress) stalled() bool {
 		}
 		progress.logSize = info.Size()
 	}
-	return time.Since(progress.lastProgress) >= startupIdleTimeout
+	return time.Since(progress.lastProgress) >= startupDelay(startupIdleTimeout)
 }
 
 func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
@@ -315,7 +326,7 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 		}
 		if progress.stalled() {
 			file.Close()
-			return nil, fmt.Errorf("launcher made no startup log progress for %s; check %s before retrying: %w", startupIdleTimeout, progress.logPath, context.DeadlineExceeded)
+			return nil, fmt.Errorf("launcher made no startup log progress for %s; check %s before retrying: %w", startupDelay(startupIdleTimeout), progress.logPath, context.DeadlineExceeded)
 		}
 		if err := waitForPoll(ctx); err != nil {
 			file.Close()
@@ -335,7 +346,7 @@ func Upgrade(parent context.Context, options LocalOptions, approved daemon.Conne
 }
 
 func launchLocal(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
-	lockCtx, cancelLock := context.WithTimeout(parent, startupLimit)
+	lockCtx, cancelLock := context.WithTimeout(parent, startupDelay(startupLimit))
 	defer cancelLock()
 	if err := parent.Err(); err != nil {
 		return nil, err
@@ -358,7 +369,7 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 		return nil, &LocalError{Kind: LauncherLockFailure, HomeDir: home, Cause: err}
 	}
 	defer lock.Close() // Closing releases the advisory lock; its inode persists.
-	ctx, cancel := context.WithTimeout(parent, startupTimeout)
+	ctx, cancel := context.WithTimeout(parent, startupDelay(startupTimeout))
 	defer cancel()
 	discovery, discoveryErr := Discover(ctx, home)
 	if approved == nil {
@@ -417,7 +428,7 @@ func launchLocal(parent context.Context, options LocalOptions, approved *daemon.
 }
 
 func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*daemon.Connection, error) {
-	ctx, cancel := context.WithTimeout(parent, startupLimit)
+	ctx, cancel := context.WithTimeout(parent, startupDelay(startupLimit))
 	defer cancel()
 	logPath := filepath.Join(options.HomeDir, "daemon.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
@@ -469,10 +480,10 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 			if parent.Err() != nil {
 				return nil, parent.Err()
 			}
-			return nil, startupWaitError(options.HomeDir, logPath, contended, "did not finish within "+startupLimit.String())
+			return nil, startupWaitError(options.HomeDir, logPath, contended, "did not finish within "+startupDelay(startupLimit).String())
 		case <-time.After(pollInterval):
 			if progress.stalled() {
-				return nil, startupWaitError(options.HomeDir, logPath, contended, "made no log progress for "+startupIdleTimeout.String())
+				return nil, startupWaitError(options.HomeDir, logPath, contended, "made no log progress for "+startupDelay(startupIdleTimeout).String())
 			}
 		}
 	}

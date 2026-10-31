@@ -78,6 +78,9 @@ still owns `daemon.lock`. Launcher acquisition and the replacement's startup
 each wait up to five minutes, renewing a 60-second idle budget when `daemon.log`
 grows. Discovery and an approved daemon shutdown retain a 30-second budget.
 A live PID alone is not progress. A caller's cancellation or earlier deadline still wins.
+The Go launcher also divides these startup budgets and its log-check cadence by
+`ALBEDO_TEST_TIME_SCALE`; controlled subprocess tests scale their progress cadence
+to match. Polling and HTTP probe budgets remain unchanged.
 `daemon.json` is stale when its port refuses connections. A draining daemon also requires replacement. Before launching, the CLI waits up to 30 seconds for the recorded pid to release `daemon.lock`, rechecking discovery in case the listener recovers. It asks the OS who holds SQLite's lock bytes (`F_GETLK`), since a recorded pid can be reused by any process after a crash or reboot. An approved shutdown likewise waits for the old pid to release that lock.
 
 `albedo daemon --stop` sends the authenticated shutdown request, then waits up to 35 seconds for the recorded daemon process to exit. This includes the daemon's maximum 30-second kernel-saving drain. A caller's earlier deadline still wins. A timeout reports the pid and log to check; the CLI does not kill the process or remove its manifest.
