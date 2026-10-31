@@ -23,7 +23,7 @@ type Backend interface {
 	CurrentModel(context.Context, string) (string, error)
 	SetModel(context.Context, string, string) (app.ACPModels, error)
 	List(context.Context, *string, *string) (protocol.SessionPage, error)
-	History(context.Context, string, int64, int64) ([]daemon.StreamEvent, int64, error)
+	History(context.Context, string, daemon.ACPHistoryCursor, int64) ([]daemon.StreamEvent, daemon.ACPHistoryCursor, error)
 	Cancel(context.Context, string, string) (protocol.InputCancellation, error)
 	New(context.Context, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)
 	Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)

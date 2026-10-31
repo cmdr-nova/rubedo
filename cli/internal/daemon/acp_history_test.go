@@ -22,8 +22,8 @@ func TestACPHistoryKeepsCompleteDisplayGroup(t *testing.T) {
 			historyEntryFixture("later", "assistant", 2, nil, textPart("after capture")),
 		}, "older": nil, "newer": nil, "high_water": 2})
 	})
-	events, next, err := ACPHistory(context.Background(), conn, "s", 0, 1)
-	if err != nil || next != 1 {
+	events, next, err := ACPHistory(context.Background(), conn, "s", ACPHistoryCursor{}, 1)
+	if err != nil || next.Position != 1 || !next.Done {
 		t.Fatal(next, err)
 	}
 	var messages []string

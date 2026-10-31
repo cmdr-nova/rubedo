@@ -28,7 +28,7 @@ New, loaded, and resumed sessions return a `configOptions` model selector with `
 
 `session/list` discovers ACP sessions without acquiring ownership. It supports an exact `cwd` filter and opaque pagination. Load and resume require full session IDs, matching workspaces, and the intended MCP configuration. Competing writers cannot attach.
 
-Load replays durable user messages, replies, thoughts, and tools in order, then delivers buffered live activity. It excludes internal provider records and system input. Replay failure returns an error and releases the attachment. Resume delivers future activity without replay. Resuming running work permits cancellation but blocks new prompts until it ends.
+Load replays durable user messages, replies, thoughts, and tools in order, then delivers buffered live activity. History pages follow the daemon's opaque `newer` token, including entries that share the cutoff row's position. It excludes internal provider records and system input. Replay failure returns an error and releases the attachment. Resume delivers future activity without replay. Resuming running work permits cancellation but blocks new prompts until it ends.
 
 ## Prompts and output
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,16 @@ type replayBackend struct {
 	historyContext func(context.Context, int64) ([]daemon.StreamEvent, int64, error)
 }
 
-func (b replayBackend) History(ctx context.Context, _ string, after, _ int64) ([]daemon.StreamEvent, int64, error) {
+func (b replayBackend) History(ctx context.Context, _ string, cursor daemon.ACPHistoryCursor, cutoff int64) ([]daemon.StreamEvent, daemon.ACPHistoryCursor, error) {
+	var events []daemon.StreamEvent
+	var position int64
+	var err error
 	if b.historyContext != nil {
-		return b.historyContext(ctx, after)
+		events, position, err = b.historyContext(ctx, cursor.Position)
+	} else {
+		events, position, err = b.history(cursor.Position)
 	}
-	return b.history(after)
+	return events, daemon.ACPHistoryCursor{Position: position, Token: strconv.FormatInt(position, 10), Done: position >= cutoff}, err
 }
 
 func TestLoadOrdersReplayResponseAndLive(t *testing.T) {

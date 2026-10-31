@@ -102,20 +102,21 @@ func (s *session) load(message request) (failure error) {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	after := int64(0)
-	for after < s.historyCutoff {
-		events, next, err := s.adapter.backend.History(ctx, s.id, after, s.historyCutoff)
+	cursor := daemon.ACPHistoryCursor{Done: s.historyCutoff == 0}
+	for !cursor.Done {
+		events, next, err := s.adapter.backend.History(ctx, s.id, cursor, s.historyCutoff)
 		if err != nil {
 			return err
 		}
-		if next <= after || next > s.historyCutoff {
+		if next.Position < cursor.Position || next.Position > s.historyCutoff ||
+			!next.Done && (next.Token == "" || next.Token == cursor.Token) {
 			return errors.New("invalid history replay progress")
 		}
 		if err = s.replayPage(ctx, events); err != nil {
 			return err
 		}
 
-		after = next
+		cursor = next
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

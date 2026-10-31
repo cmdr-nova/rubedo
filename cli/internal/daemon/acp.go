@@ -128,41 +128,57 @@ func ListACPSessions(ctx context.Context, conn *Connection, cwd, cursor *string)
 	return page, err
 }
 
-// ACPHistory reads rows in ascending order and hydrates the returned page.
-// It excludes rows beyond the captured history cutoff and rejects invalid progress.
-func ACPHistory(ctx context.Context, conn *Connection, session string, after, cutoff int64) ([]StreamEvent, int64, error) {
-	wire, err := readHistory(ctx, conn, session, protocol.GetHistoryParams{After: &after, Limit: new(int64(100))})
+// ACPHistoryCursor retains the entry offset encoded in the daemon's token.
+type ACPHistoryCursor struct {
+	Token    string
+	Position int64
+	Done     bool
+}
+
+// ACPHistory reads one display page, excluding entries beyond the captured cutoff.
+func ACPHistory(ctx context.Context, conn *Connection, session string, cursor ACPHistoryCursor, cutoff int64) ([]StreamEvent, ACPHistoryCursor, error) {
+	params := protocol.GetHistoryParams{Limit: new(int64(100))}
+	if cursor.Token == "" {
+		params.After = new(int64(0))
+	} else {
+		params.Next = &cursor.Token
+	}
+	wire, err := readHistory(ctx, conn, session, params)
 	if err != nil {
-		return nil, after, err
+		return nil, cursor, err
 	}
 	rows := []protocol.HistoryEntry{}
-	position := after
+	next := ACPHistoryCursor{Position: cursor.Position}
+	if wire.Newer != nil {
+		next.Token = *wire.Newer
+	}
 	seen := map[string]bool{}
 	for _, row := range wire.Items {
-		if row.Position <= after || row.Position < position || seen[row.ID] {
-			return nil, after, fieldError("ascending history position")
+		if row.Position <= 0 || row.Position < next.Position || seen[row.ID] {
+			return nil, cursor, fieldError("ascending history position")
 		}
 		if row.Position > cutoff {
+			next.Done = true
 			break
 		}
 		seen[row.ID] = true
 		rows = append(rows, row)
-		position = row.Position
+		next.Position = row.Position
 	}
-	if wire.Newer == nil && wire.HighWater >= cutoff {
-		position = cutoff
-	}
-	if position == after && after < cutoff {
-		return nil, after, fieldError("history cutoff unavailable")
+	if wire.Newer == nil {
+		if wire.HighWater < cutoff {
+			return nil, cursor, fieldError("history cutoff unavailable")
+		}
+		next.Done = true
 	}
 	entries, err := decodeHistoryEntries(rows)
 	if err != nil {
-		return nil, after, err
+		return nil, cursor, err
 	}
 	entries, err = hydrateHistory(ctx, conn, session, entries)
 	if err != nil {
-		return nil, after, err
+		return nil, cursor, err
 	}
 	events, err := historyEvents(entries)
-	return events, position, err
+	return events, next, err
 }

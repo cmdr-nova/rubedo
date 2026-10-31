@@ -54,13 +54,13 @@ func (b *setupBackend) Release(context.Context, string) error {
 func (b *setupBackend) List(context.Context, *string, *string) (protocol.SessionPage, error) {
 	return protocol.SessionPage{}, nil
 }
-func (b *setupBackend) History(ctx context.Context, _ string, _, _ int64) ([]daemon.StreamEvent, int64, error) {
+func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistoryCursor, _ int64) ([]daemon.StreamEvent, daemon.ACPHistoryCursor, error) {
 	close(b.entered)
 	select {
 	case <-b.unblock:
-		return nil, 1, nil
+		return nil, daemon.ACPHistoryCursor{Position: 1, Done: true}, nil
 	case <-ctx.Done():
-		return nil, 0, ctx.Err()
+		return nil, daemon.ACPHistoryCursor{}, ctx.Err()
 	}
 }
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {

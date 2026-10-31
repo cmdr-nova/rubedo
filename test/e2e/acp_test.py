@@ -1734,6 +1734,55 @@ class AcpLoadTests(AcpSessionCase):
         )
         self.assertEqual(self.acp_state(other)["attachment"], "attached")
 
+    def test_load_keeps_answer_when_page_ends_inside_provider_row(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        for _ in range(49):
+            self.assertEqual(
+                self.stop_reason(self.prompt(client, session, text_block("same"))),
+                "end_turn",
+            )
+        self.script = lambda request: Reply(
+            "text",
+            "",
+            events=[
+                chat_event({"reasoning_content": "boundary-thought"}),
+                chat_event({"content": "boundary-answer"}),
+                chat_event({}, "stop"),
+            ],
+        )
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("last"))),
+            "end_turn",
+        )
+        with self.app.api(f"/sessions/{session}/history?after=0&limit=100") as response:
+            first = json.load(response)
+        with self.app.api(
+            f"/sessions/{session}/history?limit=100&next={quote(first['newer'])}"
+        ) as response:
+            second = json.load(response)
+        self.assertEqual(len(first["items"]), 100)
+        self.assertEqual(first["items"][-1]["kind"], "thinking")
+        self.assertEqual(second["items"][0]["kind"], "assistant")
+        self.assertEqual(first["items"][-1]["position"], second["items"][0]["position"])
+        client.close()
+        self.wait_detached(session)
+        loaded = self.connect()
+        self.initialize(loaded)
+        self.result(
+            loaded.request(
+                "session/load",
+                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
+            )
+        )
+        replay = loaded.updates(session)
+        self.assertEqual(
+            chunk_text(replay, "agent_message_chunk"), "ok" * 49 + "boundary-answer"
+        )
+        self.assertEqual(chunk_text(replay, "agent_thought_chunk"), "boundary-thought")
+        self.assertEqual(chunk_text(replay, "user_message_chunk"), "same" * 49 + "last")
+
     def test_load_replays_repeated_text_then_observes_a_running_turn(self):
         client = self.connect()
         self.initialize(client)
