@@ -93,6 +93,18 @@ func (m *ChatModel) upsertShellCommand(command daemon.ShellCommand) {
 	entry := shellEntry(command)
 	if at := m.History.Find(command.ID); at >= 0 {
 		old := m.History.Entries()[at]
+		if old.ShellCommand != nil {
+			previous := old.ShellCommand
+			if previous.Status != "running" && command.Status == "running" {
+				command.Status = previous.Status
+				command.ExitCode, command.Error = previous.ExitCode, previous.Error
+				command.Output, command.OutputBytes, command.Truncated = previous.Output, previous.OutputBytes, previous.Truncated
+			}
+			if previous.Delivery == "delivered" && command.Delivery != "delivered" {
+				command.Delivery = "delivered"
+			}
+		}
+		entry = shellEntry(command)
 		entry.ShellOutputLoaded = old.ShellOutputLoaded
 		entry.ShellExpandedOutput = old.ShellExpandedOutput
 		if entry.ShellOutputLoaded && command.OutputBytes > int64(len(entry.ShellExpandedOutput)) {
@@ -102,6 +114,7 @@ func (m *ChatModel) upsertShellCommand(command daemon.ShellCommand) {
 	} else {
 		m.History.Append(entry)
 	}
+	m.burstEpoch++ // The shell card may change without changing its history ID.
 	m.rebuildSettledLines()
 	m.refreshViewportContent()
 }

@@ -40,7 +40,20 @@ func (r TranscriptRenderer) shellCard(entry HistoryEntry, width int) []string {
 	if command.ExitCode != nil {
 		state += fmt.Sprintf(" · exit %d", *command.ExitCode)
 	}
-	rows := []string{markChrome + panel(fit(head, DefaultStyles.Faint.Render(" "+state), inner))}
+	delivery := ""
+	if command.Status != "running" {
+		switch command.Delivery {
+		case "pending":
+			delivery = "queued for agent"
+		case "delivered":
+			delivery = "sent to agent"
+		}
+	}
+	status := DefaultStyles.Faint.Render(" " + state)
+	if delivery != "" {
+		status += DefaultStyles.Faint.Render(" · " + delivery)
+	}
+	rows := []string{markChrome + panel(fit(head, status, inner))}
 	if command.Status == "running" {
 		rows = append(rows, markChrome+rowAction{"cancel", command.ID}.mark()+panel(DefaultStyles.Faint.Render("running · click to cancel · ctrl+shift+x cancels latest")))
 	}

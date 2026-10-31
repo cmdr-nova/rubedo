@@ -67,6 +67,42 @@ func TestShellEventDeduplicatesByCommandIDAndSanitizesOutput(t *testing.T) {
 	}
 }
 
+// TestShellDeliveryReducerPreservesAckAndExecutionState catches out-of-order
+// event/history/PUT snapshots that an E2E backend test cannot deterministically
+// force through the terminal client's event reducer.
+func TestShellDeliveryReducerPreservesAckAndExecutionState(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
+	pending := daemon.ShellCommand{ID: "shell-id", Command: "echo hi", Status: "completed", Delivery: "pending"}
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventShellCommand, ShellCommand: &pending})
+	m.upsertShellCommand(daemon.ShellCommand{ID: pending.ID, Command: pending.Command, Status: "completed", Delivery: "delivered"})
+	m.Follow = false
+	m.SetSize(100, 24)
+	if !strings.Contains(ansi.Strip(m.View()), "sent to agent") {
+		t.Fatalf("ACK not visible in canonical chat view: %q", ansi.Strip(m.View()))
+	}
+	index := m.History.Find(pending.ID)
+	entry := m.History.Entries()[index]
+	rows := strings.Join(m.Renderer.shellCard(entry, 80), "\n")
+	if !strings.Contains(ansi.Strip(rows), "sent to agent") {
+		t.Fatalf("ACK not visible in shell card: %q", ansi.Strip(rows))
+	}
+	// An older history/PUT snapshot cannot undo an ACK or resurrect execution.
+	m.upsertShellCommand(daemon.ShellCommand{ID: pending.ID, Command: pending.Command, Status: "running", Delivery: "pending", Output: "stale"})
+	entry = m.History.Entries()[m.History.Find(pending.ID)]
+	if entry.ShellCommand.Status != "completed" || entry.ShellCommand.Delivery != "delivered" {
+		t.Fatalf("stale snapshot regressed shell state: %#v", entry.ShellCommand)
+	}
+	if strings.Contains(ansi.Strip(strings.Join(m.Renderer.shellCard(entry, 80), "\n")), "running · click to cancel") {
+		t.Fatal("stale snapshot restored running/cancel state")
+	}
+
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reason: "reconnect", ShellCommands: []daemon.ShellCommand{{ID: pending.ID, Command: pending.Command, Status: "completed", Delivery: "delivered"}}})
+	entry = m.History.Entries()[m.History.Find(pending.ID)]
+	if entry.ShellCommand.Delivery != "delivered" {
+		t.Fatalf("reset lost delivery receipt: %#v", entry.ShellCommand)
+	}
+}
+
 var errTestShell = errors.New("shell rejected")
 
 func TestGrowingExpandedShellOutputIsRefreshed(t *testing.T) {

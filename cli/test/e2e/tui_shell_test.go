@@ -70,7 +70,7 @@ func TestTUIShellCommandLifecycleThroughDaemon(t *testing.T) {
 	d.Dispatch(cancelled)
 	stopped := readUntil("cancelled")
 	d.Dispatch(tui.ChatShellCancelMsg{Command: stopped, SessionID: session.ID, Generation: d.App.Chat.Generation})
-	if view := d.View(); !strings.Contains(view, "tui-shell-transport") || strings.Contains(view, "not confirmed") {
+	if view := d.View(); !strings.Contains(view, "tui-shell-transport") || !strings.Contains(view, "queued for agent") || strings.Contains(view, "not confirmed") {
 		t.Fatalf("shell result did not reach the TUI:\n%s", view)
 	}
 	if d.App.Chat.TextArea.Value() != "" || len(d.App.Chat.History.Entries()) != 1 {

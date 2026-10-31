@@ -64,6 +64,18 @@ func init() {
 		shotState{name: "shell-collapsed", view: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-2", Command: "echo foobar", Status: "completed", ExitCode: new(int64(0)), Output: "foobar\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 39}, false, w, h)
 		}},
+		shotState{name: "shell-queued-for-agent", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-queued", Command: "echo foobar", Status: "completed", Delivery: "pending", Output: "foobar\n"}, false, w, h)
+		}},
+		shotState{name: "shell-sent-to-agent", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-sent", Command: "echo foobar", Status: "completed", Delivery: "delivered", Output: "foobar\n"}, false, w, h)
+		}},
+		shotState{name: "shell-legacy-unknown", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-legacy", Command: "echo foobar", Status: "completed", Delivery: "unknown", Output: "foobar\n"}, false, w, h)
+		}},
+		shotState{name: "shell-running-pending", view: func(w, h int) string {
+			return renderShellChatShot(daemon.ShellCommand{ID: "shell-running-pending", Command: "echo foobar", Status: "running", Delivery: "pending", Output: ""}, false, w, h)
+		}},
 		shotState{name: "shell-expanded", view: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-3", Command: "cat report.txt", Status: "completed", ExitCode: new(int64(0)), Output: "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\n", OutputBytes: 48}, true, w, h)
 		}},

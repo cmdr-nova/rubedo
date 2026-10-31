@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ShellDelivery from './ShellDelivery.svelte';
   import { copyText, readShellOutput, stopShellCommand, type ShellCommand as CommandRecord } from '../api';
   let { sessionId, command, onopen, openLabel = 'Open command output' }: { sessionId: string; command: CommandRecord; onopen?: () => void; openLabel?: string } = $props();
   let expanded = $state(false);
@@ -81,11 +82,14 @@
   <div class="rail">
     <div class="command-head">
       <span class="prompt">$</span><code>{command.command}</code>
-      <span class="status" class:success class:failed class:running={command.status === 'running'} role="status" title={`${command.status}${command.exit_code !== null ? ` · exit ${command.exit_code}` : ''}`}>
-        {#if success}<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 8 3 3 7-7" /></svg>{:else if command.status === 'running'}<span class="running-dot"></span>{/if}{status}
-      </span>
-      {#if onopen}<button class="copy-command" aria-label={openLabel} title={openLabel} onclick={onopen}><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 10v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2" /></svg></button>{/if}
-      <button class="copy-command" aria-label="Copy command" title={copied === 'command' ? 'Copied' : 'Copy command'} onclick={() => copy('command')}>{@render copyIcon(copied === 'command')}</button>
+      <div class="command-meta">
+        <span class="status" class:success class:failed class:running={command.status === 'running'} role="status" title={`${command.status}${command.exit_code !== null ? ` · exit ${command.exit_code}` : ''}`}>
+          {#if success}<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 8 3 3 7-7" /></svg>{:else if command.status === 'running'}<span class="running-dot"></span>{/if}{status}
+        </span>
+        <ShellDelivery {command} />
+        {#if onopen}<button class="copy-command" aria-label={openLabel} title={openLabel} onclick={onopen}><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 10v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2" /></svg></button>{/if}
+        <button class="copy-command" aria-label="Copy command" title={copied === 'command' ? 'Copied' : 'Copy command'} onclick={() => copy('command')}>{@render copyIcon(copied === 'command')}</button>
+      </div>
     </div>
     {#if output}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (expanded output must be keyboard-scrollable) -->
@@ -115,7 +119,8 @@
   .command-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
   .prompt { color: var(--accent); }
   code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-  .status { display: inline-flex; flex: none; align-items: center; gap: 4px; padding-top: 2px; color: var(--muted); white-space: nowrap; font: calc(10px * var(--canvas-scale)) / 1.6 var(--sans); }
+  .command-meta { display: flex; flex: none; align-items: center; gap: 8px; }
+  .status { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; font: calc(10px * var(--canvas-scale)) / 1.6 var(--sans); }
   .success svg { color: var(--added); }
   .failed { color: var(--danger); }
   .running { color: var(--accent); }

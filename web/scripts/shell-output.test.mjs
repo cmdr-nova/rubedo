@@ -50,6 +50,21 @@ function fakeTimers() {
   return () => { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout; timers.clear(); };
 }
 async function settle() { for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve)); }
+test('finished command viewers stop polling even while the receipt is queued for the agent', async () => {
+  const restore = fakeTimers();
+  const output = 'finished output';
+  api.reset({ ...metadata(output), delivery: 'pending' }, output);
+  const view = new ShellOutput('session', 'cmd');
+  try {
+    view.watch(); await settle();
+    assert.equal(view.command.delivery, 'pending');
+    assert.equal(view.text, output);
+    assert.equal(api.requests.metadata.length, 1);
+    assert.equal(api.requests.output.length, 1);
+    assert.equal(timers.size, 0, 'delivery belongs to the transcript; the viewer must stop polling at completion');
+  } finally { view.dispose(); restore(); }
+});
+
 function metadata(output, status = 'completed') { return { id: 'cmd', command: 'printf output', status, output_bytes: Buffer.byteLength(output), exit_code: status === 'completed' ? 0 : null, error: null }; }
 
 // The assertions need to see requests made with exact offsets, including cursor repairs.
@@ -57,8 +72,7 @@ test('initial tail advances off a UTF-8 continuation byte and exposes exact byte
   const restore = fakeTimers();
   try {
     const output = 'x'.repeat(10) + '🌿' + 't'.repeat(65_533);
-    api.requests.command = metadata(output);
-    api.requests.bytes = Buffer.from(output);
+    api.reset(metadata(output), output);
     const view = new ShellOutput('session', 'cmd');
     view.watch(); await settle();
     assert.equal(view.text, 't'.repeat(65_533));

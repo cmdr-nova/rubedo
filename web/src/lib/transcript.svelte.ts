@@ -1,4 +1,4 @@
-import { readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
+import { getShellCommand, readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -160,9 +160,25 @@ function shellCommandOf(value: unknown): ShellCommand | null {
     (command.exit_code !== null && typeof command.exit_code !== 'number') || typeof command.output !== 'string' ||
     typeof command.output_bytes !== 'number' || typeof command.truncated !== 'boolean' ||
     (command.error !== null && typeof command.error !== 'string') ||
-    (command.history_seq !== null && typeof command.history_seq !== 'number')
+    (command.history_seq !== null && typeof command.history_seq !== 'number') ||
+    (command.delivery !== undefined && !['unknown', 'pending', 'delivered', 'detached'].includes(String(command.delivery)))
   ) return null;
-  return value as ShellCommand;
+  return { ...value as ShellCommand, delivery: command.delivery as ShellCommand['delivery'] ?? 'unknown' };
+}
+
+/** HTTP admission replies can lag behind completion/ACK events. Neither may undo an acknowledgment. */
+function mergeShell(previous: ShellCommand, next: ShellCommand): ShellCommand {
+  const stale = next.delivery !== 'detached' && (
+    previous.delivery === 'detached' ||
+    (previous.delivery === 'delivered' && next.delivery !== 'delivered') ||
+    (previous.status !== 'running' && next.status === 'running') ||
+    (previous.history_seq !== null && next.history_seq === null) ||
+    previous.output_bytes > next.output_bytes
+  );
+  const latest = stale ? previous : next;
+  // Reset/events carry a smaller head than hydrated history; keep the richer preview.
+  const output = previous.output.length > next.output.length ? previous.output : next.output;
+  return latest.output === output ? latest : { ...latest, output };
 }
 
 function referenced(entry: HistoryEntry): boolean {
@@ -238,11 +254,13 @@ export class Transcript {
 
   #expanding = new Set<string>();
   #polling = false;
+  #shellRefresh: AbortController | undefined;
 
   constructor(readonly sessionId: string) {}
 
   trackShell(command: ShellCommand) {
-    this.shellCommands = [...this.shellCommands.filter((item) => item.id !== command.id), command];
+    const previous = this.shellCommands.find((item) => item.id === command.id);
+    this.shellCommands = [...this.shellCommands.filter((item) => item.id !== command.id), previous ? mergeShell(previous, command) : command];
   }
 
   async load() {
@@ -279,6 +297,8 @@ export class Transcript {
     const known = new Set(this.entries.map((entry) => entry.id));
     const added = arrived.filter((entry) => !known.has(entry.id));
     if (added.length) this.entries = [...this.entries, ...added].sort((a, b) => a.position - b.position);
+    // Initial hydration may finish after a reset that had no loaded rows yet.
+    if (this.#stop && added.some((entry) => entry.kind === 'shell_command')) void this.#refreshShells();
     return added;
   }
 
@@ -320,6 +340,28 @@ export class Transcript {
     this.#stop?.();
     this.#stop = null;
     clearTimeout(this.#settle);
+    this.#shellRefresh?.abort();
+  }
+
+  /** A reset may have missed an ACK for an older, already loaded history row. */
+  async #refreshShells() {
+    this.#shellRefresh?.abort();
+    const abort = (this.#shellRefresh = new AbortController());
+    const pending = new Set(this.entries.flatMap((entry) => {
+      if (entry.kind !== 'shell_command') return [];
+      const part = entry.content.find((part) => part.kind === 'json' && part.field === 'shell_command');
+      const command = part?.kind === 'json' ? shellCommandOf(part.value) : null;
+      return command?.delivery === 'pending' ? [command.id] : [];
+    }));
+    // Serial reads bound in-flight work even when many idle receipts were loaded.
+    for (const id of pending) {
+      if (abort.signal.aborted) return;
+      try {
+        const command = await getShellCommand(this.sessionId, id, abort.signal);
+        if (abort.signal.aborted) return;
+        this.trackShell(command);
+      } catch { /* Preserve the last observation; the next reconnect or event can refresh it. */ }
+    }
   }
 
   #apply(batch: Batch) {
@@ -335,6 +377,7 @@ export class Transcript {
           );
           this.progress = (snapshot.current_progress ?? []).map(progressOf);
           this.shellCommands = (snapshot.shell_commands ?? []).flatMap((command: unknown) => { const checked = shellCommandOf(command); return checked ? [checked] : []; });
+          void this.#refreshShells();
           this.#commit(null);
           break;
         }
@@ -357,7 +400,7 @@ export class Transcript {
         }
         case 'shell_command': {
           const shell = shellCommandOf(data.shell_command);
-          if (shell) this.shellCommands = [...this.shellCommands.filter((item) => item.id !== shell.id), shell];
+          if (shell) this.trackShell(shell);
           break;
         }
         case 'tool_progress': {
@@ -526,15 +569,20 @@ export class Transcript {
       blocks.push({ kind: 'end', key: `end:${turn.id}:${turn.from}`, turnId: turn.id, from: turn.from, mood: outcome(false, false, elapsedMs), seed: turn.last, elapsedMs, tools: turn.tools, text: turn.text, changed });
     };
 
+    const liveShells = new Map(this.shellCommands.map((command) => [command.id, command]));
     for (const entry of this.entries) {
-      // Human shell outcomes commit while idle, after the model turn. They must
-      // not move its sign-off below the command or add shell time to its duration.
+      // Mid-turn receipts belong to the surrounding turn. Loose idle receipts
+      // still sign it off before shell time starts.
       if (entry.kind === 'shell_command') {
-        signOff();
-        turn = null;
+        if (!turn || entry.turn_id === null || entry.turn_id !== turn.id) {
+          signOff();
+          turn = null;
+        }
         speaker = 'you';
         const part = entry.content.find((item) => item.kind === 'json' && item.field === 'shell_command');
-        const command = part?.kind === 'json' ? shellCommandOf(part.value) : null;
+        const recorded = part?.kind === 'json' ? shellCommandOf(part.value) : null;
+        const live = recorded ? liveShells.get(recorded.id) : undefined;
+        const command = recorded && live ? mergeShell(recorded, live) : recorded;
         if (command) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
         if (at(entry)) previous = at(entry);
         continue;
