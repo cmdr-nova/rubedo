@@ -347,7 +347,8 @@ def main():
                 result["scenarios"][name]["pool"] = pool_report(raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
-        if not args.scenario:
+        # A recording is not a measurement: slow live replies release kernels.
+        if not args.scenario and not args.record:
             result["gated"] = derived(raw)
             compare(result, load(args.baseline) if args.baseline else None)
         scanner.write_json(args.out, result)
