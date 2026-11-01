@@ -48,8 +48,9 @@ KERNEL_WORK = (
 )
 # pool runs the product's kernel pool with its default sizes; only its timers
 # (2 min idle release, 1 min spare cool-down) run this many times faster.
-POOL_TIME_SCALE = "20"
-POOL_WAIT_SECONDS = 60
+# 4 keeps the 3 s model-wait release at 750 ms, far above a replayed reply.
+POOL_TIME_SCALE = "4"
+POOL_WAIT_SECONDS = 90
 
 
 def cell(code):
@@ -183,6 +184,7 @@ def run_scenario(
         if meter:
             assert peak is not None and retained is not None
             item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
+            item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
             item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
             item["samples"] = peak["samples"]
         turns.append(item)

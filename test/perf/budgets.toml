@@ -1,9 +1,9 @@
 # Provisional ceilings; replace with measured CI-size baselines before enabling CI.
-[metrics.boot_tree_pss]
+[metrics.boot_tree_uss]
 kind = "memory"
 ceiling = 300000000
 floor = 1048576
-[metrics.idle_session_tree_pss]
+[metrics.idle_session_tree_uss]
 kind = "memory"
 ceiling = 30000000
 floor = 262144
@@ -11,7 +11,7 @@ floor = 262144
 kind = "memory"
 ceiling = 4000000
 floor = 65536
-[metrics.retained_turn_tree_pss]
+[metrics.retained_turn_tree_uss]
 kind = "memory"
 ceiling = 262144
 floor = 65536
@@ -19,7 +19,7 @@ floor = 65536
 kind = "memory"
 ceiling = 65536
 floor = 4096
-[metrics.turn_peak_tree_pss]
+[metrics.turn_peak_tree_uss]
 kind = "memory"
 ceiling = 100000000
 floor = 1048576

@@ -86,7 +86,7 @@ def warmup_retained(runs):
 
     return {
         "turns": WARMUP_TURNS,
-        "tree_pss": summary([change(run, lambda p: p["tree_pss"]) for run in runs]),
+        "tree_uss": summary([change(run, lambda p: p["tree_uss"]) for run in runs]),
         "beam": summary([change(run, lambda p: p["beam"]["total"]) for run in runs]),
     }
 
@@ -153,9 +153,11 @@ def derived(runs):
 
     if runs["boot"][0]["checkpoints"]:
         add(
-            "boot_tree_pss", [run["checkpoints"][0]["tree_pss"] for run in runs["boot"]]
+            "boot_tree_uss", [run["checkpoints"][0]["tree_uss"] for run in runs["boot"]]
         )
-        for label, field in (("tree_pss", "tree_pss"), ("beam", "beam")):
+        # USS, not PSS: PSS splits shared library pages with whatever other
+        # process maps the same files (another BEAM on the host moved it 8 MB).
+        for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
 
             def value(point):
                 return point["beam"]["total"] if field == "beam" else point[field]
@@ -188,10 +190,10 @@ def derived(runs):
                 ],
             )
         add(
-            "turn_peak_tree_pss",
+            "turn_peak_tree_uss",
             [
                 max(
-                    turn["peak_tree_pss"]
+                    turn["peak_tree_uss"]
                     for name in ("chat", "coding", "long")
                     for turn in runs[name][i]["turns"]
                 )
@@ -339,7 +341,7 @@ def main():
                 result["scenarios"][name]["warmup_retained"] = warmup_retained(
                     raw[name]
                 )
-            if name == "pool" and raw[name][0]["checkpoints"]:
+            if name == "pool" and not args.record and raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["pool"] = pool_report(raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
