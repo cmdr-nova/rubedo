@@ -96,7 +96,13 @@ pub type Origin {
   /// Booted for this open; its namespace starts empty. `lost_jobs` are the
   /// `#(id, command)` the kernel it replaced was running, which ended with it
   /// or, when `unreachable`, were left in the kernel no attach could reach.
-  Fresh(lost_jobs: List(#(String, String)), unreachable: Bool)
+  /// `fallback` is why it runs the last python tree that booted instead of
+  /// the daemon's own, which failed at startup.
+  Fresh(
+    lost_jobs: List(#(String, String)),
+    unreachable: Bool,
+    fallback: Option(String),
+  )
   /// Attached to the kernel the session already had: the namespace the
   /// session left.
   Resumed

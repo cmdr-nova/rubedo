@@ -788,6 +788,31 @@ explicit drops still end the kernel at once: reset, release by the idle
 sweep, `/cd`, session close, extension reloads (the replacement boots beside
 the live kernel, never attached to it), and the old kernel after a swap.
 
+## a tree that fails at startup
+
+new local kernels start from the daemon's own `priv/python`, which in a
+checkout is the working tree, so a half-saved edit there reaches every fresh
+boot in every session. each tree a fresh local kernel reaches `ready` from, on
+the bundle its port owner hashed, is copied (off the boot path) to
+`$ALBEDO_HOME/kernel-bundles/<bundle digest>`, and `kernel-bundles/good` names
+the newest; a copy whose digest no longer matches (an edit while copying) is
+dropped, and the four newest besides `good` are kept. when a session's fresh
+boot fails `Unavailable` (python exits, a plugin's setup raises, the tree
+changed while it booted, the startup timeout), `open` boots once more from
+the `good` copy if it differs from the tree as it reads now. that boot skips
+the spare and the zygote, which imported the failing tree, and is not stale:
+its bridge hashed the same copy. the session's origin is `Fresh` with
+`fallback` set, and the model's first note says the kernel runs the last code
+that started cleanly and why the current code failed; the next fresh boot
+tries the daemon's tree again, so a fixed tree goes live with no restart.
+remote kernels, upgrades and reload swaps have no fallback (an upgrade that
+fails keeps the kernel it had).
+
+a local kernel's stderr goes to `<run dir>/kernel.log` until its own capture
+starts, and a failed boot's reap removes the run directory, so the port owner
+appends the log's last 2000 bytes to the startup error first: "python exited
+at startup: Traceback ... TypeError: ...".
+
 ## version skew
 
 a kernel is stale when it runs another bundle than the bridge that reached it

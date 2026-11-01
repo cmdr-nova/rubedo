@@ -562,6 +562,11 @@ pub fn local_with_plugins(
 @external(erlang, "albedo_python", "paths")
 fn paths() -> Result(#(String, String), Error)
 
+/// The last python tree a fresh local kernel started cleanly from, saved
+/// under the home, when it differs from the daemon's tree as it reads now.
+@external(erlang, "albedo_python", "fallback_paths")
+fn fallback_paths() -> Result(#(String, String), Nil)
+
 /// Seconds a kernel outlives its last attach: ALBEDO_KERNEL_GRACE_SECONDS,
 /// else an hour.
 @external(erlang, "albedo_python", "grace")
@@ -577,7 +582,13 @@ pub type Opened {
   /// A new kernel booted. `lost_jobs` are the `#(id, command)` the recorded
   /// one was running when it was found gone, which ended with it, or, when
   /// `unreachable`, when no attach could reach it: it was orphaned instead.
-  Booted(lost_jobs: List(#(String, String)), unreachable: Bool)
+  /// `fallback` is why the daemon's python tree failed at startup when the
+  /// kernel had to start from the last tree that booted instead.
+  Booted(
+    lost_jobs: List(#(String, String)),
+    unreachable: Bool,
+    fallback: Option(String),
+  )
 }
 
 /// The session's kernel: the one it recorded, attached again, when that one
@@ -623,12 +634,14 @@ fn open_inner(
   use _ <- result.try(
     reconcile_stages(store, session) |> result.map_error(Unavailable),
   )
+  let wanted = modules
   use #(modules, runs, boot) <- result.try(booter_with_spare(
     store,
     cwd,
     host,
     modules,
     spare,
+    paths(),
   ))
   case reattach(store, session, cwd, modules, boot) {
     Ok(kernel) -> Ok(#(kernel, Attached))
@@ -638,8 +651,56 @@ fn open_inner(
         Some(jobs) -> #(jobs, True)
         None -> #(link.lost(store, session), False)
       }
-      boot_fresh(store, session, cwd, modules, runs, boot, False)
-      |> result.map(fn(value) { #(value.0, Booted(lost_jobs, unreachable)) })
+      let booted = fn(value: #(Kernel, link.Record), fallback) {
+        #(value.0, Booted(lost_jobs, unreachable, fallback))
+      }
+      case boot_fresh(store, session, cwd, modules, runs, boot, False) {
+        Ok(value) -> Ok(booted(value, None))
+        Error(Unavailable(reason)) as failed ->
+          case fallback_booter(store, cwd, host, wanted) {
+            Error(Nil) -> result.map(failed, booted(_, None))
+            Ok(#(modules, runs, boot)) -> {
+              io.println_error(
+                "kernel for "
+                <> session
+                <> " failed to start from the current python tree ("
+                <> reason
+                <> "); starting it from the last tree that booted",
+              )
+              case boot_fresh(store, session, cwd, modules, runs, boot, False) {
+                Ok(value) -> Ok(booted(value, Some(reason)))
+                Error(_) -> result.map(failed, booted(_, None))
+              }
+            }
+          }
+        Error(error) -> Error(error)
+      }
+    }
+  }
+}
+
+/// How to boot a local kernel from the last python tree a fresh kernel
+/// started cleanly from, for a fresh boot the current tree just failed. A
+/// remote kernel runs the bundle staged on its host, so it has none.
+fn fallback_booter(
+  store: store.Store,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  modules: List(String),
+) -> Result(
+  #(
+    String,
+    Result(String, Error),
+    fn(link.Record, Bool) -> Result(Kernel, Error),
+  ),
+  Nil,
+) {
+  case location.parse(cwd) {
+    Ok(location.Remote(..)) -> Error(Nil)
+    _ -> {
+      use found <- result.try(fallback_paths())
+      booter_with_spare(store, cwd, host, modules, None, Ok(found))
+      |> result.replace_error(Nil)
     }
   }
 }
@@ -748,7 +809,7 @@ fn booter(
   ),
   Error,
 ) {
-  booter_with_spare(store, cwd, host, modules, None)
+  booter_with_spare(store, cwd, host, modules, None, paths())
 }
 
 fn booter_with_spare(
@@ -757,6 +818,7 @@ fn booter_with_spare(
   host: fn(String, Dynamic) -> String,
   modules: List(String),
   spare: Option(Spare),
+  paths: Result(#(String, String), Error),
 ) -> Result(
   #(
     String,
@@ -765,7 +827,7 @@ fn booter_with_spare(
   ),
   Error,
 ) {
-  use #(python, bridge) <- result.try(paths())
+  use #(python, bridge) <- result.try(paths)
   use #(path, runs, reach) <- result.try(place(cwd))
   let modules = json.to_string(json.array(modules, json.string))
   Ok(

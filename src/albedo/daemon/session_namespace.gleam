@@ -485,10 +485,37 @@ fn adopted_origin(
     runtime_state.Resumed -> resumed(state, kernel)
     runtime_state.Upgraded(carried) -> upgraded(state, kernel, carried)
     runtime_state.Kept -> session_state.State(..state, kernel: Some(kernel))
-    runtime_state.Fresh(lost_jobs, unreachable) ->
+    runtime_state.Fresh(lost_jobs, unreachable, fallback) ->
       revive(state, kernel, lost_jobs, unreachable)
+      |> fallen_back(fallback)
   }
 }
+
+/// A kernel that started from the last python tree that booted, because the
+/// daemon's own failed at startup: the model is told why, whatever else its
+/// first turn hears, so a broken edit is fixed instead of guessed at.
+fn fallen_back(
+  state: session_state.State(message),
+  fallback: Option(String),
+) -> session_state.State(message) {
+  case fallback {
+    None -> state
+    Some(reason) -> {
+      let notice =
+        "<system-note>This python kernel runs the last albedo python code that started cleanly, because the current priv/python failed at startup: "
+        <> reason
+        <> ". Fix that code; the session's next new kernel uses it once it starts.</system-note>"
+      session_state.State(
+        ..state,
+        notice: Some(option.unwrap(state.notice, "") <> notice),
+      )
+      |> session_state.emit(view.note("daemon", fallback_text))
+    }
+  }
+}
+
+const fallback_text =
+  "python kernel started from the last code that booted; the current python code fails at startup"
 
 /// What is still running in a kernel the session just adopted: live jobs and
 /// started cells without a recorded end, each as `(id, display)`.

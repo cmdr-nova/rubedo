@@ -18,7 +18,7 @@
 %% and it returns a structured verdict instead of kill(1) exit statuses the
 %% supervisor would have to guess at.
 -module(albedo_python).
--export([start/1, execute/4, interrupt/1, stop/1, detach/1, events/1, alive/1, os_pid/1, job_count/1, stop_job/2, local_paths/0, paths/0, grace/0, rebind/2, clean_environment/0]).
+-export([start/1, execute/4, interrupt/1, stop/1, detach/1, events/1, alive/1, os_pid/1, job_count/1, stop_job/2, local_paths/0, paths/0, fallback_paths/0, grace/0, rebind/2, clean_environment/0]).
 -export([stale/1, mark_stale/2]).
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
@@ -53,6 +53,8 @@
 -define(REMOTE_REATTACH_MAX_MS, 30000).
 -define(GRACE_MARGIN_S, 60).     %% past a remote kernel's grace before it is given up
 -define(ZYGOTE_IDLE_MS, 60000).   %% without a fork before the zygote exits
+-define(GOOD_KEPT, 4).           %% saved trees kept besides the newest
+-define(LOG_TAIL, 2000).         %% bytes of kernel.log a failed boot reports
 
 %% A custodian owns the launcher until a detached spare is adopted or stopped.
 start_spare(Owner) ->
@@ -328,6 +330,9 @@ zygote_loop(Owner, Watch, Port, Path) ->
     after ?ZYGOTE_IDLE_MS -> ok
     end.
 
+warm_launch(S = #{fallback := true}, Launch) when map_get(spare, S) =:= none ->
+    %% The zygote imported the daemon's own tree, the one that just failed.
+    launch(Launch);
 warm_launch(S, Launch) ->
     case maps:get(spare, S, none) of
         none ->
@@ -424,7 +429,7 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
     end,
     Socket = <<RunDir/binary, "/", ?SOCKET>>,
     Kernel = maps:get(kernel, S),
-    Warm = maps:with([spare, cwd, run_dir, modules, token], S),
+    Warm = (maps:with([spare, cwd, run_dir, modules, token], S))#{fallback => not primary(Bridge)},
     Relay = spawn(fun() ->
         albedo_inspect:label(<<"albedo_relay">>, Kernel),
         relay(Owner, Launch, Socket, Warm)
@@ -543,6 +548,7 @@ startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
                         %% it would boot another just like it, forever.
                         #{stale := Stale} when Mode =:= start, Stale =/= none ->
                             startup_fail(S2, Parent, Ref, {unavailable, out_of_step(Stale)});
+                        _ when Mode =:= start -> keep_good(S2), started(S2, Parent, Ref);
                         _ -> started(S2, Parent, Ref)
                     end;
                 {frame, #{<<"type">> := <<"startup_error">>, <<"message">> := Message}, S1} when is_binary(Message) ->
@@ -661,9 +667,37 @@ detached_start(S, Parent, Ref) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
     started(lost_at(S), Parent, Ref).
 
-startup_fail(S, Parent, Ref, Error) ->
+startup_fail(S, Parent, Ref, Error0) ->
+    %% Read before the reap removes the run directory, kernel.log with it.
+    Error = with_log_tail(S, Error0),
     log({kernel_startup_failed, maps:get(kernel, S), Error}),
     reap_start(S), Parent ! {Ref, {error, Error}}.
+
+%% A local kernel's stderr goes to kernel.log until its own capture starts,
+%% so a traceback at startup is there and nowhere else.
+with_log_tail(#{remote := none, run_dir := RunDir}, {unavailable, Message}) ->
+    case file:read_file(filename:join(RunDir, <<"kernel.log">>)) of
+        {ok, Log} when byte_size(Log) > 0 -> {unavailable, <<Message/binary, ": ", (log_tail(Log))/binary>>};
+        _ -> {unavailable, Message}
+    end;
+with_log_tail(_, Error) -> Error.
+
+%% The last lines of the log that fit in LOG_TAIL bytes, as valid text.
+log_tail(Log) ->
+    Size = byte_size(Log),
+    Tail = case Size > ?LOG_TAIL of
+        true ->
+            Cut = binary:part(Log, Size - ?LOG_TAIL, ?LOG_TAIL),
+            case binary:split(Cut, <<"\n">>) of
+                [_, Rest] -> Rest;
+                [Rest] -> Rest
+            end;
+        false -> Log
+    end,
+    case unicode:characters_to_binary(string:trim(Tail)) of
+        Text when is_binary(Text) -> Text;
+        _ -> <<"(kernel.log is not text)">>
+    end.
 
 execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
 
@@ -1727,6 +1761,106 @@ paths() ->
             {ok, {Python, filename:join(filename:dirname(Script), <<"albedo_bridge.py">>)}};
         Error -> Error
     end.
+
+%% New kernels start from the daemon's own tree, which in a checkout is the
+%% working tree: a half-saved edit there reaches every fresh boot. Each tree a
+%% fresh local kernel starts cleanly from is copied under the home by its
+%% bundle digest, and `good` names the newest; a fresh boot that fails can try
+%% that copy instead (kernel.gleam), so a broken tree never leaves a session
+%% without a kernel. None when there is no copy, or it is the tree as it reads now.
+fallback_paths() ->
+    case {local_paths(), file:read_file(filename:join(good_root(), <<"good">>))} of
+        {{ok, {Python, Script}}, {ok, Named}} ->
+            Digest = string:trim(Named),
+            Bridge = filename:join([good_root(), Digest, <<"albedo_bridge.py">>]),
+            case filelib:is_regular(Bridge) andalso bundle_digest(filename:dirname(Script)) =/= Digest of
+                true -> {ok, {Python, Bridge}};
+                false -> {error, nil}
+            end;
+        _ -> {error, nil}
+    end.
+
+good_root() -> filename:absname(filename:join(albedo_extension_settings:home(), <<"kernel-bundles">>)).
+
+%% Whether a bridge path is in the daemon's own tree, not a saved copy.
+primary(Bridge) ->
+    case local_paths() of
+        {ok, {_, Script}} -> filename:dirname(Script) =:= filename:dirname(Bridge);
+        _ -> true
+    end.
+
+%% A fresh local kernel from the daemon's own tree reached ready on the bundle
+%% its port owner hashed: that tree boots, so it is saved, off the boot path.
+keep_good(#{remote := none, bridge := Bridge, bundle := Bundle, kernel_bundle := Bundle}) when is_binary(Bundle) ->
+    case primary(Bridge) of
+        true -> spawn(fun() -> save_good(filename:dirname(Bridge), Bundle) end), ok;
+        false -> ok
+    end;
+keep_good(_) -> ok.
+
+save_good(Dir, Digest) ->
+    Root = good_root(),
+    Target = filename:join(Root, Digest),
+    try
+        case filelib:is_dir(Target) of
+            true -> _ = file:change_time(Target, calendar:local_time());
+            false ->
+                Unique = integer_to_binary(erlang:unique_integer([positive])),
+                Copy = filename:join(Root, <<".copy-", Unique/binary>>),
+                ok = filelib:ensure_dir(filename:join(Copy, <<"x">>)),
+                copy_tree(Dir, Copy),
+                %% An edit while copying makes another tree than the one that booted.
+                case bundle_digest(Copy) of
+                    Digest ->
+                        case file:rename(Copy, Target) of
+                            ok -> ok;
+                            {error, _} -> file:del_dir_r(Copy)  %% another boot saved it first
+                        end;
+                    _ -> file:del_dir_r(Copy), throw(changed)
+                end
+        end,
+        Next = filename:join(Root, <<".good-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>),
+        ok = file:write_file(Next, Digest),
+        ok = file:rename(Next, filename:join(Root, <<"good">>)),
+        prune_good(Root, Digest)
+    catch
+        throw:changed -> ok;
+        Class:Reason -> log({kernel_tree_save_failed, Class, Reason})
+    end.
+
+copy_tree(From, To) ->
+    {ok, Names} = file:list_dir(From),
+    lists:foreach(fun(Name) ->
+        Source = filename:join(From, Name),
+        case Name of
+            "__pycache__" -> ok;
+            ".ruff_cache" -> ok;
+            _ ->
+                case filelib:is_dir(Source) of
+                    true ->
+                        ok = file:make_dir(filename:join(To, Name)),
+                        copy_tree(Source, filename:join(To, Name));
+                    false ->
+                        case file:copy(Source, filename:join(To, Name)) of
+                            {ok, _} -> ok;
+                            {error, Reason} -> error({copy, Source, Reason})
+                        end
+                end
+        end
+    end, Names).
+
+%% Saved trees beyond the newest few go; a kernel still running from one keeps
+%% the modules it imported.
+prune_good(Root, Keep) ->
+    {ok, Names} = file:list_dir(Root),
+    Trees = [unicode:characters_to_binary(N) || N <- Names, length(N) =:= 64, filelib:is_dir(filename:join(Root, N))],
+    Dated = lists:reverse(lists:sort([{filelib:last_modified(filename:join(Root, T)), T} || T <- Trees, T =/= Keep])),
+    Old = case length(Dated) > ?GOOD_KEPT of
+        true -> lists:nthtail(?GOOD_KEPT, Dated);
+        false -> []
+    end,
+    _ = [file:del_dir_r(filename:join(Root, T)) || {_, T} <- Old],
+    ok.
 
 -define(GRACE_SECONDS, 3600).
 
