@@ -1,5 +1,6 @@
-"""Run the replay gate once as perf-agent, render and publish, then exit with its status."""
+"""Run the replay gate once as perf-agent, publish it, then exit with its status."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,6 @@ import subprocess
 import tempfile
 
 from isolation import IsolationError, Sandbox
-from live import observe
 from records import Repo, is_main_push
 from render import SCANNER, build_run_site, read_result
 
@@ -19,75 +19,18 @@ def git(*argv):
     return subprocess.run(["git", *argv], capture_output=True, text=True)
 
 
-def baseline(shared, commit):
-    """The latest main-push record whose commit is an ancestor of this one."""
-    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        git("fetch", "--unshallow", "origin")
-    repo = Repo()
-    runs = sorted(
-        (run for run in repo.runs() if is_main_push(run) and run["commit"] != commit),
-        key=lambda run: (run["committedAt"], run["createdAt"]),
-        reverse=True,
-    )
-    for run in runs:
-        if git("merge-base", "--is-ancestor", run["commit"], commit).returncode == 0:
-            path = shared / "baseline.json"
-            data = repo.blob(run["result"])
-            SCANNER.check(data, label="baseline")
-            path.write_bytes(data)
-            path.chmod(0o644)
-            print(f"baseline: {run['commit']} ({run['site']})", flush=True)
-            return path
-    print("baseline: none recorded for an ancestor; budgets only", flush=True)
-    return None
+def commit():
+    return os.environ.get("TANGLED_SHA") or git("rev-parse", "HEAD").stdout.strip()
 
 
-def measure(root, shared, sandbox):
-    """Replay as perf-agent, then live when admitted; copy both results into root."""
-    snapshot = subprocess.check_output(
-        ["test/snapshot-daemon.sh", str(shared / "daemon")], text=True
-    ).strip()
-    commit = (
-        os.environ.get("TANGLED_SHA")
-        or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    )
-    if not sandbox.can_execute(snapshot):
-        raise SystemExit(f"perf-agent cannot execute the daemon snapshot {snapshot}")
-    runner_env = {"ALBEDO_TEST_DAEMON": snapshot, "PERF_COMMIT": commit}
-    output = sandbox.directory / "results.json"
-    base = baseline(shared, commit)
-    replay = sandbox.run(
-        [
-            "python3",
-            "test/perf/run.py",
-            "--mode",
-            "replay",
-            "--runs",
-            "5",
-            "--out",
-            str(output),
-            *(["--baseline", str(base)] if base else []),
-        ],
-        runner_env,
-        # Spindle stops a workflow at 40 minutes; fail here first, with a reason.
-        timeout=1800,
-    )
-    data = sandbox.read(output)
-    if data is None:
-        raise SystemExit(replay.returncode or 1)
-    SCANNER.check(data, label="replay result")
-    (root / "results.json").write_bytes(data)
-    return replay.returncode, observe(root, sandbox, runner_env)
+@contextlib.contextmanager
+def measuring():
+    """Yield (root, shared, sandbox, runner_env) for runs as perf-agent.
 
-
-def main():
+    Builds the CLI and a daemon snapshot perf-agent can execute, and stops every
+    perf-agent process before returning, so no secret reaches an argv beside it.
+    """
     os.environ["ALBEDO_NO_BROWSER"] = "1"
-    subprocess.run(
-        ["python3", "-m", "unittest", "discover", "-s", "test/perf", "-p", "*_test.py"],
-        check=True,
-    )
-    for test in ("report_test.py", "gateway_test.py"):
-        subprocess.run(["python3", f"test/perf/report/{test}"], check=True)
     subprocess.run(
         ["go", "-C", "cli", "build", "-o", "bin/albedo", "./cmd/albedo"], check=True
     )
@@ -107,9 +50,83 @@ def main():
         # perf-agent reads the snapshot; it holds compiled code only.
         shared.chmod(0o755)
         try:
-            measurement, live_status = measure(root, shared, sandbox)
+            daemon = subprocess.check_output(
+                ["test/snapshot-daemon.sh", str(shared / "daemon")], text=True
+            ).strip()
+            if not sandbox.can_execute(daemon):
+                raise SystemExit(
+                    f"perf-agent cannot execute the daemon snapshot {daemon}"
+                )
+            yield (
+                root,
+                shared,
+                sandbox,
+                {"ALBEDO_TEST_DAEMON": daemon, "PERF_COMMIT": commit()},
+            )
         finally:
             sandbox.close()
+
+
+def baseline(shared, sha):
+    """The latest main-push record whose commit is an ancestor of this one."""
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        git("fetch", "--unshallow", "origin")
+    repo = Repo()
+    runs = sorted(
+        (run for run in repo.runs() if is_main_push(run) and run["commit"] != sha),
+        key=lambda run: (run["committedAt"], run["createdAt"]),
+        reverse=True,
+    )
+    for run in runs:
+        if git("merge-base", "--is-ancestor", run["commit"], sha).returncode == 0:
+            path = shared / "baseline.json"
+            data = repo.blob(run["result"])
+            SCANNER.check(data, label="baseline")
+            path.write_bytes(data)
+            path.chmod(0o644)
+            print(f"baseline: {run['commit']} ({run['site']})", flush=True)
+            return path
+    print("baseline: none recorded for an ancestor; budgets only", flush=True)
+    return None
+
+
+def replay(root, shared, sandbox, runner_env):
+    """Replay as perf-agent; copy its result into root and return its exit code."""
+    output = sandbox.directory / "results.json"
+    base = baseline(shared, runner_env["PERF_COMMIT"])
+    measured = sandbox.run(
+        [
+            "python3",
+            "test/perf/run.py",
+            "--mode",
+            "replay",
+            "--runs",
+            "5",
+            "--out",
+            str(output),
+            *(["--baseline", str(base)] if base else []),
+        ],
+        runner_env,
+        # Spindle stops a workflow at 40 minutes; fail here first, with a reason.
+        timeout=1800,
+    )
+    data = sandbox.read(output)
+    if data is None:
+        raise SystemExit(measured.returncode or 1)
+    SCANNER.check(data, label="replay result")
+    (root / "results.json").write_bytes(data)
+    return measured.returncode
+
+
+def main():
+    subprocess.run(
+        ["python3", "-m", "unittest", "discover", "-s", "test/perf", "-p", "*_test.py"],
+        check=True,
+    )
+    for test in ("report_test.py", "gateway_test.py"):
+        subprocess.run(["python3", f"test/perf/report/{test}"], check=True)
+    with measuring() as (root, shared, sandbox, runner_env):
+        measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"
         result = read_result(result_path)
         # run.py writes after every scenario, so a crash leaves a partial
@@ -121,22 +138,14 @@ def main():
             )
         # Logs remain useful on fork PRs where no site can be published.
         print(json.dumps(result, indent=2), flush=True)
-        live_result = root / "live.json"
-        live = read_result(live_result) if live_result.exists() else None
         # Render here too, so a page that cannot be built fails without secrets.
-        status = json.loads(live_status.read_text())
         build_run_site(
             root / "site",
             result,
-            live,
-            status,
             {"did": "", "collection": "", "rkey": "", "pds": None},
         )
         publication = 0
         if os.environ.get("WISP_APP_PASSWORD"):
-            publish_args = ["--live-status", str(live_status)]
-            if live is not None:
-                publish_args.extend(["--live", str(live_result)])
             publication = subprocess.run(
                 [
                     "nix",
@@ -145,8 +154,8 @@ def main():
                     "-c",
                     "python3",
                     "test/perf/report/publish.py",
+                    "replay",
                     str(result_path),
-                    *publish_args,
                 ]
             ).returncode
         else:

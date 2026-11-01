@@ -209,7 +209,7 @@ def live_bonsai(root, sandbox, runner_env, base, token):
             "reason": f"bonsai unavailable: {type(error).__name__}",
         }
     rate = os.environ["PERF_BONSAI_RATE"]
-    budget = int(os.environ["PERF_LIVE_MIN_REMAINING"]) // 2
+    budget = int(os.environ["PERF_LIVE_MAX_REQUESTS"])
     outcome = run_live(
         root, sandbox, runner_env, "bonsai", base, token, model, rate, budget
     )
@@ -226,7 +226,9 @@ def live_openrouter(root, sandbox, runner_env, key, model):
             "status": "failed",
             "reason": f"quota unavailable: {type(error).__name__}",
         }
-    minimum = int(os.environ["PERF_LIVE_MIN_REMAINING"])
+    budget = int(os.environ["PERF_LIVE_MAX_REQUESTS"])
+    # Admit only with room for two full runs, so a run never ends on quota.
+    minimum = 2 * budget
     if remaining < minimum:
         return {"reason": "quota", "remaining": remaining}
     rate = os.environ["PERF_LIVE_RATE"]
@@ -239,7 +241,7 @@ def live_openrouter(root, sandbox, runner_env, key, model):
         key,
         model,
         rate,
-        minimum // 2,
+        budget,
     )
     return {"remaining": remaining, **outcome}
 

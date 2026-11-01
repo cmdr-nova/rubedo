@@ -1,4 +1,5 @@
 # Replay real bonsai recordings. Publish before reporting a regression.
+# Live runs are perf-live.yml, so the gate every commit pays stays short.
 when:
   - event: ["push", "pull_request"]
     branch: ["main"]
@@ -8,14 +9,6 @@ engine: microvm
 image: nixos-large
 
 environment:
-  # Live (OpenRouter) runs only on main pushes and manual runs with the key set;
-  # see test/perf/report/README.md for the perf-agent uid split.
-  PERF_LIVE_MODEL: "cohere/north-mini-code:free"
-  # Two full live runs' upper bound (120 requests each). Never spend to probe.
-  PERF_LIVE_MIN_REMAINING: "240"
-  PERF_LIVE_RATE: "18"
-  # ci.klbr.net/bonsai rate-limits about 30 requests a minute.
-  PERF_BONSAI_RATE: "25"
   # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
   # download short ("Transferred a partial file", "Requested range was not
   # delivered"), Nix moves on to the next cache instead of failing the build.

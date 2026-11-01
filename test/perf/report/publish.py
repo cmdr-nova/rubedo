@@ -1,7 +1,8 @@
-"""Publish one run: its record in okami.mom's repo, then its own site, once.
+"""Publish runs to okami.mom's repo: a replay run with its own site, or a live run.
 
-No site is ever redeployed. The record (rkey = commit sha) is the store; every
-run's page reads all records at view time, so nothing is lost when runs race.
+No site is ever redeployed. Records (rkey = commit sha) are the store; every
+run's page reads them at view time, so nothing is lost when runs race and a
+live run recorded after the site was deployed still shows on it.
 """
 
 from __future__ import annotations
@@ -16,8 +17,8 @@ import tempfile
 import time
 import urllib.error
 
-from records import COLLECTION, DID, Repo, http, site_url
-from render import SCANNER, build_run_site, read_result, summary
+from records import COLLECTION, DID, LIVE_COLLECTION, Repo, http, site_url
+from render import SCANNER, build_run_site, read_result, summary, timeline
 
 
 def committed_at(commit):
@@ -50,29 +51,23 @@ def deploy(directory, site, password):
         raise RuntimeError(f"wisp deploy exited {deployment.returncode}")
 
 
-def publish(result_path, live_path=None, live_status_path=None):
-    """Record and deploy one run; return its site URL."""
+def now():
+    return (
+        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+
+
+def publish(result_path):
+    """Record and deploy one replay run; return its site URL."""
     password = os.environ["WISP_APP_PASSWORD"]
     result = read_result(result_path)
     if result["mode"] != "replay":
         raise ValueError("a run is published from its replay result")
     if not result["gated"]:
         raise ValueError("an unfinished replay has no gated numbers to publish")
-    live = read_result(live_path) if live_path else None
-    if live and live["commit"] != result["commit"]:
-        raise ValueError("live result must belong to the replay commit")
-    live_status = (
-        json.loads(Path(live_status_path).read_text()) if live_status_path else None
-    )
-    SCANNER.check(live_status, label="live status")
     repo = Repo(password)
     blobs = {"result": repo.upload(Path(result_path).read_bytes())}
-    if live_path:
-        blobs["live"] = repo.upload(Path(live_path).read_bytes())
-
-    created = (
-        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    )
+    created = now()
 
     def value(_rkey, site):
         record = {
@@ -86,7 +81,6 @@ def publish(result_path, live_path=None, live_status_path=None):
             "createdAt": created,
             # atproto records have no floats: numbers travel as JSON text.
             "summary": json.dumps(summary(result), separators=(",", ":")),
-            "liveStatus": json.dumps(live_status or {}, separators=(",", ":")),
             **blobs,
         }
         SCANNER.check(record, label="run record")
@@ -101,7 +95,7 @@ def publish(result_path, live_path=None, live_status_path=None):
             "pds": repo.endpoint,
             "createdAt": created,
         }
-        build_run_site(scratch, result, live, live_status, own)
+        build_run_site(scratch, result, own)
         try:
             deploy(scratch, site, password)
         except RuntimeError:
@@ -131,10 +125,50 @@ def publish(result_path, live_path=None, live_status_path=None):
     return url
 
 
+def publish_live(status_path, live_path, commit, ref, event):
+    """Record one live run, or why it did not run; it never gets a site."""
+    status = json.loads(Path(status_path).read_text())
+    SCANNER.check(status, label="live status")
+    live = read_result(live_path) if live_path else None
+    if live and live["commit"] != commit:
+        raise ValueError("live result belongs to another commit")
+    repo = Repo(os.environ["WISP_APP_PASSWORD"])
+    blobs = {"result": repo.upload(Path(live_path).read_bytes())} if live else {}
+
+    def value(_rkey, _site):
+        record = {
+            "commit": commit,
+            "ref": ref,
+            "event": event,
+            "createdAt": now(),
+            "status": json.dumps(status, separators=(",", ":")),
+            # What the run pages draw, so they need not fetch the blob.
+            "scenarios": json.dumps(
+                {n: timeline(s) for n, s in live["scenarios"].items()} if live else {},
+                separators=(",", ":"),
+            ),
+            **blobs,
+        }
+        SCANNER.check(record, label="live record")
+        return record
+
+    rkey, _ = repo.claim(commit, value, collection=LIVE_COLLECTION)
+    print(f"live record: at://{DID}/{LIVE_COLLECTION}/{rkey}", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("result", type=Path)
-    parser.add_argument("--live", type=Path)
-    parser.add_argument("--live-status", type=Path)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    replay = modes.add_parser("replay", help="record a replay run and deploy its site")
+    replay.add_argument("result", type=Path)
+    live = modes.add_parser("live", help="record a live run or why it was skipped")
+    live.add_argument("status", type=Path)
+    live.add_argument("--result", type=Path)
+    live.add_argument("--commit", required=True)
+    live.add_argument("--ref", required=True)
+    live.add_argument("--event", required=True)
     args = parser.parse_args()
-    publish(args.result, args.live, args.live_status)
+    if args.mode == "replay":
+        publish(args.result)
+    else:
+        publish_live(args.status, args.result, args.commit, args.ref, args.event)

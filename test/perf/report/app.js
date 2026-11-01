@@ -159,7 +159,15 @@
     document.body,
   );
 
-  const state = { other: null, runs: [], main: [], mode: "replay" };
+  const state = {
+    live: null,
+    liveStatus: null,
+    liveBlob: null,
+    other: null,
+    runs: [],
+    main: [],
+    mode: "replay",
+  };
 
   function header() {
     const chip = $("chip");
@@ -480,7 +488,8 @@
   }
 
   function scenarios() {
-    const data = state.mode === "live" && run.live ? run.live : run.scenarios;
+    const data =
+      state.mode === "live" && state.live ? state.live : run.scenarios;
     const root = $("scenarios");
     root.replaceChildren();
     for (const [name, scenario] of Object.entries(data)) {
@@ -602,7 +611,7 @@
   function modeToggle() {
     const root = $("mode");
     root.replaceChildren();
-    const live = run.liveStatus;
+    const live = state.liveStatus;
     const options = [
       ["replay", "Replay"],
       ["live", live?.model ? `Live · ${live.model}` : "Live"],
@@ -611,7 +620,7 @@
       const button = el("button", null, label);
       button.type = "button";
       button.setAttribute("aria-pressed", String(state.mode === value));
-      button.disabled = value === "live" && !run.live;
+      button.disabled = value === "live" && !state.live;
       button.addEventListener("click", () => {
         state.mode = value;
         modeToggle();
@@ -622,8 +631,11 @@
     const note = $("mode-note");
     if (state.mode === "live")
       note.textContent = `Live run against ${live.provider} (${live.model}): real wall times, one run, never gates.`;
-    else if (!run.live && live)
+    else if (!state.live && live)
       note.textContent = `Recorded bonsai answers, five runs each. Live: ${live.status}${live.reason ? `, ${live.reason}` : ""}.`;
+    else if (!state.live)
+      note.textContent =
+        "Recorded bonsai answers, five runs each. This is what the gate checks. No live run is recorded for this commit; live runs on main pushes and manual runs.";
     else
       note.textContent =
         "Recorded bonsai answers, five runs each. This is what the gate checks.";
@@ -786,7 +798,7 @@
       links.append(a, " ");
     };
     add("data/run.json", "Download replay results (JSON)");
-    if (run.live) add("data/live.json", "Download live results (JSON)");
+    if (state.liveBlob) add(state.liveBlob, "Download live results (JSON)");
     root.append(
       links,
       el(
@@ -837,14 +849,14 @@
     return doc.service.find((s) => s.id === "#atproto_pds").serviceEndpoint;
   }
 
-  async function records(base) {
-    const runs = [];
+  async function list(base, collection) {
+    const items = [];
     let cursor;
     do {
       const url = new URL("/xrpc/com.atproto.repo.listRecords", base);
       url.search = new URLSearchParams({
         repo: run.did,
-        collection: run.collection,
+        collection,
         limit: "100",
         ...(cursor ? { cursor } : {}),
       });
@@ -853,15 +865,39 @@
         throw new Error(`listRecords answered ${response.status}`);
       const page = await response.json();
       for (const item of page.records)
-        runs.push({
-          ...item.value,
-          rkey: item.uri.split("/").pop(),
-          summary: JSON.parse(item.value.summary),
-        });
+        items.push({ ...item.value, rkey: item.uri.split("/").pop() });
       cursor = page.records.length ? page.cursor : undefined;
     } while (cursor);
+    return items;
+  }
+
+  async function records(base) {
+    const runs = (await list(base, run.collection)).map((r) => ({
+      ...r,
+      summary: JSON.parse(r.summary),
+    }));
     // A replay that crashed left records without gated numbers; they are not runs.
     return runs.filter((r) => Object.keys(r.summary.gated ?? {}).length);
+  }
+
+  // The newest live record for this commit; live runs after the site deploys.
+  async function liveRecord(base) {
+    const mine = (await list(base, run.liveCollection))
+      .filter((r) => r.commit === run.commit)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (!mine.length) return;
+    const latest = mine[0];
+    state.liveStatus = JSON.parse(latest.status);
+    const scenarios = JSON.parse(latest.scenarios);
+    state.live = Object.keys(scenarios).length ? scenarios : null;
+    if (latest.result) {
+      const blob = new URL("/xrpc/com.atproto.sync.getBlob", base);
+      blob.search = new URLSearchParams({
+        did: run.did,
+        cid: latest.result.ref.$link,
+      });
+      state.liveBlob = blob.href;
+    }
   }
 
   async function load() {
@@ -880,7 +916,10 @@
       state.runs.find(
         (r) => r.rkey !== run.rkey && isMain(r) && r.commit === run.baseCommit,
       ) ?? null;
+    await liveRecord(base).catch(() => {});
     picker();
+    modeToggle();
+    footer();
     refresh();
   }
 

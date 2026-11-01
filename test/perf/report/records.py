@@ -18,6 +18,7 @@ import urllib.request
 DID = "did:plc:3rwz3xfw2crswgifqgc3g7zh"
 HANDLE = "okami.mom"
 COLLECTION = "pet.nekomimi.albedo.perf.run"
+LIVE_COLLECTION = "pet.nekomimi.albedo.perf.live"
 SITES = f"https://sites.wisp.place/{HANDLE}"
 USER_AGENT = "albedo-perf (+https://tangled.org/okami.mom/albedo)"
 
@@ -118,27 +119,31 @@ class Repo:
         )
         return json.loads(response)["blob"]
 
-    def claim(self, commit, make_value):
-        """Create the run record under the first free rkey; return (rkey, site).
+    def claim(self, commit, make_value, collection=COLLECTION):
+        """Create a record under the first free rkey; return (rkey, site).
 
         createRecord with an explicit rkey fails when the record exists, so two
-        runs of one commit never share a record or a site.
+        runs of one commit never share a record or a site. Live records have
+        no site of their own; their site name is only the matching suffix.
         """
         for attempt in range(1, 100):
             suffix = "" if attempt == 1 else f"-{attempt}"
             rkey, site = commit + suffix, f"albedo-perf-{commit[:7]}{suffix}"
-            if self.exists(COLLECTION, rkey) or self.exists("place.wisp.fs", site):
+            taken = self.exists(collection, rkey) or (
+                collection == COLLECTION and self.exists("place.wisp.fs", site)
+            )
+            if taken:
                 continue
             payload = {
                 "repo": DID,
-                "collection": COLLECTION,
+                "collection": collection,
                 "rkey": rkey,
-                "record": {"$type": COLLECTION, **make_value(rkey, site)},
+                "record": {"$type": collection, **make_value(rkey, site)},
             }
             try:
                 self.call("com.atproto.repo.createRecord", payload)
             except urllib.error.HTTPError:
-                if self.exists(COLLECTION, rkey):
+                if self.exists(collection, rkey):
                     continue
                 raise
             return rkey, site

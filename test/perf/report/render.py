@@ -12,6 +12,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from safety import SecretScanner  # noqa: E402
 
+from records import COLLECTION, DID, LIVE_COLLECTION  # noqa: E402
+
 SCANNER = SecretScanner()
 
 
@@ -156,7 +158,7 @@ def timeline(scenario):
     }
 
 
-def page_data(result, live, live_status):
+def page_data(result):
     """Everything the page script needs about this run, without raw samples."""
     recordings = {
         name: {
@@ -183,10 +185,6 @@ def page_data(result, live, live_status):
             for name, m in result["gated"].items()
         },
         "scenarios": {n: timeline(s) for n, s in result["scenarios"].items()},
-        "live": None
-        if live is None
-        else {n: timeline(s) for n, s in live["scenarios"].items()},
-        "liveStatus": live_status,
         "recordings": recordings,
         "warmup": warmup(result),
     }
@@ -253,16 +251,12 @@ SKELETON = """<header class="bar">
 </main>"""
 
 
-def build_run_site(directory, result, live, live_status, own):
+def build_run_site(directory, result, own):
     """Write one run's immutable site: its page, its data and its assets."""
     directory = Path(directory)
     (directory / "data").mkdir(parents=True, exist_ok=True)
     SCANNER.write_json(directory / "data/run.json", result)
-    if live is not None:
-        SCANNER.write_json(directory / "data/live.json", live)
-    if live_status is not None:
-        SCANNER.write_json(directory / "data/live-status.json", live_status)
-    own = {**own, **page_data(result, live, live_status)}
+    own = {**own, "liveCollection": LIVE_COLLECTION, **page_data(result)}
     body = SKELETON.replace("</main>", fallback(result) + "</main>")
     write_file(
         directory / "index.html",
@@ -273,15 +267,11 @@ def build_run_site(directory, result, live, live_status, own):
 
 
 if __name__ == "__main__":
-    from records import COLLECTION, DID
-
     parser = argparse.ArgumentParser(
         description="Render one run's site for a local preview."
     )
     parser.add_argument("site", type=Path)
     parser.add_argument("result", type=Path)
-    parser.add_argument("--live", type=Path)
-    parser.add_argument("--live-status", type=Path)
     parser.add_argument("--did", default=DID, help="repo to read runs from")
     parser.add_argument("--pds", help="PDS used when the DID does not resolve")
     parser.add_argument("--created-at", help="when the run was published (ISO 8601)")
@@ -290,12 +280,11 @@ if __name__ == "__main__":
     build_run_site(
         args.site,
         result,
-        read_result(args.live) if args.live else None,
-        json.loads(args.live_status.read_text()) if args.live_status else None,
         {
             "did": args.did,
             "collection": COLLECTION,
             "rkey": result["commit"],
             "pds": args.pds,
+            "createdAt": args.created_at,
         },
     )
