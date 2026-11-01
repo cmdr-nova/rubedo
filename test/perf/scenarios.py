@@ -272,7 +272,7 @@ def run_scenario(
                     checkpoint("turn", i)
                     if (
                         name == "kernel"
-                        and not record
+                        and mode == "replay"
                         and session not in checkpoints[-1]["kernels"]
                     ):
                         raise AssertionError(

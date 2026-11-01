@@ -142,7 +142,7 @@ def pool_report(runs):
     }
 
 
-def derived(runs):
+def derived(runs, mode):
     metrics = {}
 
     def add(name, values):
@@ -220,7 +220,9 @@ def derived(runs):
         ],
     )
     add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
-    if runs["kernel"][0]["checkpoints"]:
+    # Live replies are slow enough that the 3 s model-wait release frees the
+    # kernel between cells, so kernel numbers come from replay only.
+    if mode == "replay" and runs["kernel"][0]["checkpoints"]:
         add("kernel_rest_uss", [kernel_uss(run, "turn", 1) for run in runs["kernel"]])
         add(
             "kernel_cell_slope",
@@ -356,13 +358,13 @@ def main():
                 result["scenarios"][name]["warmup_retained"] = warmup_retained(
                     raw[name]
                 )
-            if name == "pool" and not args.record and raw[name][0]["checkpoints"]:
+            if name == "pool" and args.mode == "replay" and raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["pool"] = pool_report(raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
         # A recording is not a measurement: slow live replies release kernels.
         if not args.scenario and not args.record:
-            result["gated"] = derived(raw)
+            result["gated"] = derived(raw, args.mode)
             compare(result, load(args.baseline) if args.baseline else None)
         scanner.write_json(args.out, result)
         return int(result["verdict"] == "fail")
