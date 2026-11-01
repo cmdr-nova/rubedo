@@ -413,6 +413,22 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(zygote), 15, "the stale zygote outlived its bundle"
         )
 
+    # exclusive: boots two spares with the zygote on
+    @exclusive
+    def test_spares_warming_together_fork_from_one_zygote(self):
+        self.boot(spares=2, zygote="1")
+        spares = set()
+
+        def both():
+            nonlocal spares
+            spares = self.spare_pids()
+            return len(spares) == 2
+
+        wait_until(both, 15, "the runtime did not warm two spares")
+        parents = {self.zygote_of(pid) for pid in spares}
+        self.assertEqual(len(parents), 1, parents)
+        self.assertNotIn(None, parents, "a spare was started without the zygote")
+
     # exclusive: boots with the zygote on
     @exclusive
     def test_opens_past_the_spares_fork_from_the_zygote(self):

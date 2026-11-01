@@ -496,7 +496,8 @@ needs it, exits once a minute passes without a fork, and exits by itself when
 the bundle digest changes at a fork, so the next spare starts a fresh one. A forked child
 remembers the digest its code was imported from, so a bundle edit between fork
 and adoption is refused like any stale spare. Any zygote failure falls back to
-a directly started spare. A cold open with no spare in hand also takes
+a directly started spare and logs `zygote_failed` (startup) or
+`zygote_fork_failed` (one fork) to the daemon log. A cold open with no spare in hand also takes
 a fork from a running zygote (any owner's), adopting it at once, and launches
 only when that fails, so a burst past the spares costs forks, not launches. A spare is consumed once; it never sees
 a second agent. Namespace restore still uses the existing state file.

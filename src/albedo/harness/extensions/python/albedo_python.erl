@@ -93,7 +93,9 @@ spare_start(Owner, Parent, Ref) ->
     Ready = case zygote_path(Owner) of
         {ok, Path} ->
             case spare_ready(spare_connect(Path), Watch, Owner) of
-                {error, _} -> spare_ready(spare_port(), Watch, Owner);
+                {error, Failed} ->
+                    log({zygote_fork_failed, Failed}),
+                    spare_ready(spare_port(), Watch, Owner);
                 Forked -> Forked
             end;
         none -> spare_ready(spare_port(), Watch, Owner)
@@ -254,7 +256,7 @@ forked_adopt(Path, S) ->
             chan_send(Chan, adoption(Spec)),
             spare_adopting(Chan, Watch, target_of(Ready), self(), Ref, maps:get(run_dir, Spec)),
             receive {Ref, {ok, nil}} -> ok; {Ref, _} -> error end;
-        _ -> error
+        Failed -> log({zygote_fork_failed, Failed}), error
     end.
 
 %% The zygote: one interpreter per daemon that imported what a spare imports
@@ -272,7 +274,7 @@ zygote_path(Owner) ->
         false -> none;
         true ->
             Holder = case whereis(albedo_zygote) of
-                undefined -> spawn(fun() -> zygote_start(Owner) end);
+                undefined -> zygote_holder(Owner);
                 Pid -> Pid
             end,
             Alias = alias(), Mon = monitor(process, Holder),
@@ -285,37 +287,49 @@ zygote_path(Owner) ->
             unalias(Alias), demonitor(Mon, [flush]), Result
     end.
 
-zygote_start(Owner) ->
-    try register(albedo_zygote, self()) of
-        true ->
-            albedo_inspect:label(<<"albedo_zygote">>, <<>>),
-            Watch = monitor(process, Owner),
-            Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
-                                "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))),
-            Path = filename:join(Dir, "s"),
-            case {file:make_dir(Dir), paths()} of
-                {ok, {ok, {Python, Bridge}}} ->
-                    ok = file:change_mode(Dir, 8#700),
-                    Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
-                    Executable = albedo_process_name:python(Python, "zygote"),
-                    Port = open_port({spawn_executable, binary_to_list(Executable)},
-                        [binary, {line, 1048576}, use_stdio, eof, hide,
-                         {args, ["-u", binary_to_list(Script), Path]}, {env, clean_environment()}]),
-                    Ready = receive
-                        {Port, {data, {eol, _}}} -> ok;
-                        {Port, eof} -> closed
-                    after ?STARTUP_TIMEOUT -> timeout
-                    end,
-                    case Ready of
-                        ok -> zygote_loop(Owner, Watch, Port, list_to_binary(Path));
-                        _ -> ok
-                    end,
-                    catch port_close(Port);
-                _ -> ok
-            end,
-            file:del_dir_r(Dir)
-    catch error:badarg -> ok  %% another holder registered first; callers see DOWN
+%% The holder is registered before it starts, so spares warming together
+%% share one zygote rather than one of them starting a spare directly.
+zygote_holder(Owner) ->
+    Pid = spawn(fun() -> receive start -> zygote_start(Owner) end end),
+    try register(albedo_zygote, Pid) of
+        true -> Pid ! start, Pid
+    catch error:badarg ->
+        exit(Pid, kill),
+        case whereis(albedo_zygote) of
+            undefined -> zygote_holder(Owner);
+            Holder -> Holder
+        end
     end.
+
+zygote_start(Owner) ->
+    albedo_inspect:label(<<"albedo_zygote">>, <<>>),
+    Watch = monitor(process, Owner),
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
+                        "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Path = filename:join(Dir, "s"),
+    case {file:make_dir(Dir), paths()} of
+        {ok, {ok, {Python, Bridge}}} ->
+            ok = file:change_mode(Dir, 8#700),
+            Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
+            Executable = albedo_process_name:python(Python, "zygote"),
+            Port = open_port({spawn_executable, binary_to_list(Executable)},
+                [binary, {line, 1048576}, use_stdio, eof, hide,
+                 {args, ["-u", binary_to_list(Script), Path]}, {env, clean_environment()}]),
+            Ready = receive
+                {Port, {data, {eol, _}}} -> ok;
+                {Port, eof} -> closed
+            after ?STARTUP_TIMEOUT -> timeout
+            end,
+            case Ready of
+                ok -> zygote_loop(Owner, Watch, Port, list_to_binary(Path));
+                closed -> log({zygote_failed, <<"exited before it was ready">>});
+                timeout -> log({zygote_failed, <<"imports timed out">>})
+            end,
+            catch port_close(Port);
+        {{error, Reason}, _} -> log({zygote_failed, {make_dir, Dir, Reason}});
+        {_, {error, Reason}} -> log({zygote_failed, Reason})
+    end,
+    file:del_dir_r(Dir).
 
 %% It exits once a minute passes with no fork asked of it; the next spare
 %% starts another.
