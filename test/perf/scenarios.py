@@ -231,6 +231,8 @@ def run_scenario(
                             "kind": "child",
                             "parent_id": parent,
                             "address": f"worker-{i}",
+                            "name": f"worker-{i}",
+                            "initial_input_id": operation_id(),
                             "task": "Execute exactly this Python cell: await mail.submit('parent', 'done'). Then reply done.",
                             "model": "bonsai/" + recording.model,
                         },
