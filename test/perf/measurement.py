@@ -1,0 +1,105 @@
+"""Retained major-GC BEAM bytes and Linux tree PSS/USS, reusing density accounting."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test/manual"))
+from manual.agent_density import process_bytes, processes  # noqa: E402
+from inspect_support import Inspection  # noqa: E402
+
+
+def tree(app):
+    items = processes(app)
+    items.extend(
+        {"pid": command.pid, "kind": "cli"}
+        for command in app.daemon._commands
+        if command.poll() is None
+    )
+    for item in items:
+        try:
+            item["pss"] = process_bytes(item["pid"])
+            fields = Path(f"/proc/{item['pid']}/smaps_rollup").read_text().splitlines()
+            item["uss"] = sum(
+                int(line.split()[1]) * 1024
+                for line in fields
+                if line.startswith(
+                    ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
+                )
+            )
+        except FileNotFoundError:
+            item["pss"] = item["uss"] = 0
+    return items
+
+
+class Measurement:
+    def __init__(self, app):
+        self.app = app
+        self.probe = Inspection(app, Path(__file__).with_name("albedo_perf_probe.erl"))
+        self.probe.call_json("start")
+        self.peak_pss = 0
+        self.peak_uss = 0
+        self.samples = 0
+        self.errors = []
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.sample, daemon=True)
+        self.thread.start()
+
+    def sample(self):
+        while not self.done.is_set():
+            started = time.monotonic()
+            try:
+                items = tree(self.app)
+                with self.lock:
+                    self.peak_pss = max(
+                        self.peak_pss, sum(item["pss"] for item in items)
+                    )
+                    self.peak_uss = max(
+                        self.peak_uss, sum(item["uss"] for item in items)
+                    )
+                    self.samples += 1
+            except Exception as error:
+                self.errors.append(str(error))
+                return
+            self.done.wait(max(0, 0.05 - (time.monotonic() - started)))
+
+    def retained(self):
+        # Session actors hibernate after two quiet 100 ms ticks. No adaptive
+        # settling or minimum selection: every checkpoint follows the same rule.
+        time.sleep(0.3)
+        snapshot = self.probe.call_json("snapshot")
+        snapshot["processes"] = tree(self.app)
+        snapshot["tree_pss"] = sum(item["pss"] for item in snapshot["processes"])
+        snapshot["tree_uss"] = sum(item["uss"] for item in snapshot["processes"])
+        by_pid = {item["pid"]: item for item in snapshot["processes"]}
+        for session, pid in snapshot["kernels"].items():
+            if pid not in by_pid:
+                raise RuntimeError(f"live kernel {pid} missing from measured tree")
+            snapshot["sessions"].setdefault(session, {"bytes": 0, "processes": 0})[
+                "kernel_uss"
+            ] = by_pid[pid]["uss"]
+        return snapshot
+
+    def peaks(self):
+        beam = self.probe.call_json("peak")["total"]
+        with self.lock:
+            values = {
+                "tree_pss": self.peak_pss,
+                "tree_uss": self.peak_uss,
+                "beam": beam,
+                "samples": self.samples,
+            }
+            self.peak_pss = self.peak_uss = self.samples = 0
+        return values
+
+    def close(self):
+        self.done.set()
+        self.thread.join()
+        self.probe.call_json("stop")
+        if self.errors:
+            raise RuntimeError(self.errors)

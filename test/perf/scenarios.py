@@ -1,0 +1,273 @@
+"""Fixed tasks through the shared E2E daemon, CLI and HTTP fixtures."""
+
+from __future__ import annotations
+
+import http.client
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import sys
+import time
+from typing import cast
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test/e2e"))
+import harness  # noqa: E402
+from harness import Albedo, Daemon, operation_id  # noqa: E402
+from measurement import Measurement  # noqa: E402
+from transport import Recordings, TCPProxy  # noqa: E402
+
+NAMES = ("boot", "chat", "coding", "long", "fan-out", "agents")
+SHORT = "Reply with exactly the word ok. Do not call tools."
+CODES = (
+    "print(files.ls('.'))",
+    "print(files.read('calc.py'))",
+    "print(files.read('test_calc.py'))",
+    "files.edit('calc.py', 'return a - b', 'return a + b')",
+    "job = run('python3', '-m', 'unittest', '-q'); print(await job.text())",
+    "print(files.read('calc.py'))",
+    "job = run('python3', '-m', 'unittest', '-q'); print(await job.text())",
+    "print('coding complete')",
+)
+
+
+def measured_read(app, proxy, path):
+    before = proxy.totals()
+    connection = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=30)
+    try:
+        connection.request(
+            "GET",
+            path,
+            headers={
+                "Authorization": "Bearer " + app.connection["token"],
+                "Connection": "close",
+            },
+        )
+        response = connection.getresponse()
+        data = response.read()
+        if response.status != 200:
+            raise AssertionError((response.status, data))
+    finally:
+        connection.close()
+    after = proxy.totals()
+    return {key: after[key] - before[key] for key in before}
+
+
+def run_scenario(
+    name,
+    mode,
+    record=False,
+    upstream=None,
+    *,
+    model=None,
+    key=None,
+    pacer=None,
+    recordings_dir=None,
+):
+    recording = Recordings(
+        (recordings_dir or Path(__file__).with_name("recordings")) / (name + ".json"),
+        mode,
+        upstream,
+        record,
+        model=model,
+        key=key,
+        pacer=pacer,
+    )
+    daemon = Daemon("perf-" + name)
+    cleanup = ExitStack()
+    cleanup.callback(recording.close)
+    cleanup.callback(daemon.shutdown)
+    meter = api = None
+    checkpoints, turns, wire, requests = [], [], {}, []
+    started = time.monotonic()
+
+    def prepare(app):
+        executable = app.env.get("ALBEDO_DAEMON")
+        cli = app.env.get("ALBEDO_TEST_CLI")
+        app.env.clear()
+        app.env.update(
+            PATH=os.environ["PATH"],
+            HOME=str(app.root / "user-home"),
+            LANG="C.UTF-8",
+            TMPDIR=str(app.root),
+            ALBEDO_HOME=str(app.home),
+            ALBEDO_ROOT=str(ROOT),
+            ALBEDO_NO_BROWSER="1",
+            ALBEDO_PARENT_PID=str(os.getpid()),
+            ALBEDO_INSPECT="1",
+            ALBEDO_STANDBY="0",
+            ALBEDO_IDLE_SECONDS="3600",
+            ALBEDO_PRELOAD="0",
+            ALBEDO_WEBHOOK_PORT="0",
+            ALBEDO_KERNEL_GRACE_SECONDS="30",
+            ERL_FLAGS=harness.TEST_VM_FLAGS,
+        )
+        if executable:
+            app.env["ALBEDO_DAEMON"] = executable
+        if cli:
+            app.env["ALBEDO_TEST_CLI"] = cli
+        app.write_extensions({})
+
+    def checkpoint(label, count):
+        if meter:
+            checkpoints.append({"label": label, "count": count, **meter.retained()})
+
+    def turn(session, prompt, ordinal):
+        before_wire = recording.proxy.totals()
+        recording.turn = ordinal
+        retained = meter.retained() if meter else None
+        if meter:
+            meter.peaks()
+        app.prompt(session, prompt).close()
+        app.idle(session, timeout=180)
+        after_wire = recording.proxy.totals()
+        delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
+        peak = meter.peaks() if meter else None
+        client = measured_read(app, api, f"/sessions/{session}?tail=1")
+        item = {"turn": ordinal, **delta, "client_received": client["received"]}
+        if meter:
+            assert peak is not None and retained is not None
+            item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
+            item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
+            item["samples"] = peak["samples"]
+        turns.append(item)
+
+    try:
+        with (
+            harness.on_daemon(daemon),
+            Albedo(
+                cast("harness.Provider", recording),
+                providers={
+                    "bonsai": {
+                        "extension": "openai",
+                        "baseUrl": recording.url,
+                        "apiKey": "recorded",
+                        "model": recording.model,
+                        "protocol": "chat_completions",
+                    }
+                },
+                prepare=prepare,
+            ) as app,
+        ):
+            if sys.platform == "linux":
+                meter = Measurement(app)
+                cleanup.callback(meter.close)
+            elif not record:
+                raise RuntimeError(
+                    "memory measurements require Linux /proc; macOS is recording-only"
+                )
+            api = TCPProxy("127.0.0.1", app.connection["port"])
+            cleanup.callback(api.close)
+            checkpoint("empty", 0)
+            if name == "boot":
+                app.session()
+                checkpoint("idle", 1)
+            elif name in ("chat", "long", "coding"):
+                session = app.session()
+                if name == "coding":
+                    (app.workspace / "calc.py").write_text(
+                        "def add(a, b):\n    return a - b\n"
+                    )
+                    (app.workspace / "test_calc.py").write_text(
+                        "import unittest\nfrom calc import add\nclass TestAdd(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
+                    )
+                    prompts = [
+                        "Execute exactly this Python cell once using your python tool, then reply done. Do not do anything else:\n```python\n"
+                        + code
+                        + "\n```"
+                        for code in CODES
+                    ]
+                else:
+                    prompts = [
+                        f"Turn {i + 1}. {SHORT}"
+                        for i in range(40 if name == "long" else 5)
+                    ]
+                checkpoint("created", 0)
+                for i, prompt in enumerate(prompts, 1):
+                    turn(session, prompt, i)
+                    checkpoint("turn", i)
+                if (
+                    name == "coding"
+                    and "return a + b" not in (app.workspace / "calc.py").read_text()
+                ):
+                    raise AssertionError("bonsai did not perform the coding edit")
+                if name == "long":
+                    wire["attach_received"] = measured_read(
+                        app, api, f"/sessions/{session}?tail=200"
+                    )["received"]
+                    discovery = app.home / "daemon.json"
+                    original = discovery.read_text()
+                    discovery.write_text(
+                        json.dumps({**json.loads(original), "port": api.port})
+                    )
+                    try:
+                        before = api.totals()
+                        command = daemon.start_cli(
+                            "sessions", "read", session, "40", stdout=-1, stderr=-1
+                        )
+                        stdout, stderr = command.communicate(timeout=45)
+                        if command.returncode:
+                            raise AssertionError((stdout, stderr))
+                        wire["cli_attach_received"] = (
+                            api.totals()["received"] - before["received"]
+                        )
+                    finally:
+                        discovery.write_text(original)
+            elif name == "fan-out":
+                for i in range(1, 21):
+                    turn(app.session(), SHORT, i)
+                    if i in (1, 5, 20):
+                        checkpoint("sessions", i)
+            elif name == "agents":
+                parent = app.session()
+                turn(parent, SHORT, 1)
+                for i in range(3):
+                    recording.turn = i + 2
+                    child = operation_id()
+                    with app.api(
+                        f"/sessions/{child}",
+                        {
+                            "kind": "child",
+                            "parent_id": parent,
+                            "address": f"worker-{i}",
+                            "task": "Execute exactly this Python cell: await mail.submit('parent', 'done'). Then reply done.",
+                            "model": "bonsai/" + recording.model,
+                        },
+                        method="PUT",
+                        headers={"If-None-Match": "*"},
+                    ) as response:
+                        json.load(response)
+                    app.idle(child, timeout=180)
+                    app.idle(parent, timeout=180)
+                checkpoint("family", 4)
+            checkpoint("final", len(turns))
+            provider_totals = recording.proxy.totals()
+            provider_rows = [
+                row for row in recording.proxy.rows if row.get("method") == "POST"
+            ]
+            requests = [
+                {key: info[key] for key in ("turn", "prompt_tokens", "cached_tokens")}
+                | {key: counts[key] for key in ("sent", "received")}
+                for info, counts in zip(recording.requests, provider_rows, strict=True)
+            ]
+            wire.update(
+                provider_sent=provider_totals["sent"],
+                provider_received=provider_totals["received"],
+                client_received=sum(row["client_received"] for row in turns),
+                provider_requests=len(recording.requests),
+            )
+            return {
+                "recordings": {
+                    "recorded_at": recording.recorded_at,
+                    "model": recording.model,
+                    "stale_turns": recording.stale_turns,
+                },
+                "wall_ms": (time.monotonic() - started) * 1000,
+                "checkpoints": checkpoints,
+                "turns": turns,
+                "wire": wire,
+                "requests": requests,
+            }
+    finally:
+        cleanup.close()
