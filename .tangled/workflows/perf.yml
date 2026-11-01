@@ -8,8 +8,8 @@ engine: microvm
 image: nixos-large
 
 environment:
-  # Reserved until the microvm supports a separate benchmark uid. Live skips
-  # with "no isolation" rather than exposing a provider key to Python cells.
+  # Live (OpenRouter) runs only on main pushes and manual runs with the key set;
+  # see test/perf/report/README.md for the perf-agent uid split.
   PERF_LIVE_MODEL: "cohere/north-mini-code:free"
   # Two full live runs' upper bound (120 requests each). Never spend to probe.
   PERF_LIVE_MIN_REMAINING: "240"

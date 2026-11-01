@@ -1,4 +1,4 @@
-"""Run the replay gate once, render and publish, then report its exit status."""
+"""Run the replay gate once as perf-agent, render and publish, then exit with its status."""
 
 import json
 import os
@@ -6,11 +6,47 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from render import SCANNER, build, read_result, write_file
+from isolation import IsolationError, Sandbox
 from live import observe
 from publish import SITE
+from render import SCANNER, build, read_result, write_file
 
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
+
+
+def measure(root, shared, sandbox):
+    """Replay as perf-agent, then live when admitted; copy both results into root."""
+    snapshot = subprocess.check_output(
+        ["test/snapshot-daemon.sh", str(shared / "daemon")], text=True
+    ).strip()
+    commit = (
+        os.environ.get("TANGLED_SHA")
+        or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    )
+    runner_env = {"ALBEDO_TEST_DAEMON": snapshot, "PERF_COMMIT": commit}
+    output = sandbox.directory / "results.json"
+    replay = sandbox.run(
+        [
+            "python3",
+            "test/perf/run.py",
+            "--mode",
+            "replay",
+            "--runs",
+            "5",
+            "--out",
+            str(output),
+            "--baseline",
+            SITE + "/data/main/latest.json",
+        ],
+        runner_env,
+        timeout=3600,
+    )
+    data = sandbox.read(output)
+    if data is None:
+        raise SystemExit(replay.returncode or 1)
+    SCANNER.check(data, label="replay result")
+    (root / "results.json").write_bytes(data)
+    return replay.returncode, observe(root, sandbox, runner_env)
 
 
 def main():
@@ -19,37 +55,30 @@ def main():
         ["python3", "-m", "unittest", "discover", "-s", "test/perf", "-p", "*_test.py"],
         check=True,
     )
-    subprocess.run(["python3", "test/perf/report/report_test.py"], check=True)
-    with tempfile.TemporaryDirectory(prefix="albedo-perf-ci-") as temporary:
-        root = Path(temporary)
-        subprocess.run(
-            ["go", "-C", "cli", "build", "-o", "bin/albedo", "./cmd/albedo"], check=True
-        )
-        snapshot = subprocess.check_output(
-            ["test/snapshot-daemon.sh", str(root / "daemon")], text=True
-        ).strip()
-        os.environ["ALBEDO_TEST_DAEMON"] = snapshot
+    for test in ("report_test.py", "gateway_test.py"):
+        subprocess.run(["python3", f"test/perf/report/{test}"], check=True)
+    subprocess.run(
+        ["go", "-C", "cli", "build", "-o", "bin/albedo", "./cmd/albedo"], check=True
+    )
+    try:
+        sandbox = Sandbox.open(protected_pids=(os.getpid(), os.getppid()))
+    except IsolationError as error:
+        # Fail closed: model-controlled code never runs beside this uid's secrets.
+        raise SystemExit(f"perf isolation probe failed: {error}") from None
+    with (
+        tempfile.TemporaryDirectory(prefix="albedo-perf-ci-") as temporary,
+        tempfile.TemporaryDirectory(prefix="albedo-perf-snapshot-") as snapshot,
+    ):
+        root, shared = Path(temporary), Path(snapshot)
+        # perf-agent reads the snapshot; it holds compiled code only.
+        shared.chmod(0o755)
+        try:
+            measurement, live_status = measure(root, shared, sandbox)
+        finally:
+            sandbox.close()
         result_path = root / "results.json"
-        measurement = subprocess.run(
-            [
-                "python3",
-                "test/perf/run.py",
-                "--mode",
-                "replay",
-                "--runs",
-                "5",
-                "--out",
-                str(result_path),
-                "--baseline",
-                SITE + "/data/main/latest.json",
-            ]
-        )
-        if not result_path.exists():
-            raise SystemExit(measurement.returncode or 1)
         result = read_result(result_path)
-        live_status = observe(root)
         # Logs remain useful on fork PRs where no site can be published.
-        SCANNER.check(result, label="pipeline result")
         print(json.dumps(result, indent=2), flush=True)
         site = root / "site"
         data = site / "data/runs" / f"{result['commit']}.json"
@@ -84,9 +113,7 @@ def main():
         else:
             print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
         # Neither a successful deploy nor an unavailable publisher can hide red.
-        raise SystemExit(
-            measurement.returncode or (result["verdict"] != "pass") or publication
-        )
+        raise SystemExit(measurement or (result["verdict"] != "pass") or publication)
 
 
 if __name__ == "__main__":
