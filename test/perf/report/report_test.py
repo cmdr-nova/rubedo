@@ -11,12 +11,10 @@ from render import page, table, write_file
 class ReportTest(unittest.TestCase):
     def test_chart_json_cannot_close_its_script_element(self):
         attack = "</script><script>alert(1)</script>"
-        output = page(
-            attack, table(("name",), [(attack,)]), chart_data={"chart": attack}
-        )
+        output = page(attack, table(("name",), [(attack,)]), own={"commit": attack})
         self.assertNotIn(attack, output)
-        payload = output.split('id="trends">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(payload), {"chart": attack})
+        payload = output.split('id="run">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(payload), {"commit": attack})
         self.assertIn("&lt;/script&gt;", output)
 
     def test_secret_shaped_content_is_rejected_before_file_creation(self):

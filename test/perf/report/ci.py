@@ -8,10 +8,37 @@ import tempfile
 
 from isolation import IsolationError, Sandbox
 from live import observe
-from publish import SITE
-from render import SCANNER, build, read_result, write_file
+from records import Repo, is_main_push
+from render import SCANNER, build_run_site, read_result
 
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
+
+
+def git(*argv):
+    return subprocess.run(["git", *argv], capture_output=True, text=True)
+
+
+def baseline(shared, commit):
+    """The latest main-push record whose commit is an ancestor of this one."""
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        git("fetch", "--unshallow", "origin")
+    repo = Repo()
+    runs = sorted(
+        (run for run in repo.runs() if is_main_push(run) and run["commit"] != commit),
+        key=lambda run: (run["committedAt"], run["createdAt"]),
+        reverse=True,
+    )
+    for run in runs:
+        if git("merge-base", "--is-ancestor", run["commit"], commit).returncode == 0:
+            path = shared / "baseline.json"
+            data = repo.blob(run["result"])
+            SCANNER.check(data, label="baseline")
+            path.write_bytes(data)
+            path.chmod(0o644)
+            print(f"baseline: {run['commit']} ({run['site']})", flush=True)
+            return path
+    print("baseline: none recorded for an ancestor; budgets only", flush=True)
+    return None
 
 
 def measure(root, shared, sandbox):
@@ -25,6 +52,7 @@ def measure(root, shared, sandbox):
     )
     runner_env = {"ALBEDO_TEST_DAEMON": snapshot, "PERF_COMMIT": commit}
     output = sandbox.directory / "results.json"
+    base = baseline(shared, commit)
     replay = sandbox.run(
         [
             "python3",
@@ -35,8 +63,7 @@ def measure(root, shared, sandbox):
             "5",
             "--out",
             str(output),
-            "--baseline",
-            SITE + "/data/main/latest.json",
+            *(["--baseline", str(base)] if base else []),
         ],
         runner_env,
         timeout=3600,
@@ -80,23 +107,21 @@ def main():
         result = read_result(result_path)
         # Logs remain useful on fork PRs where no site can be published.
         print(json.dumps(result, indent=2), flush=True)
-        site = root / "site"
-        data = site / "data/runs" / f"{result['commit']}.json"
-        data.parent.mkdir(parents=True)
-        write_file(data, result_path.read_bytes())
-        status_path = site / f"data/live-status/{result['commit']}.json"
-        status_path.parent.mkdir(parents=True)
-        write_file(status_path, live_status.read_bytes())
         live_result = root / "live.json"
-        if live_result.exists():
-            live_data = site / f"data/live/{result['commit']}.json"
-            live_data.parent.mkdir(parents=True)
-            write_file(live_data, live_result.read_bytes())
-        build(site)
+        live = read_result(live_result) if live_result.exists() else None
+        # Render here too, so a page that cannot be built fails without secrets.
+        status = json.loads(live_status.read_text())
+        build_run_site(
+            root / "site",
+            result,
+            live,
+            status,
+            {"did": "", "collection": "", "rkey": "", "pds": None},
+        )
         publication = 0
         if os.environ.get("WISP_APP_PASSWORD"):
             publish_args = ["--live-status", str(live_status)]
-            if live_result.exists():
+            if live is not None:
                 publish_args.extend(["--live", str(live_result)])
             publication = subprocess.run(
                 [

@@ -195,3 +195,27 @@ footer {
     font-size: 18px;
   }
 }
+.status {
+  font: 12px/1.6 var(--mono);
+  color: var(--muted);
+}
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font: 12px/1.6 var(--mono);
+  color: var(--muted);
+}
+.picker select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+tr.worse td {
+  color: var(--danger);
+}

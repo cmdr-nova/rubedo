@@ -1,154 +1,121 @@
-"""Merge a measured run into the public site; retry publication, never measurement."""
+"""Publish one run: its record in okami.mom's repo, then its own site, once.
+
+No site is ever redeployed. The record (rkey = commit sha) is the store; every
+run's page reads all records at view time, so nothing is lost when runs race.
+"""
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import time
 import urllib.error
-import urllib.request
 
-from render import SCANNER, build, read_result, write_file
-
-SITE = "https://sites.wisp.place/okami.mom/albedo-perf"
+from records import COLLECTION, DID, Repo, http, site_url
+from render import SCANNER, build_run_site, read_result, summary
 
 
-def fetch(url):
-    request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=45) as response:
-        return response.read()
+def committed_at(commit):
+    return subprocess.check_output(
+        ["git", "show", "-s", "--format=%cI", commit], text=True
+    ).strip()
 
 
-def pull(directory):
-    command = [
-        "wispctl",
-        "pull",
-        "okami.mom",
-        "--site",
-        "albedo-perf",
-        "--path",
-        str(directory),
-        "--quiet",
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
-    if result.returncode == 0:
-        return
-    # Only an absent public site permits the first deploy to start empty.
+def deploy(directory, site, password):
     try:
-        fetch(SITE + "/index.html")
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return
-        raise
-    raise RuntimeError("site pull failed; refusing to replace existing site")
-
-
-def main_history(directory, result):
-    path = directory / "data/main/history.json"
-    history = json.loads(path.read_text()) if path.exists() else []
-    by_commit = {item["commit"]: item for item in history}
-    by_commit[result["commit"]] = {"commit": result["commit"], "gated": result["gated"]}
-    # A slower main pipeline must not replace a newer main baseline. Fetch full
-    # ancestry once, outside measurement, and order only first-parent commits.
-    shallow = (
-        subprocess.check_output(
-            ["git", "rev-parse", "--is-shallow-repository"], text=True
-        ).strip()
-        == "true"
-    )
-    command = ["git", "fetch", "origin", "main"]
-    if shallow:
-        command.append("--unshallow")
-    subprocess.run(command, check=True, timeout=180)
-    commits = subprocess.check_output(
-        ["git", "rev-list", "--first-parent", "--reverse", "origin/main"], text=True
-    ).splitlines()
-    if result["commit"] not in commits:
-        raise ValueError("main publication commit is not on origin/main")
-    history = [by_commit[sha] for sha in commits if sha in by_commit]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    SCANNER.write_json(path, history)
-    latest = directory / f"data/runs/{history[-1]['commit']}.json"
-    write_file(path.parent / "latest.json", latest.read_bytes())
+        deployment = subprocess.run(
+            [
+                "wispctl",
+                "deploy",
+                "okami.mom",
+                "--path",
+                str(directory),
+                "--site",
+                site,
+                "--password",
+                password,
+                "--yes",
+                "--quiet",
+            ],
+            timeout=600,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("wisp deploy timed out") from None
+    if deployment.returncode:
+        raise RuntimeError(f"wisp deploy exited {deployment.returncode}")
 
 
 def publish(result_path, live_path=None, live_status_path=None):
-    if not os.environ.get("WISP_APP_PASSWORD"):
-        print("publish skipped: WISP_APP_PASSWORD is unset")
-        return
+    """Record and deploy one run; return its site URL."""
+    password = os.environ["WISP_APP_PASSWORD"]
     result = read_result(result_path)
-    live = read_result(live_path) if live_path else None
-    if live and (live["commit"] != result["commit"] or live["mode"] != "live"):
-        raise ValueError("live result must belong to the replay commit")
     if result["mode"] != "replay":
-        raise ValueError("only replay results advance the report")
-    main = result["event"] == "push" and result["ref"] in ("main", "refs/heads/main")
-    with tempfile.TemporaryDirectory(prefix="albedo-perf-publish-") as scratch:
-        directory = Path(scratch) / "site"
-        for attempt in range(3):
-            if directory.exists():
-                shutil.rmtree(directory)
-            directory.mkdir()
-            pull(directory)
-            for existing in directory.rglob("*"):
-                if existing.is_file():
-                    SCANNER.check(existing.read_bytes(), label="pulled site file")
-            for mode, item in (("runs", result), ("live", live)):
-                if item is None:
-                    continue
-                path = directory / f"data/{mode}/{result['commit']}.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                SCANNER.write_json(path, item)
-            if live_status_path:
-                path = directory / f"data/live-status/{result['commit']}.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_file(path, Path(live_status_path).read_bytes())
-            if main:
-                main_history(directory, result)
-            build(directory)
-            try:
-                deployment = subprocess.run(
-                    [
-                        "wispctl",
-                        "deploy",
-                        "okami.mom",
-                        "--path",
-                        str(directory),
-                        "--site",
-                        "albedo-perf",
-                        "--password",
-                        os.environ["WISP_APP_PASSWORD"],
-                        "--yes",
-                        "--quiet",
-                    ],
-                    timeout=600,
-                )
-            except subprocess.TimeoutExpired:
-                raise RuntimeError("wisp deploy timed out") from None
-            if deployment.returncode:
-                raise RuntimeError(f"wisp deploy exited {deployment.returncode}")
-            expected = directory / f"data/runs/{result['commit']}.json"
-            try:
-                actual = json.loads(
-                    fetch(
-                        SITE + f"/data/runs/{result['commit']}.json?t={time.time_ns()}"
-                    )
-                )
-                if actual == json.loads(expected.read_text()):
-                    print(f"published {SITE}/runs/{result['commit']}/")
-                    return
-            except urllib.error.HTTPError as error:
-                if error.code != 404:
-                    raise
-            print(
-                f"publication verification missed run; merging again ({attempt + 1}/3)"
-            )
-        raise RuntimeError("publication lost to concurrent deploys after three merges")
+        raise ValueError("a run is published from its replay result")
+    live = read_result(live_path) if live_path else None
+    if live and live["commit"] != result["commit"]:
+        raise ValueError("live result must belong to the replay commit")
+    live_status = (
+        json.loads(Path(live_status_path).read_text()) if live_status_path else None
+    )
+    SCANNER.check(live_status, label="live status")
+    repo = Repo(password)
+    blobs = {"result": repo.upload(Path(result_path).read_bytes())}
+    if live_path:
+        blobs["live"] = repo.upload(Path(live_path).read_bytes())
+
+    def value(_rkey, site):
+        record = {
+            "commit": result["commit"],
+            "baseCommit": result["base_commit"] or "",
+            "event": result["event"],
+            "ref": result["ref"],
+            "verdict": result["verdict"],
+            "site": site,
+            "committedAt": committed_at(result["commit"]),
+            "createdAt": datetime.now(timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
+            # atproto records have no floats: numbers travel as JSON text.
+            "summary": json.dumps(summary(result), separators=(",", ":")),
+            "liveStatus": json.dumps(live_status or {}, separators=(",", ":")),
+            **blobs,
+        }
+        SCANNER.check(record, label="run record")
+        return record
+
+    rkey, site = repo.claim(result["commit"], value)
+    with tempfile.TemporaryDirectory(prefix="albedo-perf-site-") as scratch:
+        own = {"did": DID, "collection": COLLECTION, "rkey": rkey, "pds": repo.endpoint}
+        build_run_site(scratch, result, live, live_status, own)
+        try:
+            deploy(scratch, site, password)
+        except RuntimeError:
+            # An unreachable site must not stay listed as a published run.
+            repo.delete(rkey)
+            raise
+        expected = json.loads((Path(scratch) / "data/run.json").read_text())
+    url = site_url(site)
+    published = None
+    # A new site can take a few seconds to be served; this reads, never redeploys.
+    for _ in range(12):
+        try:
+            published = json.loads(http(url + "data/run.json"))
+            break
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise RuntimeError(
+                    f"{url} answered HTTP {error.code} after deploy"
+                ) from None
+            time.sleep(5)
+    if published != expected:
+        raise RuntimeError(f"{url} does not serve this run")
+    print(f"perf report: {url}", flush=True)
+    return url
 
 
 if __name__ == "__main__":

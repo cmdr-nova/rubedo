@@ -11,27 +11,27 @@ Fork PRs need no secrets. The daemon, CLI and kernels run model output, so `ci.p
 
 Live holds the key in a loopback gateway inside `ci.py` (the CI uid). It forwards only `GET /v1/models` and `POST /v1/chat/completions` to OpenRouter, replaces any Authorization header with the key, and refuses requests beyond 120 (half the admission threshold). Live runs only when `/api/v1/key` reports `free_model_daily_requests.remaining >= 240` (twice a full run's 120-request upper bound), with `cohere/north-mini-code:free` pinned and requests paced at 18 per minute. These constants live in `perf.yml`. A skipped or failed live run is recorded with its reason (event, unset key, quota, HTTP 429, model unavailable, gateway budget) and the upstream status counts; live never gates and is never retried. Bonsai is not reachable from spindle's microvm, whose network guard blocks private LAN, tailnet and host addresses, so bonsai measurements and recording refreshes run locally.
 
-The public site is `https://sites.wisp.place/okami.mom/albedo-perf`. Only push results from main advance `data/main/latest.json`. The main history follows first-parent commit order, so an older pipeline finishing late cannot move the baseline backwards. Branch and manual results get run pages without changing main.
+## where results live
+
+Every run (main push, PR, manual) is published once and never redeployed:
+
+- an atproto record in okami.mom's repo (collection `pet.nekomimi.albedo.perf.run`, rkey = the commit sha, `<sha>-2` and so on when a commit runs again). Records hold only strings and integers, because the atproto data model has no floats: `summary` is the JSON text of the gated numbers and per-scenario memory and wire values, and the full replay and live results.json files are blobs (`result`, `live`). `committedAt` orders main's history.
+- its own site, `albedo-perf-<sha7>` (same suffix as the rkey), at `https://sites.wisp.place/okami.mom/albedo-perf-<sha7>/`. CI logs the URL as `perf report: <url>`.
+
+`publish.py` uploads the blobs, claims the record (createRecord with an explicit rkey fails if it exists, so two runs never share a record or a site), renders the site, deploys it, and reads `data/run.json` back. If the deploy fails, the record is deleted, so no record points at a missing site. There is no shared index site and nothing is pulled.
+
+The gate's baseline is the latest main-push record whose commit is an ancestor of the commit under test (`git merge-base --is-ancestor`, after unshallowing the clone); `ci.py` fetches its `result` blob and passes it to `run.py --baseline`. With no such record, only budgets apply.
+
+Each run's page fetches every record at view time from the PDS's public `com.atproto.repo.listRecords` (CORS `*`, paged 100 at a time; the PDS comes from the DID document at plc.directory), so an old page compares against runs made after it. It shows main's trends to date with this run's budgets as dashed lines, and a picker that compares this run against any other run, defaulting to its baseline, with the change and change %. Charts use Apache ECharts 6.1.0 from jsDelivr, pinned with an SRI hash of `dist/echarts.min.js` taken from the npm tarball (verified against the registry's sha512); the canvas renderer, the built-in `default` and `dark` themes switched at runtime with `prefers-color-scheme`, dataZoom, and tooltips with exact bytes. The static tables on the page need no JavaScript.
 
 ## local publication
 
 Run inside the repository with `wispctl` on PATH and `WISP_APP_PASSWORD` in the environment:
 
 ```sh
-python3 test/perf/report/publish.py /path/to/replay-results.json
-python3 test/perf/report/publish.py /path/to/replay-results.json --live /path/to/live-results.json
+python3 test/perf/report/publish.py /path/to/replay-results.json [--live live.json] [--live-status status.json]
 ```
-
-Live and replay results must have the same commit. Live results never update the gate. `--live-status status.json` adds a live status record with `provider`, `model`, `status` and `reason`; CI writes it even when live is skipped. The publisher pulls the site, merges the run, regenerates its pages, deploys, and reads its run back over HTTPS. A lost deployment gets at most three pull-merge-deploy attempts. Pull errors abort unless the public site returns 404 (first deployment). Concurrent deployment verification cannot provide a transactional write: a deployment that starts later can still overwrite an earlier writer after its verification. A lost run must be republished from its retained JSON; measurements are not rerun.
-
-CI installs the pinned wispctl flake in `ci.py` only when publication is enabled. Refresh that pin deliberately when upgrading the publisher.
 
 ## preview
 
-`render.py SITE_DIRECTORY` rebuilds a previously pulled site offline. It reads `data/runs/<sha>.json`, optional `data/live/<sha>.json`, and main's `data/main/history.json` (an array of `{commit, gated}` summaries in commit order) and `latest.json`. It does not recompute metrics or verdicts. Each page keeps its numerical tables when the chart CDN is unavailable. Charts show up to 90 main commits; JSON and run pages retain the full history.
-
-```sh
-wispctl pull okami.mom --site albedo-perf --path /tmp/albedo-perf-site
-python3 test/perf/report/render.py /tmp/albedo-perf-site
-python3 -m http.server 8080 --directory /tmp/albedo-perf-site
-```
+`render.py SITE_DIRECTORY results.json [--live f] [--live-status f]` renders one run's site offline. `--did` and `--pds` point its page at another repo, for example a local mock PDS serving `listRecords`.
