@@ -174,7 +174,12 @@ def page_data(result, live, live_status):
         "event": result["event"],
         "verdict": result["verdict"],
         "gated": {
-            name: {k: m[k] for k in ("value", "noise", "baseline", "budget", "verdict")}
+            name: {
+                **{
+                    k: m[k] for k in ("value", "noise", "baseline", "budget", "verdict")
+                },
+                "singleSample": bool(m.get("single_sample")),
+            }
             for name, m in result["gated"].items()
         },
         "scenarios": {n: timeline(s) for n, s in result["scenarios"].items()},

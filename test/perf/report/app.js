@@ -121,15 +121,19 @@
 
   // A change counts when it clears three times the larger noise and 1%;
   // byte counts are exact (noise 0), so any change in them counts.
+  // One sample has no noise estimate, so it needs a 5% move to count.
+  const isSingle = (m) => Boolean(m?.singleSample || m?.single_sample);
   function change(key, mine, theirs) {
     if (!theirs || theirs.value == null) return null;
     const delta = mine.value - theirs.value;
     const pct = theirs.value ? delta / theirs.value : 0;
     const noise = 3 * Math.max(mine.noise ?? 0, theirs.noise ?? 0);
     const real =
-      noise === 0
-        ? delta !== 0
-        : Math.abs(delta) > noise && Math.abs(pct) >= 0.01;
+      isSingle(mine) || isSingle(theirs)
+        ? Math.abs(pct) >= 0.05
+        : noise === 0
+          ? delta !== 0
+          : Math.abs(delta) > noise && Math.abs(pct) >= 0.01;
     return { key, delta, pct, real, from: theirs.value, to: mine.value };
   }
 
@@ -245,13 +249,17 @@
       if (!metric) continue;
       const tile = el("article", "tile");
       const value = el("p", "value", size(metric.value));
-      value.title = `${exact(metric.value)} · noise ±${exact(metric.noise)}`;
+      value.title = isSingle(metric)
+        ? `${exact(metric.value)} · one run, no noise estimate`
+        : `${exact(metric.value)} · noise ±${exact(metric.noise)}`;
       tile.append(
         el("h3", null, name),
         delta(change(key, metric, otherMetric(key))),
         value,
         el("p", "meaning", meaning),
       );
+      if (isSingle(metric))
+        tile.append(el("p", "secondary", "one run, no noise estimate"));
       if (key === "retained_turn_beam") {
         const notes = el("div", "secondary");
         const process = run.gated.retained_turn_tree_uss;
