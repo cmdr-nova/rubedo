@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -199,19 +200,42 @@ def observe(root, sandbox, runner_env):
 
 
 def live_bonsai(root, sandbox, runner_env, base, token):
-    try:
-        model = first_model(base, token)
-    except urllib.error.HTTPError as error:
-        return {"status": "failed", "reason": f"bonsai models HTTP {error.code}"}
-    except (OSError, KeyError, IndexError, ValueError) as error:
-        return {
-            "status": "failed",
-            "reason": f"bonsai unavailable: {type(error).__name__}",
-        }
+    # Bonsai serves one caller at a time and answers 429 while busy, for example
+    # to another live run. Wait for it before starting; never once started.
+    deadline = time.monotonic() + int(os.environ["PERF_BONSAI_WAIT_SECONDS"])
+    while True:
+        try:
+            model = first_model(base, token)
+            break
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code != 429:
+                return {
+                    "status": "failed",
+                    "reason": f"bonsai models HTTP {error.code}",
+                }
+            if time.monotonic() >= deadline:
+                return {"reason": "bonsai busy"}
+            print("bonsai busy; waiting 30 s", flush=True)
+            time.sleep(30)
+        except (OSError, KeyError, IndexError, ValueError) as error:
+            return {
+                "status": "failed",
+                "reason": f"bonsai unavailable: {type(error).__name__}",
+            }
     rate = os.environ["PERF_BONSAI_RATE"]
     budget = int(os.environ["PERF_LIVE_MAX_REQUESTS"])
     outcome = run_live(
-        root, sandbox, runner_env, "bonsai", base, token, model, rate, budget
+        root,
+        sandbox,
+        runner_env,
+        "bonsai",
+        base,
+        token,
+        model,
+        rate,
+        budget,
+        concurrency=1,
     )
     return {"model": model, **outcome}
 

@@ -20,6 +20,9 @@ environment:
   PERF_LIVE_RATE: "18"
   # ci.klbr.net/bonsai rate-limits about 30 requests a minute.
   PERF_BONSAI_RATE: "25"
+  # Wait up to 12 minutes for bonsai to be free before starting, so a live run
+  # (about 21 minutes) still ends inside spindle's 40-minute limit.
+  PERF_BONSAI_WAIT_SECONDS: "720"
   # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
   # download short ("Transferred a partial file", "Requested range was not
   # delivered"), Nix moves on to the next cache instead of failing the build.

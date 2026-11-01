@@ -13,6 +13,10 @@ import unittest
 import urllib.error
 import urllib.request
 
+import os
+from unittest import mock
+
+import live
 from live import Gateway
 
 
@@ -121,6 +125,70 @@ class GatewayTest(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual((len(self.upstream.seen), self.upstream.peak), (3, 1))
+
+
+class BusyModels:
+    """A /models route that answers 429 a given number of times, then 200."""
+
+    def __init__(self, busy):
+        self.calls = 0
+        models = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                models.calls += 1
+                ready = models.calls > busy
+                body = json.dumps({"data": [{"id": "bonsai-2-27b"}]}).encode()
+                self.send_response(200 if ready else 429)
+                self.send_header("Content-Length", str(len(body) if ready else 0))
+                self.end_headers()
+                if ready:
+                    self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+
+
+class BonsaiWaitTest(unittest.TestCase):
+    """Two live runs at once must not turn the second into a failed run."""
+
+    def live(self, busy, wait_seconds):
+        models = BusyModels(busy)
+        self.addCleanup(models.server.shutdown)
+        env = {
+            "PERF_BONSAI_WAIT_SECONDS": str(wait_seconds),
+            "PERF_BONSAI_RATE": "25",
+            "PERF_LIVE_MAX_REQUESTS": "250",
+        }
+        clock = iter(range(0, 100000, 30))
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(live.time, "sleep"),
+            mock.patch.object(live.time, "monotonic", lambda: next(clock)),
+            mock.patch.object(
+                live, "run_live", return_value={"status": "complete"}
+            ) as ran,
+        ):
+            outcome = live.live_bonsai(None, None, {}, models.base, "token")
+        return outcome, ran, models
+
+    def test_waits_while_busy_then_runs(self):
+        outcome, ran, models = self.live(busy=3, wait_seconds=720)
+        self.assertEqual(outcome, {"model": "bonsai-2-27b", "status": "complete"})
+        self.assertEqual(models.calls, 4)
+        self.assertEqual(ran.call_args.kwargs["concurrency"], 1)
+
+    def test_skips_when_bonsai_never_frees(self):
+        outcome, ran, _ = self.live(busy=10**6, wait_seconds=720)
+        self.assertEqual(outcome, {"reason": "bonsai busy"})
+        ran.assert_not_called()
 
 
 if __name__ == "__main__":
