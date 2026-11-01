@@ -98,11 +98,34 @@ def size(value):
 
 def median_observation(scenario):
     """The run whose final memory is the median, so its timeline is typical."""
-    runs = scenario["observations"]
+    runs = [o for o in scenario.get("observations", []) if o.get("checkpoints")]
+    if not runs:
+        return {"checkpoints": [], "turns": []}
     finals = sorted(
         range(len(runs)), key=lambda i: runs[i]["checkpoints"][-1]["tree_pss"]
     )
     return runs[finals[len(finals) // 2]]
+
+
+def median(value):
+    """A plain number, or the median of a {median, mad, samples} distribution."""
+    return value.get("median") if isinstance(value, dict) else value
+
+
+def pool_report(pool):
+    """The pool scenario's warm pool and the first and adopted kernel."""
+    if not pool:
+        return None
+    kernels = {
+        name: {
+            "kinds": sorted(set(pool[name].get("kinds", []))),
+            "uss": median(pool[name].get("uss")),
+            "pss": median(pool[name].get("pss")),
+        }
+        for name in ("first_kernel", "adopted_kernel")
+        if name in pool
+    }
+    return {"warmPss": median(pool.get("warm_pss")), **kernels}
 
 
 def timeline(scenario):
@@ -113,13 +136,15 @@ def timeline(scenario):
             {"label": c["label"], "count": c["count"], "memory": c["tree_pss"]}
             for c in observation["checkpoints"]
         ],
-        "peaks": [t["peak_tree_pss"] for t in observation["turns"]],
+        "peaks": [t["peak_tree_pss"] for t in observation.get("turns", [])],
         "requests": [
-            {"sent": r["sent"], "received": r["received"]} for r in scenario["requests"]
+            {"sent": r["sent"], "received": r["received"]}
+            for r in scenario.get("requests", [])
         ],
-        "wire": scenario["wire"],
-        "memory": {m: v["median"] for m, v in scenario["memory"].items()},
-        "wallMs": scenario["wall_ms"].get("median"),
+        "wire": scenario.get("wire", {}),
+        "memory": {m: v["median"] for m, v in scenario.get("memory", {}).items()},
+        "wallMs": scenario.get("wall_ms", {}).get("median"),
+        "pool": pool_report(scenario.get("pool")),
     }
 
 

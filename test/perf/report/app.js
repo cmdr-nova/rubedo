@@ -23,9 +23,9 @@
       "what each extra idle session costs",
     ],
     [
-      "retained_turn_tree_pss",
+      "retained_turn_beam",
       "Memory kept per turn",
-      "what each turn leaves behind after warm-up",
+      "BEAM memory each turn leaves after warm-up (leak gate)",
     ],
     [
       "turn_peak_tree_pss",
@@ -42,13 +42,29 @@
       "Sent to open a long session",
       "what a client downloads to open the long conversation",
     ],
+    [
+      "kernel_rest_uss",
+      "Python kernel at rest",
+      "an idle kernel's own memory (USS)",
+    ],
+    [
+      "kernel_cell_slope",
+      "Kept per cell",
+      "kernel memory each Python cell leaves behind",
+    ],
+    [
+      "kernel_pool_pss",
+      "Kernel pool at rest",
+      "pre-started kernels waiting: zygote and spares",
+    ],
   ];
   const NAMES = Object.fromEntries([
     ...TILES.map(([key, name]) => [key, name]),
     ["idle_session_beam", "BEAM memory per idle session"],
-    ["retained_turn_beam", "BEAM memory kept per turn"],
+    ["retained_turn_tree_pss", "Process memory per turn"],
     ["request_bytes_slope", "Request growth per turn"],
   ]);
+
   const SCENARIOS = {
     boot: ["Start the daemon", "empty, then one idle session"],
     chat: ["Short chat", "5 turns in one session"],
@@ -64,6 +80,11 @@
     agents: [
       "A session with 3 helpers",
       "spawns 3 agents that each answer once",
+    ],
+    kernel: ["Python kernel", "one session running cells in its kernel"],
+    pool: [
+      "Kernel pool",
+      "warm pool, then a session's first kernel and an adopted one",
     ],
   };
 
@@ -235,14 +256,28 @@
         value,
         el("p", "meaning", meaning),
       );
-      if (key === "retained_turn_tree_pss" && run.warmup) {
-        const warm = el(
-          "p",
-          "secondary",
-          `+${size(run.warmup.memory)} one-time warm-up`,
-        );
-        warm.title = `memory after the first ${run.warmup.turns} turns minus before the first: ${exact(run.warmup.memory)}, not gated`;
-        tile.append(warm);
+      if (key === "retained_turn_beam") {
+        const notes = el("div", "secondary");
+        const process = run.gated.retained_turn_tree_pss;
+        if (process) {
+          const line = el(
+            "p",
+            null,
+            `process memory ${size(process.value)} per turn`,
+          );
+          line.title = `${exact(process.value)} per turn, includes SQLite cache warm-up`;
+          notes.append(line);
+        }
+        if (run.warmup) {
+          const warm = el(
+            "p",
+            null,
+            `+${size(run.warmup.memory)} one-time warm-up`,
+          );
+          warm.title = `memory after the first ${run.warmup.turns} turns minus before the first: ${exact(run.warmup.memory)}, not gated`;
+          notes.append(warm);
+        }
+        if (notes.childElementCount) tile.append(notes);
       }
       if (metric.budget) {
         const used = Math.min(1, metric.value / metric.budget);
@@ -354,6 +389,92 @@
     return point.label || `${index}`;
   }
 
+  function memoryChart(card, scenario, title, name) {
+    const memory = el("div", "plot");
+    memory.setAttribute("role", "img");
+    memory.setAttribute("aria-label", `${title}: memory after each step`);
+    card.append(
+      el(
+        "p",
+        "plot-title",
+        "Memory after each step, and the peak while it ran",
+      ),
+      memory,
+    );
+    const points = scenario.checkpoints;
+    const labels = points.map((p, i) => checkpointLabel(name, p, i));
+    let turn = 0;
+    // Each peak floats from the level before its turn to the highest point.
+    const before = points.map((p, i) =>
+      p.label === "turn" && i > 0 ? points[i - 1].memory : null,
+    );
+    const rise = points.map((p, i) =>
+      before[i] == null ? null : (scenario.peaks[turn++] ?? null),
+    );
+    requestAnimationFrame(() =>
+      chart(memory, {
+        grid: { left: 4, right: 8, top: 12, bottom: 4, containLabel: true },
+        tooltip: {
+          trigger: "axis",
+          formatter: (items) => {
+            const i = items[0].dataIndex;
+            const lines = [
+              `<b>${labels[i]}</b>`,
+              `kept: ${size(points[i].memory)}`,
+            ];
+            if (rise[i] != null)
+              lines.push(
+                `peak while running: ${size(before[i] + rise[i])} (+${size(rise[i])})`,
+              );
+            return lines.join("<br>");
+          },
+        },
+        xAxis: {
+          type: "category",
+          data: labels,
+          axisTick: { show: false },
+          axisLabel: { hideOverlap: true },
+        },
+        yAxis: {
+          type: "value",
+          scale: true,
+          splitNumber: 3,
+          axisLabel: { formatter: tick },
+        },
+        series: [
+          {
+            type: "bar",
+            stack: "peak",
+            data: before,
+            itemStyle: { color: "transparent" },
+            barMaxWidth: 8,
+            silent: true,
+          },
+          {
+            name: "peak while running",
+            type: "bar",
+            stack: "peak",
+            data: rise,
+            barMaxWidth: 8,
+            itemStyle: {
+              color: color("--accent"),
+              opacity: 0.22,
+              borderRadius: 2,
+            },
+          },
+          {
+            name: "kept after it settled",
+            type: "line",
+            data: points.map((p) => p.memory),
+            symbolSize: points.length > 12 ? 0 : 5,
+            lineStyle: { color: color("--accent"), width: 2 },
+            itemStyle: { color: color("--accent") },
+          },
+        ],
+      }),
+    );
+  }
+
   function scenarios() {
     const data = state.mode === "live" && run.live ? run.live : run.scenarios;
     const root = $("scenarios");
@@ -365,102 +486,32 @@
       const heading = el("div");
       heading.append(el("h3", null, title), el("p", "meaning", about));
       const facts = el("dl", "facts");
-      const kept = scenario.checkpoints.at(-1).memory;
-      for (const [label, value] of [
-        ["memory at end", size(kept)],
-        ["sent to model", size(scenario.wire.provider_sent ?? 0)],
-        [
-          "took",
-          scenario.wallMs ? `${(scenario.wallMs / 1000).toFixed(1)} s` : "–",
-        ],
-      ])
+      const factRows = [];
+      const kept = scenario.checkpoints.at(-1)?.memory;
+      if (kept != null) factRows.push(["memory at end", size(kept)]);
+      const pool = scenario.pool;
+      if (pool?.warmPss != null) factRows.push(["warm pool", size(pool.warmPss)]);
+      for (const [key, label] of [
+        ["first_kernel", "first kernel"],
+        ["adopted_kernel", "adopted kernel"],
+      ]) {
+        const k = pool?.[key];
+        if (k?.uss != null)
+          factRows.push([
+            `${label}${k.kinds.length ? ` (${k.kinds.join(", ")})` : ""}`,
+            size(k.uss),
+          ]);
+      }
+      if (scenario.wire.provider_sent)
+        factRows.push(["sent to model", size(scenario.wire.provider_sent)]);
+      if (scenario.wallMs)
+        factRows.push(["took", `${(scenario.wallMs / 1000).toFixed(1)} s`]);
+      for (const [label, value] of factRows)
         facts.append(el("dt", null, label), el("dd", null, value));
       head.append(heading, facts);
       card.append(head);
 
-      const memory = el("div", "plot");
-      memory.setAttribute("role", "img");
-      memory.setAttribute("aria-label", `${title}: memory after each step`);
-      card.append(
-        el(
-          "p",
-          "plot-title",
-          "Memory after each step, and the peak while it ran",
-        ),
-        memory,
-      );
-      const points = scenario.checkpoints;
-      const labels = points.map((p, i) => checkpointLabel(name, p, i));
-      let turn = 0;
-      // Each peak floats from the level before its turn to the highest point.
-      const before = points.map((p, i) =>
-        p.label === "turn" && i > 0 ? points[i - 1].memory : null,
-      );
-      const rise = points.map((p, i) =>
-        before[i] == null ? null : (scenario.peaks[turn++] ?? null),
-      );
-      requestAnimationFrame(() =>
-        chart(memory, {
-          grid: { left: 4, right: 8, top: 12, bottom: 4, containLabel: true },
-          tooltip: {
-            trigger: "axis",
-            formatter: (items) => {
-              const i = items[0].dataIndex;
-              const lines = [
-                `<b>${labels[i]}</b>`,
-                `kept: ${size(points[i].memory)}`,
-              ];
-              if (rise[i] != null)
-                lines.push(
-                  `peak while running: ${size(before[i] + rise[i])} (+${size(rise[i])})`,
-                );
-              return lines.join("<br>");
-            },
-          },
-          xAxis: {
-            type: "category",
-            data: labels,
-            axisTick: { show: false },
-            axisLabel: { hideOverlap: true },
-          },
-          yAxis: {
-            type: "value",
-            scale: true,
-            splitNumber: 3,
-            axisLabel: { formatter: tick },
-          },
-          series: [
-            {
-              type: "bar",
-              stack: "peak",
-              data: before,
-              itemStyle: { color: "transparent" },
-              barMaxWidth: 8,
-              silent: true,
-            },
-            {
-              name: "peak while running",
-              type: "bar",
-              stack: "peak",
-              data: rise,
-              barMaxWidth: 8,
-              itemStyle: {
-                color: color("--accent"),
-                opacity: 0.22,
-                borderRadius: 2,
-              },
-            },
-            {
-              name: "kept after it settled",
-              type: "line",
-              data: points.map((p) => p.memory),
-              symbolSize: points.length > 12 ? 0 : 5,
-              lineStyle: { color: color("--accent"), width: 2 },
-              itemStyle: { color: color("--accent") },
-            },
-          ],
-        }),
-      );
+      if (scenario.checkpoints.length) memoryChart(card, scenario, title, name);
 
       if (scenario.requests.length) {
         const bytes = el("div", "plot plot-short");
@@ -592,7 +643,7 @@
       return;
     }
     tabs.hidden = false;
-    for (const [key, name] of TILES) {
+    for (const [key, name] of TILES.filter(([key]) => run.gated[key])) {
       const tab = el("button", null, name);
       tab.type = "button";
       tab.setAttribute("role", "tab");
