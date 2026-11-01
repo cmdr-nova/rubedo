@@ -4,6 +4,7 @@ package localdaemon
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 )
@@ -19,3 +20,7 @@ func tryLauncherLock(*os.File) (bool, error) {
 	return false, errors.New("local daemon launch requires a platform with advisory file locks")
 }
 func endpointGone(error) bool { return false }
+
+func handOver(*exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) { return nil, nil, false }
+
+func startStandby(LocalOptions) {}

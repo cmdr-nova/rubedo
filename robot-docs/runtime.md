@@ -103,6 +103,59 @@ to match. Polling and HTTP probe budgets remain unchanged.
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.
 
+## standby
+
+A sealed build boots from a standby when one is waiting: a VM the CLI started
+with the daemon's own launcher and arguments, holding the dependency apps and
+the code a ready daemon has loaded (`priv/ready-modules.txt` and
+`priv/boot-modules.txt`, both written by `test/manual/record_boot_modules.py`).
+It waits in `albedo_standby:wait/0`, which `albedo.main` calls before
+`server.main`. Until a CLI hands it a home it opens no storage, binds no TCP
+port, holds no lock and writes no `daemon.json`. Nothing it runs before the
+handover may read HOME, ALBEDO_HOME or other user settings; loading a module
+runs none of its code.
+
+Standbys live in `ALBEDO_STANDBY_DIR`, else `$XDG_RUNTIME_DIR/albedo-standby`,
+else `$TMPDIR/albedo-standby-<uid>`. The CLI creates it 0700, and the CLI and
+the standby both refuse it when it is not this user's alone; that mode is the
+access check, so there is no peer-credential check. Each build has
+`<digest prefix>.json` (pid, digest, socket), `<digest prefix>-<pid>.sock`, and
+`<digest prefix>-<pid>.log` with the standby's output before a handover. A
+checkout's build has no `.build-digest` and never uses one.
+
+After a successful launch or attach the CLI starts one standby unless the
+record names a live process: `ALBEDO_STANDBY_SERVE` names the directory,
+`ALBEDO_STANDBY_ENV` carries the environment it was started with, and its
+stdout and stderr are a pipe whose read end it gets as fd 3. It writes its
+record before loading; a CLI that arrives meanwhile boots cold. It exits after
+`ALBEDO_STANDBY_IDLE` seconds (600) without a handover, and with
+`ALBEDO_PARENT_PID` when that is set. `ALBEDO_STANDBY=0` turns standbys off in
+the CLI.
+
+The launching CLI, holding `launcher.lock`, connects within 50 ms and sends a
+4-byte length, a JSON request (digest, open-file limit, working directory,
+environment) and `daemon.log`'s descriptor (SCM_RIGHTS). The standby removes
+its socket and record on accept, so a second CLI boots cold. It refuses, and
+exits, when the digest differs, when the CLI's soft `RLIMIT_NOFILE` is not the
+VM's `max_fds` (port programs keep the limit the VM started with), when an
+`ERL_*` variable differs from its start, or when `ALBEDO_INSPECT` is set and
+HOME is not the VM's `-home` (distribution reads its cookie file there). The CLI
+then boots cold. Otherwise it rebuilds the environment the launcher would have
+made from the CLI's (variables the launcher added stay, a prefix it put on one,
+such as a wrapper's PATH, goes on the new value), changes directory, answers
+`ok`, and on `go` returns into `server.main`, which runs from `defaults()` as in
+a cold boot. The VM keeps the stdio it started with, which port programs
+inherit, so a relay copies that pipe to the handed-over log;
+`albedo_standby:flush/0` runs before the daemon halts. The CLI holds the
+connection until the daemon is ready: its end means the daemon exited, and a
+refused home sends `exit 75` first.
+
+One standby serves one boot: it becomes that daemon, and the CLI starts the
+next one after the launch. Boots closer together than a standby takes to load
+(the e2e suite's parallel lanes) mostly start cold. An idle standby takes about
+41 MB on macOS. It moves a boot's VM start and code loading off the launch, not
+off the machine.
+
 ## sealed build identity
 
 An immutable application may carry `.build-digest` beside `ebin` and `priv`,

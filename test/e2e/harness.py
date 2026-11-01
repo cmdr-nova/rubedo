@@ -78,6 +78,10 @@ scratch.claim("e2e")
 # A test daemon needs two schedulers, and busy-waiting ones make every boot
 # pin all cores of the machine.
 TEST_VM_FLAGS = "+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none"
+# The standbys this run's CLIs start (robot-docs/runtime.md, "standby") live
+# here, never shared with another run, and shutdown() stops them. Short, for
+# the socket path limit.
+STANDBY_DIR = Path(tempfile.mkdtemp(prefix="albedo-standby-", dir="/tmp"))
 # Credentials a provider reads from the environment. The daemon must not see
 # the developer's, or a catalog reload reaches the live provider.
 PROVIDER_ENVIRONMENT = ("ALIBABA_API_KEY", "DASHSCOPE_API_KEY", "ALIBABA_BASE_URL")
@@ -249,6 +253,7 @@ class Daemon:
             ALBEDO_ROOT=str(ROOT),
             ALBEDO_NO_BROWSER="1",
             ALBEDO_PARENT_PID=str(os.getpid()),
+            ALBEDO_STANDBY_DIR=str(STANDBY_DIR),
             ERL_FLAGS=TEST_VM_FLAGS,
             # Test daemons do not need the package-upgrade safety preload; the
             # daemon preload test removes this opt-out before it boots.
@@ -824,7 +829,24 @@ def shutdown():
         daemon.kill()
     for daemon in list(_daemons):
         daemon.shutdown()
+    stop_standbys()
     fake_provider.close()
+
+
+def stop_standbys():
+    """Kill the run's standbys; each would also end with this process."""
+    for record in STANDBY_DIR.glob("*.json"):
+        try:
+            pid = json.loads(record.read_text())["pid"]
+            command = subprocess.run(
+                ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True
+            ).stdout
+            # A record of a standby that died unannounced may name a reused pid.
+            if "albedo@@main" in command:
+                os.kill(pid, signal.SIGKILL)
+        except (OSError, ValueError, KeyError):
+            pass
+    shutil.rmtree(STANDBY_DIR, ignore_errors=True)
 
 
 atexit.register(shutdown)

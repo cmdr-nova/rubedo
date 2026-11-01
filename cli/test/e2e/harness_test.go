@@ -301,6 +301,8 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 		"ALBEDO_IDLE_SECONDS=10",
 		"ALBEDO_KERNEL_GRACE_SECONDS=20",
 		"ALBEDO_PRELOAD=0",
+		// One daemon serves the whole suite; a standby would only idle.
+		"ALBEDO_STANDBY=0",
 		// Two schedulers keep a booting test VM from pinning every core.
 		"ERL_FLAGS=+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none",
 	)

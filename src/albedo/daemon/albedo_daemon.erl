@@ -24,6 +24,8 @@ defaults() ->
 
 refuse_home(Home) ->
     io:format(standard_error, "storage is in use by another albedo daemon or maintenance command for ALBEDO_HOME=~ts~n", [Home]),
+    albedo_standby:flush(),
+    albedo_standby:exiting(75),
     erlang:halt(75).
 
 %% A loopback port nothing listens on, which the OS just picked.
@@ -206,6 +208,7 @@ shutdown() ->
     _ = try supervisor:terminate_child(os_mon_sup, cpu_sup) catch exit:_ -> ok end,
     _ = [logger_std_h:filesync(Id)
          || #{id := Id, module := logger_std_h} <- logger:get_handler_config()],
+    albedo_standby:flush(),
     erlang:halt(0).
 
 %% Keeps the home lock connection reachable; a collected connection closes and

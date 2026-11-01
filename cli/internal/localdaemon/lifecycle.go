@@ -159,6 +159,9 @@ func AttachOrLaunch(ctx context.Context, options LocalOptions, snapshot daemon.C
 	if err != nil && restartingEndpoint(err) {
 		return Launch(ctx, options)
 	}
+	if err == nil {
+		startStandby(options)
+	}
 	return connection, err
 }
 
@@ -245,7 +248,7 @@ func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*e
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "ALBEDO_API_KEY", "ALBEDO_MODEL", "ALBEDO_BASE_URL", "ALBEDO_PROTOCOL", "ALBEDO_HOME":
+		case "ALBEDO_API_KEY", "ALBEDO_MODEL", "ALBEDO_BASE_URL", "ALBEDO_PROTOCOL", "ALBEDO_HOME", "ALBEDO_STANDBY_SERVE", "ALBEDO_STANDBY_ENV":
 		default:
 			cmd.Env = append(cmd.Env, entry)
 		}
@@ -347,7 +350,16 @@ func Upgrade(parent context.Context, options LocalOptions, approved daemon.Conne
 	return launchLocal(parent, options, &approved)
 }
 
+// launchLocal leaves a standby for the next launch behind every success.
 func launchLocal(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
+	connection, err := launchHome(parent, options, approved)
+	if err == nil {
+		startStandby(options)
+	}
+	return connection, err
+}
+
+func launchHome(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
 	lockCtx, cancelLock := context.WithTimeout(parent, startupDelay(startupLimit))
 	defer cancelLock()
 	if err := parent.Err(); err != nil {
@@ -445,13 +457,20 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 		logFile.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	// A standby of this build becomes the daemon; anything else boots cold.
+	handover, exited, warm := handOver(cmd, logFile)
+	if warm {
+		defer handover.Close()
+	} else if err := cmd.Start(); err != nil {
 		logFile.Close()
 		return nil, err
 	}
 	logFile.Close()
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	if !warm {
+		started := make(chan error, 1)
+		go func() { started <- cmd.Wait() }()
+		exited = started
+	}
 	contended := false
 	progress := watchStartup(options.HomeDir)
 	progress.logSize = logStart
@@ -472,8 +491,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 		select {
 		case waitErr := <-exited:
 			exited = nil
-			var exit *exec.ExitError
-			if errors.As(waitErr, &exit) && exit.ExitCode() == 75 {
+			if exitStatus(waitErr) == 75 {
 				contended = true
 			} else {
 				return nil, &LocalError{Kind: StartupFailed, HomeDir: options.HomeDir, Cause: startupExitError(waitErr, logPath, logStart, options.ProjectRoot)}
@@ -489,6 +507,27 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 			}
 		}
 	}
+}
+
+// standbyExit is a handed-over daemon's end, as its handover socket reports it.
+type standbyExit struct{ status int }
+
+func (e *standbyExit) Error() string {
+	if e.status < 0 {
+		return "daemon closed its handover connection"
+	}
+	return fmt.Sprintf("exit status %d", e.status)
+}
+
+// exitStatus is a launched daemon's exit status, or -1 when it is unknown.
+func exitStatus(err error) int {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exit.ExitCode()
+	}
+	if exit, ok := errors.AsType[*standbyExit](err); ok {
+		return exit.status
+	}
+	return -1
 }
 
 func startupWaitError(home, logPath string, contended bool, reason string) error {

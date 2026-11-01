@@ -43,7 +43,7 @@ Test placement (expanded rules in `.agents/skills/writing-tests/SKILL.md`): the 
 
 ### Private daemons
 
-An experiment, eval or reproduction that needs a second daemon starts it with its own `ALBEDO_HOME` and an `ALBEDO_DAEMON` copy from `test/snapshot-daemon.sh`, and must not leave it running: the CLI starts the daemon detached, so it outlives the command. Set `ALBEDO_PARENT_PID` to the pid of the process that owns the run (the eval script, not the CLI, which exits at once) and the daemon stops when that process does; the e2e harnesses do this for their runners. End the run with `albedo daemon --stop` under the same environment, and check `ps` for daemons whose environment names your home before you report done.
+An experiment, eval or reproduction that needs a second daemon starts it with its own `ALBEDO_HOME` and an `ALBEDO_DAEMON` copy from `test/snapshot-daemon.sh`, and must not leave it running: the CLI starts the daemon detached, so it outlives the command. Set `ALBEDO_PARENT_PID` to the pid of the process that owns the run (the eval script, not the CLI, which exits at once) and the daemon stops when that process does; the e2e harnesses do this for their runners. A sealed `ALBEDO_DAEMON` also gets a standby VM after each launch (robot-docs/runtime.md, "standby"): point `ALBEDO_STANDBY_DIR` at a short directory of your own, or set `ALBEDO_STANDBY=0`; it too ends with `ALBEDO_PARENT_PID`. End the run with `albedo daemon --stop` under the same environment, and check `ps` for daemons whose environment names your home before you report done.
 
 ### Looking at UI changes
 

@@ -1,7 +1,9 @@
-"""Record modules a first text turn loads for the daemon's background code warm.
+"""Record modules a ready daemon has loaded, for standbys, and those a first
+text turn loads after that, for the daemon's background code warm.
 
 Run with nix develop -c python3 test/manual/record_boot_modules.py. Uses a private
-fake-provider daemon, no credentials or Python kernel; writes priv/boot-modules.txt.
+fake-provider daemon, no credentials or Python kernel; writes
+priv/ready-modules.txt and priv/boot-modules.txt.
 """
 
 from __future__ import annotations
@@ -32,7 +34,8 @@ def loaded(app):
 
 def record(protocol):
     daemon = Daemon("boot-modules")
-    daemon.env.update(ALBEDO_INSPECT="1", ALBEDO_PRELOAD="0")
+    # A standby would have loaded more than the boot itself does.
+    daemon.env.update(ALBEDO_INSPECT="1", ALBEDO_PRELOAD="0", ALBEDO_STANDBY="0")
     try:
         daemon.boot()
         before = loaded(
@@ -47,7 +50,7 @@ def record(protocol):
             session = app.session()
             app.prompt(session, "hello").close()
             app.idle(session)
-            return loaded(app) - before
+            return before, loaded(app) - before
     finally:
         daemon.shutdown()
         remaining = [
@@ -64,11 +67,17 @@ def record(protocol):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "priv/boot-modules.txt")
+    parser.add_argument("--ready", type=Path, default=ROOT / "priv/ready-modules.txt")
     args = parser.parse_args()
     harness.snapshot_daemon()
-    modules = sorted(record("chat_completions") | record("responses"))
-    args.output.write_text("\n".join(modules) + "\n")
-    print(f"{len(modules)} modules written to {args.output}")
+    chat_ready, chat_turn = record("chat_completions")
+    responses_ready, responses_turn = record("responses")
+    for path, modules in (
+        (args.ready, chat_ready | responses_ready),
+        (args.output, chat_turn | responses_turn),
+    ):
+        path.write_text("\n".join(sorted(modules)) + "\n")
+        print(f"{len(modules)} modules written to {path}")
 
 
 if __name__ == "__main__":
