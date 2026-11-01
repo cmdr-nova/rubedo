@@ -341,7 +341,7 @@ zygote_loop(Owner, Watch, Port, Path) ->
         {'DOWN', Watch, process, Owner, _} -> ok;
         {Port, eof} -> ok;
         {Port, {data, _}} -> zygote_loop(Owner, Watch, Port, Path)
-    after ?ZYGOTE_IDLE_MS -> ok
+    after albedo_clock:delay(?ZYGOTE_IDLE_MS) -> ok
     end.
 
 warm_launch(S = #{fallback := true}, Launch) when map_get(spare, S) =:= none ->
