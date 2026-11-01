@@ -429,6 +429,17 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.assertEqual(len(parents), 1, parents)
         self.assertNotIn(None, parents, "a spare was started without the zygote")
 
+    # exclusive: boots with the zygote on and a scaled clock
+    @exclusive
+    def test_zygote_exits_after_a_scaled_idle_minute(self):
+        # At scale 6 its minute without a fork is 10 s; unscaled it would
+        # outlive the 40 s wait.
+        self.boot(zygote="1", scale="6")
+        [spare] = self.ready()
+        zygote = self.zygote_of(spare)
+        self.assertIsNotNone(zygote, "the spare was not forked by a zygote")
+        wait_until(lambda: not alive(zygote), 40, "the idle zygote outlived its minute")
+
     # exclusive: boots with the zygote on
     @exclusive
     def test_opens_past_the_spares_fork_from_the_zygote(self):
