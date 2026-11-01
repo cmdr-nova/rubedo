@@ -33,6 +33,7 @@ from harness import (
     operation_id,
     python,
     release_fifo,
+    stored_with,
     text,
     wait_until,
 )
@@ -177,15 +178,6 @@ def wait_until_file(path, timeout):
             return path.read_text()
         time.sleep(0.05)
     raise AssertionError(f"{path} was not written")
-
-
-def holds(path, needle):
-    """Whether a readable file contains `needle`. Credential backups are
-    0000, so nothing else can read them either."""
-    try:
-        return path.is_file() and needle in path.read_bytes()
-    except PermissionError:
-        return False
 
 
 def overlay_server(root):
@@ -1556,14 +1548,7 @@ class AcpMcpTests(AcpSessionCase):
             "MCP request failed", json.dumps(self.provider.requests[1]["request"])
         )
         self.app.idle(session)
-        self.assertEqual(
-            [
-                str(path)
-                for path in self.app.home.rglob("*")
-                if holds(path, SECRET.encode())
-            ],
-            [],
-        )
+        self.assertEqual(stored_with(self.app.home, SECRET), [])
 
 
 @exclusive

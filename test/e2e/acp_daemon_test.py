@@ -23,6 +23,7 @@ from harness import (
     latest_user,
     operation_id,
     python,
+    stored_with,
     text,
     wait_until,
 )
@@ -117,19 +118,6 @@ class AcpClient:
 def session_read(app, session_id):
     with app.api(f"/sessions/{session_id}?tail=0") as response:
         return json.load(response)
-
-
-def stored_with(home, value):
-    """Files under the daemon's home that hold `value`. Unreadable files
-    (credential backups are 0000) cannot leak to another reader either."""
-    found = []
-    for path in home.rglob("*"):
-        try:
-            if path.is_file() and value.encode() in path.read_bytes():
-                found.append(str(path))
-        except PermissionError:
-            continue
-    return found
 
 
 def refused(test, call, status, code):

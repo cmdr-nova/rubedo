@@ -697,6 +697,24 @@ def wait_until(condition, seconds, message):
     raise AssertionError(message)
 
 
+def stored_with(home, value):
+    """Files under the daemon's home that hold `value`. The daemon keeps
+    writing (kernel bundles land in a temporary copy that is renamed), so an
+    entry that disappears during the walk is skipped; unreadable files
+    (credential backups are 0000) cannot leak to another reader either."""
+    needle = value.encode()
+    found = []
+    for directory, _, names in os.walk(home):
+        for name in names:
+            path = Path(directory, name)
+            try:
+                if path.is_file() and needle in path.read_bytes():
+                    found.append(str(path))
+            except (FileNotFoundError, PermissionError):
+                continue
+    return found
+
+
 def release_fifo(path):
     """Let a job blocked reading one byte from the fifo at `path` go on. True
     once a reader had it open and got its byte; False while none has it open
