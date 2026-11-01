@@ -801,7 +801,8 @@
         });
       cursor = page.records.length ? page.cursor : undefined;
     } while (cursor);
-    return runs;
+    // A replay that crashed left records without gated numbers; they are not runs.
+    return runs.filter((r) => Object.keys(r.summary.gated ?? {}).length);
   }
 
   async function load() {
