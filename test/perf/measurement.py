@@ -9,7 +9,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/manual"))
-from manual.agent_density import process_bytes, processes  # noqa: E402
+from manual.agent_density import processes  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
 
@@ -21,18 +21,22 @@ def tree(app):
         if command.poll() is None
     )
     for item in items:
+        # One read gives PSS and USS from the same instant. A process that
+        # exits after listing is gone: missing, ESRCH, or an empty zombie rollup.
         try:
-            item["pss"] = process_bytes(item["pid"])
             fields = Path(f"/proc/{item['pid']}/smaps_rollup").read_text().splitlines()
-            item["uss"] = sum(
-                int(line.split()[1]) * 1024
-                for line in fields
-                if line.startswith(
-                    ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
-                )
-            )
-        except FileNotFoundError:
-            item["pss"] = item["uss"] = 0
+        except (FileNotFoundError, ProcessLookupError):
+            fields = []
+        sizes = {
+            line.split()[0]: int(line.split()[1]) * 1024
+            for line in fields
+            if line.endswith(" kB")
+        }
+        item["pss"] = sizes.get("Pss:", 0)
+        item["uss"] = sum(
+            sizes.get(key, 0)
+            for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
+        )
     return items
 
 
