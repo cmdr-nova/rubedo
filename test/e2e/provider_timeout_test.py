@@ -41,7 +41,23 @@ class ProviderTimeoutTest(unittest.TestCase):
     def test_a_model_silent_after_its_headers_is_retried_once(self):
         provider, rows, errors = self.run_turn(Reply("text", "never", hang=True))
         self.assertEqual(len(provider.requests), 2)
-        self.assertEqual(len(rows), 2)
+        attempts = [
+            {
+                key: row.get(key)
+                for key in (
+                    "kind",
+                    "outcome",
+                    "http_status",
+                    "failure",
+                    "first_byte_ms",
+                    "stream",
+                    "started_at",
+                    "ended_at",
+                )
+            }
+            for row in rows
+        ]
+        self.assertEqual(len(rows), 2, json.dumps(attempts, indent=1))
         for row in rows:
             self.assertEqual(row["outcome"], "failed")
             self.assertEqual(
