@@ -69,7 +69,9 @@ first start within a wait. A start that outlasts the wait returns `TimedOut`
 after the keeper is killed, so it never comes up behind the caller. Later
 exits restart it after a doubling pause: `Always` for the daemon's own port,
 `Bounded(attempts, stopped)` for the webhook intake, which stops and runs
-`stopped` after that many failed starts in a row.
+`stopped` after that many failed starts in a row. The daemon loads mist, glisten,
+gleam_http and gleam_otp before its first listener starts, so the wait times the
+start rather than cold code loading, which under load can take hundreds of ms.
 
 ## boot timing
 

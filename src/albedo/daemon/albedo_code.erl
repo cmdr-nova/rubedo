@@ -1,7 +1,7 @@
 %% Preserve boot-time bytecode without eagerly loading the whole code path.
 %% OTP installs can disappear during upgrades; checkout beams can be rebuilt.
 -module(albedo_code).
--export([prepare/1, cleanup/0, start/0, preload/0, runtime_removed/0, priv_dir/0]).
+-export([prepare/1, cleanup/0, start/0, preload/0, load_applications/1, runtime_removed/0, priv_dir/0]).
 
 prepare(Home) ->
     pin_priv(),
@@ -239,6 +239,12 @@ preload() ->
             Names = lists:join(<<", ">>, [atom_to_binary(Module) || {Module, _} <- lists:sublist(Failed, 10)]),
             {error, iolist_to_binary([integer_to_binary(length(Failed)), <<" modules did not preload: ">>, Names])}
     end.
+
+%% Loads every module of these applications now. A module that will not load
+%% still fails only when it is called, as it would lazily.
+load_applications(Names) ->
+    _ = code:ensure_modules_loaded(lists:append([app_modules(binary_to_atom(Name)) || Name <- Names])),
+    nil.
 
 %% True once the Erlang install this node was started from is gone.
 runtime_removed() ->

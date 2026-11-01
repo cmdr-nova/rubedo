@@ -106,6 +106,9 @@ pub fn start(
   let instance_id = http_api.instance_id()
   let boundary =
     HttpBoundary(instance_id, configured_list("ALBEDO_HTTP_ORIGINS"))
+  // Load the listener's code before its start is timed: under load, finding
+  // and committing each cold module can take hundreds of ms.
+  load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
   // A restarted listener comes back on the port it was built with, so port 0
   // would bring it back somewhere daemon.json does not say: pick a concrete port.
   use port <- result.try(
@@ -851,6 +854,9 @@ fn preserve_code(home: String) -> Nil
 
 @external(erlang, "albedo_code", "start")
 fn preload_code() -> Nil
+
+@external(erlang, "albedo_code", "load_applications")
+fn load_applications(names: List(String)) -> Nil
 
 @external(erlang, "albedo_code", "runtime_removed")
 fn runtime_removed() -> Bool
