@@ -215,10 +215,14 @@ fn open(path: String, route: Route) -> Result(#(Machine, String), Failure) {
   case path {
     "~" | "~/" <> _ | "/" <> _ -> {
       let machine =
-        Machine(vcs.local(), entries, file_size, normalise(home()), fn(path) {
-          path
-        })
-      let dir = normalise(expand(path, machine.home))
+        Machine(
+          vcs.local(),
+          entries,
+          file_size,
+          location.normalise_absolute_path(home()),
+          fn(path) { path },
+        )
+      let dir = location.normalise_absolute_path(expand(path, machine.home))
       case is_directory(dir) {
         True -> Ok(#(machine, dir))
         False -> Error(missing(dir))
@@ -272,7 +276,7 @@ fn remote(path: String, route: Route) -> Result(#(Machine, String), Failure) {
   )
   let dir = case rest {
     "" -> absolute
-    _ -> normalise(expand(rest, host.home))
+    _ -> location.normalise_absolute_path(expand(rest, host.home))
   }
   let show = fn(path) { location.to_string(location.Remote(user, name, path)) }
   let request =
@@ -389,24 +393,26 @@ fn resolve(
 ) -> Result(String, FileFailure) {
   let #(dir, home) = case workspace {
     location.Local(dir) -> {
-      let home = normalise(home())
-      #(normalise(expand(dir, home)), Ok(home))
+      let home = location.normalise_absolute_path(home())
+      #(location.normalise_absolute_path(expand(dir, home)), Ok(home))
     }
     location.Remote(path: dir, ..) -> #(dir, Error(Nil))
   }
   case path, location.parse(path) {
     "", _ -> Error(BadPath("path is empty"))
-    "/" <> _, _ -> Ok(normalise(path))
+    "/" <> _, _ -> Ok(location.normalise_absolute_path(path))
     "~", _ | "~/" <> _, _ ->
       home
-      |> result.map(fn(home) { normalise(expand(path, home)) })
+      |> result.map(fn(home) {
+        location.normalise_absolute_path(expand(path, home))
+      })
       |> result.replace_error(BadPath("~ is only resolved in a local workspace"))
     _, Ok(location.Remote(path: absolute, ..) as at) ->
       case location.ssh_target(at) == location.ssh_target(workspace) {
         True -> Ok(absolute)
         False -> Error(BadPath("path is not on this session's host"))
       }
-    _, _ -> Ok(normalise(child(dir, path)))
+    _, _ -> Ok(location.normalise_absolute_path(child(dir, path)))
   }
 }
 
@@ -614,19 +620,6 @@ fn gathered(
     home:,
     show:,
   )
-}
-
-fn normalise(path: String) -> String {
-  let parts =
-    string.split(path, "/")
-    |> list.fold([], fn(parts, part) {
-      case part {
-        "" | "." -> parts
-        ".." -> list.drop(parts, 1)
-        _ -> [part, ..parts]
-      }
-    })
-  "/" <> string.join(list.reverse(parts), "/")
 }
 
 fn vcs_name(checkout: vcs.Checkout) -> String {

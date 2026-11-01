@@ -83,6 +83,15 @@ class LocationsTest(unittest.TestCase):
             },
         )
 
+    def test_remote_workspace_normalization_clamps_parent_segments_at_root(self):
+        created = self.create(f"{HOST}:/../../one//two/.././")
+        self.assertEqual(created["workspace"], f"{HOST}:/one")
+        self.assertEqual(created["location"]["path"], "/one")
+
+        root = self.create(f"{HOST}:/one/../../")
+        self.assertEqual(root["workspace"], f"{HOST}:/")
+        self.assertEqual(root["location"]["path"], "/")
+
     # `albedo new` takes the active profile, which other tests on the shared
     # daemon rewrite; a daemon of its own keeps that profile this fixture's.
     # exclusive: CLI new depends on the active provider profile other fixtures rewrite

@@ -67,7 +67,7 @@ fn remote(text: String) -> Result(Location, String) {
     None -> Ok(None)
   })
   case path {
-    "/" <> _ -> Ok(Remote(user, host, normalise(path)))
+    "/" <> _ -> Ok(Remote(user, host, normalise_absolute_path(path)))
     "~" <> _ ->
       Error(
         "a path on "
@@ -109,7 +109,8 @@ fn address(value: String) -> Result(String, String) {
 const alphanumeric =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-fn normalise(path: String) -> String {
+/// Normalize an absolute POSIX path lexically without resolving filesystem links.
+pub fn normalise_absolute_path(path: String) -> String {
   let parts =
     string.split(path, "/")
     |> list.fold([], fn(parts, part) {
