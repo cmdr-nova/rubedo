@@ -110,6 +110,15 @@ class EditorTest(unittest.TestCase):
                 until(b"EDITOR_DONE")
                 until(b"your messages")
                 os.write(master, b"\x03")
+                # Keep reading: macOS's small pty buffer would otherwise block
+                # the CLI's last frames and its exit behind a full terminal.
+                deadline = time.monotonic() + 10
+                while process.poll() is None and time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.1)[0]:
+                        try:
+                            os.read(master, 65536)
+                        except OSError:
+                            break
                 self.assertEqual(process.wait(timeout=10), 0)
             finally:
                 if process.poll() is None:
