@@ -1,0 +1,10 @@
+{
+  "recorded_at": "2026-11-01T12:16:26.614119+00:00",
+  "model": "bonsai-2-27b",
+  "sampling": {
+    "temperature": 0,
+    "seed": 42,
+    "max_tokens": 512
+  },
+  "responses": []
+}
