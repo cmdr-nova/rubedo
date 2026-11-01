@@ -170,7 +170,7 @@ def run_page(result, live, live_status, own):
     body = f'<p class="meta">{esc(commit)}<br>{esc(result["event"])} · {esc(result["ref"])} · {esc(result["verdict"])}</p>'
     body += f"<p>baseline: {esc(result['base_commit'] or 'none; budgets only')}</p>"
     runner = result["runner"]
-    body += f'<p class="meta">{esc(runner["cpus"])} CPUs · {esc(runner["memory_mib"])} MiB · {esc(runner["kernel"])}</p>'
+    body += f'<p class="meta">{esc(runner["cpus"])} CPUs · {number(runner["memory_mib"])} MiB · {esc(runner["kernel"])}</p>'
     body += "<h2>01 / replay gate</h2>" + table(HEADERS, metric_rows(result))
     body += (
         '<h2>02 / compare</h2><p class="status" id="records-status">Loading runs from the atproto records.</p>'

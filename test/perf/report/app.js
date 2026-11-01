@@ -197,8 +197,16 @@
           a.createdAt.localeCompare(b.createdAt),
       );
     status.textContent = `${runs.length} runs recorded, ${mainRuns.length} on main.`;
-    trends(mainRuns);
-    if (!others.length) return;
+    if (mainRuns.length) trends(mainRuns);
+    else
+      document.getElementById("trends").textContent =
+        "No main push has been recorded yet.";
+    if (!others.length) {
+      picker.closest("label").hidden = true;
+      document.getElementById("compare-table").textContent =
+        "No other run has been recorded yet.";
+      return;
+    }
     for (const run of others) picker.add(new Option(label(run), run.rkey));
     const baseline = others.find(
       (run) => isMain(run) && run.commit === own.baseCommit,

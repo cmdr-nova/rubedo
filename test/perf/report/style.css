@@ -207,6 +207,9 @@ footer {
   font: 12px/1.6 var(--mono);
   color: var(--muted);
 }
+.picker[hidden] {
+  display: none;
+}
 .picker select {
   max-width: 100%;
   font: inherit;

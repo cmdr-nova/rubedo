@@ -102,16 +102,19 @@ def publish(result_path, live_path=None, live_status_path=None):
     url = site_url(site)
     published = None
     # A new site can take a few seconds to be served; this reads, never redeploys.
-    for _ in range(12):
+    for _ in range(24):
         try:
             published = json.loads(http(url + "data/run.json"))
             break
         except urllib.error.HTTPError as error:
-            if error.code != 404:
+            # 404 and 5xx both mean the new site is not served yet.
+            if error.code != 404 and error.code < 500:
                 raise RuntimeError(
                     f"{url} answered HTTP {error.code} after deploy"
                 ) from None
             time.sleep(5)
+    if published is None:
+        raise RuntimeError(f"{url} was not served within two minutes of the deploy")
     if published != expected:
         raise RuntimeError(f"{url} does not serve this run")
     print(f"perf report: {url}", flush=True)
