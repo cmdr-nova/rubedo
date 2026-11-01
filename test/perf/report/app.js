@@ -481,6 +481,9 @@
       const head = el("div", "scenario-head");
       const heading = el("div");
       heading.append(el("h3", null, title), el("p", "meaning", about));
+      if (scenario.runs === 1 && state.mode === "replay")
+        heading.append(el("p", "secondary", "one run, no noise estimate"));
+
       const facts = el("dl", "facts");
       const factRows = [];
       const kept = scenario.checkpoints.at(-1)?.memory;

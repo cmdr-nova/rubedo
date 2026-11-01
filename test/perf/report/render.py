@@ -152,6 +152,7 @@ def timeline(scenario):
         "memory": {m: v["median"] for m, v in scenario.get("memory", {}).items()},
         "wallMs": scenario.get("wall_ms", {}).get("median"),
         "pool": pool_report(scenario.get("pool")),
+        "runs": scenario.get("runs"),
     }
 
 
