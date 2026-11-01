@@ -1,0 +1,47 @@
+# Release artifacts for a version tag: the AppImage and the deb, rpm and Arch
+# packages (release/build.sh), each smoke-tested on a clean distro, uploaded
+# with SHA256SUMS to albedo-artifacts/releases/<tag>/. A manual run builds and
+# tests the current commit without uploading. See robot-docs/release.md.
+when:
+  - event: push
+    tag: ["v*"]
+  - event: manual
+
+engine: microvm
+image: nixos
+dependencies: [git, curl]
+virtualisation:
+  docker: true
+
+environment:
+  ALBEDO_RELEASE_CACHE: .release-cache
+
+cache:
+  # Downloads and the compiled OTP; inside.sh pins every version it fetches.
+  - key: release-tools
+    hash: [release/inside.sh]
+    paths: [.release-cache]
+
+steps:
+  - name: build
+    command: |
+      if [ "$TANGLED_REF_TYPE" = tag ]; then
+        version="${TANGLED_REF_NAME#v}"
+      else
+        version="0.0.0-dev.${TANGLED_SHA:0:12}"
+      fi
+      echo "$version" >build-version
+      release/build.sh "$version"
+  - name: smoke test
+    command: |
+      dir="build/release/$(cat build-version)"
+      release/smoke.sh "$dir"/*.AppImage docker.io/library/ubuntu:22.04
+      release/smoke.sh "$dir"/*.AppImage registry.fedoraproject.org/fedora:42
+      release/smoke.sh "$dir"/*.deb docker.io/library/debian:12
+      release/smoke.sh "$dir"/*.deb docker.io/library/ubuntu:22.04
+      release/smoke.sh "$dir"/*.rpm registry.fedoraproject.org/fedora:42
+      release/smoke.sh "$dir"/*.pkg.tar.zst docker.io/library/archlinux:latest
+  - name: upload
+    command: |
+      if [ "$TANGLED_REF_TYPE" != tag ]; then echo "not a tag: nothing uploaded"; exit 0; fi
+      release/upload.sh "$TANGLED_REF_NAME" "build/release/$(cat build-version)"/*
