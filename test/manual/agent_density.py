@@ -84,23 +84,52 @@ def processes(app):
     }
     result = [{"pid": daemon, "kind": "daemon"}]
     for pid, ppid, command in rows:
-        ours = str(app.home) in command or pid in descendants
+        # A fork keeps the zygote's command line and outlives a zygote that
+        # exits (it is reparented), so on Linux its role is its name
+        # (albedo_proc.name) and its daemon the home in its environment.
+        role = linux_role(pid) if "albedo" in command else None
+        ours = (
+            str(app.home) in command
+            or pid in descendants
+            or (role is not None and linux_home(pid) == str(app.home))
+        )
         if not ours:
             continue
-        if pid in zygotes:
+        if pid in zygotes or role == "zygote":
             kind = "zygote"
         elif ppid in zygotes:
             kind = "forked"
-        elif "albedo_spare.py" in command:
+        elif role == "spare" or "albedo_spare.py" in command:
             kind = "spare"
-        elif "albedo_kernel.py" in command:
+        elif role == "kernel" or "albedo_kernel.py" in command:
             kind = "kernel"
-        elif "albedo_bridge.py" in command:
+        elif role == "bridge" or "albedo_bridge.py" in command:
             kind = "bridge"
         else:
             continue
         result.append({"pid": pid, "kind": kind})
     return result
+
+
+def linux_role(pid):
+    """The role a helper names itself on Linux (albedo-<role>), else None."""
+    try:
+        name = Path(f"/proc/{pid}/comm").read_text().strip()
+    except OSError:
+        return None
+    return name.removeprefix("albedo-") if name.startswith("albedo-") else None
+
+
+def linux_home(pid):
+    """ALBEDO_HOME in a process's environment, or None when unreadable."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    for entry in environ:
+        if entry.startswith(b"ALBEDO_HOME="):
+            return entry[len(b"ALBEDO_HOME=") :].decode(errors="replace")
+    return None
 
 
 _TIMEBASE = None
