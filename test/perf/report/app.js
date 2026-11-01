@@ -12,13 +12,9 @@
   };
 
   const TILES = [
+    ["boot_tree_uss", "Memory at boot", "the empty daemon's private memory"],
     [
-      "boot_tree_pss",
-      "Memory at boot",
-      "what the daemon holds before any session",
-    ],
-    [
-      "idle_session_tree_pss",
+      "idle_session_tree_uss",
       "Memory per idle session",
       "what each extra idle session costs",
     ],
@@ -28,7 +24,7 @@
       "BEAM memory each turn leaves after warm-up (leak gate)",
     ],
     [
-      "turn_peak_tree_pss",
+      "turn_peak_tree_uss",
       "Peak during a turn",
       "the most a single turn adds while it runs",
     ],
@@ -61,7 +57,7 @@
   const NAMES = Object.fromEntries([
     ...TILES.map(([key, name]) => [key, name]),
     ["idle_session_beam", "BEAM memory per idle session"],
-    ["retained_turn_tree_pss", "Process memory per turn"],
+    ["retained_turn_tree_uss", "Process memory per turn"],
     ["request_bytes_slope", "Request growth per turn"],
   ]);
 
@@ -258,7 +254,7 @@
       );
       if (key === "retained_turn_beam") {
         const notes = el("div", "secondary");
-        const process = run.gated.retained_turn_tree_pss;
+        const process = run.gated.retained_turn_tree_uss;
         if (process) {
           const line = el(
             "p",
@@ -490,7 +486,8 @@
       const kept = scenario.checkpoints.at(-1)?.memory;
       if (kept != null) factRows.push(["memory at end", size(kept)]);
       const pool = scenario.pool;
-      if (pool?.warmPss != null) factRows.push(["warm pool", size(pool.warmPss)]);
+      if (pool?.warmPss != null)
+        factRows.push(["warm pool", size(pool.warmPss)]);
       for (const [key, label] of [
         ["first_kernel", "first kernel"],
         ["adopted_kernel", "adopted kernel"],
@@ -784,7 +781,7 @@
       el(
         "p",
         "fine",
-        "Memory is the proportional set size of the daemon and its kernels, median of five fresh starts; bytes are counted on the wire. Comparisons and history load from the run records at view time.",
+        "Memory is the private memory (USS) of the daemon and its kernels, median of five fresh starts, so other programs on the machine do not shift it; bytes are counted on the wire. Comparisons and history load from the run records at view time.",
       ),
     );
   }

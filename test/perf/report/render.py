@@ -77,10 +77,10 @@ def summary(result):
 
 
 TILES = (
-    ("boot_tree_pss", "Memory at boot"),
-    ("idle_session_tree_pss", "Memory per idle session"),
-    ("retained_turn_tree_pss", "Memory kept per turn"),
-    ("turn_peak_tree_pss", "Peak during a turn"),
+    ("boot_tree_uss", "Memory at boot"),
+    ("idle_session_tree_uss", "Memory per idle session"),
+    ("retained_turn_beam", "Memory kept per turn"),
+    ("turn_peak_tree_uss", "Peak during a turn"),
     ("request_bytes_per_turn", "Sent to the model per turn"),
     ("attach_bytes", "Sent to open a long session"),
 )
@@ -133,10 +133,17 @@ def timeline(scenario):
     observation = median_observation(scenario)
     return {
         "checkpoints": [
-            {"label": c["label"], "count": c["count"], "memory": c["tree_pss"]}
+            {
+                "label": c["label"],
+                "count": c["count"],
+                "memory": c.get("tree_uss", c["tree_pss"]),
+            }
             for c in observation["checkpoints"]
         ],
-        "peaks": [t["peak_tree_pss"] for t in observation.get("turns", [])],
+        "peaks": [
+            t.get("peak_tree_uss", t["peak_tree_pss"])
+            for t in observation.get("turns", [])
+        ],
         "requests": [
             {"sent": r["sent"], "received": r["received"]}
             for r in scenario.get("requests", [])
@@ -184,7 +191,8 @@ def warmup(result):
     measured = result["scenarios"].get("long", {}).get("warmup_retained")
     if not measured:
         return None
-    return {"turns": measured["turns"], "memory": measured["tree_pss"]["median"]}
+    private = measured.get("tree_uss") or measured["tree_pss"]
+    return {"turns": measured["turns"], "memory": private["median"]}
 
 
 def fallback(result):
