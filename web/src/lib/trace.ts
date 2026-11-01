@@ -2,7 +2,7 @@ import { ApiError, listChildren, listJobs, readContentBatch, readHistory, readRe
 import type { Trace as CallTrace } from './burst';
 import { scaleLinear } from 'd3-scale';
 import { busy } from './live.svelte';
-import { jsonField } from './transcript.svelte';
+import { failedTool, jsonField } from './transcript.svelte';
 
 // A task's trace: every model call and tool call of a session, and of the
 // agents it started, on one clock (robot-docs/web.md). A task is a turn and
@@ -148,16 +148,6 @@ function inputOf(title: string | null | undefined, args: unknown): Input | null 
   const code = typeof fields.code === 'string' ? fields.code : Object.values(fields).find((value) => typeof value === 'string');
   if (typeof code !== 'string') return null;
   return { line: firstLine(code).slice(0, 160), source: code.slice(0, SOURCE) };
-}
-
-function failedResult(entry: HistoryEntry): boolean {
-  const result = jsonField(entry, 'result');
-  if (typeof result !== 'string') return false;
-  try {
-    return JSON.parse(result)?.status === 'error';
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -334,7 +324,7 @@ function toolSteps(lane: string, entries: HistoryEntry[], now: number): Step[] {
         name: call.tool!.name,
         detail: input?.line ?? '',
         source: input?.source,
-        failed: !!result && failedResult(result),
+        failed: !!result && failedTool(result),
         open: !result,
         entry: input ? undefined : call.id,
         call: call.id,

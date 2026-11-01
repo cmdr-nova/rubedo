@@ -119,7 +119,7 @@ function traceOf(entry: HistoryEntry): Trace | undefined {
 }
 
 /** A python cell that raised, read from its result envelope. */
-function failedTool(entry: HistoryEntry): boolean {
+export function failedTool(entry: HistoryEntry): boolean {
   const result = jsonField(entry, 'result');
   if (typeof result !== 'string') return false;
   try {
