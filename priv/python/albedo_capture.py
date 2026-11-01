@@ -23,6 +23,10 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 SPILL_LIMIT = 16 * 1024 * 1024
 SPILL_KEEP = 14 * 24 * 3600  # seconds, the python state expiry
 SPILL_DIR: str | None = None
+TEXT_ONLY = (
+    "this model reads text only, so no image would reach it; "
+    "review changes with `git diff` and read code with files.read"
+)
 
 
 def prune_spills(directory: str) -> None:
@@ -54,11 +58,17 @@ class Capture:
     back; text readers decode a window."""
 
     def __init__(
-        self, id: str, kind: str = "cell", max_edge: int | None = None
+        self,
+        id: str,
+        kind: str = "cell",
+        max_edge: int | None = None,
+        text_only: bool = False,
     ) -> None:
         self.id: str = id
         self.kind: str = kind
-        self.max_edge: int | None = max_edge  # the session provider's, sent per cell
+        # The session model's image limits, sent per cell.
+        self.max_edge: int | None = max_edge
+        self.text_only: bool = text_only
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
@@ -248,8 +258,14 @@ class Capture:
             return self.read(0, PREVIEW)
         return self.tail().decode("utf-8", errors="ignore")
 
+    def accept_images(self) -> None:
+        """Raise ValueError when this cell's model reads text only."""
+        if self.text_only:
+            raise ValueError(TEXT_ONLY)
+
     def attach(self, data: bytes | os.PathLike[str]) -> str:
         """Queue one image, or save overflow that would fit in an empty cell."""
+        self.accept_images()
         if isinstance(data, os.PathLike):
             with open(data, "rb") as source:
                 self._check_image_bytes(os.fstat(source.fileno()).st_size)

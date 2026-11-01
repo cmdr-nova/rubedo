@@ -376,6 +376,11 @@ def attach_image(data: bytes) -> str:
     return _image_capture().attach(bytes(data))
 
 
+def require_images() -> None:
+    """Raise before costly work when the running cell cannot return images."""
+    _image_capture().accept_images()
+
+
 def _image_capture() -> Capture:
     capture = CELL.get()
     # Spawned tasks inherit context even after their creating cell finishes.
@@ -915,9 +920,13 @@ class Cells:
             ),
         )
         self.last_id = cell["id"]
-        capture = Capture(cell["id"])
-        remember(capture)
         outer = CELL.get()
+        capture = Capture(
+            cell["id"],
+            max_edge=None if outer is None else outer.max_edge,
+            text_only=outer is not None and outer.text_only,
+        )
+        remember(capture)
         capture.trace.snapshots = outer is not None and outer.trace.snapshots
         token = CELL.set(capture)
         outer_sink = swap_sink(capture)
@@ -1700,7 +1709,11 @@ async def serve():
         if message["type"] != "execute":
             send(state_reply(message))
             continue
-        capture = Capture(message["id"], max_edge=message.get("max_edge"))
+        capture = Capture(
+            message["id"],
+            max_edge=message.get("max_edge"),
+            text_only=message.get("text_only", False),
+        )
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""
         remember(capture)
@@ -1886,6 +1899,7 @@ def main():
         modules=modules,
         watch_output=watch_output,
         attach_image=attach_image,
+        require_images=require_images,
         on_stop_job=STOP_HANDLERS.append,
         on_job_view=JOB_VIEWS.append,
         owns_resources=RESOURCE_OWNERS.append,

@@ -1214,23 +1214,32 @@ fn request(
     state.model,
     state.effort,
     state.prepared,
+    state.upstream.images,
     instructions,
-    readable(state.upstream.images, history),
+    history,
   )
 }
 
-/// `history` as a model that takes no images can read it: each image becomes
-/// a note in its message. Only the request changes; the transcript keeps the
+/// `instructions` and `history` as a model held to `images` reads them. A
+/// model that takes no images is told so up front, and each image becomes a
+/// note in its message. Only the request changes; the transcript keeps the
 /// images for a model that reads them.
 fn readable(
   images: types.ImageLimits,
+  instructions: String,
   history: List(types.Input),
-) -> List(types.Input) {
+) -> #(String, List(types.Input)) {
   case images.max_images {
-    Some(0) -> list.map(history, without_images)
-    _ -> history
+    Some(0) -> #(
+      instructions <> "\n\n" <> text_only,
+      list.map(history, without_images),
+    )
+    _ -> #(instructions, history)
   }
 }
+
+const text_only =
+  "This model reads text only, so no image reaches it: show_image, view_diff and view_code raise, and screenshots come back without the picture. Review changes with `git diff` and read code with files.read instead."
 
 fn without_images(input: types.Input) -> types.Input {
   case input {
@@ -1252,9 +1261,11 @@ fn request_for(
   model: String,
   effort: Option(String),
   kernel: runtime.Prepared,
+  images: types.ImageLimits,
   instructions: String,
   history: List(types.Input),
 ) -> types.Request {
+  let #(instructions, history) = readable(images, instructions, history)
   types.Request(
     model,
     Some(instructions),
@@ -1370,7 +1381,8 @@ pub fn rebuild_observed(
   ))
   let history = prepared.inputs
   let instructions = instructions_for(settled(pin, original, history), kernel)
-  let request = request_for(model, effort, kernel, instructions, history)
+  let request =
+    request_for(model, effort, kernel, upstream.images, instructions, history)
   #(
     request,
     request_prefix(request, original, prepared.observation),
@@ -1461,8 +1473,9 @@ fn summarize(
       model,
       state.effort,
       state.prepared,
+      state.upstream.images,
       instructions,
-      readable(state.upstream.images, history),
+      history,
     )
   let summary_request =
     types.Request(

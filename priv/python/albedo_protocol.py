@@ -10,6 +10,7 @@ class Execute(TypedDict):
     durable: NotRequired[bool]
     snapshots: NotRequired[bool]
     max_edge: NotRequired[int]
+    text_only: NotRequired[bool]
     timeout_ms: NotRequired[int]
 
 
@@ -285,6 +286,7 @@ def parse_incoming(value: object) -> Incoming:
         _field(message, "code", str, kind)
         _field(message, "durable", bool, kind, optional=True)
         _field(message, "max_edge", int, kind, optional=True)
+        _field(message, "text_only", bool, kind, optional=True)
         _field(message, "timeout_ms", int, kind, optional=True)
     elif kind == "reply":
         reply = _object(message.get("value"), "reply.value")

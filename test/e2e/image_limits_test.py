@@ -485,7 +485,7 @@ TEXT_ONLY = {
 
 @exclusive
 class TextOnlyModelTest(unittest.TestCase):
-    def test_a_model_the_catalog_lists_as_text_only_is_sent_notes_not_images(self):
+    def test_a_text_only_model_is_told_and_sent_notes_not_images(self):
         def reply(request):
             if request["input"][-1].get("type") == "function_call_output":
                 return text("done")
@@ -533,7 +533,21 @@ class TextOnlyModelTest(unittest.TestCase):
             for entry in provider.requests:
                 sent = json.dumps(entry["request"])
                 self.assertEqual(widths(entry["request"]), [], sent[:2000])
-            last = json.dumps(provider.requests[-1]["request"])
+                self.assertIn(
+                    "This model reads text only", entry["request"]["instructions"]
+                )
+            last = provider.requests[-1]["request"]
+            # The user's image is a note; show_image refused at the call, so
+            # the cell carries no image to omit.
             self.assertEqual(
-                last.count("image(s) omitted: this model reads text only"), 2
+                json.dumps(last).count("image(s) omitted: this model reads text only"),
+                1,
             )
+            output = next(
+                item
+                for item in last["input"]
+                if item.get("type") == "function_call_output"
+            )
+            result = cell_result(output)
+            self.assertEqual(result["status"], "error")
+            self.assertIn("ValueError: this model reads text only", result["output"])

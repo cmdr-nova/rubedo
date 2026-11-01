@@ -180,6 +180,9 @@ class PythonApi:
     # model sees the image; returns a description or an overflow file path.
     # Invalid images raise ValueError. Absent when the host pre-dates images.
     attach_image: Callable[[bytes], str] | None = None
+    # Raises the error attach_image would before a plugin renders anything,
+    # e.g. for a model that reads text only. Absent when the host pre-dates it.
+    require_images: Callable[[], None] | None = None
     # A host call that blocks until its answer, for synchronous APIs over
     # routes that answer at once. Absent when the host pre-dates it.
     host_now: Callable[[str, dict[str, object]], object] | None = None

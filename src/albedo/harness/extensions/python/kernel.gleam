@@ -164,12 +164,13 @@ pub fn execute(
   code: String,
   timeout_ms: Int,
 ) -> Result(Outcome, Error) {
-  run(kernel, id, code, timeout_ms, False, types.max_image_edge, False)
+  run(kernel, id, code, timeout_ms, False, types.any_images, False)
   |> result.map(fn(ran) { ran.0 })
 }
 
 /// `images` are the session provider's limits: `show_image` refuses an image
-/// over them at the call, so the cell fails where the model can see why.
+/// over them, or any image for a model that reads text only, at the call, so
+/// the cell fails where the model can see why.
 /// A failed cell also names the saved cell the error came from, which is a
 /// `cells.run` copy when the failure was nested.
 pub fn execute_saved(
@@ -180,7 +181,7 @@ pub fn execute_saved(
   images: types.ImageLimits,
   snapshots: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
-  run(kernel, id, code, timeout_ms, True, images.max_edge, snapshots)
+  run(kernel, id, code, timeout_ms, True, images, snapshots)
 }
 
 fn run(
@@ -189,7 +190,7 @@ fn run(
   code: String,
   timeout_ms: Int,
   durable: Bool,
-  max_edge: Int,
+  images: types.ImageLimits,
   snapshots: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
   let size = string.byte_size(code)
@@ -203,7 +204,8 @@ fn run(
           #("id", json.string(id)),
           #("code", json.string(code)),
           #("durable", json.bool(durable)),
-          #("max_edge", json.int(max_edge)),
+          #("max_edge", json.int(images.max_edge)),
+          #("text_only", json.bool(images.max_images == Some(0))),
           #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])

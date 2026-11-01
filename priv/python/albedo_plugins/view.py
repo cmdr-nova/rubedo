@@ -23,7 +23,9 @@ IMAGES = 4  # the kernel's per-cell image limit
 
 
 def setup(api: PythonApi) -> dict[str, object]:
+    # getattr: a kernel can load this plugin beside an older albedo_api.
     attach = api.attach_image
+    require_images = getattr(api, "require_images", None)
 
     def view_code(
         path: str,
@@ -41,7 +43,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         _check_range(start_line, end_line, columns)
 
         async def run() -> Text:
-            renderer, target = _renderer(attach), _existing(path)
+            renderer, target = _renderer(attach, require_images), _existing(path)
             assert attach is not None
             if target.is_dir():
                 raise IsADirectoryError(
@@ -76,7 +78,7 @@ def setup(api: PythonApi) -> dict[str, object]:
             return f"view_diff({path!r}, {line}{', staged=True' if staged else ''})"
 
         async def run() -> Text:
-            renderer, target = _renderer(attach), _existing(path)
+            renderer, target = _renderer(attach, require_images), _existing(path)
             assert attach is not None
             where = target if target.is_dir() else target.parent
             with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
@@ -133,10 +135,15 @@ def _check_range(start_line: int, end_line: int | None, columns: int) -> None:
         raise ValueError("20 <= columns <= 400")
 
 
-def _renderer(attach: Callable[[bytes], str] | None) -> str:
+def _renderer(
+    attach: Callable[[bytes], str] | None,
+    require_images: Callable[[], None] | None,
+) -> str:
     """The renderer to run, checked before any work that needs it."""
     if attach is None:
         raise RuntimeError("this kernel cannot return images")
+    if require_images is not None:
+        require_images()
     renderer = (
         str(RENDERER) if os.access(RENDERER, os.X_OK) else _which("albedo-render")
     )
