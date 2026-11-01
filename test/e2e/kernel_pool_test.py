@@ -481,8 +481,10 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     def test_startup_recovers_only_unrecorded_matching_kernel_identities(self):
         self.boot(spares=0)
         orphaned_session = self.session
+        # The cell can end before the job spawns, and only the spawn writes its
+        # group into identity.json: wait for that, not for the cell.
         orphaned, orphaned_dir = self.value(
-            "import __main__\nhold = run('sleep', '120')\n"
+            "import __main__\nhold = run('sleep', '120')\nawait hold._spawn()\n"
             "(os.getpid(), __main__.RUN_DIR)"
         )
         identity_path = Path(orphaned_dir) / "identity.json"
