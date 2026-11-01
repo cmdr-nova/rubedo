@@ -6,7 +6,9 @@ when:
   - event: ["manual"]
 
 engine: microvm
-image: nixos-large
+# The default image (2 vCPU, 4 GiB): live waits on bonsai one chat at a time,
+# and a 2-CPU, 4 GiB run (cold daemon build, all scenarios) peaked at 1.47 GB.
+# It runs beside the large test and perf jobs instead of queueing behind them.
 
 environment:
   # Bonsai when BONSAI_URL and BONSAI_TOKEN are set, else OpenRouter;
