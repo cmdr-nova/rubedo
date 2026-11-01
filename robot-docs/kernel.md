@@ -672,7 +672,10 @@ Kernels stay resident while their session uses them. A resting session releases 
 
 - the connection drops (the relay's socket closes, or the bridge dies): the port owner reattaches with backoff (50 ms doubling to
   2 s, 40 tries); exit 3 (no socket, or nothing listening on it) or a
-  refusal means the kernel is gone and the old abandon path reaps it. only
+  refusal means the kernel is gone and the old abandon path reaps it, unless
+  the kernel is local and its recorded pid still exists: macOS refuses a unix
+  connect once the listen backlog of a kernel that stopped accepting is full
+  (Linux does not refuse it), so that exit 3 counts as a failed try. only
   that proves a recorded kernel gone: an attach that fails any other way (a
   socket that refuses the connection for another reason, an invalid
   handshake, no hello within the startup window) logs

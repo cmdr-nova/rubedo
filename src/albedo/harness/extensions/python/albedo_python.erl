@@ -563,7 +563,11 @@ startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
         flush_ack -> startup(flush_ack(S), Mode, Parent, Ref, Deadline);
         {Port, {data, _}} when Mode =:= attach -> unreachable(S, Parent, Ref, invalid_handshake);
         {Port, {data, _}} -> startup_fail(S, Parent, Ref, {unavailable, <<"invalid kernel handshake">>});
-        {Port, {exit_status, ?GONE}} when Mode =:= attach -> startup_fail(S#{port => none}, Parent, Ref, lost);
+        {Port, {exit_status, ?GONE}} when Mode =:= attach ->
+            case gone(S) of
+                true -> startup_fail(S#{port => none}, Parent, Ref, lost);
+                false -> unreachable(S#{port => none}, Parent, Ref, refused)
+            end;
         %% Only "no kernel there" or a refusal proves a recorded kernel gone.
         %% Any other end of an attach (ssh down, a socket that refuses us for
         %% another reason, a timeout) is a connection that dropped: the kernel
@@ -980,7 +984,11 @@ loop(S = #{port := Port, active := Active}) ->
 
 %% The bridge went away. Status 3 says the kernel is gone too; anything else
 %% is a dropped connection, and the kernel is attached again.
-bridge_lost(S, ?GONE) -> abandon(notice(S, S#{port => none, exited => true}));
+bridge_lost(S, ?GONE) ->
+    case gone(S) of
+        true -> abandon(notice(S, S#{port => none, exited => true}));
+        false -> bridge_lost(S, refused)
+    end;
 bridge_lost(S, _) ->
     albedo_clock:send_after(backoff(S), self(), reattach),
     Lost = lost_at(S#{port => none, busy => false}),
@@ -1048,6 +1056,13 @@ no_hello(S = #{port := Port}) ->
         stopped -> close_port(Port), bridge_lost(S, no_hello);
         busy -> loop(notice(S, await_hello(S#{busy => true})))
     end.
+
+%% Whether "no kernel there" is proof. A local kernel whose process is still
+%% there is not gone: macOS refuses a connect once a kernel that stopped
+%% accepting has a full backlog, which Linux does not refuse.
+gone(#{remote := none, target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
+    process_state(Pid) =:= gone;
+gone(_) -> true.
 
 %% What the recorded process is doing: gone, stopped (stopped or a zombie),
 %% or busy (anything else, including a state that could not be read).
