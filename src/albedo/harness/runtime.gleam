@@ -24,10 +24,12 @@ import albedo/harness/runtime/preparation
 import albedo/harness/runtime/reload
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
+import albedo/harness/settings
 import albedo/openai_api/types
 import albedo/shared
 import albedo/startup
 import gleam/dict
+import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
 import gleam/int
@@ -1487,13 +1489,29 @@ pub fn base_defaults(runtime: Runtime) -> List(String) {
   shared.read(runtime.installed).default_enabled
 }
 
-/// Refetch the model catalogs this session enables, on the caller's process.
+/// Refetch the model catalogs this session enables and every saved profile's
+/// model list, on the caller's process.
 pub fn reload_catalogs(
   runtime: Runtime,
   id: String,
 ) -> Result(List(#(String, Result(Nil, String))), String) {
-  enabled_for(runtime, id)
-  |> result.map(extension.reload_catalogs)
+  use enabled <- result.map(enabled_for(runtime, id))
+  let home = settings.home()
+  let profiles =
+    configuration.providers(home)
+    |> result.unwrap([])
+    |> list.map(fn(profile) {
+      let endpoint =
+        configuration.settings(
+          home,
+          profile.name,
+          decode.optional_field("baseUrl", "", decode.string, decode.success),
+        )
+        |> result.unwrap("")
+        |> extension.clean_endpoint
+      #(profile.extension, endpoint)
+    })
+  extension.reload_catalogs(enabled, profiles)
 }
 
 pub fn logins(runtime: Runtime) -> List(oauth.Login) {

@@ -41,11 +41,7 @@ pub fn extension() -> extension.Extension {
         Some(fast_mode),
       )),
       extension.LoginPlugin(login()),
-      extension.ModelsPlugin(extension.ModelCatalog(
-        lookup,
-        list_models,
-        Some(reload_models),
-      )),
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.SearchPlugin(web_search.Provider("codex", "ChatGPT", search)),
       extension.SettingsPlugin(settings.declaration(search_settings())),
     ],
@@ -69,28 +65,31 @@ fn lookup(
   |> option.map(models.complete_model(_, Some(at)))
 }
 
-/// The models the ChatGPT backend offers the selected account, refreshed
-/// first when stale. Without a sign-in or a reachable backend, the last list
-/// stays; with neither, the picker shows only the profile's own model.
-fn list_models(provider: String, _endpoint: Option(String)) -> List(String) {
+/// The models the ChatGPT backend offers the selected account. Each fetch also
+/// rewrites the facts lookups read. Without a sign-in, the last list stays;
+/// with neither, the picker shows only the profile's own model.
+fn list_models(
+  provider: String,
+  _endpoint: Option(String),
+) -> extension.Listing {
   case provider {
     "codex" -> {
       let home = settings.home()
-      let _ =
-        result.map(account(home, "", ""), fn(a) {
-          catalog.refresh(home, a.token, a.account_id)
-        })
-      catalog.listed(home)
+      case account(home, "", "") {
+        Ok(a) ->
+          extension.Remote(
+            a.account_id,
+            fn() {
+              catalog.reload(home, a.token, a.account_id)
+              |> result.map(fn(_) { catalog.listed(home) })
+            },
+            catalog.listed(home),
+          )
+        Error(_) -> extension.Local(catalog.listed(home))
+      }
     }
-    _ -> []
+    _ -> extension.Unlisted
   }
-}
-
-/// Refetches the list `list_models` shows, for the same account.
-fn reload_models() -> Result(Nil, String) {
-  let home = settings.home()
-  use a <- result.try(account(home, "", ""))
-  catalog.reload(home, a.token, a.account_id)
 }
 
 /// `query` searched by the session's ChatGPT account, with the model the

@@ -138,7 +138,10 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   use model <- result.try(case web_search.configured_model(search_settings()) {
     Some(model) -> Ok(model)
     None ->
-      catalog.catalog().list("antigravity", None)
+      extension.listed(
+        "antigravity",
+        catalog.catalog().list("antigravity", None),
+      )
       |> list.find(string.starts_with(_, "gemini"))
       |> result.replace_error("Antigravity lists no Gemini model")
   })

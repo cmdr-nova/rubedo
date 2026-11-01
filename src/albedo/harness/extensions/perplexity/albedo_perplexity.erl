@@ -9,15 +9,12 @@
 %% the first key albedo can see: the active profile's, then any saved one,
 %% then the environment's.
 
--export([access/3, key/1, label/3, limited/4, models/2, default_base_url/0]).
+-export([access/3, key/1, label/3, limited/4, models/2, listing/2, default_base_url/0]).
 
 -define(STORE, <<"perplexity">>).
 -define(DEFAULT_BASE_URL, <<"https://api.perplexity.ai/v1">>).
 -define(FETCH_TIMEOUT_MS, 10000).
 -define(CONNECT_TIMEOUT_MS, 5000).
--define(LISTED_TTL_MS, 300000). %% five minutes
--define(FAILED_TTL_MS, 60000).
--define(CACHE, {?MODULE, models}).
 
 %% The Agent API root a profile uses when it names none.
 default_base_url() ->
@@ -190,44 +187,21 @@ matching(Home, Profile, Key) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% The model ids the Agent API lists. A fresh answer is remembered for every
-%% endpoint it was asked at, so a picker that lists every profile asks an
-%% endpoint once per window rather than once per row, and a changed key is asked
-%% at once. The whole cache is one term: a rotated key or an endpoint dropped
-%% from a profile cannot leave an id list behind in the node's storage.
-models(Home0, Endpoint0) ->
+%% The model ids the Agent API lists. The host caches the list
+%% (albedo_model_lists).
+models(Home, Endpoint0) ->
     Endpoint = resolve_base_url(Endpoint0),
-    case key(text(Home0)) of
-        {ok, Key} -> remembered(Endpoint, Key);
+    case key(text(Home)) of
+        {ok, Key} -> fetch(Endpoint, Key);
         {error, _} = Error -> Error
     end.
 
-remembered(Endpoint, Key) ->
-    Now = erlang:monotonic_time(millisecond),
-    Cache = cached(),
-    Fingerprint = erlang:phash2(Key),
-    case maps:get(Endpoint, Cache, none) of
-        {Until, Fingerprint, Result} when Until > Now ->
-            Result;
-        _ ->
-            Result = fetch(Endpoint, Key),
-            Ttl = case Result of
-                {ok, _} -> ?LISTED_TTL_MS;
-                _ -> ?FAILED_TTL_MS
-            end,
-            %% Entries no endpoint has touched for a window are gone, so the map
-            %% is bounded by the endpoints in use, not by every endpoint ever.
-            Kept = maps:filter(fun(_, {Until, _, _}) -> Until > Now end, Cache),
-            persistent_term:put(?CACHE, Kept#{Endpoint => {Now + Ttl, Fingerprint, Result}}),
-            Result
-    end.
-
-cached() ->
-    try persistent_term:get(?CACHE) of
-        Cache when is_map(Cache) -> Cache;
-        _ -> #{}
-    catch
-        error:badarg -> #{}
+%% The host cache key for that list: the endpoint and the key it is asked with.
+listing(Home, Endpoint0) ->
+    Endpoint = resolve_base_url(Endpoint0),
+    case key(text(Home)) of
+        {ok, Key} -> {ok, <<Endpoint/binary, 0, Key/binary>>};
+        {error, _} -> {error, nil}
     end.
 
 fetch(Endpoint, Key) ->

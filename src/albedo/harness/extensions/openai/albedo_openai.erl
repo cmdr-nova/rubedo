@@ -1,90 +1,32 @@
 -module(albedo_openai).
-%% Generic OpenAI-compatible provider: the model ids a configured endpoint
-%% serves, asked from its own /models route and remembered for a while, so an
-%% endpoint that never answers costs one timeout per window, not one per
-%% caller (the model picker and every agent spawn list every profile).
+%% Generic OpenAI-compatible provider: API-key accounts, and the model ids a
+%% configured endpoint serves at its own /models route, which the host caches
+%% (albedo_model_lists).
 
--export([models/2, access/3, limited/5, label/4]).
+-export([listing/2, models/2, access/3, limited/5, label/4]).
 
--define(FETCH_TIMEOUT_MS, 5000).
--define(CONNECT_TIMEOUT_MS, 2000).
--define(LISTED_TTL_MS, 300000).
--define(FAILED_TTL_MS, 60000).
+%% OpenRouter's list is large and can take a while; the host waits on a first
+%% fetch for only a few seconds and lets it finish behind the caller.
+-define(FETCH_TIMEOUT_MS, 45000).
+-define(CONNECT_TIMEOUT_MS, 5000).
+
+%% The host cache key for an endpoint's list: the endpoint and the key it is
+%% asked with. An endpoint models.dev already describes keeps its curated list.
+listing(Home, Endpoint0) ->
+    Endpoint = trimmed(Endpoint0),
+    case curated(Endpoint) of
+        true -> {error, nil};
+        false -> {ok, <<Endpoint/binary, 0, (key(Home, Endpoint))/binary>>}
+    end.
 
 %% The ids ${Endpoint}/models lists, sent with the key of the saved openai
-%% profile at that endpoint (none when no profile has one). The endpoints
-%% models.dev already describes keep its curated list.
-models(Home0, Endpoint0) ->
-    Endpoint = string:trim(unicode:characters_to_binary(Endpoint0), trailing, "/"),
-    case curated(Endpoint) of
-        true -> {error, <<"models.dev lists this endpoint">>};
-        false -> remembered(Endpoint, key(Home0, Endpoint))
-    end.
+%% profile at that endpoint (none when no profile has one).
+models(Home, Endpoint0) ->
+    Endpoint = trimmed(Endpoint0),
+    fetch(Endpoint, key(Home, Endpoint)).
 
-%% A changed key (a new login) is a different entry, so it is asked at once.
-%% One fetcher asks per entry: callers that arrive while it waits share its wait
-%% and its answer, a failure included, instead of each opening a connection.
-remembered(Endpoint, Key) ->
-    Entry = {Endpoint, erlang:phash2(Key)},
-    case fresh(Entry) of
-        {ok, Result} -> Result;
-        none ->
-            Fetcher = fetcher(Entry, Endpoint, Key),
-            Monitor = monitor(process, Fetcher),
-            receive {'DOWN', Monitor, process, Fetcher, _} -> ok
-            after ?FETCH_TIMEOUT_MS + ?CONNECT_TIMEOUT_MS + 1000 ->
-                demonitor(Monitor, [flush])
-            end,
-            case fresh(Entry) of
-                {ok, Result} -> Result;
-                none -> {error, <<"could not reach endpoint: timeout">>}
-            end
-    end.
-
-fresh(Entry) ->
-    Now = erlang:monotonic_time(millisecond),
-    case albedo_registry:lookup(albedo_openai_models, Entry) of
-        {ok, {Until, Result}} when Until > Now -> {ok, Result};
-        _ -> none
-    end.
-
-%% The process asking this entry's endpoint: the one already asking, or a new one
-%% that records its answer, clears the claim and exits.
-fetcher(Entry, Endpoint, Key) ->
-    Claim = {asking, Entry},
-    albedo_registry:register(albedo_openai_models, table_ready, true),
-    case ets:lookup(albedo_openai_models, Claim) of
-        [{_, Asking}] ->
-            case is_process_alive(Asking) of
-                true -> Asking;
-                false ->
-                    ets:delete_object(albedo_openai_models, {Claim, Asking}),
-                    fetcher(Entry, Endpoint, Key)
-            end;
-        [] -> start_fetcher(Claim, Entry, Endpoint, Key)
-    end.
-
-start_fetcher(Claim, Entry, Endpoint, Key) ->
-    Parent = self(),
-    Fetcher = spawn(fun() ->
-        receive {Parent, go} -> ok end,
-        try
-            Result = fetch(Endpoint, Key),
-            Ttl = case Result of {ok, _} -> ?LISTED_TTL_MS; _ -> ?FAILED_TTL_MS end,
-            Fetched = erlang:monotonic_time(millisecond),
-            albedo_registry:register(albedo_openai_models, Entry, {Fetched + Ttl, Result}),
-            ets:select_delete(albedo_openai_models,
-                [{{'_', {'$1', '_'}}, [{'=<', '$1', Fetched}], [true]}])
-        after
-            ets:delete(albedo_openai_models, Claim)
-        end
-    end),
-    case ets:insert_new(albedo_openai_models, {Claim, Fetcher}) of
-        true -> Fetcher ! {Parent, go}, Fetcher;
-        false ->
-            exit(Fetcher, kill),
-            fetcher(Entry, Endpoint, Key)
-    end.
+trimmed(Endpoint) ->
+    string:trim(unicode:characters_to_binary(Endpoint), trailing, "/").
 
 curated(Endpoint) ->
     case uri_string:parse(Endpoint) of

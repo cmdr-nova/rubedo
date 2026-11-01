@@ -1,5 +1,5 @@
 -module(albedo_opencode_zen).
-%% OpenCode Zen provider: live /models discovery with a disk cache, API-key
+%% OpenCode Zen provider: live /models discovery, API-key
 %% resolution, and the OpenCode client identity its free tier asks for.
 %%
 %% Zen answers a `-free` model only for a request shaped like the one OpenCode
@@ -8,12 +8,10 @@
 %% its agent sends (the last two are the extension's). A paid model goes out
 %% with the profile's own key and none of that.
 
--export([models/2, cached_models/1, reload/1,
+-export([models/2,
          access/2, session/1, project/1, user_agent/0, free/1]).
 
 -define(DEFAULT_BASE_URL, <<"https://opencode.ai/zen/v1">>).
--define(CATALOG_FILE, "opencode-zen-models.json").
--define(CACHE_MAX_AGE_MS, 86400000). %% 24 hours
 -define(FETCH_TIMEOUT_MS, 10000).
 -define(CONNECT_TIMEOUT_MS, 5000).
 
@@ -126,61 +124,13 @@ resolve_base_url(Url) when is_binary(Url) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% Returns any cached model IDs without reaching the network.
-cached_models(Home0) ->
-    read_cache(filename:join(text(Home0), ?CATALOG_FILE)).
-
-%% Returns the model IDs Zen lists: a fresh disk cache, or a live fetch that
-%% is then cached. A failed fetch keeps whatever the disk already had.
-models(Home0, Endpoint0) ->
-    Home = text(Home0),
-    CachePath = filename:join(Home, ?CATALOG_FILE),
-    case is_cache_fresh(CachePath) andalso read_cache(CachePath) of
-        {ok, Ids} when Ids =/= [] -> {ok, Ids};
-        _ ->
-            case fetch_models(binary(Endpoint0), <<>>) of
-                {ok, Ids} ->
-                    _ = write_cache(CachePath, Ids),
-                    {ok, Ids};
-                {error, _} ->
-                    fallback_cache_or_default(CachePath)
-            end
-    end.
-
-%% Force a live reload of the model list through the configured profile's own
-%% endpoint and key, so a profile pointed at another gateway reloads there.
-reload(Home0) ->
-    Home = text(Home0),
-    CachePath = filename:join(Home, ?CATALOG_FILE),
-    {Endpoint, Key} = reload_target(Home),
-    case fetch_models(Endpoint, Key) of
-        {ok, Ids} ->
-            _ = write_cache(CachePath, Ids),
-            {ok, nil};
-        Error -> Error
-    end.
-
-reload_target(Home) ->
-    case albedo_credentials:config(Home) of
-        {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-            Profiles = [{maps:get(<<"baseUrl">>, P, <<>>), maps:get(<<"apiKey">>, P, <<>>)}
-                        || {_, #{<<"extension">> := <<"opencode-zen">>} = P}
-                               <- lists:sort(maps:to_list(Providers))],
-            case Profiles of
-                [{Url, Key} | _] -> {resolve_base_url(Url), Key};
-                [] -> {resolve_base_url(<<>>), env_key()}
-            end;
-        _ -> {resolve_base_url(<<>>), env_key()}
-    end.
-
-fallback_cache_or_default(CachePath) ->
-    case read_cache(CachePath) of
-        {ok, Ids} when Ids =/= [] -> {ok, Ids};
-        _ -> {ok, []}
-    end.
+%% The model IDs Zen lists at Endpoint. The host caches them
+%% (albedo_model_lists).
+models(_Home, Endpoint) ->
+    fetch_models(binary(Endpoint), <<>>).
 
 %% Live GET to ${BaseUrl}/models. The catalog is public, so it answers without
-%% a credential and only a reload carries the profile's key, as OpenCode does.
+%% a credential, as OpenCode asks it.
 fetch_models(BaseUrl0, ApiKey0) ->
     BaseUrl = text(BaseUrl0),
     Url = string:trim(BaseUrl, trailing, "/") ++ "/models",
@@ -217,21 +167,6 @@ is_chat_model(Id) when is_binary(Id) ->
         _ -> false
     end;
 is_chat_model(_) -> false.
-
-is_cache_fresh(Path) ->
-    albedo_credentials:fresh(Path, ?CACHE_MAX_AGE_MS).
-
-read_cache(Path) ->
-    case albedo_credentials:read_json(Path) of
-        {ok, List} when is_list(List) ->
-            {ok, [Id || Id <- List, is_binary(Id)]};
-        {ok, _} -> {error, invalid};
-        Error -> Error
-    end.
-
-%% Encoded here: `write` takes any list for iodata, which would glue the ids.
-write_cache(Path, Ids) ->
-    albedo_credentials:write(Path, json:encode(Ids)).
 
 text(Val) when is_binary(Val) -> unicode:characters_to_list(Val);
 text(Val) when is_list(Val) -> Val.

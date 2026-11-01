@@ -5,6 +5,7 @@
 
 import albedo/harness/extension
 import albedo/harness/extensions/models/extension as models
+import albedo/harness/model_lists
 import albedo/harness/settings
 import gleam/bool
 import gleam/list
@@ -17,17 +18,12 @@ import gleam/string
 pub const default_base_url = "https://opencode.ai/zen/v1"
 
 pub fn catalog() -> extension.ModelCatalog {
-  extension.ModelCatalog(
-    lookup,
-    list_models,
-    Some(fn() { reload(settings.home()) }),
-  )
+  extension.ModelCatalog(lookup, list_models, None)
 }
 
 fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use <- bool.guard(!is_endpoint(at), None)
 
-  let home = settings.home()
   let target_endpoint = option.unwrap(at, default_base_url)
   case models.lookup_provider("opencode", id) {
     Some(found) ->
@@ -44,8 +40,9 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
     None -> {
       // Not a model models.dev knows: answer only for one the gateway
       // actually lists, rather than inventing an entry for any id.
-      let cached_ids = cached_models(home) |> result.unwrap([])
-      use <- bool.guard(!list.contains(cached_ids, id), None)
+      let listed =
+        model_lists.saved("opencode-zen", list_key(at)) |> result.unwrap([])
+      use <- bool.guard(!list.contains(listed, id), None)
       Some(models.complete_model(
         extension.ModelInfo(
           ..extension.blank_model(id, "opencode-zen"),
@@ -73,22 +70,24 @@ fn is_endpoint(at: Option(String)) -> Bool {
   }
 }
 
-fn list_models(provider: String, endpoint: Option(String)) -> List(String) {
+fn list_models(
+  provider: String,
+  endpoint: Option(String),
+) -> extension.Listing {
   case provider {
-    "opencode-zen" ->
-      case models(settings.home(), option.unwrap(endpoint, default_base_url)) {
-        Ok([_, ..] as ids) -> ids
-        _ -> cached_models(settings.home()) |> result.unwrap([])
-      }
-    _ -> []
+    "opencode-zen" -> {
+      let home = settings.home()
+      let url = option.unwrap(endpoint, default_base_url)
+      extension.Remote(list_key(endpoint), fn() { models(home, url) }, [])
+    }
+    _ -> extension.Unlisted
   }
+}
+
+/// Lists are kept per endpoint; no endpoint means the default one.
+fn list_key(endpoint: Option(String)) -> String {
+  string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
 }
 
 @external(erlang, "albedo_opencode_zen", "models")
 fn models(home: String, endpoint: String) -> Result(List(String), String)
-
-@external(erlang, "albedo_opencode_zen", "cached_models")
-fn cached_models(home: String) -> Result(List(String), String)
-
-@external(erlang, "albedo_opencode_zen", "reload")
-fn reload(home: String) -> Result(Nil, String)

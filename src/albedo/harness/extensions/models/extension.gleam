@@ -75,7 +75,11 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
-      extension.ModelsPlugin(extension.ModelCatalog(lookup, list, Some(reload))),
+      extension.ModelsPlugin(extension.ModelCatalog(
+        lookup,
+        fn(provider, endpoint) { extension.Local(list(provider, endpoint)) },
+        Some(reload),
+      )),
     ],
     initialise,
   )

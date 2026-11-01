@@ -165,21 +165,25 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 }
 
 /// The chat models the API lists, or models.dev's list without the
-/// embedding, OCR, moderation and audio models when the API cannot be asked.
-fn list_models(provider: String, endpoint: Option(String)) -> List(String) {
-  case provider {
-    "mistral" ->
-      case native_models(settings.home(), option.unwrap(endpoint, "")) {
-        Ok(ids) -> ids
-        Error(_) ->
-          models.list(provider_name, None)
-          |> list.filter(fn(id) {
-            !list.any(["embed", "ocr", "moderation", "voxtral"], fn(kind) {
-              string.contains(id, kind)
-            })
-          })
-      }
-    _ -> []
+/// embedding, OCR, moderation and audio models until the API answers.
+fn list_models(
+  provider: String,
+  endpoint: Option(String),
+) -> extension.Listing {
+  use <- bool.guard(provider != "mistral", extension.Unlisted)
+  let home = settings.home()
+  let url = option.unwrap(endpoint, "")
+  let fallback =
+    models.list(provider_name, None)
+    |> list.filter(fn(id) {
+      !list.any(["embed", "ocr", "moderation", "voxtral"], fn(kind) {
+        string.contains(id, kind)
+      })
+    })
+  case native_listing(home, url) {
+    Ok(key) ->
+      extension.Remote(key, fn() { native_models(home, url) }, fallback)
+    Error(Nil) -> extension.Local(fallback)
   }
 }
 
@@ -216,6 +220,9 @@ fn native_label(home: String, profile: String, key: String) -> String
 
 @external(erlang, "albedo_mistral", "models")
 fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+
+@external(erlang, "albedo_mistral", "listing")
+fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
 
 @external(erlang, "albedo_mistral", "serves")
 fn native_serves(home: String, endpoint: String) -> Bool

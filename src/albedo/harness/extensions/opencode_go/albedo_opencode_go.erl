@@ -1,10 +1,10 @@
 -module(albedo_opencode_go).
 %% OpenCode Go provider: OpenCode Console RFC 8628 device OAuth, live /models
-%% discovery with disk cache, non-chat entitlement filtering, and key/account
+%% discovery, non-chat entitlement filtering, and key/account
 %% pool resolution.
 
 -include_lib("kernel/include/file.hrl").
--export([models/2, cached_models/1, reload/1, fetch_models/2,
+-export([models/2, fetch_models/2,
          device_start/0, device_start/1, account/1, accounts/1, expire/2,
          access/3, limited/4]).
 
@@ -12,8 +12,6 @@
 -define(DEFAULT_CONSOLE_URL, <<"https://opencode.ai/console">>).
 -define(CLIENT_ID, <<"opencode-cli">>).
 -define(STORE, <<"opencode-go">>).
--define(CATALOG_FILE, "opencode-go-models.json").
--define(CACHE_MAX_AGE_MS, 86400000). %% 24 hours
 -define(FETCH_TIMEOUT_MS, 10000).
 -define(REFRESH_SKEW_MS, 60000).
 -define(EXPIRY_MARGIN_MS, 60000).
@@ -301,57 +299,22 @@ expire(Home0, Access0) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% Returns any cached model IDs without reaching the network.
-cached_models(Home0) ->
-    read_cache(filename:join(text(Home0), ?CATALOG_FILE)).
-
-%% Returns the entitled model IDs for OpenCode Go: reads fresh disk cache,
-%% or fetches live from the endpoint and caches to disk.
-models(Home0, Endpoint0) ->
-    Home = text(Home0),
-    CachePath = filename:join(Home, ?CATALOG_FILE),
-    case is_cache_fresh(CachePath) andalso read_cache(CachePath) of
-        {ok, Ids} when Ids =/= [] -> {ok, Ids};
-        _ -> refresh_or_default(Home, binary(Endpoint0), CachePath)
-    end.
-
-%% Force a live reload of the model list with the first key albedo can see,
-%% at that key's own endpoint.
-reload(Home0) ->
-    Home = text(Home0),
-    case fetch_live(Home, <<>>, filename:join(Home, ?CATALOG_FILE)) of
-        {ok, _} -> {ok, nil};
-        Error -> Error
-    end.
-
-refresh_or_default(Home, Endpoint, CachePath) ->
-    case fetch_live(Home, Endpoint, CachePath) of
-        {ok, Ids} -> {ok, Ids};
-        {error, _} -> fallback_cache_or_default(CachePath)
-    end.
+%% The entitled model IDs for OpenCode Go. The host caches them
+%% (albedo_model_lists).
+models(Home, Endpoint) ->
+    fetch_live(text(Home), binary(Endpoint)).
 
 %% Any pooled key may list models: one configured at Endpoint first, else the
 %% first key albedo can see. An empty Endpoint means that key's own.
-fetch_live(Home, Endpoint0, CachePath) ->
+fetch_live(Home, Endpoint0) ->
     Endpoint = string:trim(Endpoint0, trailing, "/"),
     Keys = discovery_keys(Home),
     At = [Key || #{<<"baseUrl">> := Url} = Key <- Keys,
                  string:trim(Url, trailing, "/") =:= Endpoint],
     case At ++ Keys of
         [#{<<"baseUrl">> := BaseUrl, <<"apiKey">> := ApiKey} | _] ->
-            case fetch_models(BaseUrl, ApiKey) of
-                {ok, Ids} ->
-                    _ = write_cache(CachePath, Ids),
-                    {ok, Ids};
-                Error -> Error
-            end;
+            fetch_models(BaseUrl, ApiKey);
         [] -> {error, <<"no OpenCode Go API key found">>}
-    end.
-
-fallback_cache_or_default(CachePath) ->
-    case read_cache(CachePath) of
-        {ok, Ids} when Ids =/= [] -> {ok, Ids};
-        _ -> {ok, []}
     end.
 
 %% Live GET to ${BaseUrl}/models with optional Bearer auth.
@@ -396,21 +359,6 @@ is_chat_model(Id) when is_binary(Id) ->
         _ -> false
     end;
 is_chat_model(_) -> false.
-
-is_cache_fresh(Path) ->
-    albedo_credentials:fresh(Path, ?CACHE_MAX_AGE_MS).
-
-read_cache(Path) ->
-    case albedo_credentials:read_json(Path) of
-        {ok, List} when is_list(List) ->
-            {ok, [Id || Id <- List, is_binary(Id)]};
-        {ok, _} -> {error, invalid};
-        Error -> Error
-    end.
-
-%% Encoded here: `write` takes any list for iodata, which would glue the ids.
-write_cache(Path, Ids) ->
-    albedo_credentials:write(Path, json:encode(Ids)).
 
 %% ---- key & OAuth account pool -------------------------------------------
 

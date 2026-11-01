@@ -9,7 +9,7 @@
 %% browser sign-in and PUT /auth/keys save), a profile's own `apiKey`, or
 %% MISTRAL_API_KEY in the daemon's environment.
 
--export([access/3, label/3, limited/4, models/2, serves/2, default_base_url/0,
+-export([access/3, label/3, limited/4, models/2, listing/2, serves/2, default_base_url/0,
          device_start/0, device_start/1, account/1,
          chunk/1, replay/2, tool_id/1]).
 
@@ -18,9 +18,6 @@
 -define(CONSOLE_URL, <<"https://console.mistral.ai">>).
 -define(FETCH_TIMEOUT_MS, 10000).
 -define(CONNECT_TIMEOUT_MS, 5000).
--define(LISTED_TTL_MS, 300000).
--define(FAILED_TTL_MS, 60000).
--define(CACHE, {?MODULE, models}).
 -define(POLL_MS, 3000).
 -define(SIGN_IN_MS, 600000).
 
@@ -280,28 +277,25 @@ base64url(Bytes) ->
 %% ---- models -------------------------------------------------------------
 
 %% The chat models with tool calling the endpoint lists for the first key
-%% albedo can see, remembered per endpoint for a while so the picker does not
-%% ask once per row; a changed key is asked at once.
-models(Home0, Endpoint0) ->
-    Endpoint = base_url(Endpoint0),
-    Home = text(Home0),
-    case [maps:get(<<"apiKey">>, V) || V <- selected(saved(Home)) ++ env_accounts(Home, #{})] of
-        [Key | _] -> remembered(Endpoint, Key);
-        [] -> {error, <<"no Mistral API key">>}
+%% albedo can see. The host caches the list (albedo_model_lists).
+models(Home, Endpoint0) ->
+    case asked(Home, Endpoint0) of
+        {ok, {Endpoint, Key}} -> fetch(Endpoint, Key);
+        Error -> Error
     end.
 
-remembered(Endpoint, Key) ->
-    Now = erlang:monotonic_time(millisecond),
-    Cache = try persistent_term:get(?CACHE) catch error:badarg -> #{} end,
-    Fingerprint = erlang:phash2(Key),
-    case maps:get(Endpoint, Cache, none) of
-        {Until, Fingerprint, Result} when Until > Now -> Result;
-        _ ->
-            Result = fetch(Endpoint, Key),
-            Ttl = case Result of {ok, _} -> ?LISTED_TTL_MS; _ -> ?FAILED_TTL_MS end,
-            Kept = maps:filter(fun(_, {Until, _, _}) -> Until > Now end, Cache),
-            persistent_term:put(?CACHE, Kept#{Endpoint => {Now + Ttl, Fingerprint, Result}}),
-            Result
+%% The host cache key for that list: the endpoint and the key it is asked with.
+listing(Home, Endpoint0) ->
+    case asked(Home, Endpoint0) of
+        {ok, {Endpoint, Key}} -> {ok, <<Endpoint/binary, 0, Key/binary>>};
+        _ -> {error, nil}
+    end.
+
+asked(Home0, Endpoint0) ->
+    Home = text(Home0),
+    case [maps:get(<<"apiKey">>, V) || V <- selected(saved(Home)) ++ env_accounts(Home, #{})] of
+        [Key | _] -> {ok, {base_url(Endpoint0), Key}};
+        [] -> {error, <<"no Mistral API key">>}
     end.
 
 fetch(Endpoint, Key) ->

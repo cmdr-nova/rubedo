@@ -38,14 +38,26 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-/// The ids the profile's own endpoint lists at `/models`. Empty when it cannot
-/// be reached, which leaves the models.dev list in place.
-fn list_models(provider: String, endpoint: Option(String)) -> List(String) {
+/// The ids the profile's own endpoint lists at `/models`. Until it first
+/// answers, the models.dev list stays in place.
+fn list_models(
+  provider: String,
+  endpoint: Option(String),
+) -> extension.Listing {
   case provider, endpoint {
-    "openai", Some(url) -> models(settings.home(), url) |> result.unwrap([])
-    _, _ -> []
+    "openai", Some(url) -> {
+      let home = settings.home()
+      case listing_key(home, url) {
+        Ok(key) -> extension.Remote(key, fn() { models(home, url) }, [])
+        Error(Nil) -> extension.Unlisted
+      }
+    }
+    _, _ -> extension.Unlisted
   }
 }
+
+@external(erlang, "albedo_openai", "listing")
+fn listing_key(home: String, endpoint: String) -> Result(String, Nil)
 
 @external(erlang, "albedo_openai", "models")
 fn models(home: String, endpoint: String) -> Result(List(String), String)

@@ -3,15 +3,13 @@
 %% effort levels. A model Anthropic releases reaches the picker without an
 %% albedo update.
 -module(albedo_claude_models).
--export([read/1, fetch/1, write/2, refresh/2, api_key/1]).
+-export([read/1, fetch/1, write/2, api_key/1]).
 
 -define(CATALOG, "claude-models.json").
 -define(URL, "https://api.anthropic.com/v1/models?limit=1000").
--define(MAX_AGE_MS, 21600000).
 -define(TIMEOUT_MS, 20000).
 %% A thousand models a page; more pages than this is a runaway cursor.
 -define(MAX_PAGES, 10).
--define(REFRESH_PROCESS, albedo_claude_models_refresh).
 
 %% The cache as JSON text for the Gleam decoder.
 read(Home) ->
@@ -34,19 +32,6 @@ write(Home, Encoded) ->
     case albedo_credentials:write(path(Home), Encoded) of
         ok -> {ok, nil};
         _ -> {error, <<"could not save the Claude model list">>}
-    end.
-
-%% Refetches off the caller's process when the cache is missing or old, one
-%% refresh at a time. `Reload' resolves a credential and fetches and saves the list.
-refresh(Home, Reload) ->
-    case albedo_credentials:stale(path(Home), ?MAX_AGE_MS) of
-        false -> nil;
-        true ->
-            Pid = spawn(fun() -> receive go -> Reload() end end),
-            try register(?REFRESH_PROCESS, Pid) of
-                true -> Pid ! go, nil
-            catch _:_ -> exit(Pid, kill), nil
-            end
     end.
 
 %% The Console key of the first claude profile that sets one.

@@ -12,6 +12,7 @@ import albedo/harness/context_limits
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/hook
 import albedo/harness/host
+import albedo/harness/model_lists
 import albedo/harness/oauth
 import albedo/harness/page
 import albedo/harness/protect
@@ -230,10 +231,27 @@ pub fn default_effort(efforts: List(String)) -> Option(String) {
 pub type ModelCatalog {
   ModelCatalog(
     lookup: fn(String, Option(String)) -> Option(ModelInfo),
-    list: fn(String, Option(String)) -> List(String),
-    /// Refetches the list this catalog caches, whatever its age, and reports
-    /// a failed fetch; `None` for a catalog that caches nothing of its own.
+    list: fn(String, Option(String)) -> Listing,
+    /// Refetches a file this catalog keeps besides its model list (the
+    /// models.dev download), whatever its age, and reports a failed fetch.
     reload: Option(fn() -> Result(Nil, String)),
+  )
+}
+
+/// What a catalog lists for one provider or endpoint.
+pub type Listing {
+  /// Not this catalog's provider or endpoint.
+  Unlisted
+  /// Ids the catalog already holds.
+  Local(ids: List(String))
+  /// Ids a provider must be asked for. The host caches them under `key`,
+  /// which names everything the list depends on (endpoint, account); a
+  /// failed `fetch` returns an error, never a fallback. `fallback` shows
+  /// until the first fetch lands.
+  Remote(
+    key: String,
+    fetch: fn() -> Result(List(String), String),
+    fallback: List(String),
   )
 }
 
@@ -836,11 +854,11 @@ pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
   })
 }
 
-/// The enabled models catalogs, in registry order.
-fn catalogs(installed: List(Extension)) -> List(ModelCatalog) {
-  plugin_values(installed, fn(_, plugin) {
+/// The enabled models catalogs with their extensions' names, in registry order.
+fn catalogs(installed: List(Extension)) -> List(#(String, ModelCatalog)) {
+  plugin_values(installed, fn(name, plugin) {
     case plugin {
-      ModelsPlugin(catalog) -> Ok(catalog)
+      ModelsPlugin(catalog) -> Ok(#(name, catalog))
       _ -> Error(Nil)
     }
   })
@@ -849,13 +867,15 @@ fn catalogs(installed: List(Extension)) -> List(ModelCatalog) {
 /// How long every catalog together may take to reload.
 const reload_timeout_ms = 60_000
 
-/// Reload every enabled catalog that caches its own list, all at once. The
-/// outcomes come back in registry order, each named by the extension that
-/// owns the catalog; one still fetching at the deadline is reported as such.
+/// Refetch every saved profile's model list and every file a catalog keeps,
+/// all at once. `profiles` are the saved profiles' extensions and endpoints.
+/// The outcomes come back once per catalog in registry order, named by its
+/// extension; one still fetching at the deadline is reported as such.
 pub fn reload_catalogs(
   installed: List(Extension),
+  profiles: List(#(String, Option(String))),
 ) -> List(#(String, Result(Nil, String))) {
-  let reloads =
+  let files =
     plugin_values(installed, fn(name, plugin) {
       case plugin {
         ModelsPlugin(ModelCatalog(reload: Some(reload), ..)) ->
@@ -863,11 +883,27 @@ pub fn reload_catalogs(
         _ -> Error(Nil)
       }
     })
+  // Profiles sharing a list refetch it once.
+  let lists =
+    list.filter_map(profiles, fn(profile) {
+      remote_listing(installed, profile.0, profile.1)
+    })
+    |> list.map(fn(remote) { #(#(remote.0, remote.1), remote.2) })
+    |> dict.from_list
+    |> dict.to_list
+    |> list.map(fn(entry) {
+      let #(#(owner, key), fetch) = entry
+      #(owner, fn() {
+        model_lists.refetch(owner, key, fetch) |> result.replace(Nil)
+      })
+    })
+  let reloads =
+    list.index_map(list.append(files, lists), fn(item, i) { #(i, item) })
   let answers = process.new_subject()
-  list.each(reloads, fn(item) {
-    let #(name, reload) = item
+  list.each(reloads, fn(entry) {
+    let #(i, #(_, reload)) = entry
     process.spawn_unlinked(fn() {
-      process.send(answers, #(name, result.flatten(protect.attempt(reload))))
+      process.send(answers, #(i, result.flatten(protect.attempt(reload))))
     })
   })
   let expired = process.new_subject()
@@ -878,28 +914,36 @@ pub fn reload_catalogs(
     |> process.select_map(expired, fn(_) { None })
     |> gather(list.length(reloads), dict.new())
   process.cancel_timer(timer)
-  list.map(reloads, fn(item) {
-    let late =
-      Error(
-        "still fetching after "
-        <> int.to_string(reload_timeout_ms / 1000)
-        <> "s",
-      )
-    #(item.0, dict.get(received, item.0) |> result.unwrap(late))
+  let late =
+    "still fetching after " <> int.to_string(reload_timeout_ms / 1000) <> "s"
+  catalogs(installed)
+  |> list.filter_map(fn(entry) {
+    let outcomes =
+      list.filter_map(reloads, fn(reload) {
+        let #(i, #(owner, _)) = reload
+        use <- bool.guard(owner != entry.0, Error(Nil))
+        Ok(dict.get(received, i) |> result.unwrap(Error(late)))
+      })
+    case outcomes, result.partition(outcomes) {
+      [], _ -> Error(Nil)
+      _, #(_, []) -> Ok(#(entry.0, Ok(Nil)))
+      _, #(_, failed) ->
+        Ok(#(entry.0, Error(string.join(list.reverse(failed), "; "))))
+    }
   })
 }
 
 fn gather(
-  selector: process.Selector(Option(#(String, a))),
+  selector: process.Selector(Option(#(Int, a))),
   left: Int,
-  received: Dict(String, a),
-) -> Dict(String, a) {
+  received: Dict(Int, a),
+) -> Dict(Int, a) {
   case left {
     0 -> received
     _ ->
       case process.selector_receive_forever(selector) {
-        Some(#(name, outcome)) ->
-          gather(selector, left - 1, dict.insert(received, name, outcome))
+        Some(#(i, outcome)) ->
+          gather(selector, left - 1, dict.insert(received, i, outcome))
         None -> received
       }
   }
@@ -913,8 +957,8 @@ pub fn model_info(
   endpoint: Option(String),
 ) -> Option(ModelInfo) {
   catalogs(installed)
-  |> list.fold_until(None, fn(_, catalog) {
-    case catalog.lookup(model, endpoint) {
+  |> list.fold_until(None, fn(_, entry) {
+    case { entry.1 }.lookup(model, endpoint) {
       Some(info) -> list.Stop(Some(with_context_limit(info, endpoint)))
       None -> list.Continue(None)
     }
@@ -955,11 +999,39 @@ fn model_names(
   endpoint: Option(String),
 ) -> List(String) {
   catalogs(installed)
-  |> list.fold_until([], fn(_, catalog) {
-    case catalog.list(provider, endpoint) {
+  |> list.fold_until([], fn(_, entry) {
+    case listed(entry.0, { entry.1 }.list(provider, endpoint)) {
       [] -> list.Continue([])
       names -> list.Stop(names)
     }
+  })
+}
+
+/// The ids a listing from the catalog of extension `owner` shows, a remote
+/// one through the host's cache.
+pub fn listed(owner: String, listing: Listing) -> List(String) {
+  case listing {
+    Unlisted -> []
+    Local(ids) -> ids
+    Remote(key, fetch, fallback) -> model_lists.ids(owner, key, fetch, fallback)
+  }
+}
+
+/// The remote list behind a provider and endpoint, with the catalog owning it.
+fn remote_listing(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
+  catalog_provider(installed, provider)
+  |> result.try(fn(catalog_provider) {
+    catalogs(installed)
+    |> list.find_map(fn(entry) {
+      case { entry.1 }.list(catalog_provider, endpoint) {
+        Remote(key, fetch, _) -> Ok(#(entry.0, key, fetch))
+        _ -> Error(Nil)
+      }
+    })
   })
 }
 
@@ -973,23 +1045,29 @@ fn plugin_payload(
   |> result.try(fn(extension) { list.find_map(extension.plugins, pick) })
 }
 
-/// The first provider plugin claiming the saved profile owns its upstream.
-/// Resolve an extension's declared models.dev namespace through enabled catalogs.
+/// The model ids an extension's profiles can use at `endpoint`, from the
+/// catalogs that list its declared models.dev namespace.
 pub fn provider_model_names(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
 ) -> List(String) {
+  catalog_provider(installed, provider)
+  |> result.map(model_names(installed, _, endpoint))
+  |> result.unwrap([])
+}
+
+/// The catalog namespace the extension named `provider` declares.
+fn catalog_provider(
+  installed: List(Extension),
+  provider: String,
+) -> Result(String, Nil) {
   plugin_payload(installed, provider, fn(plugin) {
     case plugin {
       ModelProviderPlugin(value) -> Ok(value.catalog_provider)
       _ -> Error(Nil)
     }
   })
-  |> result.map(fn(catalog_provider) {
-    model_names(installed, catalog_provider, endpoint)
-  })
-  |> result.unwrap([])
 }
 
 /// Normalizes an endpoint url: empty or whitespace becomes `None`.

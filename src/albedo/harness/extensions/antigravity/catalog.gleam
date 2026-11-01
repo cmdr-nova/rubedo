@@ -321,11 +321,7 @@ fn thinks_in_levels(id: String) -> Bool {
 }
 
 pub fn catalog() -> extension.ModelCatalog {
-  extension.ModelCatalog(
-    lookup,
-    list_models,
-    Some(fn() { native_reload(settings.home()) }),
-  )
+  extension.ModelCatalog(lookup, list_models, None)
 }
 
 /// Answers only for the Antigravity endpoint, so models.dev keeps every
@@ -363,22 +359,24 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   Some(models.complete_model(info, at))
 }
 
-/// The first listing after sign-in waits for discovery, so /login never
-/// offers ids the backend has already retired. Returns deduplicated base model ids.
-fn list_models(provider: String, _endpoint: Option(String)) -> List(String) {
+/// Deduplicated base model ids from discovery, which also rewrites the facts
+/// requests read; the built-in table until discovery lands.
+fn list_models(
+  provider: String,
+  _endpoint: Option(String),
+) -> extension.Listing {
   case provider {
     "antigravity" -> {
       let home = settings.home()
-      case discovered(home) {
-        [] -> {
-          let _ = native_reload(home)
-          Nil
-        }
-        _ -> Nil
-      }
-      base_model_ids(home)
+      extension.Remote(
+        "antigravity",
+        fn() {
+          native_reload(home) |> result.map(fn(_) { base_model_ids(home) })
+        },
+        base_model_ids(home),
+      )
     }
-    _ -> []
+    _ -> extension.Unlisted
   }
 }
 

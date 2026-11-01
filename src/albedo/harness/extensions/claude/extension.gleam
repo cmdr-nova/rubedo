@@ -37,11 +37,7 @@ pub fn extension() -> extension.Extension {
     ["models"],
     [
       extension.LoginPlugin(login()),
-      extension.ModelsPlugin(extension.ModelCatalog(
-        lookup,
-        list_models,
-        Some(fn() { catalog.reload(settings.home()) }),
-      )),
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.ModelProviderPlugin(extension.ModelProvider(
         "anthropic",
         resolve,
@@ -207,7 +203,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   use model <- result.try(case web_search.configured_model(search_settings()) {
     Some(model) -> Ok(model)
     None ->
-      list_models("anthropic", None)
+      extension.listed("claude", list_models("anthropic", None))
       |> list.first
       |> result.replace_error("Anthropic lists no models for this account")
   })
@@ -243,22 +239,28 @@ fn authenticate(context: extension.ModelContext) -> Result(wire.Auth, String) {
   }
 }
 
-/// Every model the Anthropic API lists for this account, newest first. The
-/// first listing waits for the fetch; until one lands, models.dev's list.
-fn list_models(provider: String, _endpoint: Option(String)) -> List(String) {
+/// Every model the Anthropic API lists for this account, newest first. Each
+/// fetch also rewrites the facts lookups read; until one lands, the facts
+/// file's list, else models.dev's.
+fn list_models(
+  provider: String,
+  _endpoint: Option(String),
+) -> extension.Listing {
   case provider {
     "anthropic" -> {
       let home = settings.home()
-      case catalog.models(home) {
-        [] -> catalog.reload(home) |> result.unwrap(Nil)
-        _ -> catalog.refresh_later(home)
-      }
-      case catalog.models(home) {
+      let ids = fn() { list.map(catalog.models(home), fn(model) { model.id }) }
+      let fallback = case ids() {
         [] -> models.list("anthropic", None)
-        listed -> list.map(listed, fn(model) { model.id })
+        listed -> listed
       }
+      extension.Remote(
+        "anthropic",
+        fn() { catalog.reload(home) |> result.map(fn(_) { ids() }) },
+        fallback,
+      )
     }
-    _ -> []
+    _ -> extension.Unlisted
   }
 }
 

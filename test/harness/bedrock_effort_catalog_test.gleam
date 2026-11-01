@@ -34,7 +34,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
               ),
             )
           },
-          fn(_, _) { [model, "unknown-model"] },
+          fn(_, _) { harness.Local([model, "unknown-model"]) },
           None,
         )),
       ],

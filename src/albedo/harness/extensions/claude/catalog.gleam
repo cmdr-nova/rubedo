@@ -37,11 +37,6 @@ pub fn reload(home: String) -> Result(Nil, String) {
   save(home, normalize(rows))
 }
 
-/// Refetches in the background when the cached list is missing or old.
-pub fn refresh_later(home: String) -> Nil {
-  native_refresh(home, fn() { reload(home) })
-}
-
 /// The cached list, empty before the first fetch lands.
 pub fn models(home: String) -> List(Model) {
   native_read(home)
@@ -172,9 +167,6 @@ fn native_fetch(header: #(String, String)) -> Result(List(Dynamic), String)
 
 @external(erlang, "albedo_claude_models", "write")
 fn native_write(home: String, encoded: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_claude_models", "refresh")
-fn native_refresh(home: String, reload: fn() -> Result(Nil, String)) -> Nil
 
 @external(erlang, "albedo_claude_models", "api_key")
 fn native_api_key(home: String) -> Result(String, Nil)

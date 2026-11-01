@@ -197,13 +197,21 @@ fn names_an_unsupported_model(body: String) -> Bool {
 /// The ids the Agent API lists at the profile's endpoint, for `/login` and the
 /// model picker. An endpoint that cannot be reached leaves the picker to a
 /// model id typed by hand.
-fn list_models(provider: String, endpoint: Option(String)) -> List(String) {
+fn list_models(
+  provider: String,
+  endpoint: Option(String),
+) -> extension.Listing {
   case provider, endpoint {
     // Only the endpoint a profile names is asked: guessing at the Agent API's
     // own would reach the network for a profile that named nothing.
-    "perplexity", Some(url) ->
-      native_models(settings.home(), url) |> result.unwrap([])
-    _, _ -> []
+    "perplexity", Some(url) -> {
+      let home = settings.home()
+      case native_listing(home, url) {
+        Ok(key) -> extension.Remote(key, fn() { native_models(home, url) }, [])
+        Error(Nil) -> extension.Unlisted
+      }
+    }
+    _, _ -> extension.Unlisted
   }
 }
 
@@ -227,3 +235,6 @@ fn native_label(home: String, profile: String, key: String) -> String
 
 @external(erlang, "albedo_perplexity", "models")
 fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+
+@external(erlang, "albedo_perplexity", "listing")
+fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
