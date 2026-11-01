@@ -18,7 +18,7 @@ from harness import Albedo, Daemon, operation_id  # noqa: E402
 from measurement import Measurement  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
 
-NAMES = ("boot", "chat", "coding", "long", "fan-out", "agents")
+NAMES = ("boot", "chat", "coding", "long", "fan-out", "agents", "kernel", "pool")
 # long fills one-time caches (the SQLite writer page cache) for this many turns
 # before the gated per-turn slope starts; LONG_TURNS - WARMUP_TURNS are gated.
 WARMUP_TURNS = 20
@@ -34,6 +34,53 @@ CODES = (
     "job = run('python3', '-m', 'unittest', '-q'); print(await job.text())",
     "print('coding complete')",
 )
+
+# kernel: one trivial cell (the kernel at rest), KERNEL_WARMUP_CELLS cells of
+# ordinary work, then KERNEL_CELLS more whose retained kernel USS is gated.
+KERNEL_WARMUP_CELLS = 5
+KERNEL_CELLS = 30
+KERNEL_WORK = (
+    "values = [i * i for i in range(1000)]\nprint(sum(values))",
+    "import statistics\nprint(statistics.mean(range(1000)))",
+    "job = run('python3', '-c', 'print(7)'); print(await job.text())",
+    "print(files.read('calc.py'))",
+    "note = {'items': list(range(10))}\nprint(len(note['items']))",
+)
+# pool runs the product's kernel pool with its default sizes; only its timers
+# (2 min idle release, 1 min spare cool-down) run this many times faster.
+POOL_TIME_SCALE = "20"
+POOL_WAIT_SECONDS = 60
+
+
+def cell(code):
+    return (
+        "Execute exactly this Python cell once using your python tool, then reply "
+        "done. Do not do anything else:\n```python\n" + code + "\n```"
+    )
+
+
+def await_pool(meter, condition, what):
+    """Wait for the kernel pool to reach a state the product promises."""
+    deadline = time.monotonic() + POOL_WAIT_SECONDS
+    while True:
+        held, processes = meter.kernels()
+        if condition(held, processes):
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"kernel pool never reached: {what}: {held} {processes}"
+            )
+        time.sleep(0.2)
+
+
+def pool_processes(held, processes):
+    """Zygote, spares and forks that no session holds."""
+    kernels = set(held.values())
+    return [
+        item
+        for item in processes
+        if item["kind"] in ("zygote", "spare", "forked") and item["pid"] not in kernels
+    ]
 
 
 def measured_read(app, proxy, path):
@@ -84,6 +131,7 @@ def run_scenario(
     cleanup.callback(daemon.shutdown)
     meter = api = None
     checkpoints, turns, wire, requests = [], [], {}, []
+    pool_sessions = {}
     started = time.monotonic()
 
     def prepare(app):
@@ -107,6 +155,8 @@ def run_scenario(
             ALBEDO_KERNEL_GRACE_SECONDS="30",
             ERL_FLAGS=harness.TEST_VM_FLAGS,
         )
+        if name == "pool":
+            app.env["ALBEDO_TEST_TIME_SCALE"] = POOL_TIME_SCALE
         if executable:
             app.env["ALBEDO_DAEMON"] = executable
         if cli:
@@ -167,22 +217,22 @@ def run_scenario(
             if name == "boot":
                 app.session()
                 checkpoint("idle", 1)
-            elif name in ("chat", "long", "coding"):
+            elif name in ("chat", "long", "coding", "kernel"):
                 session = app.session()
-                if name == "coding":
+                if name in ("coding", "kernel"):
                     (app.workspace / "calc.py").write_text(
                         "def add(a, b):\n    return a - b\n"
                     )
                     (app.workspace / "test_calc.py").write_text(
                         "import unittest\nfrom calc import add\nclass TestAdd(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
                     )
-                    prompts = [
-                        "Execute exactly this Python cell once using your python tool, then reply done. Do not do anything else:\n```python\n"
-                        + code
-                        + "\n```"
-                        for code in CODES
+                    prompts = [cell(code) for code in CODES]
+                if name == "kernel":
+                    prompts = [cell("print('ready')")] + [
+                        cell(KERNEL_WORK[i % len(KERNEL_WORK)])
+                        for i in range(KERNEL_WARMUP_CELLS + KERNEL_CELLS)
                     ]
-                else:
+                elif name != "kernel":
                     prompts = [
                         f"Turn {i + 1}. {SHORT}"
                         for i in range(LONG_TURNS if name == "long" else 5)
@@ -191,6 +241,14 @@ def run_scenario(
                 for i, prompt in enumerate(prompts, 1):
                     turn(session, prompt, i)
                     checkpoint("turn", i)
+                    if (
+                        name == "kernel"
+                        and not record
+                        and session not in checkpoints[-1]["kernels"]
+                    ):
+                        raise AssertionError(
+                            f"session released its kernel after cell {i}"
+                        )
                 if (
                     name == "coding"
                     and "return a + b" not in (app.workspace / "calc.py").read_text()
@@ -227,8 +285,9 @@ def run_scenario(
             elif name == "fan-out":
                 for i in range(1, 21):
                     turn(app.session(), SHORT, i)
-                    if i in (1, 5, 20):
-                        checkpoint("sessions", i)
+                    # Every session: daemon PSS moves in allocator-carrier steps
+                    # of a few MB, so a three-point slope is noisy.
+                    checkpoint("sessions", i)
             elif name == "agents":
                 parent = app.session()
                 turn(parent, SHORT, 1)
@@ -253,6 +312,43 @@ def run_scenario(
                     app.idle(child, timeout=180)
                     app.idle(parent, timeout=180)
                 checkpoint("family", 4)
+            elif name == "pool":
+                assert meter is not None or record
+                first = app.session()
+                turn(first, cell("print('cold')"), 1)
+                checkpoint("cold", 1)
+                if meter:
+                    await_pool(
+                        meter,
+                        lambda held, _: first not in held,
+                        "first kernel released",
+                    )
+                turn(first, cell("print('wake')"), 2)
+                if meter:
+                    await_pool(
+                        meter,
+                        lambda held, procs: any(
+                            p["kind"] in ("spare", "forked")
+                            and p["pid"] not in held.values()
+                            for p in procs
+                        ),
+                        "spares warmed by a wake",
+                    )
+                    checkpoint("warm", 2)
+                second = app.session()
+                turn(second, cell("print('adopted')"), 3)
+                checkpoint("adopted", 3)
+                if meter:
+                    await_pool(
+                        meter,
+                        lambda held, procs: (
+                            not held
+                            and not any(p["kind"] in ("spare", "forked") for p in procs)
+                        ),
+                        "kernels released and spares gone",
+                    )
+                    checkpoint("rest", 3)
+                pool_sessions.update(first=first, second=second)
             checkpoint("final", len(turns))
             provider_totals = recording.proxy.totals()
             provider_rows = [
@@ -280,6 +376,7 @@ def run_scenario(
                 "turns": turns,
                 "wire": wire,
                 "requests": requests,
+                "pool_sessions": pool_sessions,
             }
     finally:
         cleanup.close()

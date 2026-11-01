@@ -31,6 +31,18 @@ floor = 0
 kind = "bytes"
 ceiling = 4096
 floor = 0
+[metrics.kernel_rest_uss]
+kind = "memory"
+ceiling = 100000000
+floor = 1048576
+[metrics.kernel_cell_slope]
+kind = "memory"
+ceiling = 1048576
+floor = 16384
+[metrics.kernel_pool_pss]
+kind = "memory"
+ceiling = 200000000
+floor = 1048576
 [metrics.attach_bytes]
 kind = "bytes"
 ceiling = 1000000

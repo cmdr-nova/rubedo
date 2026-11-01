@@ -255,8 +255,8 @@ def launch(args):
                 "--provider",
                 "bonsai",
             ]
-            if args.scenario:
-                runner += ["--scenario", args.scenario]
+            for scenario in args.scenario or []:
+                runner += ["--scenario", scenario]
             command += [
                 "--entrypoint",
                 clean_entry[0],
@@ -399,7 +399,9 @@ def main():
     parser.add_argument("--pids", type=int, default=4096)
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument(
-        "--scenario", help="one diagnostic scenario; omit to record every scenario"
+        "--scenario",
+        action="append",
+        help="record only this scenario (repeatable); omit to record every scenario",
     )
     parser.add_argument("--inside", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--build", type=Path, help=argparse.SUPPRESS)

@@ -1,6 +1,6 @@
 %% Loaded only by the external performance harness through the inspect node.
 -module(albedo_perf_probe).
--export([start/0, snapshot/0, peak/0, stop/0]).
+-export([start/0, snapshot/0, peak/0, stop/0, kernels/0]).
 
 start() ->
     Pid = spawn(fun() -> sampler(0) end),
@@ -26,11 +26,16 @@ snapshot() ->
     Sessions = [{Id, P} || P <- processes(),
         {albedo_session, Id} <- [proc_lib:get_label(P)]],
     Owned = maps:from_list([{Id, owned(P)} || {Id, P} <- Sessions]),
+    json:encode(#{beam => maps:from_list(erlang:memory()), sessions => Owned, kernels => held()}).
+
+%% Held session kernels by session id, without a GC.
+kernels() -> json:encode(held()).
+
+held() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
-    Kernels = maps:from_list([{Id, Pid} || {Id, Kernel} <- 'albedo@harness@runtime':held_kernels(Runtime),
-        {ok, Pid} <- ['albedo@harness@runtime':kernel_pid(Kernel)]]),
-    json:encode(#{beam => maps:from_list(erlang:memory()), sessions => Owned, kernels => Kernels}).
+    maps:from_list([{Id, Pid} || {Id, Kernel} <- 'albedo@harness@runtime':held_kernels(Runtime),
+        {ok, Pid} <- ['albedo@harness@runtime':kernel_pid(Kernel)]]).
 
 owned(Owner) ->
     Pids = [P || P <- processes(), owns(Owner, P)],

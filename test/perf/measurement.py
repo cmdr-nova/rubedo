@@ -89,6 +89,10 @@ class Measurement:
             ] = by_pid[pid]["uss"]
         return snapshot
 
+    def kernels(self):
+        """Held session kernels by session id, and the tree's processes."""
+        return self.probe.call_json("kernels"), tree(self.app)
+
     def peaks(self):
         beam = self.probe.call_json("peak")["total"]
         with self.lock:

@@ -11,7 +11,14 @@ import subprocess
 import sys
 
 from compare import compare, load
-from scenarios import NAMES, WARMUP_TURNS, harness, run_scenario
+from scenarios import (
+    KERNEL_WARMUP_CELLS,
+    NAMES,
+    WARMUP_TURNS,
+    harness,
+    pool_processes,
+    run_scenario,
+)
 from transport import Pacer
 from safety import SecretScanner
 import resources
@@ -81,6 +88,55 @@ def warmup_retained(runs):
         "turns": WARMUP_TURNS,
         "tree_pss": summary([change(run, lambda p: p["tree_pss"]) for run in runs]),
         "beam": summary([change(run, lambda p: p["beam"]["total"]) for run in runs]),
+    }
+
+
+def held_kernel(point, session):
+    """The process of the kernel a session holds at a checkpoint."""
+    pid = point["kernels"][session]
+    return next(item for item in point["processes"] if item["pid"] == pid)
+
+
+def kernel_uss(run, label, count):
+    point = next(
+        p for p in run["checkpoints"] if (p["label"], p["count"]) == (label, count)
+    )
+    session = next(iter(point["kernels"]))
+    return held_kernel(point, session)["uss"]
+
+
+def pool_report(runs):
+    """Pool cost when warm, and one session kernel started cold vs adopted; not gated."""
+
+    def at(run, label):
+        return next(p for p in run["checkpoints"] if p["label"] == label)
+
+    def kernel(run, label, which):
+        item = held_kernel(at(run, label), run["pool_sessions"][which])
+        return item
+
+    return {
+        "warm_pss": summary(
+            [
+                sum(
+                    p["pss"]
+                    for p in pool_processes(
+                        at(run, "warm")["kernels"], at(run, "warm")["processes"]
+                    )
+                )
+                for run in runs
+            ]
+        ),
+        "first_kernel": {
+            "kinds": [kernel(run, "cold", "first")["kind"] for run in runs],
+            "uss": summary([kernel(run, "cold", "first")["uss"] for run in runs]),
+            "pss": summary([kernel(run, "cold", "first")["pss"] for run in runs]),
+        },
+        "adopted_kernel": {
+            "kinds": [kernel(run, "adopted", "second")["kind"] for run in runs],
+            "uss": summary([kernel(run, "adopted", "second")["uss"] for run in runs]),
+            "pss": summary([kernel(run, "adopted", "second")["pss"] for run in runs]),
+        },
     }
 
 
@@ -157,6 +213,34 @@ def derived(runs):
         ],
     )
     add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
+    if runs["kernel"][0]["checkpoints"]:
+        add("kernel_rest_uss", [kernel_uss(run, "turn", 1) for run in runs["kernel"]])
+        add(
+            "kernel_cell_slope",
+            [
+                slope(
+                    [
+                        (point["count"], kernel_uss(run, "turn", point["count"]))
+                        for point in run["checkpoints"]
+                        if point["label"] == "turn"
+                        and point["count"] > 1 + KERNEL_WARMUP_CELLS
+                    ]
+                )
+                for run in runs["kernel"]
+            ],
+        )
+        add(
+            "kernel_pool_pss",
+            [
+                sum(
+                    item["pss"]
+                    for item in pool_processes(point["kernels"], point["processes"])
+                )
+                for run in runs["pool"]
+                for point in run["checkpoints"]
+                if point["label"] == "rest"
+            ],
+        )
     return metrics
 
 
@@ -255,6 +339,8 @@ def main():
                 result["scenarios"][name]["warmup_retained"] = warmup_retained(
                     raw[name]
                 )
+            if name == "pool" and raw[name][0]["checkpoints"]:
+                result["scenarios"][name]["pool"] = pool_report(raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
         if not args.scenario:
