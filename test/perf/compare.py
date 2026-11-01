@@ -31,7 +31,7 @@ def compare(result, baseline=None, budgets=None):
     failed = False
     for name, metric in result["gated"].items():
         rule = limits["metrics"][name]
-        value, noise = metric["value"], metric["noise"]
+        value = metric["value"]
         old = old_metrics.get(name)
         previous = old["value"] if old else None
         metric.update(baseline=previous, budget=rule["ceiling"], verdict="pass")
@@ -41,9 +41,10 @@ def compare(result, baseline=None, budgets=None):
             if rule["kind"] == "bytes":
                 tolerance = abs(previous) * 0.01
             else:
-                tolerance = max(
-                    noise * 3, old["noise"] * 3, abs(previous) * 0.05, rule["floor"]
-                )
+                # The baseline's noise, not this run's: the deliberate leak
+                # raised per-turn BEAM MAD from 1.5 KB to 11 KB, which would
+                # have widened its own margin past the leak.
+                tolerance = max(old["noise"] * 3, abs(previous) * 0.05, rule["floor"])
             if value > previous + tolerance:
                 metric["verdict"] = "regressed"
             elif value < previous - tolerance:
