@@ -3,7 +3,7 @@
   import Gesture, { drawn } from '../Gesture.svelte';
   import { canvasKeys } from '../keys';
   import ExpandIcon from './ExpandIcon.svelte';
-  import { canvasAbove, type Canvas } from './tree';
+  import { canvasOf, type Canvas } from './tree';
 
   // A canvas's view bar: the keys it answers that nothing on screen shows,
   // as the terminal's footer lists them (the key and the gesture with it,
@@ -25,7 +25,7 @@
   const hints = canvasKeys.filter(({ where }) => where !== 'pane');
 
   const nested = $derived(board.root.id !== canvas.id);
-  const tiled = $derived(nested && !canvasAbove(board.root, canvas.id));
+  const tiled = $derived(nested && !canvasOf(board.root, canvas.id));
   const zoom = $derived(Math.round(board.viewOf(canvas.id).zoom * 100));
 </script>
 
@@ -70,7 +70,7 @@
           {#each [4, 8, 12] as y (y)}<circle cx="6" cy={y} r="1.1" fill="currentColor" /><circle cx="10" cy={y} r="1.1" fill="currentColor" />{/each}
         </svg>
       </button>
-      <button aria-label="Ungroup" title="Ungroup: its windows are tiled in its place" onclick={() => board.ungroupCanvas(canvas.id)}>
+      <button aria-label="Ungroup" title="Ungroup: its windows are tiled in its place" onclick={() => board.ungroup(canvas.id)}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6.5 8H2m0 0 2-2M2 8l2 2M9.5 8H14m0 0-2-2m2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
       <button aria-label="Close canvas" title="Close canvas and the windows in it" onclick={() => board.closeTile(canvas.id)}>

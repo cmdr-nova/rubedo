@@ -2,7 +2,7 @@ import { flushSync } from 'svelte';
 import { CHIP, GRAB, slotOf, type Board, type ChipKind } from '../board.svelte';
 import { windowOfHost } from './hosts';
 import { tileTitle, windowName, windowTitle } from './title';
-import { addTab, canvasAbove, canvasOf, find, frameOf, LEAST, leaf, pathTo, remove, shape, splitBeside, swap, trail, valid, windows, type Side, type Tile } from './tree';
+import { addTab, canvasOf, find, frameOf, LEAST, leaf, pathTo, remove, shape, splitBeside, swap, trail, valid, windows, type Side, type Tile } from './tree';
 
 export type Where = Side | 'tab';
 type Box = { left: number; top: number; width: number; height: number };
@@ -392,7 +392,7 @@ export class Dock {
     const root = this.#board().root;
     const { drop, guides } = this.#dropAt(window, flow, size, x, y);
     const onto = drop && find(root, drop.target);
-    const box = onto?.kind === 'canvas' && onto !== root && !guides && !flow && !canvasAbove(root, onto.id) ? this.#box(onto.id) : null;
+    const box = onto?.kind === 'canvas' && onto !== root && !guides && !flow && !canvasOf(root, onto.id) ? this.#box(onto.id) : null;
     if (box) {
       const { side, share, px } = nearest(box, x, y);
       const rest = remove(before, window);

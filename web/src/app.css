@@ -265,3 +265,41 @@ input:focus-visible,
     inset 0 0 0 1px color-mix(in oklab, var(--text) 14%, transparent),
     var(--section-sunk);
 }
+
+/* The selected or picked pane (tiles/WindowSlot.svelte, tiles/TileView.svelte, nodes/SlotNode.svelte):
+   its title or header in the accent and a faint ring, or a 2px outline when picked. */
+.window-slot.selected > .window-host header h2,
+.tray.selected > .section-head {
+  color: var(--accent);
+}
+.window-slot.selected:not(.picked)::after,
+.tray.selected:not(.picked)::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+}
+.canvas-tile.nested.selected:not(.picked) {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+}
+[data-theme='dark'] .window-slot.selected:not(.picked)::after,
+[data-theme='dark'] .tray.selected:not(.picked)::after {
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+}
+[data-theme='dark'] .canvas-tile.nested.selected:not(.picked) {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent);
+}
+.window-slot.picked::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+}
+.tray.picked,
+.canvas-tile.picked {
+  box-shadow: 0 0 0 2px var(--accent);
+}

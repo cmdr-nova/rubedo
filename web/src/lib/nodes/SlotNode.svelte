@@ -18,6 +18,7 @@
   const limit = $derived(limits(type));
   const away = $derived(data.board.expandedOver && data.board.expanded === data.tile.id);
   const selected = $derived(data.board.selected === data.tile.id);
+  const picked = $derived(data.board.picked.has(data.tile.id));
   const naming = { get: () => data.board.naming === data.tile.id, set: (on: boolean) => (data.board.naming = on ? data.tile.id : null) };
   // A group or a canvas is a section: the ones inside it sit a step deeper.
   const outer = getContext<(() => number) | undefined>(DEPTH) ?? (() => 0);
@@ -33,17 +34,22 @@
   {/each}
 {/if}
 {#if data.tile.kind === 'leaf'}
-  <WindowSlot board={data.board} window={data.tile.window} />
-{:else if data.tile.kind === 'canvas'}
-  <div class="group tray" class:nested={outer() > 0} class:selected style:--depth={outer()}>
-    <SectionHead class="canvas-handle" data-pane={data.tile.id} name={data.tile.name ?? ''} placeholder="canvas" bind:renaming={naming.get, naming.set} onrename={(name) => data.board.rename(data.tile.id, name)} onungroup={() => data.board.ungroupCanvas(data.tile.id)} onclose={() => data.board.closeTile(data.tile.id)} expanded={away} onexpand={() => data.board.toggleExpanded(data.tile.id)} />
-    <div class="tiled">
-      {#if !away}<TileView board={data.board} tile={data.tile} />{/if}
-    </div>
-  </div>
+  <WindowSlot board={data.board} window={data.tile.window} tile={data.tile.id} />
 {:else}
-  <div class="group tray" class:selected data-section={data.tile.id}>
-    <SectionHead class="group-handle" data-pane={data.tile.id} name={data.tile.name ?? ''} placeholder="group" bind:renaming={naming.get, naming.set} onrename={(name) => data.board.rename(data.tile.id, name)} onungroup={() => data.board.ungroup(id)} expanded={away} onexpand={() => data.board.toggleExpanded(data.tile.id)} />
+  {@const canvas = data.tile.kind === 'canvas'}
+  <div class="group tray" class:nested={outer() > 0} class:picked class:selected data-tile={canvas ? data.tile.id : undefined} data-section={canvas ? undefined : data.tile.id} style:--depth={outer()}>
+    <SectionHead
+      class={canvas ? 'canvas-handle' : 'group-handle'}
+      pane={data.tile.id}
+      name={data.tile.name ?? ''}
+      placeholder={canvas ? 'canvas' : 'group'}
+      bind:renaming={naming.get, naming.set}
+      onrename={(name) => data.board.rename(data.tile.id, name)}
+      onungroup={() => data.board.ungroup(data.tile.id)}
+      onclose={canvas ? () => data.board.closeTile(data.tile.id) : undefined}
+      expanded={away}
+      onexpand={() => data.board.toggleExpanded(data.tile.id)}
+    />
     <div class="tiled">
       {#if !away}<TileView board={data.board} tile={data.tile} headed={false} />{/if}
     </div>
@@ -57,21 +63,6 @@
     flex-direction: column;
     width: 100%;
     height: 100%;
-  }
-  /* Selected, as a window is (tiles/WindowSlot.svelte): its name in the accent and a faint ring. */
-  .selected > :global(.section-head) {
-    color: var(--accent);
-  }
-  .selected::after {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
-    content: '';
-    pointer-events: none;
-  }
-  :global([data-theme='dark']) .selected::after {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent);
   }
   /* A flex parent, as the board view is: a split or tabs grows to fill it. */
   .tiled {

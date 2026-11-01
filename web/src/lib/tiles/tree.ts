@@ -332,13 +332,6 @@ export function valid(root: Tile): boolean {
   return new Set(seen).size === seen.length;
 }
 
-/** The nearest canvas above the tile `id`, which it is placed on (or inside a group on), if any. */
-export function canvasAbove(root: Tile, id: string): Canvas | null {
-  const path = trail(root, id);
-  for (let at = path.length - 2; at >= 0; at--) if (path[at].kind === 'canvas') return path[at] as Canvas;
-  return null;
-}
-
 /**
  * Tiles a canvas's children by where they sat: the widest clear gap between
  * them, across or down, cuts them in two, and each side is tiled the same

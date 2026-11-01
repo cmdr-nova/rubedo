@@ -18,7 +18,7 @@
   // keeps its scroll, its page and its shell. A window off a canvas filling
   // the board is shown in BoardView's own slot (`over`), its place on the
   // canvas left empty until it goes back.
-  let { board, window, over = false }: { board: Board; window: string; over?: boolean } = $props();
+  let { board, window, tile, over = false }: { board: Board; window: string; tile?: string; over?: boolean } = $props();
 
   const components: Record<WindowType, Component<any>> = {
     session: SessionNode,
@@ -34,9 +34,9 @@
   };
 
   const type = $derived(board.windows[window]?.type);
-  /** Marked as the one keys act on, once there is more than one it could be; a note marks itself. */
+  /** Marked as the one keys act on, unless it is the only tile filling the board; a note marks itself. */
   const away = $derived(!over && board.expandedOver && board.expanded === window);
-  const marked = $derived(board.selected === window && type !== 'note' && board.list.filter((other) => other.type !== 'note').length > 1);
+  const marked = $derived(board.selected === window && type !== 'note' && board.root.kind !== 'leaf');
 
   function make(owner: Board, id: string) {
     return (target: HTMLElement) =>
@@ -60,7 +60,7 @@
 </script>
 
 {#if type}
-  <div class="window-slot" class:picked={board.picked.has(window)} class:selected={marked} data-id={window} data-type={type} data-place={over ? 'tile' : board.placeOf(window)} onpointerdowncapture={() => board.select(window)} onfocusin={() => board.selected !== window && board.select(window)} {@attach away ? null : hosted(board.id, window, make(board, window))}></div>
+  <div class="window-slot" class:picked={board.picked.has(window)} class:selected={marked} data-id={window} data-tile={tile} data-type={type} data-place={over ? 'tile' : board.placeOf(window)} onpointerdowncapture={() => board.select(window)} onfocusin={() => board.selected !== window && board.select(window)} {@attach away ? null : hosted(board.id, window, make(board, window))}></div>
 {/if}
 
 <style>
@@ -72,6 +72,7 @@
     z-index: var(--z-window);
     width: 100%;
     height: 100%;
+    border-radius: 14px;
   }
   .window-slot:has(:global([aria-haspopup][aria-expanded='true'])) {
     z-index: var(--z-window-menu);
@@ -90,30 +91,6 @@
     border: 2px solid var(--accent);
     border-radius: 14px;
     opacity: 0;
-    content: '';
-    pointer-events: none;
-  }
-  /* The selected window: its title in the accent, a faint ring, calmer than a pick's outline. */
-  .selected > :global(.window-host header h2) {
-    color: var(--accent);
-  }
-  .selected:not(.picked)::after {
-    position: absolute;
-    inset: 0;
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
-    content: '';
-    pointer-events: none;
-  }
-  :global([data-theme='dark']) .selected:not(.picked)::after {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent);
-  }
-  /* Picked to make a section of (BoardView.svelte). */
-  .picked::after {
-    position: absolute;
-    inset: 0;
-    border: 2px solid var(--accent);
-    border-radius: 14px;
     content: '';
     pointer-events: none;
   }

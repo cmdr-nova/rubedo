@@ -125,10 +125,7 @@
     const under = event.target as Element;
     const tab = under.closest<HTMLElement>('[data-dock-window]');
     const window = tab?.dataset.dockWindow ?? windowOfHost(board.id, under.closest('.window-handle')) ?? (bare(event) ? windowOfHost(board.id, under) : null);
-    const section = under.closest<HTMLElement>('.section-head[data-dock-tile]')?.dataset.dockTile;
-    const ground = under.closest('.svelte-flow__pane') && !under.closest('.svelte-flow__node');
-    const canvas = ground ? under.closest<HTMLElement>('.canvas-tile.nested')?.dataset.tile : undefined;
-    const id = window ?? section ?? canvas;
+    const id = window ?? paneAt(under);
     if (!id) return false;
     event.stopPropagation();
     board.togglePick(id);
@@ -137,6 +134,7 @@
 
   /** The section, group or canvas whose header is under a press, or the canvas tile whose empty ground is. */
   function paneAt(under: Element): string | undefined {
+    if (under.closest('button, input')) return undefined;
     const head = under.closest<HTMLElement>('.section-head[data-pane]')?.dataset.pane;
     const ground = under.closest('.svelte-flow__pane, .svelte-flow__node')?.classList.contains('svelte-flow__pane');
     return head ?? (ground ? under.closest<HTMLElement>('.canvas-tile.nested')?.dataset.tile : undefined);
@@ -228,7 +226,7 @@
     {@const canvas = board.windows[board.expanded] ? null : find(board.root, board.expanded)}
     {#key board.expanded}
       <div class="over">
-        {#if canvas}<TileView {board} tile={canvas} />{:else}<WindowSlot {board} window={board.expanded} over />{/if}
+        {#if canvas}<TileView {board} tile={canvas} over />{:else}<WindowSlot {board} window={board.expanded} over />{/if}
       </div>
     {/key}
   {/if}

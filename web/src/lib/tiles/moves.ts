@@ -1,4 +1,4 @@
-import { slotOf, tileElement, type Board } from '../board.svelte';
+import { tileElement, type Board } from '../board.svelte';
 import { shown, type Direction } from './focus';
 import { addTab, childrenOf, find, paneTrail, shape, splitBeside, update, type Side, type Tile } from './tree';
 
@@ -15,7 +15,7 @@ const across = (side: Side) => side === 'left' || side === 'right';
 const before = (side: Side) => side === 'left' || side === 'top';
 
 function rectOf(tile: Tile): DOMRect | undefined {
-  return (tile.kind === 'leaf' ? slotOf(tile.window) : tileElement(tile.id))?.getBoundingClientRect();
+  return tileElement(tile.id)?.getBoundingClientRect();
 }
 
 /** Where pane `id` goes when moved toward `side`; null when it has nowhere to go. */

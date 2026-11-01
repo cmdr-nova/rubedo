@@ -8,6 +8,7 @@
   // the board (`onexpand`), one that does. The header itself is the handle
   // that carries it.
   let {
+    pane,
     name,
     placeholder,
     renaming = $bindable(false),
@@ -19,6 +20,7 @@
     class: kind = '',
     ...rest
   }: {
+    pane: string;
     name: string;
     placeholder: string;
     renaming?: boolean;
@@ -32,7 +34,7 @@
   } = $props();
 </script>
 
-<header class={['section-head', kind]} {...rest}>
+<header class={['section-head', kind]} data-pane={pane} {...rest}>
   {#if renaming}
     <NameField
       value={name}

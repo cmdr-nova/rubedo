@@ -78,9 +78,9 @@ class Boards {
     this.active = id;
   }
 
-  /** Moves window or tile `id` of the active board onto a new board, named after it, and shows that board. */
-  popToBoard(id: string): boolean {
-    const given = this.board?.give(id);
+  /** Moves window or tile `ids` of the active board onto a new board, named after it when one, and shows that board. */
+  popToBoard(ids: string | string[]): boolean {
+    const given = this.board?.give(ids);
     if (!given) return false;
     this.create();
     this.board!.receive(given);

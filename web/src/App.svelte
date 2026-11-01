@@ -179,7 +179,7 @@
     { label: 'new canvas beside this window', run: () => canvasBeside() },
     { label: 'new canvas on this canvas', detail: 'panned and zoomed on its own; windows drag in and out', canvas: true, run: () => boards.board?.addCanvasOn() },
     { label: 'close pane', hint: 'W', detail: 'the selected window, section or canvas, with everything in it', run: () => closeSelected() },
-    { label: 'move to a new board', detail: 'the picked or selected pane, with everything in it', run: () => toNewBoard() },
+    { label: 'move to a new board', detail: 'what is picked, else the selected pane, with everything in it', run: () => toNewBoard() },
     { label: 'pop out pane', detail: 'the selected window, section or canvas, into a browser window of its own; closing that puts it back', run: () => popOutSelected() },
     { label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
     { label: 'toggle sessions', hint: '[', run: () => (railOpen = !railOpen) },
@@ -251,12 +251,15 @@
     return searchEverything(query);
   }
 
-  /** The pane a key acts on: the selected one, else the window under the pointer, else the board's only window. */
+  /** The pane a key acts on: the selected one, else the pane under the pointer, else the board's only window. */
   function targetPane(): string | null {
     const board = boards.board;
     if (!board) return null;
     if (board.selected) return board.selected;
-    const hovered = document.querySelector<HTMLElement>('.window-slot:hover')?.dataset.id;
+    const hovered =
+      document.querySelector<HTMLElement>('.window-slot:hover')?.dataset.id ??
+      document.querySelector<HTMLElement>('.section-head[data-pane]:hover')?.dataset.pane ??
+      document.querySelector<HTMLElement>('.canvas-tile.nested:hover')?.dataset.tile;
     if (hovered) return hovered;
     return board.list.length === 1 ? board.list[0].id : null;
   }
@@ -297,14 +300,14 @@
 
   function moveSelected(toward: Direction) {
     const board = boards.board;
-    const id = board?.selected;
+    const id = targetPane();
     if (!board || !id) return;
     const window = !!board.windows[id];
     if (window && board.placeOf(id) === 'canvas') return say(`alone on a canvas: drag it, or ${option('⌃')} an arrow to swap`);
     if (!window && paneTrail(board.root, id)?.at(-2)?.kind === 'canvas') return say('on a canvas: drag it by its header');
     arrange((board) => {
       const move = moveToward(board.root, id, sideOf[toward]);
-      return move && (window ? board.move(id, move.target, move.where, { index: move.index }) : board.moveTile(id, move.target, move.where, move.index));
+      return move && board.move(id, move.target, move.where, { index: move.index });
     }, 'already at the edge');
   }
 
@@ -327,7 +330,11 @@
 
   function arm() {
     picks = null;
-    arming = !!boards.board?.selected;
+    const id = targetPane();
+    if (id && boards.board) {
+      boards.board.select(id);
+      arming = true;
+    } else arming = false;
   }
 
   /** What a picked letter does: moves the picked window into the preselection, or swaps it with the selected one, or (with ⇧) joins the selected one to it as a tab. */
@@ -349,7 +356,7 @@
     if (!join) return arrange((board) => board.swap(window, picked), 'nothing to swap');
     const target = frameOf(board.root, picked);
     if (!target || target === frameOf(board.root, window)) return say('already together');
-    arrange((board) => (board.windows[window] ? board.move(window, target.id, 'tab') : board.moveTile(window, target.id, 'tab')), 'already together');
+    arrange((board) => board.move(window, target.id, 'tab'), 'already together');
   }
 
   /** A canvas's key: on the canvas it works on, or a word that there is none. */
@@ -418,7 +425,8 @@
   /** Splits a new, empty canvas beside the selected pane, or beside the tabs it sits in. */
   function canvasBeside() {
     const board = boards.board;
-    const frame = board?.selected ? frameOf(board.root, board.selected) : null;
+    const id = targetPane();
+    const frame = board && id ? frameOf(board.root, id) : null;
     if (board && frame) board.addCanvas(frame.id, 'right');
   }
 
@@ -428,24 +436,21 @@
     else say('select a pane first');
   }
 
-  /** Moves the one picked pane, else the selected one, onto a board of its own. */
+  /** Moves what is picked, else the selected pane, onto a board of its own. */
   function toNewBoard() {
     const board = boards.board;
     if (!board) return;
     const picked = [...board.picked];
-    if (picked.length > 1) return say('pick just one to move to a new board');
-    const id = picked[0] ?? targetPane();
-    if (!id) return say('select a pane first');
+    const ids = picked.length ? picked : [targetPane()].filter((id): id is string => !!id);
+    if (!ids.length) return say('select a pane first');
     board.unpick();
-    if (!boards.popToBoard(id)) say('that is the whole board already');
+    if (!boards.popToBoard(ids)) say('that is the whole board already');
   }
 
   function closeSelected() {
     const board = boards.board;
-    const selected = board?.selected;
-    if (!board || !selected) return;
-    if (board.windows[selected]) board.remove(selected);
-    else board.closeTile(selected);
+    const selected = targetPane();
+    if (board && selected) board.remove(selected);
   }
 
   function focusSelectedWindow(): boolean {

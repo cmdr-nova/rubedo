@@ -1,5 +1,5 @@
 import { uuidv7 } from './api';
-import { boardOf, everyBoard, slotOf, tileElement, type Board, type Pane, type Window } from './board.svelte';
+import { boardOf, everyBoard, tileElement, type Board, type Pane, type Window } from './board.svelte';
 import { boards } from './boards.svelte';
 import { layout } from './layout.svelte';
 import { readPalette, prefs } from './prefs.svelte';
@@ -63,7 +63,7 @@ export function popOut(id: string) {
   const window = board?.windows[id];
   const pane = board?.pane(id);
   if (!board || !pane || window?.type === 'note' || layout.phone || (!window && pane.tile === board.root)) return;
-  const rect = (window ? slotOf(id) : tileElement(id))?.getBoundingClientRect();
+  const rect = tileElement(id)?.getBoundingClientRect();
   const size = `width=${Math.round(Math.max(rect?.width ?? 0, 480))},height=${Math.round(Math.max(rect?.height ?? 0, 480))}`;
   let query: Record<string, string> = { pop: board.id, window: JSON.stringify(window) };
   if (!window) {

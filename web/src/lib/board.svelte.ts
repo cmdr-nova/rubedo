@@ -5,7 +5,6 @@ import { deleteTerminal } from './terminals.svelte';
 import {
   addTab,
   canvas as emptyCanvas,
-  canvasAbove,
   canvasOf,
   childrenOf,
   find,
@@ -14,6 +13,7 @@ import {
   leaf,
   LEAST,
   leastAlong,
+  normalize,
   parentOf,
   pathTo,
   paneTrail,
@@ -312,9 +312,9 @@ export function slotOf(window: string): HTMLElement | null {
   return slot && getComputedStyle(slot).visibility !== 'hidden' ? slot : null;
 }
 
-/** The element a tile of the layout is drawn in, under `root`. */
+/** The element a pane (a window or a tile of the layout) is drawn in, under `root`. */
 export function tileElement(id: string, root: ParentNode = document): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`);
+  return (root === document ? slotOf(id) : null) ?? root.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"], [data-tile="${CSS.escape(id)}"]`);
 }
 
 /** Pulses a window's outline once, to show where it is (WindowSlot draws it). */
@@ -370,7 +370,7 @@ export class Board {
   /** A window, section or canvas filling the board for now, over the rest: never saved and never a step. */
   expanded = $derived(this.#expanded && this.expandable(this.#expanded) ? this.#expanded : null);
   /** Whether the expanded one is a window or a canvas carried off its canvas to fill the board, rather than a tile lifted out of the tiles. */
-  expandedOver = $derived(!!this.expanded && (this.windows[this.expanded] ? !!canvasOf(this.root, this.expanded) : !!canvasAbove(this.root, this.expanded)));
+  expandedOver = $derived(!!this.expanded && !!canvasOf(this.root, this.expanded));
   /** A window just closed, for the board view to say where it was (`at`, when it showed); a new object each time. */
   told = $state.raw<{ text: string; at?: DOMRect } | null>(null);
   #before: Tile | null = null;
@@ -469,7 +469,7 @@ export class Board {
    * inside it works in screen pixels as a canvas in the tiles does.
    */
   scaleOf(canvas: string): number {
-    const outer = this.expanded === canvas ? null : canvasAbove(this.root, canvas);
+    const outer = this.expanded === canvas ? null : canvasOf(this.root, canvas);
     return outer ? this.shownOf(outer.id).zoom : 1;
   }
 
@@ -992,7 +992,10 @@ export class Board {
    */
   remove(id: string, { undoable = true } = {}) {
     const window = this.windows[id];
-    if (!window) return;
+    if (!window) {
+      if (undoable) this.closeTile(id);
+      return;
+    }
     const gone = [id, ...this.list.filter((other) => other.type === 'chip' && other.data.parent === id).map((chip) => chip.id)];
     if (undoable && !(window.type === 'note' && !window.data.text.trim())) {
       this.#remember(Object.fromEntries(gone.map((closing) => [closing, this.windows[closing]])));
@@ -1021,6 +1024,7 @@ export class Board {
     this.floats = this.floats.filter((float) => !gone.includes(float.tile.window));
     if (this.selected && gone.includes(this.selected)) this.selected = null;
     if (this.#expanded && gone.includes(this.#expanded)) this.#expanded = null;
+    this.#dropPicks(gone);
   }
 
   /**
@@ -1075,24 +1079,77 @@ export class Board {
   }
 
   /**
-   * Takes window or tile `id` off this board, with every window in it, for a
-   * board of its own (`receive`); not a step, and its shells live on.
+   * Takes window or tile `ids` off this board, with every window in them, for
+   * a board of their own (`receive`); not a step, and their shells live on.
    */
-  give(id: string): Given | null {
+  give(ids: string | string[]): Given | null {
     if (this.lifted) this.unlift();
-    const pane = this.pane(id);
-    if (!pane || pane.tile === this.root) return null;
-    const { tile, windows } = pane;
-    const name = tile.kind === 'leaf' ? windowTitle(windows[tile.window]) : (tile.name ?? '');
-    this.#close(windowsIn(tile), false);
-    if (find(this.root, tile.id)) this.root = update(this.root, tile.id, () => null);
-    return { name, root: tile.kind === 'leaf' ? tile : { ...tile, name: undefined }, windows };
+    const root = withViews(this.root, this.views);
+    const paths = (Array.isArray(ids) ? ids : [ids])
+      .map((id) => (this.windows[id] ? (pathTo(root, id) ?? []) : trail(root, id)))
+      .filter((path) => path.length);
+    const tiles = paths.map((path) => path.at(-1)!).filter((tile, _, all) => !all.some((other) => other !== tile && trail(other, tile.id).length));
+    if (!tiles.length) return null;
+    let rest = this.root;
+    for (const tile of tiles) if (find(rest, tile.id)) rest = update(rest, tile.id, () => null);
+    if (!windowsIn(rest).length && canvases(rest).every((canvas) => canvas.id === this.root.id)) return null;
+    const kept = new Set(tiles.map((tile) => tile.id));
+    const keepOnly = (tile: Tile): Tile | null => {
+      if (kept.has(tile.id)) return tile;
+      if (tile.kind === 'leaf') return null;
+      if (tile.kind === 'canvas') {
+        const children = tile.children.flatMap((placed): Placed[] => {
+          const next = normalize(keepOnly(placed.tile));
+          if (!next) return [];
+          if (next === placed.tile) return [placed];
+          const shown = tileElement(next.id)?.getBoundingClientRect();
+          const box = shown && this.#onCanvas(tile.id, shown);
+          const own = next.kind === 'leaf' && sizesItself(this.windows[next.window]?.type);
+          return [box ? { ...placed, tile: next, ...box, height: own ? undefined : box.height } : { ...placed, tile: next }];
+        });
+        if (!children.length) return null;
+        if (children.length === tile.children.length && children.every((placed, at) => placed === tile.children[at])) return tile;
+        return { ...tile, id: uuidv7(), name: undefined, children };
+      }
+      if (tile.kind === 'tabs') {
+        const children = tile.children.flatMap((child) => {
+          const next = keepOnly(child);
+          return next ? [next] : [];
+        });
+        if (!children.length) return null;
+        if (children.length === tile.children.length && children.every((child, at) => child === tile.children[at])) return tile;
+        return { ...tile, id: uuidv7(), name: undefined, children };
+      }
+      const children = tile.children.map(keepOnly);
+      if (children.every((child) => !child)) return null;
+      if (children.every((child, at) => child === tile.children[at])) return tile;
+      return {
+        ...tile,
+        id: uuidv7(),
+        name: undefined,
+        children: children.filter((child): child is Tile => child !== null),
+        sizes: tile.sizes.filter((_, at) => children[at] !== null),
+      };
+    };
+    const trailPaths = tiles.map((tile) => trail(root, tile.id));
+    let shared = root;
+    for (let at = 0; trailPaths.every((path) => path[at] && path[at] === trailPaths[0][at]); at++) shared = trailPaths[0][at];
+    const taken = normalize(keepOnly(shared));
+    if (!taken) return null;
+    const moving = windowsIn(taken);
+    const windows = Object.fromEntries(moving.map((window) => [window, this.windows[window]]));
+    const name = taken.kind === 'leaf' ? windowTitle(windows[taken.window]) : (taken.name ?? '');
+    this.#close(moving, false);
+    for (const tile of tiles) if (find(this.root, tile.id)) this.root = update(this.root, tile.id, () => null);
+    if (this.selected && !this.windows[this.selected] && !find(this.root, this.selected)) this.selected = null;
+    if (this.#expanded && !this.windows[this.#expanded] && !find(this.root, this.#expanded)) this.#expanded = null;
+    return { name, root: taken.kind === 'leaf' ? taken : { ...taken, name: undefined }, windows };
   }
 
   /** Shows what another board gave as this one's whole layout. */
   receive(given: Given) {
     this.windows = given.windows;
-    this.root = given.root;
+    this.root = this.#settle(given.root);
     this.selected = windowsIn(given.root)[0] ?? null;
   }
 
@@ -1215,7 +1272,9 @@ export class Board {
    * loses its name and its frame, and its tiles stay where they are.
    */
   ungroup(id: string) {
+    if (find(this.root, id)?.kind === 'canvas') return this.ungroupCanvas(id);
     if (this.selected === id) this.selected = null;
+    this.#dropPicks([id]);
     const at = this.#placedNode(id);
     if (!at) {
       this.#remember();
@@ -1223,7 +1282,7 @@ export class Board {
     }
     if (!paneRect(at.canvas.id)) return;
     const parts = childrenOf(at.placed.tile).map((part, index): Placed => {
-      const shown = (part.kind === 'leaf' ? slotOf(part.window) : tileElement(part.id))?.getBoundingClientRect();
+      const shown = tileElement(part.id)?.getBoundingClientRect();
       const box = (shown && this.#onCanvas(at.canvas.id, shown)) ?? { x: at.placed.x + index * 40, y: at.placed.y + index * 40, width: SIZE.width, height: at.placed.height };
       const sized = part.kind === 'leaf' && sizesItself(this.windows[part.window]?.type);
       return { tile: part, ...box, height: sized ? undefined : box.height, z: 0 };
@@ -1242,25 +1301,33 @@ export class Board {
   }
 
   /**
-   * Picks a window, or a canvas or section in the tiles, to make a section
-   * of, or lets it go. Notes are never tiles, so never picked, and a group
-   * on a canvas is picked by its windows.
+   * Picks a window, or a section, group or canvas, to make a section of or
+   * move to a board, or lets it go. Notes are never tiles, so never picked.
    */
   togglePick(id: string) {
-    if (!this.#pickable(id)) return;
+    if (!this.#isPane(id)) return;
     const picked = new Set(this.picked);
     if (!picked.delete(id)) picked.add(id);
     this.picked = picked;
   }
 
-  #pickable(id: string): boolean {
+  /** Whether `id` is a pane the reader can pick or fill the board with: a window (not a note), a canvas, a group on a canvas, or a named section. */
+  #isPane(id: string): boolean {
     if (this.windows[id]) return !!pathTo(this.root, id) && this.windows[id].type !== 'note';
-    const tile = trail(this.root, id).at(-1);
-    return !!tile && tile.id !== this.root.id && (tile.kind === 'canvas' || !!tile.name);
+    const path = trail(this.root, id);
+    const tile = path.at(-1);
+    return !!tile && tile.id !== this.root.id && (tile.kind === 'canvas' || path.at(-2)?.kind === 'canvas' || !!tile.name);
   }
 
   unpick() {
     if (this.picked.size) this.picked = new Set();
+  }
+
+  #dropPicks(ids: string[]) {
+    if (!ids.some((id) => this.picked.has(id))) return;
+    const picked = new Set(this.picked);
+    for (const id of ids) picked.delete(id);
+    this.picked = picked;
   }
 
   /**
@@ -1276,7 +1343,7 @@ export class Board {
     const tiles = paths.map((path) => path.at(-1)!).filter((tile, _, all) => !all.some((other) => other !== tile && trail(other, tile.id).length));
     if (tiles.length < 2 && paths.length > 1) return 'one of those holds the other: pick a section or what is in it, not both';
     if (tiles.length < 2) return `pick two or more: ${command}-click title bars, section headers or a canvas`;
-    const homes = new Set(tiles.map((tile) => (tile.kind === 'leaf' ? (canvasOf(this.root, tile.window)?.id ?? null) : null)));
+    const homes = new Set(tiles.map((tile) => canvasOf(this.root, tile.id)?.id ?? null));
     if (homes.size > 1) return homes.has(null) ? 'some of those are on a canvas and some in the tiles' : 'those are on different canvases';
     let shared: Tile | null = null;
     for (let at = 0; paths.every((path) => path[at] && path[at] === paths[0][at]); at++) shared = paths[0][at];
@@ -1287,7 +1354,7 @@ export class Board {
       section = shared.id;
       this.#remember();
       this.root = update(this.root, section, (tile) => ({ ...tile, name: tile.name ?? 'section' }));
-    } else section = canvas ? this.#groupOn(canvas, tiles.map((tile) => (tile as Leaf).window)) : this.#gather(tiles);
+    } else section = canvas && shared?.kind === 'canvas' ? this.#groupOn(canvas, tiles) : this.#gather(tiles);
     if (!section) return 'show that canvas first';
     this.picked = new Set();
     this.naming = section;
@@ -1297,7 +1364,7 @@ export class Board {
   /** Gathers tiles into a named split where the first of them is, in the order they are laid out. */
   #gather(tiles: Tile[]): string {
     const [first, ...rest] = tiles;
-    const shown = document.querySelector(`[data-tile="${CSS.escape(first.id)}"], [data-section="${CSS.escape(first.id)}"]`)?.getBoundingClientRect();
+    const shown = tileElement(first.id)?.getBoundingClientRect();
     const order = (tile: Tile): Tile[] => (tiles.includes(tile) ? [tile] : childrenOf(tile).flatMap(order));
     const section = { ...split(shown && shown.height > shown.width ? 'column' : 'row', order(this.root)), name: 'section' };
     let root = this.root;
@@ -1307,18 +1374,21 @@ export class Board {
     return section.id;
   }
 
-  /** Makes windows on a canvas a named group laid out by where they are on screen, placed where they are; null when the canvas is not on screen. */
-  #groupOn(canvas: string, picked: string[]): string | null {
-    const parts = picked.flatMap((window, z): Placed[] => {
-      const shown = slotOf(window)?.getBoundingClientRect();
-      const box = shown && this.#onCanvas(canvas, shown);
-      return box ? [{ tile: pathTo(this.root, window)!.at(-1)!, ...box, z }] : [];
+  /** Makes panes on a canvas a named group laid out by where they are on screen, placed where they are; null when the canvas is not on screen. */
+  #groupOn(canvas: string, picked: Tile[]): string | null {
+    const boxOf = (tile: Tile) => {
+      const shown = tileElement(tile.id)?.getBoundingClientRect();
+      return shown && this.#onCanvas(canvas, shown);
+    };
+    const parts = picked.flatMap((tile, z): Placed[] => {
+      const box = boxOf(tile);
+      return box ? [{ tile, ...box, z }] : [];
     });
     if (parts.length < picked.length) return null;
     const section = { ...tileOut(parts)!, name: 'section' };
     // As big as the windows are, side by side or stacked as they are tiled, not as far apart as they sat.
     const size = (tile: Tile): { width: number; height: number } => {
-      const part = parts.find((part) => part.tile === tile);
+      const part = parts.find((part) => part.tile === tile) ?? (tile.kind === 'leaf' || tile.kind === 'canvas' ? boxOf(tile) : null);
       if (part) return { width: part.width, height: part.height! };
       const sizes = childrenOf(tile).map(size);
       const sum = (key: 'width' | 'height') => sizes.reduce((total, size) => total + size[key], 0);
@@ -1327,7 +1397,7 @@ export class Board {
     };
     const { width, height } = size(section);
     let root = this.root;
-    for (const window of picked) root = removeWindow(root, window);
+    for (const tile of picked) root = update(root, tile.id, () => null);
     this.#remember();
     this.root = place(root, canvas, section, {
       x: Math.min(...parts.map((part) => part.x)) - GROUP_EDGE.width / 2,
@@ -1352,6 +1422,7 @@ export class Board {
     this.#close(gone);
     this.root = update(this.root, id, () => null);
     if (this.selected === id) this.selected = null;
+    this.#dropPicks([id]);
   }
 
   /**
@@ -1363,7 +1434,8 @@ export class Board {
     const tile = find(this.root, id);
     if (tile?.kind !== 'canvas' || this.root.id === id) return;
     if (this.selected === id) this.selected = null;
-    const outer = canvasAbove(this.root, id);
+    this.#dropPicks([id]);
+    const outer = canvasOf(this.root, id);
     if (outer) return this.#spill(tile, outer);
     const notes = tile.children.filter((placed) => placed.tile.kind === 'leaf' && this.windows[placed.tile.window]?.type === 'note');
     for (const note of notes) this.#floatWhereShown((note.tile as Leaf).window);
@@ -1529,8 +1601,8 @@ export class Board {
    * a point on screen, is where on a canvas a window let go of over it lands.
    * Returns what it would have squeezed, when it did not move for that.
    */
-  move(window: string, target: string, where: Side | 'tab', options: { at?: { x: number; y: number }; index?: number } = {}): Squeezed | undefined {
-    return this.#move(window, target, where, options);
+  move(id: string, target: string, where: Side | 'tab', options: { at?: { x: number; y: number }; index?: number } = {}): Squeezed | undefined {
+    return this.windows[id] ? this.#move(id, target, where, options) : this.moveTile(id, target, where, options.index);
   }
 
   /** `move`, remembering `windows` with the step as they were before it. */
@@ -1603,11 +1675,7 @@ export class Board {
    * section in the tiles.
    */
   expandable(id: string): boolean {
-    const window = this.windows[id];
-    if (window) return window.type !== 'note' && !!pathTo(this.root, id) && this.root.kind !== 'leaf';
-    const path = trail(this.root, id);
-    const tile = path.at(-1);
-    return !!tile && tile.id !== this.root.id && (tile.kind === 'canvas' || path.at(-2)?.kind === 'canvas' || (!!tile.name && path.slice(0, -1).every((above) => above.kind !== 'canvas')));
+    return this.root.kind !== 'leaf' && this.#isPane(id);
   }
 
   toggleExpanded(id: string) {
@@ -1688,7 +1756,7 @@ export class Board {
 
   /** Splits a new empty canvas off beside a tile; beside a window on a canvas, it goes on that canvas. */
   addCanvas(beside: string, side: Side) {
-    const home = canvasAbove(this.root, beside);
+    const home = canvasOf(this.root, beside);
     if (home) return this.addCanvasOn(home.id);
     const next = splitBeside(this.root, beside, emptyCanvas(), side);
     if (!valid(next)) return;

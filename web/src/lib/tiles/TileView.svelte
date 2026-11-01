@@ -10,7 +10,7 @@
   import SectionHead from './SectionHead.svelte';
   import SplitView from './SplitView.svelte';
   import TabsView from './TabsView.svelte';
-  import { canvasAbove, type Tile } from './tree';
+  import { canvasOf, type Tile } from './tree';
   import WindowSlot from './WindowSlot.svelte';
 
   // One tile of a board's layout, whatever its kind. A named split
@@ -18,30 +18,35 @@
   // it shows the name already (`headed`): a group on a canvas, a tab. The
   // frame is there, unseen, for every split and tabs, so naming one never
   // rebuilds the windows in it.
-  let { board, tile, headed = true }: { board: Board; tile: Tile; headed?: boolean } = $props();
+  let { board, tile, headed = true, over = false }: { board: Board; tile: Tile; headed?: boolean; over?: boolean } = $props();
 
   const framed = $derived(headed && tile.kind !== 'leaf' && tile.kind !== 'canvas' && !!tile.name);
   const outer = getContext<(() => number) | undefined>(DEPTH) ?? (() => 0);
   setContext(DEPTH, () => outer() + (framed ? 1 : 0));
-  /** Filling the board where it is, over the rest (BoardView.svelte); a window off a canvas is carried there instead. */
+  /** Filling the board where it is, over the rest (BoardView.svelte); one on a canvas is carried there instead (`away`). */
   const expanded = $derived(board.expanded === (tile.kind === 'leaf' ? tile.window : tile.id) && !board.expandedOver);
-  /** The pane keys act on, ringed as a selected window is; one on a canvas is ringed by its node (nodes/SlotNode.svelte). */
-  const selected = $derived(board.selected === tile.id && !canvasAbove(board.root, tile.id));
+  const away = $derived(!over && board.expandedOver && board.expanded === tile.id);
+  /** A canvas sitting on a canvas is ringed by its node (nodes/SlotNode.svelte); a framed section here is ringed by its own tray. */
+  const onCanvas = $derived(tile.kind === 'canvas' && !!canvasOf(board.root, tile.id));
+  const selected = $derived(board.selected === tile.id && !onCanvas);
+  const picked = $derived(board.picked.has(tile.id) && !onCanvas);
 </script>
 
 {#if tile.kind === 'leaf'}
   <div class="leaf" class:expanded data-tile={tile.id}><WindowSlot {board} window={tile.window} /></div>
 {:else if tile.kind === 'canvas'}
-  <div class="canvas-tile" class:nested={tile.id !== board.root.id} class:expanded class:picked={board.picked.has(tile.id)} class:selected data-tile={tile.id}><Canvas {board} canvas={tile} /></div>
+  <div class="canvas-tile" class:nested={tile.id !== board.root.id} class:expanded class:picked class:selected data-tile={tile.id}><Canvas {board} canvas={tile} /></div>
 {:else}
-  <div class="section" class:framed class:tray={framed} class:nested={framed && outer() > 0} class:expanded={framed && expanded} class:picked={framed && board.picked.has(tile.id)} class:selected={framed && selected} data-section={framed ? tile.id : undefined} style:--depth={framed ? outer() : undefined}>
+  <div class="section" class:framed class:tray={framed} class:nested={framed && outer() > 0} class:expanded={framed && expanded} class:picked={framed && picked} class:selected={framed && selected} data-section={framed ? tile.id : undefined} style:--depth={framed ? outer() : undefined}>
     {#if framed}
-      <SectionHead name={tile.name ?? ''} placeholder="section" bind:renaming={() => board.naming === tile.id, (on) => (board.naming = on ? tile.id : null)} onrename={(name) => board.rename(tile.id, name)} onungroup={() => board.ungroup(tile.id)} expanded={board.expanded === tile.id} onexpand={() => board.toggleExpanded(tile.id)} data-dock-tile={tile.id} data-pane={tile.id} />
+      <SectionHead pane={tile.id} name={tile.name ?? ''} placeholder="section" bind:renaming={() => board.naming === tile.id, (on) => (board.naming = on ? tile.id : null)} onrename={(name) => board.rename(tile.id, name)} onungroup={() => board.ungroup(tile.id)} expanded={board.expanded === tile.id} onexpand={() => board.toggleExpanded(tile.id)} data-dock-tile={tile.id} />
     {/if}
-    {#if tile.kind === 'split'}
-      <SplitView {board} split={tile} />
-    {:else}
-      <TabsView {board} tabs={tile} />
+    {#if !away}
+      {#if tile.kind === 'split'}
+        <SplitView {board} split={tile} />
+      {:else}
+        <TabsView {board} tabs={tile} />
+      {/if}
     {/if}
   </div>
 {/if}
@@ -82,30 +87,7 @@
     flex-direction: column;
     padding: 0 6px 6px;
   }
-  /* Selected, as a window is (WindowSlot.svelte): its name in the accent and a faint ring, calmer than a pick's. */
-  .section.selected > :global(.section-head) {
-    color: var(--accent);
-  }
-  .section.selected:not(.picked)::after {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
-    content: '';
-    pointer-events: none;
-  }
-  .canvas-tile.nested.selected:not(.picked) {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
-  }
-  :global([data-theme='dark']) .section.selected::after,
-  :global([data-theme='dark']) .canvas-tile.nested.selected:not(.picked) {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent);
-  }
-  /* Picked to make a section of: a ring in the gap around it, where nothing inside can cover it. */
-  .canvas-tile.picked,
-  .section.picked {
-    box-shadow: 0 0 0 2px var(--accent);
-  }
+
   .framed > :global(.section-head) {
     margin: 0 -6px;
   }

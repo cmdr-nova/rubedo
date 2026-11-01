@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { slotOf, tileElement, type Board } from '../board.svelte';
+  import { tileElement, type Board } from '../board.svelte';
   import type { Mark } from './moves';
   import { half } from './dock.svelte';
   import { frameOf } from './tree';
@@ -17,7 +17,7 @@
     if (!presel) return void (area = null);
     let frame = requestAnimationFrame(function measure() {
       const tile = frameOf(board.root, presel.pane);
-      const element = tile && tile.kind !== 'leaf' ? tileElement(tile.id) : slotOf(presel.pane);
+      const element = tileElement(tile?.id ?? presel.pane);
       const next = element ? half(element.getBoundingClientRect(), presel.side) : null;
       if (JSON.stringify(next) !== JSON.stringify(area)) area = next;
       frame = requestAnimationFrame(measure);

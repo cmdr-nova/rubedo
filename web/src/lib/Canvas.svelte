@@ -6,7 +6,7 @@
   import Dots from './Dots.svelte';
   import FlowBinder from './FlowBinder.svelte';
   import SlotNode from './nodes/SlotNode.svelte';
-  import { canvasAbove, type Canvas, type Tile } from './tiles/tree';
+  import { canvasOf, type Canvas, type Tile } from './tiles/tree';
   import { pixels, zoomFactor } from './wheel';
   import CanvasControls from './tiles/CanvasControls.svelte';
 
@@ -77,7 +77,7 @@
    * asking this one to pan after it, and the node it sits in on the outer
    * flow (marked nopan there) is not one of this flow's.
    */
-  const framed = $derived(board.expanded !== canvas.id && !!canvasAbove(board.root, canvas.id));
+  const framed = $derived(board.expanded !== canvas.id && !!canvasOf(board.root, canvas.id));
 
   // The flow keeps the nodes it was given, with what it measured, and hands
   // back each drag and resize, which goes to the board. A child the board
