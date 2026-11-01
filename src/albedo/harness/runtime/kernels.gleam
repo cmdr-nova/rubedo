@@ -66,14 +66,6 @@ pub fn kernel_routes(
 
 /// Boot a kernel over one composition. A failed boot keeps the composition:
 /// it is valid, and the next open retries only the kernel.
-pub fn open_kernel(
-  owner: store.Store,
-  id: String,
-  cached: runtime_state.Cached,
-) -> Result(runtime_state.Session, python.Error) {
-  open_with_spare(owner, id, cached, None)
-}
-
 pub fn open_with_spare(
   owner: store.Store,
   id: String,
