@@ -373,49 +373,6 @@ pub fn save_parent(
   }
 }
 
-/// Identifies a run of frontier nodes eligible for consolidation.
-/// Same-depth contiguous runs are preferred; mixed-depth runs are allowed
-/// only when requested for pressure repair.
-pub fn find_mergeable_batch(
-  frontier: List(Node),
-  batch_size: Int,
-  require_overflow: Bool,
-  mixed_depth: Bool,
-) -> Option(List(Node)) {
-  let required = case require_overflow {
-    True -> batch_size + 1
-    False -> batch_size
-  }
-  case mixed_depth {
-    True ->
-      case list.length(frontier) >= required {
-        True -> Some(frontier)
-        False -> None
-      }
-    False -> {
-      let runs = same_depth_runs(frontier)
-      list.find(runs, fn(run) { list.length(run) >= required })
-      |> option.from_result
-    }
-  }
-}
-
-fn same_depth_runs(nodes: List(Node)) -> List(List(Node)) {
-  list.fold(nodes, [], fn(acc: List(List(Node)), node: Node) {
-    case acc {
-      [] -> [[node]]
-      [[], ..older] -> [[node], ..older]
-      [[first, ..rest], ..older] ->
-        case first.depth == node.depth {
-          True -> [[node, first, ..rest], ..older]
-          False -> [[node], [first, ..rest], ..older]
-        }
-    }
-  })
-  |> list.reverse
-  |> list.map(list.reverse)
-}
-
 fn node_decoder() -> decode.Decoder(Node) {
   use id <- decode.field(0, decode.int)
   use depth <- decode.field(1, decode.int)
