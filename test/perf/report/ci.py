@@ -69,7 +69,8 @@ def measure(root, shared, sandbox):
             *(["--baseline", str(base)] if base else []),
         ],
         runner_env,
-        timeout=3600,
+        # Eight scenarios, five runs each; pool runs in real time (about 3 min a run).
+        timeout=7200,
     )
     data = sandbox.read(output)
     if data is None:
