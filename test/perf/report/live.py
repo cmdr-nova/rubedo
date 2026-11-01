@@ -32,7 +32,7 @@ FORWARDED_HEADERS = ("content-type", "accept", "user-agent")
 class Gateway:
     """Loopback HTTP server that forwards allowed routes with the key attached."""
 
-    def __init__(self, base, key, budget):
+    def __init__(self, base, key, budget, concurrency=None):
         upstream = urllib.parse.urlsplit(base.rstrip("/"))
         self.scheme, self.upstream, self.prefix = (
             upstream.scheme,
@@ -40,6 +40,9 @@ class Gateway:
             upstream.path,
         )
         self.key, self.budget = key, budget
+        # Fan-out scenarios start chats together; an upstream that serves one
+        # at a time answers the rest 429, so they queue here instead.
+        self.slots = threading.BoundedSemaphore(concurrency) if concurrency else None
         self.lock = threading.Lock()
         self.forwarded = 0
         self.statuses = {}
@@ -109,10 +112,17 @@ class Gateway:
             if self.scheme == "https"
             else http.client.HTTPConnection
         )
+        if self.slots is None:
+            return self.forward(handler, connection_class, path, body, headers)
+        with self.slots:
+            return self.forward(handler, connection_class, path, body, headers)
+
+    def forward(self, handler, connection_class, path, body, headers):
         connection = connection_class(self.upstream, timeout=300)
         try:
+            upstream_path = self.prefix + path.removeprefix("/v1")
             connection.request(
-                handler.command, "/api" + path, body=body, headers=headers
+                handler.command, upstream_path, body=body, headers=headers
             )
             response = connection.getresponse()
         except OSError:
@@ -234,9 +244,20 @@ def live_openrouter(root, sandbox, runner_env, key, model):
     return {"remaining": remaining, **outcome}
 
 
-def run_live(root, sandbox, runner_env, provider, base, token, model, rate, budget):
+def run_live(
+    root,
+    sandbox,
+    runner_env,
+    provider,
+    base,
+    token,
+    model,
+    rate,
+    budget,
+    concurrency=None,
+):
     output = sandbox.directory / "live.json"
-    with Gateway(base, token, budget) as gateway:
+    with Gateway(base, token, budget, concurrency) as gateway:
         argv = [
             "python3",
             "test/perf/run.py",

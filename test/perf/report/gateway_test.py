@@ -8,6 +8,7 @@ a local upstream and checks what crosses the boundary.
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -18,6 +19,8 @@ from live import Gateway
 class Upstream:
     def __init__(self):
         self.seen = []
+        self.active = self.peak = 0
+        self.lock = threading.Lock()
         upstream = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -29,6 +32,13 @@ class Upstream:
                 upstream.seen.append(
                     (self.path, dict(self.headers), self.rfile.read(length))
                 )
+                with upstream.lock:
+                    upstream.active += 1
+                    upstream.peak = max(upstream.peak, upstream.active)
+                # Long enough that parallel requests would overlap here.
+                time.sleep(0.2)
+                with upstream.lock:
+                    upstream.active -= 1
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -57,10 +67,9 @@ class GatewayTest(unittest.TestCase):
         self.upstream = Upstream()
         self.addCleanup(self.upstream.server.shutdown)
 
-    def gateway(self, budget=5):
-        gateway = Gateway(
-            f"http://{self.upstream.host}/api/v1", "sk-or-v1-real", budget
-        )
+    def gateway(self, budget=5, prefix="/api/v1", concurrency=None):
+        base = f"http://{self.upstream.host}{prefix}"
+        gateway = Gateway(base, "sk-or-v1-real", budget, concurrency)
         gateway.__enter__()
         self.addCleanup(gateway.__exit__)
         return gateway
@@ -95,6 +104,23 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 429)
         self.assertEqual(len(self.upstream.seen), 1)
         self.assertEqual(gateway.statuses, {"200": 1, "budget": 1})
+
+    def test_upstream_base_path_replaces_v1(self):
+        gateway = self.gateway(prefix="/bonsai/v1")
+        post(gateway.url + "/chat/completions")
+        self.assertEqual(self.upstream.seen[0][0], "/bonsai/v1/chat/completions")
+
+    def test_concurrency_one_queues_parallel_chats(self):
+        gateway = self.gateway(concurrency=1)
+        threads = [
+            threading.Thread(target=post, args=(gateway.url + "/chat/completions",))
+            for _ in range(3)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual((len(self.upstream.seen), self.upstream.peak), (3, 1))
 
 
 if __name__ == "__main__":
