@@ -11,6 +11,7 @@ from live import observe
 from records import Repo, is_main_push
 from render import SCANNER, build_run_site, read_result
 
+SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
 
 
@@ -50,6 +51,8 @@ def measure(root, shared, sandbox):
         os.environ.get("TANGLED_SHA")
         or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     )
+    if not sandbox.can_execute(snapshot):
+        raise SystemExit(f"perf-agent cannot execute the daemon snapshot {snapshot}")
     runner_env = {"ALBEDO_TEST_DAEMON": snapshot, "PERF_COMMIT": commit}
     output = sandbox.directory / "results.json"
     base = baseline(shared, commit)
@@ -94,7 +97,10 @@ def main():
         raise SystemExit(f"perf isolation probe failed: {error}") from None
     with (
         tempfile.TemporaryDirectory(prefix="albedo-perf-ci-") as temporary,
-        tempfile.TemporaryDirectory(prefix="albedo-perf-snapshot-") as snapshot,
+        # Not under TMPDIR: nix develop makes that a 0700 directory of this uid.
+        tempfile.TemporaryDirectory(
+            prefix="albedo-perf-snapshot-", dir=SHARED_ROOT
+        ) as snapshot,
     ):
         root, shared = Path(temporary), Path(snapshot)
         # perf-agent reads the snapshot; it holds compiled code only.

@@ -72,6 +72,9 @@ class Sandbox:
         assignments = [f"{name}={value}" for name, value in environment.items()]
         return sudo("env", "-i", *assignments, *argv, timeout=timeout)
 
+    def can_execute(self, path):
+        return sudo("test", "-x", str(path)).returncode == 0
+
     def read(self, path: Path):
         """Bytes of a file perf-agent wrote, or None when it does not exist."""
         result = sudo("cat", str(path), capture_output=True)
