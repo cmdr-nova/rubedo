@@ -1444,8 +1444,35 @@ async def serve_job_view(message: dict[str, object]) -> None:
     send({**answer, "type": message["type"], "id": message["id"]})
 
 
-def deliver_trace(capture: Capture) -> None:
+def called_bindings(source: str) -> list[str]:
+    """The injected bindings a cell's code calls, as dotted names such as
+    `files.find` or `run`, sorted; the loop compares them across steps."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        parts: list[str] = []
+        target = node.func
+        while isinstance(target, ast.Attribute):
+            parts.append(target.attr)
+            target = target.value
+        if (
+            isinstance(target, ast.Name)
+            and target.id in INJECTED
+            and not target.id.startswith("_")
+        ):
+            names.add(".".join([target.id, *reversed(parts)][:3]))
+    return sorted(names)[:64]
+
+
+def deliver_trace(capture: Capture, source: str | None = None) -> None:
     payload = capture.trace.finish()
+    if source is not None:
+        payload["calls"] = called_bindings(source)
     send({"type": "trace", "id": capture.id, "trace": payload})
     capture.trace.release()
 
@@ -1542,7 +1569,7 @@ async def execute_cell(
     moved = albedo_spill.relieve(NAMESPACE, INJECTED)
     if moved:
         capture.write("\n" + moved)
-    deliver_trace(capture)
+    deliver_trace(capture, message["code"])
     result = {
         "type": "done",
         "id": capture.id,

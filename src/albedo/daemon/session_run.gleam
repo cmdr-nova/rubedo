@@ -12,6 +12,7 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/extension
 import albedo/harness/loop
+import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
@@ -544,6 +545,7 @@ pub fn start(
         )
       },
       turn.exclusive(state.active_submissions),
+      repetition.new(),
     )
   let pid =
     process.spawn_unlinked(fn() {

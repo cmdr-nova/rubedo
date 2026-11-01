@@ -187,6 +187,36 @@ pads every short line to the longest line, which can span thousands of columns
 in a capability update. Long notes use the same click-to-expand fold as user
 messages. Folding changes only the display, not the stored or model-facing text.
 
+## Repeating steps
+
+A model can loop across the steps of a turn while each reply looks fine on its
+own. After each step that ran python cells, the loop (`harness/repetition.gleam`,
+called from `harness/loop.gleam`) compares the step with the one before it: the
+same set of bindings called (the union of the step's cells' trace `calls`, see
+[kernel](kernel.md#file-change-traces)) and cell code, joined and cut to 8192
+scalars, whose `difflib.SequenceMatcher` ratio is at least `similarity` percent
+(`albedo_similarity.erl` is a port that matches Python's, autojunk included,
+and tries the cheap upper bounds first). When `steps` consecutive steps
+match, it commits a note from origin `repetition` beside the step's tool
+results: the model reads it at its next call, and the user sees the same note
+in the transcript. The turn goes on, and the count starts again, so a model
+that keeps repeating hears it once per `steps` steps. It holds only the
+previous step and a count.
+
+These steps never count and end a run: a step with no python cell, a step
+whose cells called no binding or only ones that wait or read back earlier work
+(`cells.info/read/trace/list`, `output.read/list`, `mail.open`,
+`agents.self.children/siblings`). A backgrounded cell adds no calls, since its
+trace arrives after the step. The watch belongs to one turn, so heartbeat
+and wake turns, a step or two each, never add up.
+
+The daemon's own `repetition` section of `extensions.json` holds `steps`
+(default 8, 2 to 1000, -1 never notes) and `similarity` (default 80, 1 to
+100), read at the first step of the turn that ran a cell. The defaults are the rule from dawn's
+agent on Strata, which flagged 13 of 30 SWE runs on a bad LoRA and none of 30
+on the control. `test/e2e/repetition_test.py` covers a repeating turn, one
+whose code changes, and one that only waits.
+
 ## Loaded sessions and unloading
 
 A session is loaded while its actor runs; only a loaded session has a stream

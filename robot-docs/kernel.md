@@ -69,6 +69,11 @@ before/after text in `cell_traces` for editor diff rendering and replay: a small
 can store roughly twice the file size, up to 256 KiB of snapshot text per trace,
 until session deletion. Ordinary sessions do not produce or store these snapshots.
 
+A cell the model ran also records `calls`, the injected bindings its code calls
+as dotted names (`files.find`, `run`, `agents.self.spawn`), sorted, at most 64,
+read from its syntax tree (`albedo_cells.called_bindings`) rather than from what
+ran. The loop compares them between steps ([sessions](sessions.md#repeating-steps)).
+
 ## images
 
 `show_image(source, *sources)` returns PNG, JPEG, or WebP bytes or paths with the

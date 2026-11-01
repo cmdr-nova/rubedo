@@ -389,6 +389,11 @@ pub fn save_trace(
 }
 
 pub fn trace(storage: store.Store, id: String) -> Option(Json) {
+  saved_trace(storage, id) |> option.map(types.encode_value)
+}
+
+/// The trace saved for cell `id`, as the kernel sent it.
+pub fn saved_trace(storage: store.Store, id: String) -> Option(Dynamic) {
   store.read(
     storage,
     "SELECT payload FROM cell_traces WHERE id=?",
@@ -398,7 +403,6 @@ pub fn trace(storage: store.Store, id: String) -> Option(Json) {
   |> result.replace_error(Nil)
   |> result.try(list.first)
   |> result.try(unpack_trace)
-  |> result.map(types.encode_value)
   |> option.from_result
 }
 

@@ -3352,6 +3352,8 @@ export interface components {
             activities: components["schemas"]["ToolActivity"][];
             changes: (components["schemas"]["FileDiff"] | components["schemas"]["FileUnavailable"])[];
             truncated: boolean;
+            /** @description The session bindings the cell's code calls (`files.find`, `run`), sorted. Absent for a cell replayed from inside another. */
+            calls?: string[];
         };
         /** @description Ordered unfinished output captured with the session cursor. Exactly one of text or reference is non-null. References retain a fixed byte cutoff through their short snapshot lease. A run retains at most 64 MiB of unfinished output across at most 256 descriptors. Inline output is limited to 64 KiB encoded; larger content uses references. */
         ActiveOutput: {
