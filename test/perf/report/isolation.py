@@ -15,7 +15,7 @@ from pathlib import Path
 import subprocess
 
 USER = "perf-agent"
-ENV_ALLOWLIST = ("PATH", "LANG", "TANGLED_REF", "TANGLED_PIPELINE_KIND")
+ENV_ALLOWLIST = ("PATH", "TANGLED_REF", "TANGLED_PIPELINE_KIND")
 
 
 class IsolationError(RuntimeError):
@@ -64,6 +64,7 @@ class Sandbox:
             HOME=str(self.directory / "home"),
             TMPDIR=str(self.directory / "tmp"),
             ALBEDO_TEST_TMP=str(self.directory / "tmp"),
+            LANG="C.UTF-8",
             ALBEDO_NO_BROWSER="1",
             PYTHONDONTWRITEBYTECODE="1",
             **extra_env,
