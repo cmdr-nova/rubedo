@@ -24,12 +24,6 @@ from safety import SecretScanner
 import resources
 
 
-# Scenarios run once per invocation. pool waits on the product's real 2 min
-# idle release and 1 min spare cool-down until the scaled cool-down is fixed;
-# its gate is one sample, so it has no noise estimate.
-SINGLE_RUN = {"pool": 1}
-
-
 def summary(values):
     middle = statistics.median(values)
     return {
@@ -330,9 +324,8 @@ def main():
     try:
         for name in names:
             raw[name] = []
-            runs = SINGLE_RUN.get(name, args.runs)
-            for index in range(runs):
-                print(f"{args.mode} {name} {index + 1}/{runs}", flush=True)
+            for index in range(args.runs):
+                print(f"{args.mode} {name} {index + 1}/{args.runs}", flush=True)
                 raw[name].append(
                     run_scenario(
                         name,

@@ -46,11 +46,12 @@ KERNEL_WORK = (
     "print(files.read('calc.py'))",
     "note = {'items': list(range(10))}\nprint(len(note['items']))",
 )
-# pool runs the product's kernel pool with its defaults, timers included: under
-# ALBEDO_TEST_TIME_SCALE the spare cool-down never fires (boot.want_spares scales
-# its timer but not the spare_demand deadline it checks), so spares stay warm.
-# Waits cover the 2 min idle release and the 1 min cool-down.
-POOL_WAIT_SECONDS = 200
+# pool runs the product's kernel pool with its default sizes; its timers (2 min
+# idle release, 1 min spare cool-down, 3 s model-wait release) run this many
+# times faster. 6 keeps the model-wait release at 500 ms, far above a replayed
+# reply, and puts a run's waits at about half a minute.
+POOL_TIME_SCALE = "6"
+POOL_WAIT_SECONDS = 60
 
 
 def cell(code):
@@ -156,6 +157,8 @@ def run_scenario(
             ALBEDO_KERNEL_GRACE_SECONDS="30",
             ERL_FLAGS=harness.TEST_VM_FLAGS,
         )
+        if name == "pool":
+            app.env["ALBEDO_TEST_TIME_SCALE"] = POOL_TIME_SCALE
         if executable:
             app.env["ALBEDO_DAEMON"] = executable
         if cli:
