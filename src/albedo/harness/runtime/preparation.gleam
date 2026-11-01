@@ -416,7 +416,9 @@ pub fn booted(
 
 /// The composition is in place and `session` is what came with it. A kernel
 /// is handed out like a boot; without one, a waiting opener gets a boot and
-/// nobody waiting ends the generation.
+/// nobody waiting ends the generation. Openers that waited for a reattach
+/// get what an open would: a stale kernel nothing keeps is swapped first,
+/// since its staleness was only known once it answered.
 pub fn settled(
   state: runtime_state.State,
   id: String,
@@ -426,7 +428,18 @@ pub fn settled(
   waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
 ) -> runtime_state.State {
   case session, waiters {
-    Some(session), _ -> booted(state, id, generation, Ok(session))
+    Some(session), [_, ..] ->
+      case runtime_state.upgradable(session) {
+        True ->
+          runtime_state.State(
+            ..state,
+            waiting: list.append(state.waiting, [
+              runtime_state.SwapStale(id, generation, cached, session),
+            ]),
+          )
+        False -> booted(state, id, generation, Ok(session))
+      }
+    Some(session), [] -> booted(state, id, generation, Ok(session))
     None, [] -> runtime_state.generation_over(state, id)
     None, _ ->
       runtime_state.State(

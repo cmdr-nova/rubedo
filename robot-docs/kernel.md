@@ -741,7 +741,9 @@ Kernels stay resident while their session uses them. A resting session releases 
   kernel came back running a job that is not a service is started at once,
   idle, so its cache warming resumes (robot-docs/cache-warming.md). a session
   that asks for its kernel meanwhile waits for that attach, and gets a fresh boot if there
-  was nothing to attach to. an attached kernel's `runtime.origin` is
+  was nothing to attach to. it gets what an open would: an attached kernel
+  that turned out stale (its protocol or bundle is only known from its hello)
+  and that no live job keeps is swapped before the waiter has it. an attached kernel's `runtime.origin` is
   `Resumed`, and the session keeps its namespace without the disk restore. a
   recorded kernel whose module set no longer fits is kept and marked stale; one
   in another workspace is stopped and replaced. when jobs or background cells
