@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from compare import compare, load
-from scenarios import NAMES, harness, run_scenario
+from scenarios import NAMES, WARMUP_TURNS, harness, run_scenario
 from transport import Pacer
 from safety import SecretScanner
 import resources
@@ -68,6 +68,22 @@ def aggregate(name, runs):
     }
 
 
+def warmup_retained(runs):
+    """Memory after the warm-up turns minus before the first turn; not gated."""
+
+    def change(run, value):
+        points = {
+            (point["label"], point["count"]): point for point in run["checkpoints"]
+        }
+        return value(points[("turn", WARMUP_TURNS)]) - value(points[("created", 0)])
+
+    return {
+        "turns": WARMUP_TURNS,
+        "tree_pss": summary([change(run, lambda p: p["tree_pss"]) for run in runs]),
+        "beam": summary([change(run, lambda p: p["beam"]["total"]) for run in runs]),
+    }
+
+
 def derived(runs):
     metrics = {}
 
@@ -109,6 +125,7 @@ def derived(runs):
                             (point["count"], value(point))
                             for point in run["checkpoints"]
                             if point["label"] == "turn"
+                            and point["count"] >= WARMUP_TURNS
                         ]
                     )
                     for run in runs["long"]
@@ -234,6 +251,10 @@ def main():
                     )
                 )
             result["scenarios"][name] = aggregate(name, raw[name])
+            if name == "long" and raw[name][0]["checkpoints"]:
+                result["scenarios"][name]["warmup_retained"] = warmup_retained(
+                    raw[name]
+                )
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
         if not args.scenario:

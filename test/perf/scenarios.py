@@ -19,6 +19,10 @@ from measurement import Measurement  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
 
 NAMES = ("boot", "chat", "coding", "long", "fan-out", "agents")
+# long fills one-time caches (the SQLite writer page cache) for this many turns
+# before the gated per-turn slope starts; LONG_TURNS - WARMUP_TURNS are gated.
+WARMUP_TURNS = 20
+LONG_TURNS = 60
 SHORT = "Reply with exactly the word ok. Do not call tools."
 CODES = (
     "print(files.ls('.'))",
@@ -181,7 +185,7 @@ def run_scenario(
                 else:
                     prompts = [
                         f"Turn {i + 1}. {SHORT}"
-                        for i in range(40 if name == "long" else 5)
+                        for i in range(LONG_TURNS if name == "long" else 5)
                     ]
                 checkpoint("created", 0)
                 for i, prompt in enumerate(prompts, 1):
@@ -194,7 +198,7 @@ def run_scenario(
                     raise AssertionError("bonsai did not perform the coding edit")
                 if name == "long":
                     wire["attach_received"] = measured_read(
-                        app, api, f"/sessions/{session}?tail=200"
+                        app, api, f"/sessions/{session}?tail={LONG_TURNS * 5}"
                     )["received"]
                     discovery = app.home / "daemon.json"
                     original = discovery.read_text()
@@ -204,7 +208,12 @@ def run_scenario(
                     try:
                         before = api.totals()
                         command = daemon.start_cli(
-                            "sessions", "read", session, "40", stdout=-1, stderr=-1
+                            "sessions",
+                            "read",
+                            session,
+                            str(LONG_TURNS),
+                            stdout=-1,
+                            stderr=-1,
                         )
                         stdout, stderr = command.communicate(timeout=45)
                         if command.returncode:

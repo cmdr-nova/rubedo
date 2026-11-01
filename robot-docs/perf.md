@@ -26,11 +26,17 @@ A peak is a sampled maximum, not an allocation trace. An operation shorter than 
 
 `transport.py` places a transparent TCP proxy in front of the provider gateway and another in front of the daemon API. Counters include HTTP headers, request compression and chunk framing. They exclude TCP/IP headers and retransmissions. Provider rows include request and response bytes and reported prompt/cached tokens. Control-plane readiness polling bypasses the measured API connection; a fixed full-state read after each settled turn measures client hydration without counting a timing-dependent number of polls.
 
+Provider request bytes are identical across replay runs. Client hydration bytes vary by a few bytes per read (attach bytes varied by up to 48 B in 51 KB across five runs), because event payloads carry timestamps and durations; the one-percent byte rule absorbs this.
+
 The replay gateway stores real response status, headers and exact decoded SSE body bytes. It sends those SSE bytes with bounded writes and deterministic HTTP content-length framing. It does not reproduce upstream packet timing or transfer-encoding boundaries. The recorded provider model is explicit. Sampling parameters for recording are temperature zero, seed 42 and max_tokens 512.
 
 ## Freshness
 
 Each recorded request has SHA-256 digests for its system prompt, tool schemas and message shapes. Per-run fixture paths and UUIDs are normalized before hashing. Replay reports changed categories in `scenarios.<name>.recordings.stale_turns`; staleness does not fail the memory or byte gate. Recordings retain their UTC creation time and model. A stale recording needs deliberate refresh against bonsai, not a synthetic response edit.
+
+## Retained growth per turn
+
+`retained_turn_tree_pss` is about 21 KB per turn over the long scenario's 40 turns, and `retained_turn_beam` about 18 KB. A 160-turn diagnostic on valefar located it in the daemon process: BEAM memory stops growing after about 40 turns, and the remaining PSS growth (54.2 MB at turn 1 to 56.1 MB at turn 160) slows from 19 KB per turn over turns 1-40 to 2.6 KB per turn over turns 120-160. The daemon's SQLite writer connection uses SQLite's default 2 MB page cache (readers and the checkpoint connection set `cache_size=-128`), and the growth matches that cache filling while the transcript database grows by about 2.7 KB per turn. The growth is therefore bounded. The gate compares the 40-turn slope with the baseline and a budget, so a per-turn leak adds to this warm-up slope and shows as a regression.
 
 ## Comparison
 
