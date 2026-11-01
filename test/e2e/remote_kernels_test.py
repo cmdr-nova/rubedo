@@ -710,7 +710,7 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         session = self.create(remote)["id"]
         result = self.cell(
             session,
-            "memory.append('the gate runs on fakehost')\nimport sys\nsys.executable",
+            "memory.append('the gate runs on fakehost')\nimport sys\nsys.orig_argv[0]",
         )
         alias = self.remote_home / ".albedo-remote" / "bin" / "albedo-kernel"
         self.assertEqual(result["value"], repr(str(alias)))

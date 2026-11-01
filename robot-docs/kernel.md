@@ -21,6 +21,11 @@ bundles and run directories, without setting `ALBEDO_HOME` on the remote host.
 
 Aliases are atomically refreshed when Python changes. If they cannot be written,
 launch uses the original interpreter. Arguments and script paths are unchanged.
+A macOS framework Python's `bin/python3` is a stub that re-execs
+`Resources/Python.app/Contents/MacOS/Python`, which would show as `Python`, so its
+alias points at that inner executable instead (not inside a venv, whose stub tells
+the interpreter where the venv is). `sys.executable` still names the stub there;
+`sys.orig_argv[0]` names the alias.
 Linux forks rename themselves to `albedo-spare`, then `albedo-kernel` on adoption.
 macOS spares start as `albedo-kernel`: they are kernels waiting for a session.
 An `albedo_spare.py`/`albedo-kernel` process with ppid 1 is usually an adopted detached kernel awaiting reattach, not an unused spare.

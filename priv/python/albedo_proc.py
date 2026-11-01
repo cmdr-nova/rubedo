@@ -27,6 +27,7 @@ PROBE_INTERVAL = 0.02
 LIBC = ctypes.CDLL(None)
 # True in the tasks that supervise a job; a cell's interrupt is not theirs.
 SUPERVISING = contextvars.ContextVar("albedo_proc_supervising", default=False)
+FRAMEWORK_APP = "Resources/Python.app/Contents/MacOS/Python"
 
 
 def named_python(role: str, home: str | None = None) -> str:
@@ -37,6 +38,7 @@ def named_python(role: str, home: str | None = None) -> str:
             executable = os.readlink(executable)
         except OSError:
             pass
+    executable = framework_app(executable)
     if home is None:
         home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
     path = os.path.abspath(os.path.join(home, "bin", "albedo-" + role))
@@ -59,6 +61,24 @@ def named_python(role: str, home: str | None = None) -> str:
                 os.unlink(temporary)
             except OSError:
                 pass
+
+
+def framework_app(executable: str) -> str:
+    """Return the Python.app executable behind a macOS framework's bin stub.
+
+    The stub re-execs that executable, which then shows as "Python"; aliasing it
+    directly keeps the role name. A venv keeps its stub, which locates the venv.
+    """
+    if sys.platform != "darwin" or sys.prefix != sys.base_prefix:
+        return executable
+    target = executable
+    for _ in range(40):
+        try:
+            target = os.path.join(os.path.dirname(target), os.readlink(target))
+        except OSError:
+            break
+    app = os.path.join(os.path.dirname(os.path.dirname(target)), FRAMEWORK_APP)
+    return app if os.path.isfile(app) else executable
 
 
 def set_name(role: str) -> None:
