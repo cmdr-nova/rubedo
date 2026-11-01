@@ -1,0 +1,34 @@
+# deb, rpm and Arch packages of the release tree. release/inside.sh fills in
+# the @...@ placeholders before running nfpm.
+# Everything but glibc is bundled, so the packages declare no hard dependencies.
+name: albedo
+arch: amd64
+platform: linux
+version: @VERSION@
+version_schema: semver
+release: "1"
+maintainer: @MAINTAINER@
+description: |-
+  Coding agent daemon with a terminal client.
+  Bundles its own Erlang/OTP, Python 3.11 and ripgrep.
+homepage: https://tangled.org/okami.mom/albedo
+license: MPL-2.0
+contents:
+  - src: @TREE@
+    dst: /usr/lib/albedo
+    type: tree
+  - src: @LAUNCHER@
+    dst: /usr/bin/albedo
+    file_info:
+      mode: 0755
+overrides:
+  deb:
+    recommends: [git, procps, openssh-client]
+  rpm:
+    recommends: [git, procps-ng, openssh-clients]
+  archlinux:
+    suggests: [git, openssh]
+deb:
+  compression: zstd
+rpm:
+  compression: zstd

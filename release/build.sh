@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build every release artifact into build/release/<version>/ inside an Ubuntu 22.04
 # container, so the bundled binaries need only glibc 2.35 or newer:
-#   albedo-<version>-x86_64.AppImage
+#   albedo-<version>-x86_64.AppImage, albedo_<version>_amd64.deb,
+#   albedo-<version>-1.x86_64.rpm, albedo-<version>-1-x86_64.pkg.tar.zst
 # Downloads and the compiled OTP are cached in ~/.cache/albedo-release.
 # Usage: release/build.sh [version]   (default: git describe; semver, no leading v)
 set -euo pipefail
@@ -23,5 +24,6 @@ git -C "$root" ls-files -z --cached --others --exclude-standard |
   -v "$cache:/cache" \
   -v "$out:/out" \
   -e ALBEDO_VERSION="$version" \
+  -e PACKAGE_MAINTAINER="${PACKAGE_MAINTAINER:-}" \
   docker.io/library/ubuntu:22.04 bash /work/release/inside.sh
 ls -1 "$out/$version"

@@ -3,6 +3,7 @@
 # would, then the CLI runs, `albedo daemon` starts a daemon that outlives the
 # CLI, the daemon answers, and `albedo daemon --stop` ends it.
 # Usage: release/smoke.sh <artifact> <image>
+#   AppImage: any image; .deb: Debian/Ubuntu; .rpm: Fedora; .pkg.tar.zst: Arch
 set -euo pipefail
 artifact="$(readlink -f "$1")"
 image="$2"
@@ -24,6 +25,11 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
         # file to their own launcher, absent in here; clearing the magic bytes
         # runs it as the plain ELF it is.
         printf "\0\0\0" | dd of=/usr/local/bin/albedo bs=1 seek=8 conv=notrunc status=none ;;
+      *.deb)
+        quiet apt-get update -qq
+        quiet env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "/in/$NAME" ;;
+      *.rpm) quiet dnf install -y -q --setopt=install_weak_deps=False "/in/$NAME" ;;
+      *.pkg.tar.zst) quiet pacman -U --noconfirm "/in/$NAME" ;;
       *) echo "unknown artifact $NAME"; exit 2 ;;
     esac
     export HOME=/root ALBEDO_HOME=/tmp/albedo-home ALBEDO_NO_BROWSER=1

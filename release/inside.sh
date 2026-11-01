@@ -10,6 +10,7 @@ GO_URL=https://go.dev/dl/go1.26.8.linux-amd64.tar.gz
 NODE_URL=https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
 PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
 RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
+NFPM_URL=https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_Linux_x86_64.tar.gz
 # The AppImage runtime: a static ELF the squashfs is appended to. Assembling the
 # image by hand never executes an AppImage, which hosts that hand AppImages to a
 # binfmt_misc interpreter (NixOS) cannot do inside the container.
@@ -66,6 +67,7 @@ tar -xzf "$(fetch "$GLEAM_URL")" -C /tools/bin
 install -m 755 "$(fetch "$REBAR3_URL")" /tools/bin/rebar3
 tar -xzf "$(fetch "$GO_URL")" -C /tools
 tar -xJf "$(fetch "$NODE_URL")" -C /tools && mv /tools/node-v* /tools/node
+tar -xzf "$(fetch "$NFPM_URL")" -C /tools/bin nfpm
 export PATH="/tools/bin:/tools/go/bin:/tools/node/bin:$PATH"
 export HOME=/tmp/home GOPATH=/cache/gopath GOCACHE=/cache/gocache npm_config_cache=/cache/npm
 mkdir -p "$HOME"
@@ -73,9 +75,11 @@ mkdir -p "$HOME"
 mkdir -p /work/src && tar -xf /work/src.tar -C /work/src
 cd /work/src
 
-# --- the install tree:
+# --- the install tree, identical for the AppImage and the packages:
 #   bin/albedo (CLI), bin/rg, bin/albedo-daemon (sets PATH, runs the shipment)
 #   lib/albedo/ (the sealed daemon shipment), erlang/, python/, web/
+# bin/albedo-daemon beside lib/albedo/albedo is the layout the CLI looks for a
+# build seal in, so packaged installs boot from a standby.
 tree=/work/tree
 rm -rf "$tree" && mkdir -p "$tree/bin" "$tree/lib"
 
@@ -153,4 +157,12 @@ mksquashfs "$app" /tmp/payload.squashfs -root-owned -noappend -comp zstd \
 cat "$(fetch "$RUNTIME_URL")" /tmp/payload.squashfs >"$target.part"
 chmod 755 "$target.part" && mv "$target.part" "$target"
 
+# --- deb, rpm and Arch packages: the tree under /usr/lib/albedo
+maintainer="${PACKAGE_MAINTAINER:-nekomimi.pet <meowskulls@nekomimi.pet>}"
+sed -e "s|@VERSION@|$ALBEDO_VERSION|" -e "s|@MAINTAINER@|$maintainer|" \
+  -e "s|@TREE@|$tree|" -e "s|@LAUNCHER@|/work/release/packages/albedo|" \
+  /work/release/packages/nfpm.yaml >/tmp/nfpm.yaml
+for packager in deb rpm archlinux; do
+  nfpm package --config /tmp/nfpm.yaml --packager "$packager" --target "$out/" >/dev/null
+done
 du -h "$out"/*

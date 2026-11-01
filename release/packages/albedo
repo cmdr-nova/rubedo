@@ -1,0 +1,6 @@
+#!/bin/sh
+# /usr/bin/albedo from the deb, rpm and Arch packages: the CLI, pointed at the
+# packaged daemon and web client unless the environment names others.
+export ALBEDO_DAEMON="${ALBEDO_DAEMON:-/usr/lib/albedo/bin/albedo-daemon}"
+export ALBEDO_WEB_DIST="${ALBEDO_WEB_DIST:-/usr/lib/albedo/web}"
+exec /usr/lib/albedo/bin/albedo "$@"

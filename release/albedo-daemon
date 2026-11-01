@@ -1,6 +1,6 @@
 #!/bin/sh
-# The daemon launcher, at <root>/bin/albedo-daemon in the release tree: the
-# bundled tools first on PATH (the daemon finds python3, rg and
+# The daemon launcher, at <root>/bin/albedo-daemon in the AppImage and the
+# packages: the bundled tools first on PATH (the daemon finds python3, rg and
 # erl there), then the shipment's entry point. ALBEDO_DAEMON names this file.
 set -eu
 root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
