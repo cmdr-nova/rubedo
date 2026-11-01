@@ -1,47 +1,26 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { getContextSummary, getContextWindow, models, type Session } from '../api';
-  import {
-    cachedNow,
-    cacheExpiryAt,
-    computeSegments,
-    contextTokens,
-    effortTone,
-    formatCountdown,
-    isCacheWarm,
-    NEAR,
-    nextFade,
-    share,
-    shortCount,
-    stale,
-    type ContextSummary,
-    type HistoryEntry,
-    type SegmentKey,
-    type Usage,
-  } from '../context';
+  import { models, type Session } from '../api';
+  import { effortTone } from '../context';
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import { acquireModelChoice, type ModelChoiceBinding } from './model-choice-state.svelte';
   import { dismissal, fit, fitted, keepFocus } from '../popover';
 
-  // The session's model, reasoning effort and context fill in one pill; it
-  // opens a filterable palette of all providers and models to switch the
-  // session's model or effort. When picked while the session is busy, the
-  // choice is queued for the next turn and applied as soon as the turn finishes.
+  // The session's model and reasoning effort in one pill; it opens a filterable
+  // palette of all providers and models to switch the session's model or effort.
+  // When picked while the session is busy, the choice is queued for the next
+  // turn and applied as soon as the turn finishes.
   let {
     session,
-    usage = null,
-    entries = [],
     down = false,
     inline = false,
   }: {
     session: Session;
-    usage?: Usage | null;
-    entries?: HistoryEntry[];
     /** Opens the pane below the chip (window title bar, phone top bar) rather than above it. */
     down?: boolean;
-    /** In the undocked context window's body: renders the interactive context meter and model pill directly. */
+    /** In the undocked model window's body: renders the model selector and effort bar directly. */
     inline?: boolean;
   } = $props();
   let open = $state(false);
@@ -55,7 +34,6 @@
   let pane = $state<HTMLElement>();
   let tipEl = $state<HTMLElement>();
   let hoveredPill = $state(false);
-  let hoveredSeg = $state<SegmentKey | null>(null);
 
   const pickerSessionId = $derived(session.id);
   const queue = $derived(binding?.sessionId === pickerSessionId ? binding.lane.queue : null);
@@ -103,115 +81,6 @@
     return () => controller.abort();
   });
 
-  // Context fill, prepared sections summary, and cache fade.
-  let window = $state<{ model: string; tokens: number | null } | null>(null);
-  let summary = $state<ContextSummary | null>(null);
-  let now = $state(Date.now());
-
-  $effect(() => {
-    const usedModel = usage?.model;
-    if (!usedModel || window?.model === usedModel) return;
-    const controller = new AbortController();
-    getContextWindow(session.id, controller.signal)
-      .then((read) => (window = { model: usedModel, tokens: read.effective_context_tokens }))
-      .catch(() => {});
-    return () => controller.abort();
-  });
-
-  // Fetch the prepared context summary once per (session, model) once a turn has
-  // run (`usage?.model`), rather than on every tool step (`observed_at`), because
-  // `/sessions/{id}/context?view=summary` renders the history section on the daemon.
-  // A pending one (no request prepared yet) is read again only when a turn starts
-  // or ends: the answer itself must not rerun this, or it asks again at once, forever.
-  let summaryKey: string | null = null;
-  $effect(() => {
-    const usedModel = usage?.model;
-    if (!usedModel) return;
-    void busy(session);
-    const key = `${session.id}:${usedModel}`;
-    if (summaryKey === key && untrack(() => summary?.state) === 'ready') return;
-    const controller = new AbortController();
-    getContextSummary(session.id, controller.signal)
-      .then((read) => {
-        if (!controller.signal.aborted) {
-          summary = read;
-          summaryKey = key;
-        }
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  });
-
-  $effect(() => {
-    if (!usage) return;
-    const at = nextFade(usage, now);
-    if (at === null) return;
-    const timer = setTimeout(() => (now = Date.now()), Math.min(at - Date.now() + 50, 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  });
-
-  // While the hover card or undocked context window is shown and the cache is counting down, tick every second.
-  $effect(() => {
-    if ((!hoveredPill && !inline) || !usage) return;
-    const expiry = cacheExpiryAt(usage);
-    if (expiry === null || expiry <= now) return;
-    const interval = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(interval);
-  });
-
-  const unknown = $derived(usage !== null && stale(usage, shownModel));
-  const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
-  const size = $derived(usage && window && window.model === usage.model ? window.tokens : (usage?.context_window_tokens ?? null));
-  const percent = $derived(tokens !== null && size ? share(tokens, size) : null);
-  const cached = $derived(usage && !unknown ? cachedNow(usage, now) : null);
-  const warm = $derived(usage && !unknown ? isCacheWarm(usage, now) : false);
-  const expiryAt = $derived(usage && !unknown ? cacheExpiryAt(usage) : null);
-
-  const ttlBadgeText = $derived.by(() => {
-    if (!usage || unknown) return null;
-    if (warm) {
-      if (expiryAt !== null && expiryAt > now) {
-        return `cache warm · ${formatCountdown(expiryAt, now)}`;
-      }
-      if (cached !== null && cached > 0) {
-        return `cache warm · ${shortCount(cached)}`;
-      }
-      return 'cache warm';
-    }
-    if (usage.cache_fade.length > 0 || usage.cached_prompt_tokens !== null) {
-      return 'cache expired';
-    }
-    return null;
-  });
-
-  const triggerFreePct = $derived(summary?.compaction?.trigger_free_percent ?? (100 - NEAR));
-  const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
-  const compactAtTokens = $derived(size ? Math.round((size * compactPct) / 100) : null);
-  const untilCompactTokens = $derived(tokens !== null && compactAtTokens !== null ? Math.max(0, compactAtTokens - tokens) : null);
-
-  const segments = $derived(tokens !== null && tokens > 0 ? computeSegments(tokens, summary, entries) : []);
-  const activeSeg = $derived(hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null);
-
-  const contextLine = $derived(
-    !usage
-      ? null
-      : percent === null
-        ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
-        : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`,
-  );
-  const RING = 2 * Math.PI * 5;
-
-  const ringArcs = $derived.by(() => {
-    if (tokens === null || !size || size <= 0 || !segments.length) return [];
-    let offset = 0;
-    return segments.map((seg) => {
-      const len = RING * Math.min(1, seg.tokens / size);
-      const arc = { key: seg.key, len, offset, color: warm ? seg.color : 'var(--faint)' };
-      offset += len;
-      return arc;
-    });
-  });
-
   const knownEfforts = $derived(
     (shownModel && modelEfforts?.profile === shownProfile ? modelEfforts.byModel.get(shownModel) : undefined) ?? [],
   );
@@ -239,7 +108,6 @@
       shownEffort ? `effort: ${shownEffort}` : null,
       queued ? (problem ? 'model choice not saved' : 'queued for next turn') : null,
       problem || null,
-      contextLine,
     ]
       .filter(Boolean)
       .join(' · '),
@@ -285,58 +153,6 @@
   }
 </script>
 
-{#snippet meterContent()}
-  {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
-    {@const windowShare = Math.min(1, tokens / size)}
-    <div class="m2-head">
-      <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
-      {#if ttlBadgeText}
-        <span class="ttl-badge" class:warm>{ttlBadgeText}</span>
-      {/if}
-    </div>
-    <div class="m2-bar-wrap">
-      <div
-        class="m2-track"
-        class:has-hover={activeSeg !== null}
-        role="presentation"
-        onmouseenter={() => {
-          if (!hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
-        }}
-        onmouseleave={() => (hoveredSeg = null)}
-      >
-        {#each segments as seg (seg.key)}
-          {@const widthPct = activeSeg ? seg.perceptualPct : seg.perceptualPct * windowShare}
-          <div
-            class="seg"
-            class:active={activeSeg?.key === seg.key}
-            style:width="{widthPct}%"
-            style:background={seg.color}
-            role="presentation"
-            onmouseenter={() => (hoveredSeg = seg.key)}
-          ></div>
-        {/each}
-        <div class="compact-zone" style:width="{100 - compactPct}%"></div>
-      </div>
-      <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
-        {#if activeSeg}
-          {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
-        {:else if untilCompactTokens !== null}
-          {shortCount(untilCompactTokens)} until compaction
-        {/if}
-      </span>
-      {#if compactAtTokens !== null}
-        <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
-          {shortCount(compactAtTokens)}
-        </span>
-      {/if}
-    </div>
-  {:else if contextLine}
-    <span class="context-line">{contextLine}</span>
-  {:else}
-    <span class="context-line muted">no context usage yet</span>
-  {/if}
-{/snippet}
-
 {#snippet fastIndicator()}
   {#if session.fast}
     <span class="fast-indicator" title="Fast mode on" aria-hidden="true">
@@ -376,8 +192,7 @@
 {/snippet}
 
 {#if inline}
-  <div class="picker inline-meter nodrag" class:open bind:this={picker} role="group" onmouseleave={() => (hoveredSeg = null)}>
-    {@render meterContent()}
+  <div class="picker inline-model nodrag" class:open bind:this={picker} role="group">
     <div class="inline-controls">
       <div class="model-pick-wrap">
         <button type="button" class="model-pick-row model-chip" aria-haspopup="true" aria-expanded={open} aria-label={label} onclick={show}>
@@ -405,14 +220,8 @@
     class:hovered={hoveredPill && !open}
     bind:this={picker}
     role="group"
-    onmouseenter={() => {
-      now = Date.now();
-      hoveredPill = true;
-    }}
-    onmouseleave={() => {
-      hoveredPill = false;
-      hoveredSeg = null;
-    }}
+    onmouseenter={() => (hoveredPill = true)}
+    onmouseleave={() => (hoveredPill = false)}
   >
     <button
       type="button"
@@ -426,31 +235,6 @@
       <span class="name">{shownModel ?? 'model'}</span>
       {@render fastIndicator()}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
-      {#if usage}
-        <span class="sep" aria-hidden="true">·</span>
-        <span class="ctx" class:near={percent !== null && percent >= compactPct} class:cold={!warm}>
-          <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
-            <circle cx="7" cy="7" r="5" class="track" />
-            {#if ringArcs.length > 0}
-              {#each ringArcs as arc (arc.key)}
-                <circle
-                  cx="7"
-                  cy="7"
-                  r="5"
-                  class="seg-arc"
-                  stroke={arc.color}
-                  stroke-dasharray="{arc.len} {RING}"
-                  stroke-dashoffset={-arc.offset}
-                  transform="rotate(-90 7 7)"
-                />
-              {/each}
-            {:else if percent !== null}
-              <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
-            {/if}
-          </svg>
-          <span class="share">{percent === null ? '—' : `${percent}%`}</span>
-        </span>
-      {/if}
       {#if tier && tier.total > 0}
         <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
           {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
@@ -459,17 +243,15 @@
         </span>
       {/if}
     </button>
-    {#if !open && (problem || contextLine || session.fast)}
+    {#if !open && (problem || session.fast)}
       <div
         class="tip"
         class:down
-        class:rich={percent !== null && size !== null && segments.length > 0}
         bind:this={tipEl}
         role="tooltip"
       >
         {#if session.fast}<div>Fast mode on</div>{/if}
         {#if problem}<div class="tip-problem">{problem}</div>{/if}
-        {#if contextLine}{@render meterContent()}{/if}
       </div>
     {/if}
     {@render choicePane()}
@@ -478,10 +260,6 @@
 
 <style>
   .picker {
-    --c-sys: oklch(from var(--accent) 0.72 0.11 calc(h - 60));
-    --c-msg: var(--you);
-    --c-tool: var(--accent);
-    --c-img: oklch(from var(--accent) 0.78 0.16 calc(h + 38));
     position: relative;
     display: inline-flex;
     min-width: 0;
@@ -491,12 +269,6 @@
   }
   .picker.open {
     z-index: 30;
-  }
-  :global(:root[data-albedo-theme='light']) .picker {
-    --c-sys: oklch(from var(--accent) 0.48 0.12 calc(h - 60));
-    --c-msg: var(--you);
-    --c-tool: var(--accent);
-    --c-img: oklch(from var(--accent) 0.52 0.18 calc(h + 38));
   }
   .model-chip {
     position: relative;
@@ -592,41 +364,6 @@
     color: var(--danger);
     font-weight: 700;
   }
-  .sep {
-    flex: none;
-    color: var(--faint);
-  }
-  .ctx {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 4px;
-  }
-  .ctx.cold {
-    color: var(--faint);
-  }
-  .ctx.cold svg {
-    opacity: 0.45;
-  }
-  .ctx.near {
-    color: var(--danger);
-  }
-  circle {
-    fill: none;
-    stroke-width: 2.2;
-  }
-  .track {
-    stroke: currentColor;
-    opacity: 0.2;
-  }
-  .seg-arc {
-    transition: stroke-dasharray 240ms ease, stroke-dashoffset 240ms ease, stroke 200ms ease;
-  }
-  .fill {
-    stroke: currentColor;
-    stroke-linecap: round;
-    transition: stroke-dasharray 300ms ease;
-  }
   /* Individually rounded capsules along the bottom edge of the chip, one per effort step the model supports. */
   .effort-capsules {
     position: absolute;
@@ -715,20 +452,12 @@
     top: -8px;
     bottom: auto;
   }
-  .tip.rich {
-    width: 280px;
-    padding: 10px 12px;
-    border-radius: 11px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
   .picker:hover .tip,
   .model-chip:focus-visible + .tip {
     visibility: visible;
     opacity: 1;
   }
-  .picker.inline-meter {
+  .picker.inline-model {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -737,102 +466,6 @@
     color: var(--text);
     font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
-  }
-  .context-line.muted {
-    color: var(--muted);
-  }
-  .m2-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: calc(11px * var(--ui-scale));
-    min-height: 18px;
-  }
-  .m2-head strong {
-    font-family: var(--mono);
-    font-weight: 650;
-  }
-  .ttl-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 1.5px 6px;
-    border-radius: 5px;
-    font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 600;
-    color: var(--faint);
-    background: var(--well);
-  }
-  .ttl-badge.warm {
-    color: var(--you);
-    background: color-mix(in oklab, var(--you) 15%, var(--well));
-  }
-  .m2-bar-wrap {
-    position: relative;
-    padding-bottom: 16px;
-  }
-  .m2-track {
-    position: relative;
-    height: 26px;
-    background: var(--well);
-    border-radius: 8px;
-    overflow: hidden;
-    display: flex;
-    gap: 2px;
-    padding: 2.5px;
-    cursor: pointer;
-  }
-  .m2-track > .seg {
-    height: 100%;
-    min-width: 2px;
-    border-radius: 5.5px;
-    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, opacity 120ms ease;
-  }
-  .m2-track.has-hover > .seg {
-    opacity: 0.42;
-  }
-  .m2-track.has-hover > .seg.active {
-    opacity: 1;
-    filter: brightness(1.15);
-  }
-  .compact-zone {
-    position: absolute;
-    top: 2.5px;
-    right: 2.5px;
-    bottom: 2.5px;
-    border-left: 1.5px dashed color-mix(in oklab, var(--danger) 80%, transparent);
-    background: repeating-linear-gradient(
-      -45deg,
-      color-mix(in oklab, var(--danger) 15%, transparent) 0 3.5px,
-      transparent 3.5px 7px
-    );
-    border-radius: 0 5.5px 5.5px 0;
-    pointer-events: none;
-    transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .m2-track.has-hover .compact-zone {
-    opacity: 0;
-    transform: translateX(18px);
-  }
-  .m2-status {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
-  }
-  .compact-lbl {
-    position: absolute;
-    bottom: 0;
-    transform: translateX(-50%);
-    font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 600;
-    color: var(--danger);
-    transition: opacity 140ms ease;
-  }
-  .compact-lbl.hidden {
-    opacity: 0;
   }
   .pane {
     position: absolute;

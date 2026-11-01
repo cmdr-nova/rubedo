@@ -3,6 +3,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import { type ChipWindow, type WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
+  import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import JobsButton from '../JobsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
@@ -18,7 +19,7 @@
   const working = $derived(busy(session));
   const rootId = $derived(session?.root_id ?? data.sessionId);
   const reading = $derived(sessions.readings.get(data.sessionId));
-  const title = $derived(data.chip === 'model' ? 'context' : data.chip);
+  const title = $derived(data.chip);
 
   $effect(() => {
     if (!session && sessions.loaded) sessions.ensure(data.sessionId);
@@ -28,7 +29,11 @@
 <WindowFrame {id} selected={!!selected} {title} autoHeight>
   {#if data.chip === 'model'}
     {#if session}
-      <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down inline />
+      <ModelPicker {session} down inline />
+    {/if}
+  {:else if data.chip === 'context'}
+    {#if session}
+      <ContextChip {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} inline />
     {/if}
   {:else if data.chip === 'artifacts'}
     <ArtifactsButton

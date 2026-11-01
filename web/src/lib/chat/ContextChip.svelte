@@ -1,0 +1,1058 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import {
+    ApiError,
+    compactSession,
+    configureSession,
+    getContextSummary,
+    getContextWindow,
+    listCompactionStrategies,
+    reloadSession,
+    type ContextWindow,
+    type Session,
+  } from '../api';
+  import type { components } from '../api.gen';
+  import {
+    cachedNow,
+    cacheExpiryAt,
+    computeSegments,
+    contextTokens,
+    formatCountdown,
+    isCacheWarm,
+    NEAR,
+    nextFade,
+    share,
+    shortCount,
+    stale,
+    type ContextSummary,
+    type HistoryEntry,
+    type SegmentKey,
+    type Usage,
+  } from '../context';
+  import { busy } from '../live.svelte';
+  import { dismissal, fit, keepFocus } from '../popover';
+  import { shownModelFor } from './model-choice-state.svelte';
+
+  // Per-session compaction queue shared across docked and undocked context chips,
+  // so changes made while the session is busy apply as soon as the turn finishes.
+  type SessionCompactionQueue = {
+    strategy?: string;
+    window?: number | null;
+    compact: boolean;
+    inflight: boolean;
+    lastState: 'idle' | 'compacted' | 'unchanged' | 'failed';
+    error: string;
+    timer?: ReturnType<typeof setTimeout>;
+  };
+  const queues = new SvelteMap<string, SessionCompactionQueue>();
+
+  function queueFor(sessionId: string): SessionCompactionQueue {
+    let q = queues.get(sessionId);
+    if (!q) {
+      q = { compact: false, inflight: false, lastState: 'idle', error: '' };
+      queues.set(sessionId, q);
+    }
+    return q;
+  }
+
+  function patchQueue(sessionId: string, patch: Partial<SessionCompactionQueue>) {
+    queues.set(sessionId, { ...queueFor(sessionId), ...patch });
+  }
+
+  // The session's context fill in its own pill: a multi-segment ring and the
+  // share of the window the context fills. Clicking opens the context meter
+  // and compaction controls; on the canvas the chip can be torn off into a
+  // compact window of its own.
+  let {
+    session,
+    usage = null,
+    entries = [],
+    down = false,
+    inline = false,
+  }: {
+    session: Session;
+    usage?: Usage | null;
+    entries?: HistoryEntry[];
+    /** Opens the popover below the chip (window title bar, phone top bar) rather than above it. */
+    down?: boolean;
+    /** In the undocked context window's body: renders the interactive context meter directly. */
+    inline?: boolean;
+  } = $props();
+
+  const DEFAULT_STRATEGIES = ['rolling', 'lcm', 'snapcompact'];
+
+  let open = $state(false);
+  let hoveredSeg = $state<SegmentKey | null>(null);
+  let picker = $state<HTMLElement>();
+
+  const sessionId = $derived(session.id);
+  const shown = $derived(!inline && open);
+  const shownModel = $derived(shownModelFor(session));
+  const working = $derived(busy(session));
+  const queue = $derived<SessionCompactionQueue>(queues.get(sessionId) ?? { compact: false, inflight: false, lastState: 'idle', error: '' });
+
+  // Context fill, prepared sections summary, and cache fade.
+  let windowInfo = $state<{ model: string | null; read: ContextWindow } | null>(null);
+  let summary = $state<ContextSummary | null>(null);
+  let strategies = $state<string[]>([]);
+  let chosenStrategy = $state<string | null>(null);
+  let strategyOpen = $state(false);
+  let windowDraft = $state('');
+  let editingWindow = $state(false);
+  let now = $state(Date.now());
+
+  let prevSessionId = untrack(() => session.id);
+  $effect(() => {
+    const sid = sessionId;
+    if (sid === prevSessionId) return;
+    prevSessionId = sid;
+    untrack(() => {
+      open = false;
+      hoveredSeg = null;
+      strategyOpen = false;
+      chosenStrategy = null;
+      editingWindow = false;
+      windowDraft = '';
+    });
+  });
+
+  function refreshWindow(signal?: AbortSignal) {
+    const usedModel = usage?.model ?? shownModel;
+    getContextWindow(session.id, signal)
+      .then((read) => {
+        if (signal?.aborted) return;
+        windowInfo = { model: usedModel, read };
+        if (!editingWindow && queue.window === undefined) {
+          windowDraft = read.source === 'session' && read.context_window ? shortCount(read.context_window) : '';
+        }
+      })
+      .catch(() => {});
+  }
+
+  $effect(() => {
+    const usedModel = usage?.model ?? shownModel;
+    if (!usedModel && !shown && !inline) return;
+    if (windowInfo && windowInfo.model === usedModel) return;
+    const controller = new AbortController();
+    refreshWindow(controller.signal);
+    return () => controller.abort();
+  });
+
+  // Fetch the prepared context summary once per (session, model) once a turn has
+  // run (`usage?.model`), rather than on every tool step (`observed_at`), because
+  // `/sessions/{id}/context?view=summary` renders the history section on the daemon.
+  let summaryKey: string | null = null;
+  function refreshSummary(signal?: AbortSignal) {
+    const usedModel = usage?.model ?? shownModel;
+    const key = `${session.id}:${usedModel ?? ''}`;
+    getContextSummary(session.id, signal)
+      .then((read) => {
+        if (!signal?.aborted) {
+          summary = read;
+          summaryKey = key;
+        }
+      })
+      .catch(() => {});
+  }
+
+  $effect(() => {
+    const usedModel = usage?.model;
+    if (!usedModel && !shown && !inline) return;
+    void working;
+    const key = `${sessionId}:${usedModel ?? shownModel ?? ''}`;
+    if (summaryKey === key && untrack(() => summary?.state) === 'ready') return;
+    const controller = new AbortController();
+    refreshSummary(controller.signal);
+    return () => controller.abort();
+  });
+
+  // Read installed compaction strategies when the popover or inline window opens.
+  $effect(() => {
+    const sid = sessionId;
+    if (!shown && !inline) return;
+    const controller = new AbortController();
+    listCompactionStrategies(sid, controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted || !items.length) return;
+        strategies = items.map((c) => c.id);
+        const enabled = items.find((c) => c.effective_enabled);
+        if (enabled && !chosenStrategy) chosenStrategy = enabled.id;
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  });
+
+  // Flush any queued window, strategy, or compaction as soon as the session becomes idle.
+  $effect(() => {
+    const sid = sessionId;
+    const isBusy = working;
+    const current = queues.get(sid);
+    if (isBusy || !current || current.inflight) return;
+    if (current.window === undefined && current.strategy === undefined && !current.compact) return;
+    untrack(() => {
+      void flushQueue(sid);
+    });
+  });
+
+  async function flushQueue(sid: string) {
+    const current = queueFor(sid);
+    if (current.inflight) return;
+    const nextWindow = current.window;
+    const nextStrategy = current.strategy;
+    const shouldCompact = current.compact;
+    if (nextWindow === undefined && nextStrategy === undefined && !shouldCompact) return;
+
+    clearTimeout(current.timer);
+    patchQueue(sid, { inflight: true, error: '', lastState: 'idle' });
+
+    try {
+      if (nextWindow !== undefined) {
+        await configureSession(sid, { context_window: nextWindow });
+        patchQueue(sid, { window: undefined });
+      }
+      if (shouldCompact) {
+        const targetStrategy = nextStrategy ?? (sid === session.id ? (chosenStrategy ?? effectiveStrategy ?? undefined) : undefined);
+        const res = await compactSession(sid, targetStrategy);
+        if (res.effective_strategy && sid === session.id) chosenStrategy = res.effective_strategy;
+        const finishState = res.state === 'compacted' ? 'compacted' : res.state === 'unchanged' ? 'unchanged' : 'failed';
+        const errorMsg = res.state === 'failed' ? (res.failure?.detail ?? 'compaction failed') : '';
+        const timer = setTimeout(() => patchQueue(sid, { lastState: 'idle' }), 2400);
+        patchQueue(sid, {
+          strategy: undefined,
+          compact: false,
+          inflight: false,
+          lastState: finishState,
+          error: errorMsg,
+          timer,
+        });
+      } else if (nextStrategy !== undefined) {
+        await configureSession(sid, { selection: { extensions: { [nextStrategy]: true } } });
+        const reloaded = await reloadSession(sid, 'session');
+        if (reloaded.session?.state === 'failed') {
+          throw new Error(reloaded.session.failure?.detail ?? 'failed to reload session extensions');
+        }
+        patchQueue(sid, { strategy: undefined, inflight: false });
+      } else {
+        patchQueue(sid, { inflight: false });
+      }
+      if (sid === session.id) {
+        refreshWindow();
+        refreshSummary();
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'session_busy') {
+        // Stay queued for the next idle transition.
+        patchQueue(sid, { inflight: false });
+        return;
+      }
+      const message = (error as Error).message ?? String(error);
+      const timer = setTimeout(() => patchQueue(sid, { lastState: 'idle' }), 2400);
+      patchQueue(sid, {
+        window: undefined,
+        strategy: undefined,
+        compact: false,
+        inflight: false,
+        lastState: shouldCompact ? 'failed' : 'idle',
+        error: message,
+        timer,
+      });
+      if (sid === session.id) {
+        refreshWindow();
+        refreshSummary();
+      }
+    }
+  }
+
+  $effect(() => {
+    if (!usage) return;
+    const at = nextFade(usage, now);
+    if (at === null) return;
+    const timer = setTimeout(() => (now = Date.now()), Math.min(at - Date.now() + 50, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  });
+
+  // While the popover or undocked context window is shown and the cache is counting down, tick every second.
+  $effect(() => {
+    if ((!shown && !inline) || !usage) return;
+    const expiry = cacheExpiryAt(usage);
+    if (expiry === null || expiry <= now) return;
+    const interval = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(interval);
+  });
+
+  const unknown = $derived(usage !== null && stale(usage, shownModel));
+  const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
+  const size = $derived.by(() => {
+    if (queue.window !== undefined) {
+      return queue.window ?? windowInfo?.read.model_context_tokens ?? (usage && !unknown ? usage.context_window_tokens : null);
+    }
+    return windowInfo?.read.effective_context_tokens ?? (usage && !unknown ? usage.context_window_tokens : null);
+  });
+  const percent = $derived(tokens !== null && size ? share(tokens, size) : null);
+  const cached = $derived(usage && !unknown ? cachedNow(usage, now) : null);
+  const warm = $derived(usage && !unknown ? isCacheWarm(usage, now) : false);
+  const expiryAt = $derived(usage && !unknown ? cacheExpiryAt(usage) : null);
+
+  const ttlBadgeText = $derived.by(() => {
+    if (!usage || unknown) return null;
+    if (warm) {
+      if (expiryAt !== null && expiryAt > now) {
+        return `cache warm · ${formatCountdown(expiryAt, now)}`;
+      }
+      if (cached !== null && cached > 0) {
+        return `cache warm · ${shortCount(cached)}`;
+      }
+      return 'cache warm';
+    }
+    if (usage.cache_fade.length > 0 || usage.cached_prompt_tokens !== null) {
+      return 'cache expired';
+    }
+    return null;
+  });
+
+  const triggerFreePct = $derived(summary?.compaction?.trigger_free_percent ?? (100 - NEAR));
+  const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
+  const compactAtTokens = $derived(size ? Math.round((size * compactPct) / 100) : null);
+  const untilCompactTokens = $derived(tokens !== null && compactAtTokens !== null ? Math.max(0, compactAtTokens - tokens) : null);
+
+  const segments = $derived(tokens !== null && tokens > 0 ? computeSegments(tokens, summary, entries) : []);
+  const activeSeg = $derived(hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null);
+
+  const strategyOptions = $derived(strategies.length ? strategies : DEFAULT_STRATEGIES);
+  const effectiveStrategy = $derived.by(() => {
+    const ext = (session as Partial<components['schemas']['Session']>).selection?.effective?.extensions;
+    if (!ext) return null;
+    return strategyOptions.find((id) => ext[id]) ?? null;
+  });
+  const activeStrategy = $derived(
+    queue.strategy ??
+      chosenStrategy ??
+      effectiveStrategy ??
+      summary?.compaction?.strategy ??
+      'rolling',
+  );
+  const customWindow = $derived(
+    queue.window !== undefined
+      ? queue.window !== null
+      : windowInfo?.read.source === 'session' && windowInfo.read.context_window !== null,
+  );
+  const defaultPlaceholder = $derived(
+    windowInfo?.read.model_context_tokens
+      ? shortCount(windowInfo.read.model_context_tokens)
+      : size
+        ? shortCount(size)
+        : 'default',
+  );
+  const isCompacting = $derived((queue.inflight && queue.compact) || session.status?.phase === 'compacting');
+  const stubView = $derived.by(() => {
+    if (isCompacting) return { state: 'compacting', top: '(>_<)', sub: 'compacting' };
+    if (queue.compact) return { state: 'queued', top: '( · ω · )', sub: 'queued' };
+    if (queue.lastState === 'compacted') return { state: 'compacted', top: '✓', sub: 'compacted' };
+    if (queue.lastState === 'unchanged') return { state: 'unchanged', top: '—', sub: 'unchanged' };
+    if (queue.lastState === 'failed') return { state: 'failed', top: '!', sub: 'failed' };
+    return { state: 'idle', top: '✂', sub: 'compact' };
+  });
+
+  const contextLine = $derived(
+    !usage
+      ? null
+      : percent === null
+        ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
+        : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`,
+  );
+  const RING = 2 * Math.PI * 5;
+
+  const ringArcs = $derived.by(() => {
+    if (tokens === null || !size || size <= 0 || !segments.length) return [];
+    let offset = 0;
+    return segments.map((seg) => {
+      const len = RING * Math.min(1, seg.tokens / size);
+      const arc = { key: seg.key, len, offset, color: warm ? seg.color : 'var(--faint)' };
+      offset += len;
+      return arc;
+    });
+  });
+
+  function toggle() {
+    now = Date.now();
+    open = !open;
+    if (!open) {
+      hoveredSeg = null;
+      strategyOpen = false;
+    }
+  }
+
+  function parseWindowTokens(raw: string): number | null | undefined {
+    const cleaned = raw.trim().toLowerCase().replace(/[,_\s]/g, '');
+    if (!cleaned || cleaned === 'default' || cleaned === 'reset' || cleaned === 'off') return null;
+    const match = cleaned.match(/^(\d+(?:\.\d+)?)(k|m)?$/);
+    if (!match) return undefined;
+    const mult = match[2] === 'm' ? 1_000_000 : match[2] === 'k' ? 1_000 : 1;
+    const value = Math.round(Number(match[1]) * mult);
+    return value > 0 && value <= 100_000_000 ? value : undefined;
+  }
+
+  function applyWindow(raw: string) {
+    editingWindow = false;
+    const parsed = parseWindowTokens(raw);
+    const current =
+      queue.window !== undefined
+        ? queue.window
+        : windowInfo?.read.source === 'session'
+          ? (windowInfo.read.context_window ?? null)
+          : null;
+    if (parsed === undefined) {
+      windowDraft = current ? shortCount(current) : '';
+      return;
+    }
+    windowDraft = parsed ? shortCount(parsed) : '';
+    if (parsed === current && queue.window === undefined) return;
+    patchQueue(session.id, { window: parsed, error: '' });
+    if (!working) void flushQueue(session.id);
+  }
+
+  function pickStrategy(id: string) {
+    strategyOpen = false;
+    if (id === activeStrategy && queue.strategy === undefined) return;
+    chosenStrategy = id;
+    patchQueue(session.id, { strategy: id, error: '' });
+    if (!working) void flushQueue(session.id);
+  }
+
+  function runCompact() {
+    if (isCompacting) return;
+    if (queue.compact) {
+      // Clicking again while queued cancels the queued compaction.
+      patchQueue(session.id, { compact: false });
+      return;
+    }
+    clearTimeout(queue.timer);
+    patchQueue(session.id, { compact: true, lastState: 'idle', error: '' });
+    if (!working) void flushQueue(session.id);
+  }
+
+  $effect.pre(() => {
+    if (open) return keepFocus();
+  });
+
+  $effect(() => {
+    if (!shown) return;
+    return dismissal(
+      (target) => !!picker?.contains(target),
+      () => {
+        open = false;
+        hoveredSeg = null;
+        strategyOpen = false;
+      },
+    );
+  });
+</script>
+
+{#snippet meterContent()}
+  {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
+    {@const windowShare = Math.min(1, tokens / size)}
+    <div class="m2-head">
+      <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
+      {#if ttlBadgeText}
+        <span class="ttl-badge" class:warm>{ttlBadgeText}</span>
+      {/if}
+    </div>
+    <div class="m2-bar-wrap">
+      <div
+        class="m2-track"
+        class:has-hover={activeSeg !== null}
+        role="presentation"
+        onpointerenter={(e) => {
+          if (e.pointerType === 'mouse' && !hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
+        }}
+        onpointerleave={(e) => {
+          if (e.pointerType === 'mouse') hoveredSeg = null;
+        }}
+      >
+        {#each segments as seg (seg.key)}
+          {@const widthPct = activeSeg ? seg.perceptualPct : seg.perceptualPct * windowShare}
+          <div
+            class="seg"
+            class:active={activeSeg?.key === seg.key}
+            style:width="{widthPct}%"
+            style:background={seg.color}
+            role="presentation"
+            onpointerenter={(e) => {
+              if (e.pointerType === 'mouse') hoveredSeg = seg.key;
+            }}
+            onpointerup={(e) => {
+              hoveredSeg = e.pointerType === 'mouse' ? seg.key : hoveredSeg === seg.key ? null : seg.key;
+            }}
+          ></div>
+        {/each}
+        <div class="compact-zone" style:width="{100 - compactPct}%"></div>
+      </div>
+      <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
+        {#if activeSeg}
+          {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
+        {:else if untilCompactTokens !== null}
+          {shortCount(untilCompactTokens)} until compaction
+        {/if}
+      </span>
+      {#if compactAtTokens !== null}
+        <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
+          {shortCount(compactAtTokens)}
+        </span>
+      {/if}
+    </div>
+  {:else if contextLine}
+    <span class="context-line">{contextLine}</span>
+  {:else}
+    <span class="context-line muted">no context usage yet</span>
+  {/if}
+  <div class="v-ticket">
+    <div class="v-ticket-left">
+      <div class="v-row dd-wrap">
+        <span class="v-lbl">strategy</span>
+        <button
+          type="button"
+          class="pill-ctrl"
+          aria-haspopup="listbox"
+          aria-expanded={strategyOpen}
+          onclick={() => (strategyOpen = !strategyOpen)}
+        >
+          <span>{activeStrategy}</span>
+          <span class="chev" aria-hidden="true">▾</span>
+        </button>
+        {#if strategyOpen}
+          <div class="dd-menu" class:up={!down && !inline} role="listbox" aria-label="compaction strategy">
+            {#each strategyOptions as id (id)}
+              <button
+                type="button"
+                role="option"
+                aria-selected={activeStrategy === id}
+                class="dd-option"
+                class:selected={activeStrategy === id}
+                onclick={() => pickStrategy(id)}
+              >
+                <span>{id}</span>
+                {#if activeStrategy === id}<span class="check">✓</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <label class="v-row">
+        <span class="v-lbl">window</span>
+        <span class="pill-ctrl input-pill">
+          <input
+            type="text"
+            value={windowDraft}
+            placeholder={defaultPlaceholder}
+            aria-label="Compaction window"
+            onfocus={() => (editingWindow = true)}
+            oninput={(e) => (windowDraft = (e.currentTarget as HTMLInputElement).value)}
+            onblur={(e) => applyWindow((e.currentTarget as HTMLInputElement).value)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
+          />
+          {#if customWindow}
+            <button
+              type="button"
+              class="reset-x"
+              aria-label="Reset to model default window"
+              title="Reset to model default window"
+              onclick={(e) => {
+                e.preventDefault();
+                applyWindow('default');
+              }}
+            >×</button>
+          {/if}
+        </span>
+      </label>
+    </div>
+    <button
+      type="button"
+      class="v-stub state-{stubView.state}"
+      disabled={isCompacting}
+      title={queue.error || (queue.compact ? 'Queued for when the turn finishes (click to cancel)' : 'Compact session context')}
+      onclick={runCompact}
+    >
+      <span class="v-top">{stubView.top}</span>
+      <span class="v-sub">{stubView.sub}</span>
+    </button>
+  </div>
+{/snippet}
+
+{#if inline}
+  <div
+    class="context-picker inline-meter nodrag"
+    bind:this={picker}
+    role="group"
+    onpointerleave={(e) => {
+      if (e.pointerType === 'mouse') hoveredSeg = null;
+    }}
+  >
+    {@render meterContent()}
+  </div>
+{:else if usage}
+  <span
+    class="context-picker nodrag"
+    class:open
+    bind:this={picker}
+    role="group"
+  >
+    <button
+      type="button"
+      class="context-chip"
+      class:near={percent !== null && percent >= compactPct}
+      class:cold={!warm}
+      aria-haspopup="true"
+      aria-expanded={shown}
+      aria-label={contextLine ?? 'context usage'}
+      onclick={toggle}
+    >
+      <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+        <circle cx="7" cy="7" r="5" class="track" />
+        {#if ringArcs.length > 0}
+          {#each ringArcs as arc (arc.key)}
+            <circle
+              cx="7"
+              cy="7"
+              r="5"
+              class="seg-arc"
+              stroke={arc.color}
+              stroke-dasharray="{arc.len} {RING}"
+              stroke-dashoffset={-arc.offset}
+              transform="rotate(-90 7 7)"
+            />
+          {/each}
+        {:else if percent !== null}
+          <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
+        {/if}
+      </svg>
+      <span class="share">{percent === null ? '—' : `${percent}%`}</span>
+    </button>
+    {#if shown}
+      <div
+        class="tip rich"
+        class:down
+        {@attach (node) => {
+          queueMicrotask(() => node.isConnected && fit(node));
+        }}
+        role="dialog"
+        aria-label="context usage"
+      >
+        {@render meterContent()}
+      </div>
+    {/if}
+  </span>
+{/if}
+
+<style>
+  .context-picker {
+    --c-sys: oklch(from var(--accent) 0.72 0.11 calc(h - 60));
+    --c-msg: var(--you);
+    --c-tool: var(--accent);
+    --c-img: oklch(from var(--accent) 0.78 0.16 calc(h + 38));
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    user-select: none;
+  }
+  .context-picker.open {
+    z-index: 30;
+  }
+  :global(:root[data-albedo-theme='light']) .context-picker {
+    --c-sys: oklch(from var(--accent) 0.48 0.12 calc(h - 60));
+    --c-msg: var(--you);
+    --c-tool: var(--accent);
+    --c-img: oklch(from var(--accent) 0.52 0.18 calc(h + 38));
+  }
+  .context-chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 8px;
+    color: var(--muted);
+    font: inherit;
+    font-size: calc(11.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+    background: var(--well);
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .context-chip.cold {
+    color: var(--faint);
+  }
+  .context-chip.cold svg {
+    opacity: 0.45;
+  }
+  .context-chip.near {
+    color: var(--danger);
+  }
+  .context-chip:hover,
+  .context-chip[aria-expanded='true'] {
+    color: var(--text);
+    background: var(--field);
+  }
+  .context-chip.near:hover,
+  .context-chip.near[aria-expanded='true'] {
+    color: var(--danger);
+  }
+  circle {
+    fill: none;
+    stroke-width: 2.2;
+  }
+  .track {
+    stroke: currentColor;
+    opacity: 0.2;
+  }
+  .seg-arc {
+    transition: stroke-dasharray 240ms ease, stroke-dashoffset 240ms ease, stroke 200ms ease;
+  }
+  .fill {
+    stroke: currentColor;
+    stroke-linecap: round;
+    transition: stroke-dasharray 300ms ease;
+  }
+  .tip {
+    position: absolute;
+    bottom: calc(100% + 5px);
+    left: 0;
+    z-index: 20;
+    padding: 5px 9px;
+    color: var(--text);
+    font-size: calc(11.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: var(--surface);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.26), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+  }
+  .tip.down {
+    top: calc(100% + 5px);
+    bottom: auto;
+  }
+  .tip.rich {
+    width: min(280px, calc(100vw - 24px));
+    padding: 10px 12px;
+    border-radius: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .context-picker.inline-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px;
+    color: var(--text);
+    font-size: calc(11.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .context-line.muted {
+    color: var(--muted);
+  }
+  .m2-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: calc(11px * var(--ui-scale));
+    min-height: 18px;
+  }
+  .m2-head strong {
+    font-family: var(--mono);
+    font-weight: 650;
+  }
+  .ttl-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1.5px 6px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    font-weight: 600;
+    color: var(--faint);
+    background: var(--well);
+  }
+  .ttl-badge.warm {
+    color: var(--you);
+    background: color-mix(in oklab, var(--you) 15%, var(--well));
+  }
+  .m2-bar-wrap {
+    position: relative;
+    padding-bottom: 16px;
+  }
+  .m2-track {
+    position: relative;
+    height: 26px;
+    background: var(--well);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    gap: 2px;
+    padding: 2.5px;
+    cursor: pointer;
+  }
+  .m2-track > .seg {
+    height: 100%;
+    min-width: 2px;
+    border-radius: 5.5px;
+    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, opacity 120ms ease;
+  }
+  .m2-track.has-hover > .seg {
+    opacity: 0.42;
+  }
+  .m2-track.has-hover > .seg.active {
+    opacity: 1;
+    filter: brightness(1.15);
+  }
+  .compact-zone {
+    position: absolute;
+    top: 2.5px;
+    right: 2.5px;
+    bottom: 2.5px;
+    border-left: 1.5px dashed color-mix(in oklab, var(--danger) 80%, transparent);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--danger) 15%, transparent) 0 3.5px,
+      transparent 3.5px 7px
+    );
+    border-radius: 0 5.5px 5.5px 0;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .m2-track.has-hover .compact-zone {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  .m2-status {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+  }
+  .compact-lbl {
+    position: absolute;
+    bottom: 0;
+    transform: translateX(-50%);
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    font-weight: 600;
+    color: var(--danger);
+    transition: opacity 140ms ease;
+  }
+  .compact-lbl.hidden {
+    opacity: 0;
+  }
+  .v-ticket {
+    display: grid;
+    grid-template-columns: 1fr 86px;
+    background: var(--well);
+    border-radius: 9px;
+  }
+  .v-ticket-left {
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    border-right: 1.5px dashed color-mix(in oklab, var(--text) 14%, transparent);
+  }
+  .v-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: calc(11px * var(--ui-scale));
+  }
+  .v-lbl {
+    color: var(--muted);
+    font-size: calc(10.5px * var(--ui-scale));
+  }
+  .pill-ctrl {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 96px;
+    height: 22px;
+    padding: 0 7px;
+    color: var(--text);
+    font: inherit;
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--ui-scale));
+    background: var(--surface);
+    border: 0;
+    border-radius: 5.5px;
+    cursor: pointer;
+    transition: background-color 100ms ease;
+  }
+  button.pill-ctrl:hover:not(:disabled),
+  .pill-ctrl:focus-within {
+    background: var(--field);
+  }
+  .pill-ctrl:focus-within {
+    box-shadow: inset 0 0 0 1.2px color-mix(in oklab, var(--accent) 55%, transparent);
+  }
+  .pill-ctrl .chev {
+    color: var(--muted);
+  }
+  .pill-ctrl input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    padding: 0;
+    color: var(--text);
+    font: inherit;
+    font-family: var(--mono);
+    font-size: max(16px, calc(10.5px * var(--ui-scale)));
+    text-align: left;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    user-select: text;
+  }
+  @media (pointer: fine) {
+    .pill-ctrl input {
+      font-size: calc(10.5px * var(--ui-scale));
+    }
+  }
+  .pill-ctrl input::placeholder {
+    color: var(--faint);
+  }
+  .reset-x {
+    flex: none;
+    padding: 0 1px;
+    color: var(--muted);
+    font: inherit;
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--ui-scale));
+    line-height: 1;
+    background: none;
+    border: 0;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .reset-x:hover:not(:disabled) {
+    color: var(--text);
+  }
+  .dd-wrap {
+    position: relative;
+  }
+  .dd-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    min-width: 118px;
+    padding: 3px;
+    background: var(--surface);
+    border-radius: 8px;
+    box-shadow: 0 8px 22px rgb(0 0 0 / 0.32), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .dd-menu.up {
+    top: auto;
+    bottom: calc(100% + 4px);
+  }
+  .dd-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 7px;
+    color: var(--text);
+    font: inherit;
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--ui-scale));
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 5.5px;
+    cursor: pointer;
+    transition: background-color 100ms ease;
+  }
+  .dd-option:hover {
+    background: var(--hover);
+  }
+  .dd-option.selected {
+    background: var(--field);
+    font-weight: 600;
+  }
+  .dd-option .check {
+    color: var(--accent);
+    font-size: calc(10px * var(--ui-scale));
+  }
+  .v-stub {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--text);
+    font: inherit;
+    background: none;
+    border: 0;
+    border-radius: 0 9px 9px 0;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .v-stub:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--accent) 18%, var(--field));
+    color: var(--accent);
+  }
+  .v-stub:disabled {
+    cursor: default;
+  }
+  .v-stub .v-top {
+    font-size: calc(10.5px * var(--ui-scale));
+    font-weight: 500;
+    line-height: 1.1;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .v-stub .v-sub {
+    font-family: var(--mono);
+    font-size: calc(9.5px * var(--ui-scale));
+    line-height: 1.1;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .v-stub.state-compacting,
+  .v-stub.state-queued {
+    background: color-mix(in oklab, var(--accent) 14%, transparent);
+  }
+  .v-stub.state-compacting .v-sub,
+  .v-stub.state-queued .v-sub {
+    color: var(--accent);
+  }
+  .v-stub.state-compacted {
+    background: color-mix(in oklab, var(--you) 16%, transparent);
+    color: var(--you);
+  }
+  .v-stub.state-compacted .v-top,
+  .v-stub.state-compacted .v-sub {
+    color: var(--you);
+  }
+  .v-stub.state-failed {
+    background: color-mix(in oklab, var(--danger) 14%, transparent);
+  }
+  .v-stub.state-failed .v-top,
+  .v-stub.state-failed .v-sub {
+    color: var(--danger);
+  }
+</style>

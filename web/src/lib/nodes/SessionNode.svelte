@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChipKind, SessionWindow, WindowProps } from '../board.svelte';
   import Chat from '../chat/Chat.svelte';
+  import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import { place } from '../format';
   import { boards } from '../boards.svelte';
@@ -38,7 +39,12 @@
 {#snippet chips(under: boolean)}
   {#if session && docked('model')}
     <span class="chip-slot nodrag" data-chip="model">
-      <ModelPicker {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down={!under} />
+      <ModelPicker {session} down={!under} />
+    </span>
+  {/if}
+  {#if session && docked('context')}
+    <span class="chip-slot nodrag" data-chip="context">
+      <ContextChip {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down={!under} />
     </span>
   {/if}
   {#if docked('artifacts')}

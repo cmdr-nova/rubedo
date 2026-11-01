@@ -27,7 +27,7 @@ export function windowTitle(window: Shown): string {
       return `terminal · ${data.title || (cwd ? place(cwd) : live?.shell || 'shell')}`;
     }
     case 'chip':
-      return data.chip === 'model' ? 'context' : String(data.chip);
+      return String(data.chip);
     case 'note':
       return 'note';
     default:

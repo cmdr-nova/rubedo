@@ -7,6 +7,9 @@ export type Phase = components['schemas']['SessionStatus']['phase'];
 
 export type Session = components['schemas']['SessionSummary'];
 export type PreferencePatch = components['schemas']['PreferencePatch'];
+export type SelectionPatch = components['schemas']['SelectionPatch'];
+export type CompactionResult = components['schemas']['CompactionResult'];
+export type CatalogCandidate = components['schemas']['CatalogCandidate'];
 
 interface Page<T> {
   items: T[];
@@ -95,6 +98,26 @@ export type ContextSummary = components['schemas']['ContextSummary'];
 /** The prepared request's section summary and compaction threshold, without preparing a request. */
 export function getContextSummary(sessionId: string, signal?: AbortSignal): Promise<ContextSummary> {
   return get(`/sessions/${sessionId}/context?view=summary`, signal);
+}
+
+/** Compacts the session's model context now (optionally switching to `strategy` first). */
+export function compactSession(sessionId: string, strategy?: string): Promise<CompactionResult> {
+  return request<CompactionResult>('POST', `/sessions/${sessionId}/compaction`, {
+    body: strategy ? { strategy } : {},
+  });
+}
+
+/** Reloads a session's active extension composition so saved selection changes take effect. */
+export function reloadSession(sessionId: string, target: 'session' | 'models' | 'both' = 'session'): Promise<components['schemas']['ReloadResult']> {
+  return request<components['schemas']['ReloadResult']>('POST', `/sessions/${sessionId}/reload`, {
+    body: { target },
+  });
+}
+
+/** The compaction strategy extensions installed on the daemon, with which one is active on the session. */
+export async function listCompactionStrategies(sessionId: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
+  const catalog = await get<components['schemas']['Catalog']>(`/sessions/${sessionId}/catalog?kind=extensions&limit=200`, signal);
+  return (catalog.discovery?.candidates ?? []).filter((c) => c.extension?.plugins.includes('compaction'));
 }
 
 /** The sessions a session started: its child agents, with their own status. */
@@ -283,7 +306,9 @@ export function createSession(workspace: string, choice: Choice): Promise<Sessio
 }
 
 /** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */
-export async function configureSession(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<SessionConfiguration | undefined> {
+export type SessionConfigPatch = Partial<Choice> | { preferences: PreferencePatch } | { context_window: number | null } | { selection: SelectionPatch };
+
+export async function configureSession(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration | undefined> {
   try {
     return await patchConfiguration(sessionId, change);
   } catch (error) {
@@ -292,7 +317,7 @@ export async function configureSession(sessionId: string, change: Partial<Choice
   }
 }
 
-async function patchConfiguration(sessionId: string, change: Partial<Choice> | { preferences: PreferencePatch }): Promise<SessionConfiguration | undefined> {
+async function patchConfiguration(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration | undefined> {
   const url = `/sessions/${sessionId}?view=configuration`;
   const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);

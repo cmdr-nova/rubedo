@@ -67,6 +67,7 @@
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
+  import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { catalogue, invoke, type Command } from '../commands';
   import type { Panel } from './panel';
@@ -494,7 +495,10 @@
         </button>
       {/if}
       <h1>{session?.name || 'untitled session'}</h1>
-      {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} down />{/if}
+      {#if session}
+        <ModelPicker {session} down />
+        <ContextChip {session} usage={transcript.usage} entries={transcript.entries} down />
+      {/if}
       <span class="top-tools">
         <ArtifactsButton {sessionId} busy={running} onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
         <SkillsButton {sessionId} busy={running} />
@@ -683,7 +687,10 @@
 </div>
 
 {#snippet tools()}
-  {#if session}<ModelPicker {session} usage={transcript.usage} entries={transcript.entries} />{/if}
+  {#if session}
+    <ModelPicker {session} />
+    <ContextChip {session} usage={transcript.usage} entries={transcript.entries} />
+  {/if}
   <ArtifactsButton {sessionId} busy={running} up onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
   <button type="button" class="shell" aria-label="open a terminal" title="open a terminal{session ? ` in ${session.workspace}` : ''}" onclick={() => onopen?.({ kind: 'terminal' })}>

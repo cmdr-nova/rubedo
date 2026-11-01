@@ -83,7 +83,7 @@ export type AgentsWindow = Of<'agents', { sessionId: string; parent?: string; fi
  * this board has heard of, so a window learns of the next one without asking.
  */
 export type ArtifactWindow = Of<'artifact', { artifact: string; sessionId: string; version: number | null; latest: number; parent?: string; zoom?: number }>;
-export type ChipKind = 'model' | 'artifacts' | 'skills' | 'agents' | 'jobs';
+export type ChipKind = 'model' | 'context' | 'artifacts' | 'skills' | 'agents' | 'jobs';
 /** A title-bar chip dragged out of a chat window onto the canvas, tied to that window; closing it docks it back into the title bar. */
 export type ChipWindow = Of<'chip', { sessionId: string; chip: ChipKind; parent: string; zoom?: number }>;
 /**

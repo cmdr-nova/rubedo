@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, configureSession, type Choice } from '../api';
 import { sessions } from '../sessions.svelte';
 import { choiceQueue, chooseModel, finishChoice, observeChoice, retryChoice, startChoice, type PendingChoice } from './model-choice-queue';
@@ -5,7 +6,13 @@ import { choiceQueue, chooseModel, finishChoice, observeChoice, retryChoice, sta
 // One in-memory configuration lane per session, shared by the docked chip,
 // undocked header and inline meter. Pending/error/inflight survive relocation;
 // a quiescent lane goes away after its last mounted picker releases it.
-const lanes = new Map<string, ModelChoiceLane>();
+const lanes = new SvelteMap<string, ModelChoiceLane>();
+
+/** The model the session is showing: a queued choice when one is waiting, else the session's own. */
+export function shownModelFor(session: { id: string; model: string | null }): string | null {
+  const pending = lanes.get(session.id)?.queue.pending?.choice;
+  return pending ? pending.model : session.model;
+}
 
 class ModelChoiceLane {
   queue = $state.raw(choiceQueue('', false));

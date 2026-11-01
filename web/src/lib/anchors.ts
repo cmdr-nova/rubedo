@@ -134,7 +134,7 @@ export function textTarget(range: Range): Target | undefined {
   const element = (node: Node) => (node instanceof Element ? node : node.parentElement);
   const start = element(range.startContainer);
   const window = windowOf(start);
-  if (!window || windowOf(element(range.endContainer)) !== window || start?.closest('textarea, input, [contenteditable]')) return undefined;
+  if (!window || windowOf(element(range.endContainer)) !== window || document.activeElement?.matches('textarea, input') || start?.closest('textarea, input, button, .context-picker, .picker, [contenteditable]')) return undefined;
   const entry = element(range.commonAncestorContainer)?.closest<HTMLElement>('[data-entry]');
   const scope = entry ?? windowNode(window);
   if (!scope) return undefined;
