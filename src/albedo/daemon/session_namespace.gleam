@@ -96,13 +96,6 @@ pub fn announce_kernel(
   }
 }
 
-/// Capture the live kernel's facts without starting or replacing it.
-pub fn observe_kernel(
-  state: session_state.State(message),
-) -> Result(KernelObservation, String) {
-  kernel_observer(state)()
-}
-
 /// The kernel's facts as a read the caller finishes. A held kernel is observed
 /// now; without one only the runtime knows what is loaded, and the runtime
 /// stops kernels inline, so it can take seconds to answer: the caller waits
