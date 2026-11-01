@@ -14,6 +14,8 @@ environment:
   # Two full live runs' upper bound (120 requests each). Never spend to probe.
   PERF_LIVE_MIN_REMAINING: "240"
   PERF_LIVE_RATE: "18"
+  # ci.klbr.net/bonsai rate-limits about 30 requests a minute.
+  PERF_BONSAI_RATE: "25"
   # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
   # download short ("Transferred a partial file", "Requested range was not
   # delivered"), Nix moves on to the next cache instead of failing the build.

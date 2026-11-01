@@ -59,7 +59,7 @@ class GatewayTest(unittest.TestCase):
 
     def gateway(self, budget=5):
         gateway = Gateway(
-            "sk-or-v1-real", budget, upstream=self.upstream.host, scheme="http"
+            f"http://{self.upstream.host}/api/v1", "sk-or-v1-real", budget
         )
         gateway.__enter__()
         self.addCleanup(gateway.__exit__)

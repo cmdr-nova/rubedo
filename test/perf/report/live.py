@@ -1,9 +1,11 @@
-"""Optional OpenRouter observation: the key stays in this uid's gateway.
+"""Optional live observation: the provider token stays in this uid's gateway.
 
 run.py runs as perf-agent (see isolation.py) against a loopback gateway that
 this process serves. The gateway forwards only the model list and chat
-completions, replaces any Authorization header with the OpenRouter key, and
-refuses requests past the run's budget. Live never gates and is never retried.
+completions to one upstream base URL, replaces any Authorization header with
+the provider token, and refuses requests past the run's budget. Bonsai is used
+when BONSAI_URL and BONSAI_TOKEN are both set, OpenRouter otherwise. Live never
+gates and is never retried.
 """
 
 from __future__ import annotations
@@ -16,11 +18,12 @@ from pathlib import Path
 import subprocess
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from render import SCANNER
 
-UPSTREAM = "openrouter.ai"
+OPENROUTER = "https://openrouter.ai/api/v1"
 ROUTES = {("GET", "/v1/models"), ("POST", "/v1/chat/completions")}
 MAX_BODY = 8 * 1048576
 FORWARDED_HEADERS = ("content-type", "accept", "user-agent")
@@ -29,9 +32,14 @@ FORWARDED_HEADERS = ("content-type", "accept", "user-agent")
 class Gateway:
     """Loopback HTTP server that forwards allowed routes with the key attached."""
 
-    def __init__(self, key, budget, upstream=UPSTREAM, scheme="https"):
+    def __init__(self, base, key, budget):
+        upstream = urllib.parse.urlsplit(base.rstrip("/"))
+        self.scheme, self.upstream, self.prefix = (
+            upstream.scheme,
+            upstream.netloc,
+            upstream.path,
+        )
         self.key, self.budget = key, budget
-        self.upstream, self.scheme = upstream, scheme
         self.lock = threading.Lock()
         self.forwarded = 0
         self.statuses = {}
@@ -143,28 +151,62 @@ def remaining_free_requests(key):
     return remaining
 
 
+def first_model(base, token):
+    request = urllib.request.Request(
+        base.rstrip("/") + "/models", headers={"Authorization": f"Bearer {token}"}
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["data"][0]["id"]
+
+
 def observe(root, sandbox, runner_env):
     """Write live-status.json under root, and live.json when the run completes."""
-    model = os.environ["PERF_LIVE_MODEL"]
-    status = {"provider": "openrouter", "model": model, "status": "skipped"}
     event = os.environ.get("TANGLED_PIPELINE_KIND", "")
     ref = os.environ.get("TANGLED_REF", os.environ.get("TANGLED_REF_NAME", ""))
+    bonsai, bonsai_token = os.environ.get("BONSAI_URL"), os.environ.get("BONSAI_TOKEN")
     key = os.environ.get("OPENROUTER_API_KEY")
+    if bonsai and not bonsai_token:
+        print("bonsai: BONSAI_TOKEN unset; BONSAI_URL ignored", flush=True)
+    status = {"status": "skipped"}
+    if bonsai and bonsai_token:
+        status.update(provider="bonsai", model="")
+    else:
+        status.update(provider="openrouter", model=os.environ["PERF_LIVE_MODEL"])
     if not (
         event == "manual" or (event == "push" and ref in ("main", "refs/heads/main"))
     ):
         status["reason"] = "event"
+    elif status["provider"] == "bonsai":
+        status.update(live_bonsai(root, sandbox, runner_env, bonsai, bonsai_token))
     elif not key:
         status["reason"] = "OPENROUTER_API_KEY unset"
     else:
-        status.update(run_live(root, sandbox, runner_env, key, model))
+        status.update(live_openrouter(root, sandbox, runner_env, key, status["model"]))
     path = Path(root) / "live-status.json"
     SCANNER.write_json(path, status)
     print(f"live {status['status']}: {status['reason']}", flush=True)
     return path
 
 
-def run_live(root, sandbox, runner_env, key, model):
+def live_bonsai(root, sandbox, runner_env, base, token):
+    try:
+        model = first_model(base, token)
+    except urllib.error.HTTPError as error:
+        return {"status": "failed", "reason": f"bonsai models HTTP {error.code}"}
+    except (OSError, KeyError, IndexError, ValueError) as error:
+        return {
+            "status": "failed",
+            "reason": f"bonsai unavailable: {type(error).__name__}",
+        }
+    rate = os.environ["PERF_BONSAI_RATE"]
+    budget = int(os.environ["PERF_LIVE_MIN_REMAINING"]) // 2
+    outcome = run_live(
+        root, sandbox, runner_env, "bonsai", base, token, model, rate, budget
+    )
+    return {"model": model, **outcome}
+
+
+def live_openrouter(root, sandbox, runner_env, key, model):
     try:
         remaining = remaining_free_requests(key)
     except urllib.error.HTTPError as error:
@@ -177,8 +219,24 @@ def run_live(root, sandbox, runner_env, key, model):
     minimum = int(os.environ["PERF_LIVE_MIN_REMAINING"])
     if remaining < minimum:
         return {"reason": "quota", "remaining": remaining}
+    rate = os.environ["PERF_LIVE_RATE"]
+    outcome = run_live(
+        root,
+        sandbox,
+        runner_env,
+        "openrouter",
+        OPENROUTER,
+        key,
+        model,
+        rate,
+        minimum // 2,
+    )
+    return {"remaining": remaining, **outcome}
+
+
+def run_live(root, sandbox, runner_env, provider, base, token, model, rate, budget):
     output = sandbox.directory / "live.json"
-    with Gateway(key, budget=minimum // 2) as gateway:
+    with Gateway(base, token, budget) as gateway:
         argv = [
             "python3",
             "test/perf/run.py",
@@ -189,7 +247,7 @@ def run_live(root, sandbox, runner_env, key, model):
             "--out",
             str(output),
             "--provider",
-            "openrouter",
+            provider,
             "--url",
             gateway.url,
             "--model",
@@ -197,9 +255,9 @@ def run_live(root, sandbox, runner_env, key, model):
             "--key-env",
             "PERF_GATEWAY_TOKEN",
             "--rate",
-            os.environ["PERF_LIVE_RATE"],
+            rate,
         ]
-        # perf-agent never sees the key; albedo's provider config needs some token.
+        # perf-agent never sees the token; albedo's provider config needs some token.
         environment = dict(runner_env, PERF_GATEWAY_TOKEN="perf-gateway-placeholder")
         try:
             exit_code = sandbox.run(argv, environment, timeout=1800).returncode
@@ -210,11 +268,7 @@ def run_live(root, sandbox, runner_env, key, model):
         SCANNER.check(data, label="live result")
         (Path(root) / "live.json").write_bytes(data)
     statuses = gateway.statuses
-    summary = {
-        "remaining": remaining,
-        "requests": gateway.forwarded,
-        "upstream": statuses,
-    }
+    summary = {"requests": gateway.forwarded, "upstream": statuses}
     if exit_code == 0:
         return {"status": "complete", "reason": "", **summary}
     if statuses.get("budget"):
