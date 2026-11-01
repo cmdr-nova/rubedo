@@ -51,7 +51,7 @@ exec env -i HOME={home} PATH="$path" SHELL={old}/loginsh /bin/sh -c "$*"
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, ssh=False, zygote=None):
+    def boot(self, *, spares=1, ssh=False, zygote=None, scale=None):
         self.cells = []
 
         def script(request):
@@ -74,6 +74,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 app.env["ALBEDO_KERNEL_BUDGET_MB"] = "0"
             if zygote is not None:
                 app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
+            if scale is not None:
+                app.env["ALBEDO_TEST_TIME_SCALE"] = scale
             if ssh:
                 # On the daemon's PATH, so a kernel's environment is unchanged
                 # by connecting and only the connection itself can keep it.
@@ -357,6 +359,16 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             lambda: not alive(second), 15, "the adopted kernel returned to the pool"
         )
         self.assertTrue(self.ready().isdisjoint({first, second}))
+
+    # exclusive: runs the daemon's timers faster
+    @exclusive
+    def test_ready_spares_exit_after_a_scaled_quiet_minute(self):
+        # At 12x the minute without a wake that keeps spares warm is 5 s.
+        self.boot(scale="12")
+        self.ready()
+        wait_until(
+            lambda: not self.spare_pids(), 20, "ready spares outlived the quiet minute"
+        )
 
     def test_live_background_work_keeps_the_adopted_kernel(self):
         self.boot()

@@ -550,9 +550,10 @@ fn wanted_spares(state: runtime_state.State) -> Int {
 pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
   let _ =
     clock.send_after(state.self, spare_quiet_ms, runtime_state.SparesQuiet)
+  // Scaled like the timer, which checks it.
   runtime_state.State(
     ..state,
-    spare_demand: clock.monotonic_ms() + spare_quiet_ms,
+    spare_demand: clock.monotonic_ms() + clock.delay_ms(spare_quiet_ms),
   )
 }
 
