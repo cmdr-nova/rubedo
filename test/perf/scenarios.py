@@ -197,8 +197,9 @@ def run_scenario(
                 ):
                     raise AssertionError("bonsai did not perform the coding edit")
                 if name == "long":
+                    # 200 is the largest tail the daemon serves.
                     wire["attach_received"] = measured_read(
-                        app, api, f"/sessions/{session}?tail={LONG_TURNS * 5}"
+                        app, api, f"/sessions/{session}?tail=200"
                     )["received"]
                     discovery = app.home / "daemon.json"
                     original = discovery.read_text()
