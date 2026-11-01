@@ -112,7 +112,7 @@ A canvas client like the TUI, built with Vite (`npm ci && npm run build`, `npm r
 
 ### robot-docs/
 
-`robot-docs/` is one model-facing doc per subsystem (acp, agents, artifacts, auth, settings, direnv, hooks, kernel-state, migrations, cache-ttl, cache-warming, colab, commands, compaction, context, cua, extensions, files, kernel, mcp, models, paperclips, provider-requests, proxy, quota, runtime, shims, skills, tui, usage-feed, web, web-search, webhooks, discord, workspaces). This file is the map; those are the details. When you change a subsystem's behavior, update its doc in the same change; when you need to understand one, read it there first.
+`robot-docs/` is one model-facing doc per subsystem (acp, agents, artifacts, auth, settings, direnv, hooks, kernel-state, migrations, cache-ttl, cache-warming, colab, commands, compaction, context, cua, extensions, files, release, kernel, mcp, models, paperclips, provider-requests, proxy, quota, runtime, shims, skills, tui, usage-feed, web, web-search, webhooks, discord, workspaces). This file is the map; those are the details. When you change a subsystem's behavior, update its doc in the same change; when you need to understand one, read it there first.
 
 Shared clock, Unicode scalar, zero-copy shared value, and native-boundary rules live in `robot-docs/runtime.md`. Read it before adding runtime helpers, passing a catalog between processes, or moving logic across the Gleam/Erlang boundary.
 
@@ -120,6 +120,7 @@ Read the page for a subsystem before you edit it, and name the module that owns 
 
 ### Other directories
 
+- **`release/`** — release artifacts: the AppImage and deb, rpm and Arch packages built in a container, their smoke test and upload (see `robot-docs/release.md`)
 - **`test/`** — `e2e/` (default suite, shared harness), `harness/` (invariant and logic unit tests, Gleam and Python), `daemon/` (Gleam daemon suites), `openai_api/` (transport), `manual/` (opt-in)
 - **`nix/`**, **`default.nix`** — nix packaging and dev shell (`nix develop` ships gleam, go, cargo, python, and pre-commit); `nix/packages/` has one file per package (render, usage-core, daemon, web, tui, and `albedo`, the joined one) and `nix build .#albedo` produces a self-contained package; the root `default.nix` is only a flake-compat entry for tools without flakes (`nix-build -A default`)
 - **`vendor/`** — patched copies of dependencies, used as path dependencies; each has an `ALBEDO.md` saying what changed and how to update it (treefmt leaves them as upstream wrote them)
