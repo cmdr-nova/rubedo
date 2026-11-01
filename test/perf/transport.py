@@ -101,16 +101,13 @@ def request_digests(request):
     def digest(value):
         # Paths, UUIDs and timestamps identify this run, not a request shape.
         text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        # Wherever the scratch root and snapshot live (host, container).
         text = re.sub(
-            r"(?:/private)?/tmp/(?:perf-[^/ ]+|workspace-[^/ ]+)[^ \"\\]*",
-            "<workspace>",
-            text,
-        )
-        text = re.sub(
-            r"(?:/private)?/tmp/albedo-tests/e2e-\d+/perf-[^ /\"\\]+(?:/workspace-[^ /\"\\]+)?",
+            r"[^\s\"<>\\]*/e2e-\d+/perf-[^/\s\"<>\\]+(?:/workspace-[^/\s\"<>\\]+)?",
             "<fixture>",
             text,
         )
+        text = re.sub(r"[^\s\"<>\\]*/albedo/priv/", "<snapshot>/albedo/priv/", text)
         text = re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27,}", "<id>", text)
         return hashlib.sha256(text.encode()).hexdigest()
 
