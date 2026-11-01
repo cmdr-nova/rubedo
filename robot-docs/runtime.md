@@ -282,8 +282,8 @@ Reader connections use private SQLite caches with a 128 KiB suggested page-cache
 `daemon/albedo_stalls.erl` holds the VM's one `erlang:system_monitor`. It logs
 `long_gc` and `long_schedule` over 250 ms, a heap past 4 Mwords (32 MiB), and a
 busy port, each naming the process by its `proc_lib` label (else registered name
-or initial call). At most ten lines go out per ten-second window, followed by
-how many were left out, and a burst past a hundred queued events is counted and
+or initial call). At most ten lines go out per ten-second window; as a window
+with drops closes, one more line says how many were left out, and a burst past a hundred queued events is counted and
 dropped, so a storm cannot grow its mailbox. Nothing else may call
 `system_monitor`: a second caller silently replaces this one.
 

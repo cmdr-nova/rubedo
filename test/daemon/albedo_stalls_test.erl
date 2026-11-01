@@ -27,16 +27,18 @@ names_the_process_with_a_large_heap_test() ->
         restore(Previous)
     end.
 
+%% Lines are tagged with this monitor's ref: the module's tests share one
+%% process, so the first test's monitor may still have lines in its mailbox.
 a_burst_is_limited_to_the_window_budget_test() ->
     Previous = erlang:system_monitor(),
     Parent = self(),
-    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 10000,
-        report => fun(Line) -> Parent ! {stall, lists:flatten(Line)} end}),
+    Ref = make_ref(),
+    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 10000, window_ms => 1000,
+        report => fun(Line) -> Parent ! {Ref, lists:flatten(Line)} end}),
     try
         [spawn(fun() -> _ = length(lists:seq(1, 200000)), erlang:garbage_collect() end)
          || _ <- lists:seq(1, 60)],
-        timer:sleep(1500),
-        ?assert(count() =< 10)
+        ?assert(until_left_out(Ref, 0) =< 10)
     after
         exit(Monitor, kill),
         restore(Previous)
@@ -53,8 +55,15 @@ await(Needle) ->
     after 10000 -> error(no_stall_reported)
     end.
 
-count() -> count(0).
-count(N) -> receive {stall, _} -> count(N + 1) after 0 -> N end.
+%% The lines a window reported, up to the count it left out as it closed.
+until_left_out(Ref, N) ->
+    receive
+        {Ref, Line} ->
+            case string:find(Line, "left out") of
+                nomatch -> until_left_out(Ref, N + 1);
+                _ -> N
+            end
+    end.
 
 restore(undefined) -> erlang:system_monitor(undefined);
 restore({Pid, Options}) -> erlang:system_monitor(Pid, Options).

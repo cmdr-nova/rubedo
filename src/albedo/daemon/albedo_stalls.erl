@@ -1,6 +1,7 @@
 %% Names the process behind a stall. The VM allows one system monitor; this one
 %% reports long garbage collections, long schedules, very large heaps and busy
-%% ports, at most Max lines per window, then says how many it left out. Its mailbox
+%% ports, at most Max lines per window, then says how many it left out as the
+%% window closes. Its mailbox
 %% is bounded: a burst is counted and dropped, never queued without limit.
 -module(albedo_stalls).
 -export([start/0, start/1]).
@@ -12,8 +13,8 @@
 start() -> start(#{}).
 
 %% Options: long_gc and long_schedule in ms, large_heap in words, busy_port
-%% (default true), max_lines per window, report/1 for each line, and name (the
-%% registered name, `undefined` for none). Returns
+%% (default true), max_lines per window of window_ms, report/1 for each line,
+%% and name (the registered name, `undefined` for none). Returns
 %% once the monitor is installed, so nothing after it goes unwatched.
 start(Options) ->
     Name = maps:get(name, Options, ?MODULE),
@@ -34,26 +35,37 @@ init(Parent, Options) ->
         | [busy_port || maps:get(busy_port, Options, true)]]),
     Parent ! {self(), watching},
     Report = maps:get(report, Options, fun log/1),
-    Max = maps:get(max_lines, Options, ?MAX_LINES),
-    loop(Report, Max, erlang:monotonic_time(millisecond), 0, 0).
+    Limit = {Report, maps:get(max_lines, Options, ?MAX_LINES),
+             maps:get(window_ms, Options, ?WINDOW_MS)},
+    loop(Limit, erlang:monotonic_time(millisecond), 0, 0).
 
-loop(Report, Max, Since, Lines, Dropped) ->
+loop({Report, Max, Window} = Limit, Since, Lines, Dropped) ->
     receive
         {monitor, Pid, Kind, Info} ->
             Now = erlang:monotonic_time(millisecond),
-            {Since1, Lines1, Dropped1} = window(Report, Now, Since, Lines, Dropped),
+            {Since1, Lines1, Dropped1} = window(Limit, Now, Since, Lines, Dropped),
             Overloaded = element(2, process_info(self(), message_queue_len)) > ?MAX_QUEUE,
             case Lines1 < Max andalso not Overloaded of
                 true ->
                     Report(describe(Pid, Kind, Info)),
-                    loop(Report, Max, Since1, Lines1 + 1, Dropped1);
+                    loop(Limit, Since1, Lines1 + 1, Dropped1);
                 false ->
-                    loop(Report, Max, Since1, Lines1, Dropped1 + 1)
-            end
+                    %% The first drop arms the window's close, which reports the
+                    %% count even if no stall follows.
+                    Dropped1 =:= 0 andalso
+                        erlang:send_after(max(0, Since1 + Window - Now), self(), {closed, Since1}),
+                    loop(Limit, Since1, Lines1, Dropped1 + 1)
+            end;
+        {closed, Since} ->
+            {Since1, Lines1, Dropped1} =
+                window(Limit, Since + Window, Since, Lines, Dropped),
+            loop(Limit, Since1, Lines1, Dropped1);
+        {closed, _Earlier} ->
+            loop(Limit, Since, Lines, Dropped)
     end.
 
 %% A new window reports what the last one left out.
-window(Report, Now, Since, _Lines, Dropped) when Now - Since >= ?WINDOW_MS ->
+window({Report, _, Window}, Now, Since, _Lines, Dropped) when Now - Since >= Window ->
     Dropped > 0 andalso Report(io_lib:format("stall: ~b more events left out", [Dropped])),
     {Now, 0, 0};
 window(_, _, Since, Lines, Dropped) -> {Since, Lines, Dropped}.
