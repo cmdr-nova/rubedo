@@ -56,6 +56,8 @@ def publish(result_path, live_path=None, live_status_path=None):
     result = read_result(result_path)
     if result["mode"] != "replay":
         raise ValueError("a run is published from its replay result")
+    if not result["gated"]:
+        raise ValueError("an unfinished replay has no gated numbers to publish")
     live = read_result(live_path) if live_path else None
     if live and live["commit"] != result["commit"]:
         raise ValueError("live result must belong to the replay commit")

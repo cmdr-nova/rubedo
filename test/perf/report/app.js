@@ -173,7 +173,9 @@
       return `${NAMES[key] ?? key}${rise} (${why})${more}.`;
     }
     if (!state.other)
-      return "First recorded run: nothing to compare with yet. Every number is within its budget.";
+      return state.runs.length > 1
+        ? "No main run to compare with yet; choose a run above. Every number is within its budget."
+        : "First recorded run: nothing to compare with yet. Every number is within its budget.";
     const worse = moved().filter((c) => c.delta > 0);
     if (!worse.length) return `No regressions against ${runName(state.other)}.`;
     const top = worse[0];
@@ -310,7 +312,9 @@
         el(
           "p",
           "calm",
-          "Nothing to compare with yet. Changes appear here once another run is recorded.",
+          state.runs.length > 1
+            ? "Choose a run to compare with in the header."
+            : "Nothing to compare with yet. Changes appear here once another run is recorded.",
         ),
       );
       return;
@@ -743,6 +747,7 @@
       select.disabled = true;
       return;
     }
+    select.append(new Option("choose a run", ""));
     for (const r of others)
       select.append(
         new Option(`${runName(r)} · ${r.createdAt.slice(0, 10)}`, r.rkey),

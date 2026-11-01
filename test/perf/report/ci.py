@@ -111,6 +111,13 @@ def main():
             sandbox.close()
         result_path = root / "results.json"
         result = read_result(result_path)
+        # run.py writes after every scenario, so a crash leaves a partial
+        # result with no gated numbers. It is not a run; publish nothing.
+        if not result["gated"]:
+            scenarios = ", ".join(result["scenarios"]) or "none"
+            raise SystemExit(
+                f"replay did not finish (scenarios done: {scenarios}); nothing published"
+            )
         # Logs remain useful on fork PRs where no site can be published.
         print(json.dumps(result, indent=2), flush=True)
         live_result = root / "live.json"
