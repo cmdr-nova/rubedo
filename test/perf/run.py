@@ -9,6 +9,8 @@ import platform
 import statistics
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from compare import compare, load
 from scenarios import (
@@ -198,6 +200,7 @@ def derived(runs):
                     turn["peak_tree_uss"]
                     for name in ("chat", "coding", "long")
                     for turn in runs[name][i]["turns"]
+                    if "peak_tree_uss" in turn
                 )
                 for i in range(len(runs["long"]))
             ],
@@ -227,7 +230,7 @@ def derived(runs):
                         (point["count"], kernel_uss(run, "turn", point["count"]))
                         for point in run["checkpoints"]
                         if point["label"] == "turn"
-                        and point["count"] > 1 + KERNEL_WARMUP_CELLS
+                        and point["count"] >= 1 + KERNEL_WARMUP_CELLS
                     ]
                 )
                 for run in runs["kernel"]
@@ -255,6 +258,12 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline")
     parser.add_argument("--record", action="store_true")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        help="repetitions of a scenario run at once, each on its own daemon "
+        "(default: all of them in replay, one in live mode)",
+    )
     parser.add_argument(
         "--recordings-dir", type=Path, default=Path(__file__).with_name("recordings")
     )
@@ -285,6 +294,7 @@ def main():
     if args.rate < 0 or (args.record and args.provider != "bonsai"):
         parser.error("rate must be nonnegative; only bonsai recordings are committed")
     pacer = Pacer(args.rate)
+    jobs = args.jobs or (args.runs if args.mode == "replay" else 1)
     scanner = SecretScanner(extra=[os.environ.get(args.key_env, "")])
     if args.mode == "replay" and sys.platform != "linux":
         parser.error("replay memory gates require Linux /proc")
@@ -323,21 +333,24 @@ def main():
     }
     try:
         for name in names:
-            raw[name] = []
-            for index in range(args.runs):
-                print(f"{args.mode} {name} {index + 1}/{args.runs}", flush=True)
-                raw[name].append(
-                    run_scenario(
-                        name,
-                        args.mode,
-                        args.record,
-                        args.url,
-                        model=args.model,
-                        key=os.environ.get(args.key_env),
-                        pacer=pacer,
-                        recordings_dir=args.recordings_dir,
-                    )
+            print(f"{args.mode} {name} x{args.runs} ({jobs} at a time)", flush=True)
+            started = time.monotonic()
+
+            def repetition(_index, name=name):
+                return run_scenario(
+                    name,
+                    args.mode,
+                    args.record,
+                    args.url,
+                    model=args.model,
+                    key=os.environ.get(args.key_env),
+                    pacer=pacer,
+                    recordings_dir=args.recordings_dir,
                 )
+
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                raw[name] = list(pool.map(repetition, range(args.runs)))
+            print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
             result["scenarios"][name] = aggregate(name, raw[name])
             if name == "long" and raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["warmup_retained"] = warmup_retained(

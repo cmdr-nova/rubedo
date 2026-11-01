@@ -316,13 +316,17 @@ class Recordings:
         finally:
             connection.close()
 
-    def close(self):
+    def close(self, complete=True):
+        """Stop serving. Only a scenario that completed is checked for unused
+        responses and recorded; a failed one keeps its own error."""
         self.proxy.close()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
         if self.errors:
             raise RuntimeError(self.errors)
+        if not complete:
+            return
         if self.mode == "replay" and self.index != len(self.responses):
             raise AssertionError(
                 f"{self.path}: consumed {self.index}/{len(self.responses)} responses"

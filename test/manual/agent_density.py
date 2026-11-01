@@ -87,7 +87,7 @@ def processes(app):
         # A fork keeps the zygote's command line and outlives a zygote that
         # exits (it is reparented), so on Linux its role is its name
         # (albedo_proc.name) and its daemon the home in its environment.
-        role = linux_role(pid)
+        role = linux_role(pid) if "albedo" in command else None
         ours = (
             str(app.home) in command
             or pid in descendants

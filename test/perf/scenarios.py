@@ -54,6 +54,25 @@ POOL_TIME_SCALE = "6"
 POOL_WAIT_SECONDS = 60
 
 
+# After warm-up, long and kernel measure every MEASURE_EVERY-th turn: a slope
+# over 9 (long) or 7 (kernel) evenly spaced checkpoints, at a fifth of the
+# full-GC and settle cost per turn.
+MEASURE_EVERY = 5
+
+
+def measured_turn(name, ordinal):
+    """Whether a turn of this scenario gets a memory checkpoint."""
+    if name == "long":
+        start = WARMUP_TURNS
+    elif name == "kernel":
+        if ordinal == 1:
+            return True
+        start = 1 + KERNEL_WARMUP_CELLS
+    else:
+        return True
+    return ordinal >= start and (ordinal - start) % MEASURE_EVERY == 0
+
+
 def cell(code):
     return (
         "Execute exactly this Python cell once using your python tool, then reply "
@@ -129,7 +148,7 @@ def run_scenario(
     )
     daemon = Daemon("perf-" + name)
     cleanup = ExitStack()
-    cleanup.callback(recording.close)
+    cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
     cleanup.callback(daemon.shutdown)
     meter = api = None
     checkpoints, turns, wire, requests = [], [], {}, []
@@ -169,20 +188,23 @@ def run_scenario(
         if meter:
             checkpoints.append({"label": label, "count": count, **meter.retained()})
 
-    def turn(session, prompt, ordinal):
+    def turn(session, prompt, ordinal, measure=True):
+        """One prompt to idle. Wire bytes are counted for every turn; memory
+        (a full GC before and after, and the peak between) only when measured."""
+        measure = measure and meter is not None
         before_wire = recording.proxy.totals()
         recording.turn = ordinal
-        retained = meter.retained() if meter else None
-        if meter:
+        retained = meter.retained() if measure and meter else None
+        if measure and meter:
             meter.peaks()
         app.prompt(session, prompt).close()
         app.idle(session, timeout=180)
         after_wire = recording.proxy.totals()
         delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
-        peak = meter.peaks() if meter else None
+        peak = meter.peaks() if measure and meter else None
         client = measured_read(app, api, f"/sessions/{session}?tail=1")
         item = {"turn": ordinal, **delta, "client_received": client["received"]}
-        if meter:
+        if measure:
             assert peak is not None and retained is not None
             item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
             item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
@@ -190,7 +212,7 @@ def run_scenario(
             item["samples"] = peak["samples"]
         turns.append(item)
 
-    try:
+    with cleanup:
         with (
             harness.on_daemon(daemon),
             Albedo(
@@ -243,7 +265,10 @@ def run_scenario(
                     ]
                 checkpoint("created", 0)
                 for i, prompt in enumerate(prompts, 1):
-                    turn(session, prompt, i)
+                    measured = measured_turn(name, i)
+                    turn(session, prompt, i, measured)
+                    if not measured:
+                        continue
                     checkpoint("turn", i)
                     if (
                         name == "kernel"
@@ -382,5 +407,3 @@ def run_scenario(
                 "requests": requests,
                 "pool_sessions": pool_sessions,
             }
-    finally:
-        cleanup.close()

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import re
+import subprocess
 import sys
 import threading
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/manual"))
@@ -40,10 +44,80 @@ def tree(app):
     return items
 
 
+class Probe:
+    """One erl node that stays connected to the daemon's inspect node and calls
+    albedo_perf_probe functions; starting an erl per call cost ~0.5 s each."""
+
+    MARK = "<<albedo-perf-end>>"
+
+    def __init__(self, app):
+        source = Path(__file__).with_name("albedo_perf_probe.erl")
+        Inspection(app, source)  # compiles the probe into app.root
+        log = (app.home / "daemon.log").read_text(errors="replace")
+        node = re.findall(rf"inspect: node (albedo_{app.daemon._pid}@[^\s]+)", log)[-1]
+        cookie = (app.home / "inspect.cookie").read_text().strip()
+        beam = json.dumps(str(app.root / "albedo_perf_probe.beam"))
+        loop = (
+            f"Node = '{node}', {{ok, Bin}} = file:read_file({beam}), "
+            "{module, _} = rpc:call(Node, code, load_binary, "
+            '[albedo_perf_probe, "probe.erl", Bin]), '
+            'Loop = fun L() -> case io:get_line("") of eof -> halt(); Line -> '
+            "F = list_to_atom(string:trim(Line)), "
+            "case rpc:call(Node, albedo_perf_probe, F, [], 60000) of "
+            '{badrpc, E} -> io:format("ERROR ~p~n", [E]); '
+            "R -> io:put_chars(R), io:nl() end, "
+            f'io:put_chars("{self.MARK}\\n"), L() end end, Loop().'
+        )
+        self.process = subprocess.Popen(
+            [
+                "erl",
+                "+S",
+                "1:1",
+                "-sname",
+                f"perf_{uuid.uuid4().hex}",
+                "-setcookie",
+                cookie,
+                "-noshell",
+                "-eval",
+                loop,
+            ],
+            cwd=app.root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.lock = threading.Lock()
+
+    def call_json(self, function):
+        assert self.process.stdin and self.process.stdout
+        with self.lock:
+            self.process.stdin.write(function + "\n")
+            self.process.stdin.flush()
+            lines = []
+            while (line := self.process.stdout.readline()) and line.rstrip(
+                "\n"
+            ) != self.MARK:
+                lines.append(line)
+        output = "".join(lines).strip()
+        if not line or output.startswith("ERROR"):
+            raise AssertionError(f"probe {function} failed: {output}")
+        return json.loads(output)
+
+    def close(self):
+        if self.process.stdin:
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
 class Measurement:
     def __init__(self, app):
         self.app = app
-        self.probe = Inspection(app, Path(__file__).with_name("albedo_perf_probe.erl"))
+        self.probe = Probe(app)
         self.probe.call_json("start")
         self.peak_pss = 0
         self.peak_uss = 0
@@ -109,5 +183,6 @@ class Measurement:
         self.done.set()
         self.thread.join()
         self.probe.call_json("stop")
+        self.probe.close()
         if self.errors:
             raise RuntimeError(self.errors)
