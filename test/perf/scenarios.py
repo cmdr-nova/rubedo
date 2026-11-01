@@ -226,13 +226,14 @@ def run_scenario(
                     (app.workspace / "test_calc.py").write_text(
                         "import unittest\nfrom calc import add\nclass TestAdd(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
                     )
+                if name == "coding":
                     prompts = [cell(code) for code in CODES]
-                if name == "kernel":
+                elif name == "kernel":
                     prompts = [cell("print('ready')")] + [
                         cell(KERNEL_WORK[i % len(KERNEL_WORK)])
                         for i in range(KERNEL_WARMUP_CELLS + KERNEL_CELLS)
                     ]
-                elif name != "kernel":
+                else:
                     prompts = [
                         f"Turn {i + 1}. {SHORT}"
                         for i in range(LONG_TURNS if name == "long" else 5)
