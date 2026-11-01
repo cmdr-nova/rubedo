@@ -412,6 +412,9 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         wait_until(
             lambda: not alive(zygote), 15, "the stale zygote outlived its bundle"
         )
+        # Refusing a fork for a changed bundle is the expected fallback.
+        log = (self.app.home / "daemon.log").read_text(errors="replace")
+        self.assertNotIn("zygote_fork_failed", log)
 
     # exclusive: boots two spares with the zygote on
     @exclusive

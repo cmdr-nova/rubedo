@@ -93,6 +93,7 @@ spare_start(Owner, Parent, Ref) ->
     Ready = case zygote_path(Owner) of
         {ok, Path} ->
             case spare_ready(spare_connect(Path), Watch, Owner) of
+                stale -> spare_ready(spare_port(), Watch, Owner);
                 {error, Failed} ->
                     log({zygote_fork_failed, Failed}),
                     spare_ready(spare_port(), Watch, Owner);
@@ -145,6 +146,8 @@ spare_ready({ok, Chan}, Watch, Owner) ->
             case try json:decode(Text) catch _:_ -> #{} end of
                 Ready = #{<<"ready">> := Bundle, <<"pid">> := Pid} when is_binary(Bundle), is_integer(Pid), Pid > 1 ->
                     {ok, Chan, Ready};
+                %% A zygote whose bundle changed refuses the fork and exits.
+                #{<<"stale">> := _} -> chan_close(Chan), stale;
                 _ -> chan_close(Chan), {error, {unavailable, <<"invalid spare readiness">>}}
             end;
         closed -> chan_close(Chan), {error, {unavailable, <<"spare exited before imports completed">>}};
@@ -256,6 +259,7 @@ forked_adopt(Path, S) ->
             chan_send(Chan, adoption(Spec)),
             spare_adopting(Chan, Watch, target_of(Ready), self(), Ref, maps:get(run_dir, Spec)),
             receive {Ref, {ok, nil}} -> ok; {Ref, _} -> error end;
+        stale -> error;
         Failed -> log({zygote_fork_failed, Failed}), error
     end.
 

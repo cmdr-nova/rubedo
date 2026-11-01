@@ -4,7 +4,8 @@
 
 Imports what a spare imports, freezes the heap so children share its pages,
 prints `{"ready": bundle}`, then forks one child per connection to the unix
-socket. The child serves albedo_spare's stdio protocol over that connection.
+socket. The child serves albedo_spare's stdio protocol over that connection;
+once the bundle has changed, the connection gets `{"stale": bundle}` instead.
 The zygote stays single-threaded, so forking is safe; it exits on stdin EOF
 (its owner closed the port) or once the bundle changes under it.
 """
@@ -74,6 +75,9 @@ def main(path: str) -> None:
             continue
         connection, _ = listener.accept()
         if albedo_bundle.digest() != bundle:
+            # Not a failure: the caller starts this spare directly.
+            with contextlib.suppress(OSError):
+                connection.sendall(json.dumps({"stale": bundle}).encode() + b"\n")
             connection.close()
             return
         if os.fork() == 0:
