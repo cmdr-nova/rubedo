@@ -439,6 +439,22 @@ class McpTests(unittest.TestCase):
         self.assertEqual(self.seen()[:2], ["server/discover", "initialize"])
         self.assertIn(self.message, self.output(self.turn("use the old server")))
 
+    def test_deleting_a_session_stops_its_server(self):
+        self.set_mcp(True)
+        self.turn("start the server")
+        pid = int((self.app.root / "control" / "pid").read_text())
+        self.assertEqual(self.app.delete_tree(self.session)["state"], "complete")
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            self.assertLess(
+                time.monotonic(), deadline, "the server outlived its session"
+            )
+            time.sleep(0.1)
+
     def test_a_server_that_ignores_eof_is_still_stopped(self):
         control = self.app.root / "control"
         (control / "mode").write_text("deaf")

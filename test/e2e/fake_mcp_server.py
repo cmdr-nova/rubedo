@@ -26,7 +26,8 @@ TOOLS = [
 # `mode` is "modern" for a 2026-07-28 server (server/discover, `_meta` on
 # every request, no initialize), "silent" for an older server that ignores
 # methods it does not know, or "deaf" for one that ignores stdin EOF and
-# SIGTERM. Every method received is appended to `seen`.
+# SIGTERM. Every method received is appended to `seen`, and the server's pid
+# is written to `pid`.
 CONTROL = Path(os.environ.get("FAKE_MCP_CONTROL") or "/nonexistent")
 MODERN = "2026-07-28"
 
@@ -47,6 +48,7 @@ def control(name):
 MODE = control("mode")
 if MODE == "deaf":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if CONTROL.exists():
     (CONTROL / "pid").write_text(str(os.getpid()))
 
 
