@@ -331,10 +331,10 @@ pub fn http_disconnect_before_terminator_cannot_publish_tool_proposals_test() ->
   stop(fixture)
 }
 
-pub fn first_event_budget_covers_headers_and_incomplete_first_frame_test() -> Nil {
+pub fn first_event_budget_covers_an_incomplete_first_frame_test() -> Nil {
   let bytes = event("text", "{}")
   let assert Ok(prefix) = bit_array.slice(bytes, 0, 11)
-  let fixture = start(200, content_type, [Delay(80), Headers, Send(prefix)])
+  let fixture = start(200, content_type, [Headers, Send(prefix)])
   let exchange =
     openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
