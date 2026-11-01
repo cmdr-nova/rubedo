@@ -385,6 +385,8 @@
     transform: scale(0.94);
   }
   .body {
+    /* Its own stacking context, so z-indexes inside a view never reach the title bar or its menus. */
+    isolation: isolate;
     display: flex;
     flex: 1;
     flex-direction: column;

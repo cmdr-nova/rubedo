@@ -105,6 +105,7 @@
   }
   .list.inline {
     position: static;
+    z-index: auto;
     flex: 1 1 auto;
     width: 100%;
     max-height: none;

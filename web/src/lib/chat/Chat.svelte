@@ -741,6 +741,8 @@
   }
   /* The phone's chat says which session it is and leads back to the list. */
   .bar {
+    position: relative;
+    z-index: 10;
     display: flex;
     flex: none;
     align-items: center;
@@ -887,6 +889,7 @@
   }
   .scroller {
     position: relative;
+    isolation: isolate;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
