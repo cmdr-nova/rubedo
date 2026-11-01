@@ -68,6 +68,10 @@ def publish(result_path, live_path=None, live_status_path=None):
     if live_path:
         blobs["live"] = repo.upload(Path(live_path).read_bytes())
 
+    created = (
+        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+
     def value(_rkey, site):
         record = {
             "commit": result["commit"],
@@ -77,9 +81,7 @@ def publish(result_path, live_path=None, live_status_path=None):
             "verdict": result["verdict"],
             "site": site,
             "committedAt": committed_at(result["commit"]),
-            "createdAt": datetime.now(timezone.utc)
-            .isoformat(timespec="seconds")
-            .replace("+00:00", "Z"),
+            "createdAt": created,
             # atproto records have no floats: numbers travel as JSON text.
             "summary": json.dumps(summary(result), separators=(",", ":")),
             "liveStatus": json.dumps(live_status or {}, separators=(",", ":")),
@@ -90,7 +92,13 @@ def publish(result_path, live_path=None, live_status_path=None):
 
     rkey, site = repo.claim(result["commit"], value)
     with tempfile.TemporaryDirectory(prefix="albedo-perf-site-") as scratch:
-        own = {"did": DID, "collection": COLLECTION, "rkey": rkey, "pds": repo.endpoint}
+        own = {
+            "did": DID,
+            "collection": COLLECTION,
+            "rkey": rkey,
+            "pds": repo.endpoint,
+            "createdAt": created,
+        }
         build_run_site(scratch, result, live, live_status, own)
         try:
             deploy(scratch, site, password)
