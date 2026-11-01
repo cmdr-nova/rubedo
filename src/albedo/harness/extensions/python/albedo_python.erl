@@ -1757,7 +1757,12 @@ report(Event, {ok, Verdicts}) -> report(Event, verdict(Verdicts));
 report(Event, {error, Reason}) -> log({Event, Reason});
 report(Event, Outcome) -> log({Event, Outcome}).
 
-log(Event) -> _ = try logger:error("albedo_python: ~0p", [Event]) catch _:_ -> ok end, ok.
+%% Pinned to this node's user (the daemon log): a process started for a remote
+%% caller, such as an inspection probe, has that node's group leader, and
+%% logger would print the event there instead.
+log(Event) ->
+    _ = try logger:error("albedo_python: ~0p", [Event], #{gl => whereis(user)}) catch _:_ -> ok end,
+    ok.
 
 detail(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).
 
