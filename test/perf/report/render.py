@@ -104,9 +104,14 @@ def median_observation(scenario):
     if not runs:
         return {"checkpoints": [], "turns": []}
     finals = sorted(
-        range(len(runs)), key=lambda i: runs[i]["checkpoints"][-1]["tree_pss"]
+        range(len(runs)), key=lambda i: private(runs[i]["checkpoints"][-1]) or 0
     )
     return runs[finals[len(finals) // 2]]
+
+
+def private(snapshot):
+    """A snapshot's private memory (USS), or its PSS from results that predate USS."""
+    return snapshot.get("tree_uss", snapshot.get("tree_pss"))
 
 
 def median(value):
@@ -138,14 +143,17 @@ def timeline(scenario):
             {
                 "label": c["label"],
                 "count": c["count"],
-                "memory": c.get("tree_uss", c["tree_pss"]),
+                "memory": private(c),
             }
             for c in observation["checkpoints"]
         ],
-        "peaks": [
-            t.get("peak_tree_uss", t["peak_tree_pss"])
+        # Keyed by turn number: checkpoints are sparse, and not every turn
+        # carries a peak.
+        "peaks": {
+            str(t["turn"]): t.get("peak_tree_uss", t.get("peak_tree_pss"))
             for t in observation.get("turns", [])
-        ],
+            if "peak_tree_uss" in t or "peak_tree_pss" in t
+        },
         "requests": [
             {"sent": r["sent"], "received": r["received"]}
             for r in scenario.get("requests", [])

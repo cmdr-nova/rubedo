@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from render import page, table, write_file
+from render import page, page_data, table, write_file
 
 
 class ReportTest(unittest.TestCase):
@@ -31,6 +31,37 @@ class ReportTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "secret scan rejected"):
                 write_file(path, b"sk-or-v1-" + b"x" * 30)
             self.assertEqual(path.read_text(), "existing page")
+
+    def test_sparse_checkpoints_and_turns_without_peaks_render(self):
+        # The harness samples some turns only; CI broke on a missing peak field.
+        scenario = {
+            "runs": 5,
+            "wall_ms": {"median": 1000},
+            "memory": {"retained_tree_uss": {"median": 2}},
+            "wire": {},
+            "requests": [{"sent": 10, "received": 5}],
+            "observations": [
+                {
+                    "checkpoints": [
+                        {"label": "empty", "count": 0, "tree_uss": 100},
+                        {"label": "turn", "count": 3, "tree_uss": 130},
+                    ],
+                    "turns": [{"turn": 1}, {"turn": 3, "peak_tree_uss": 9}],
+                }
+            ],
+        }
+        result = {
+            "commit": "a" * 40,
+            "base_commit": None,
+            "ref": "main",
+            "event": "push",
+            "verdict": "pass",
+            "gated": {},
+            "scenarios": {"long": scenario},
+        }
+        drawn = page_data(result)["scenarios"]["long"]
+        self.assertEqual([c["memory"] for c in drawn["checkpoints"]], [100, 130])
+        self.assertEqual(drawn["peaks"], {"3": 9})
 
 
 if __name__ == "__main__":

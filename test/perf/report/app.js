@@ -415,13 +415,12 @@
     );
     const points = scenario.checkpoints;
     const labels = points.map((p, i) => checkpointLabel(name, p, i));
-    let turn = 0;
-    // Each peak floats from the level before its turn to the highest point.
+    // Each turn's peak floats from the step before it to the highest point.
     const before = points.map((p, i) =>
       p.label === "turn" && i > 0 ? points[i - 1].memory : null,
     );
     const rise = points.map((p, i) =>
-      before[i] == null ? null : (scenario.peaks[turn++] ?? null),
+      before[i] == null ? null : (scenario.peaks[String(p.count)] ?? null),
     );
     requestAnimationFrame(() =>
       chart(memory, {
