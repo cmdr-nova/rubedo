@@ -286,6 +286,44 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertRegex(result["output"], r"job [0-9a-f]+ is still running", detail)
         self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]", detail)
 
+    def test_a_deadline_landing_in_a_job_step_leaves_the_job_running(self):
+        # The deadline's SIGINT runs in whatever task holds the main thread. A
+        # job's own step there (claiming its group, slowed here as by a loaded
+        # machine) must not take the interrupt meant for the cell.
+        code = (
+            "import albedo_proc, signal, time\n"
+            "runtime = signal.getsignal(signal.SIGINT).__globals__\n"
+            "token, steps = albedo_proc.leader_token, []\n"
+            "def slow_token(pid):\n"
+            "    if not steps:\n"
+            "        try:\n"
+            "            time.sleep(0.6)\n"
+            "        except KeyboardInterrupt:\n"
+            "            steps.append('interrupted')\n"
+            "            raise\n"
+            "        steps.append(runtime['interrupt_capture'] is not None)\n"
+            "    return token(pid)\n"
+            "albedo_proc.leader_token = slow_token\n"
+            "job = run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
+            "await job\n"
+        )
+        self.channel.send(
+            {"type": "execute", "id": "slow-step", "code": code, "timeout_ms": 200}
+        )
+        result = self.channel.wait_for(lambda frame: frame["type"] == "done")
+        self.channel.send(
+            {
+                "type": "execute",
+                "id": "job-state",
+                "code": "albedo_proc.leader_token = token\n(steps, job.ending)",
+            }
+        )
+        state = self.channel.wait_for(lambda frame: frame["type"] == "done")
+        self.assertEqual(result["status"], "interrupted", result)
+        # True: the deadline arrived during the step, and the step finished.
+        self.assertEqual(state["value"], "([True], None)", state)
+        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running", result)
+
     def test_interrupt_for_a_queued_cell_lands_when_it_starts(self):
         self.channel.send(
             {"type": "execute", "id": "busy", "code": "import time; time.sleep(0.5)"}

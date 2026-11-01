@@ -598,6 +598,10 @@ def native_output(fd: int) -> None:
 
 
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
+    # A job's supervising task inherits the cell's context; the interrupt is
+    # for the cell, which the queued cancellation reaches either way.
+    if albedo_proc.SUPERVISING.get():
+        return
     if CELL.get() is not None and CELL.get() is interrupt_capture:
         task = asyncio.current_task()
         # The queued cancellation already reached this cell. A delayed SIGINT

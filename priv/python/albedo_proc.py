@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 import asyncio
+import contextvars
 import ctypes
 import os
 import signal
@@ -24,6 +25,8 @@ TERM_GRACE = 0.25  # seconds a group gets to honour TERM
 KILL_GRACE = 2.0  # seconds a group gets to die after KILL
 PROBE_INTERVAL = 0.02
 LIBC = ctypes.CDLL(None)
+# True in the tasks that supervise a job; a cell's interrupt is not theirs.
+SUPERVISING = contextvars.ContextVar("albedo_proc_supervising", default=False)
 
 
 def named_python(role: str, home: str | None = None) -> str:

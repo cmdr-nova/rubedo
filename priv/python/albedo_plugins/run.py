@@ -23,8 +23,8 @@ from __future__ import annotations
 from albedo_output import JobOutput, plain, read_window
 
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Mapping
-from typing import NoReturn, cast
+from collections.abc import Callable, Coroutine, Generator, Mapping
+from typing import NoReturn, TypeVar, cast
 from albedo_api import (
     OUTPUT_PREVIEW,
     Host,
@@ -44,6 +44,7 @@ import albedo_trace
 import asyncio
 import base64
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -344,8 +345,8 @@ class Job(JobOutput):
         self._done = albedo_trace.note("run", self.command) if traced else None
         data = None if isinstance(stdin, Job) else stdin
         with albedo_trace.unobserved():  # the cell ran argv, not the wrapper around it
-            self.spawning = loop.create_task(self._launch(cwd, env, data, self.feed))
-        self.task: asyncio.Future[Job] = loop.create_task(self._run(timeout))
+            self.spawning = supervising(self._launch(cwd, env, data, self.feed))
+        self.task: asyncio.Future[Job] = supervising(self._run(timeout))
         self.task.add_done_callback(self._cancelled)
         active[self.id] = self
         jobs[self.id] = self
@@ -419,7 +420,7 @@ class Job(JobOutput):
     def _cancelled(self, task: asyncio.Task[Job]) -> None:
         if task.cancelled():
             # Cancellation before _run starts skips its finally block.
-            loop.create_task(self._stop())
+            supervising(self._stop())
 
     async def _spawn(self) -> Command:
         process = await asyncio.shield(self.spawning)
@@ -658,7 +659,7 @@ class Job(JobOutput):
                 return self.termination
         if self.ending is None or self.ending.done():
             group = self.claim()
-            self.ending = loop.create_task(
+            self.ending = supervising(
                 albedo_proc.end(group, exited) if group is not None else _unstarted()
             )
         ending = await asyncio.shield(self.ending)
@@ -795,6 +796,19 @@ class EndedJob:
             f"EndedJob(id={self.id!r}, exit_code={self.exit_code!r}, "
             f"timed_out={self.timed_out!r}, duration={self.duration!r})"
         )
+
+
+Result = TypeVar("Result")
+
+
+def supervising(
+    coroutine: Coroutine[object, object, Result],
+) -> asyncio.Task[Result]:
+    """A task of the job's own supervision. The cell's context reaches it, but
+    the cell's interrupt does not: it would end the job instead of the await."""
+    context = contextvars.copy_context()
+    context.run(albedo_proc.SUPERVISING.set, True)
+    return loop.create_task(coroutine, context=context)
 
 
 async def _unstarted() -> albedo_proc.Termination:
