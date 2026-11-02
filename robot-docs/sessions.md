@@ -387,8 +387,7 @@ standalone `priv/python/albedo_user_shell.py` is a process supervisor, not the
 session kernel. Its port has one acknowledged output frame in flight, applying
 backpressure through persistence and actor publication. Output that arrives
 while a frame is being stored joins the next frame, up to 1 MiB; past that the
-helper stops reading until the ack. The store splits a frame into rows of at
-most 64 KiB, so a page read loads at most a page and its two edge rows. It strips terminal
+helper stops reading until the ack. It strips terminal
 controls and replaces invalid UTF-8 incrementally before storing any output.
 Capture retains a head prefix of at most 16 MiB, continuing to drain after the
 cap. Byte pages never split codepoints and stop at their captured cutoff.
@@ -400,3 +399,24 @@ EOF end the whole owned group. Cold boot marks any durable `running` record
 `interrupted`; it is never rerun. Session deletion removes records and chunks;
 forks copy committed typed metadata/chunks to the new row positions, and rewind
 keeps old operation identities as detached outcomes rather than re-admitting them.
+
+### Capture files
+
+A capture lives in one file beside the database,
+`$ALBEDO_HOME/shell-output/<session>/<command>` (directories `0700`, files
+`0600`), so its bytes are written to disk once. Each frame is written at the
+row's `output_bytes` offset, then the row is updated in the same writer
+transaction; the row is authoritative and the file may run ahead of it. Before
+any outcome (completed, cancelled, failed) is recorded, the file and both
+directories above it are fsynced: a recorded outcome never outlives its output
+in a power loss. Running output is not fsynced per frame. Cold boot clamps a
+`running` record to the bytes both the row and the file hold, ending on a whole
+UTF-8 sequence, truncates the file to match and only then marks it interrupted.
+A page past the readable end answers `shell_output_lost` rather than an empty
+page. Forks hard-link a committed capture (it is immutable once attached) and
+fsync the new name. Session deletion removes the session's directory after its
+rows commit; boot removes files no row names (a crash between those steps, or a
+fork that did not commit). `GET /storage` reports `shell_output_bytes`, each file
+once however many names it has. Captures from before files, and a database
+without a file, keep their output in `shell_command_output` rows of at most
+64 KiB, read when no capture file exists; nothing migrates them.

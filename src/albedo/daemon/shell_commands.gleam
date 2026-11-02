@@ -62,10 +62,93 @@ pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
         "ALTER TABLE shell_commands ADD COLUMN delivery TEXT NOT NULL DEFAULT 'unknown'",
       )
   })
+  use _ <- result.try(store.exec(
+    db,
+    "CREATE INDEX IF NOT EXISTS shell_commands_delivery ON shell_commands(session,delivery,history_seq)",
+  ))
+  use _ <- result.try(case capture_root(db) {
+    Some(root) -> {
+      use _ <- result.try(recover_captures(db, root))
+      sweep_captures(db, root)
+    }
+    None -> Ok(Nil)
+  })
   store.exec(
     db,
-    "CREATE INDEX IF NOT EXISTS shell_commands_delivery ON shell_commands(session,delivery,history_seq); UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
+    "UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
   )
+}
+
+/// A capture cut short by a crash keeps the prefix both its row and its file
+/// hold, ending on a whole UTF-8 sequence, so pages read to a clean end.
+fn recover_captures(
+  db: sqlight.Connection,
+  root: String,
+) -> Result(Nil, String) {
+  use running <- result.try(
+    store.rows(
+      db,
+      "SELECT session,id,output,output_bytes FROM shell_commands WHERE status='running'",
+      [],
+      {
+        use session <- decode.field(0, decode.string)
+        use id <- decode.field(1, decode.string)
+        use preview <- decode.field(2, decode.string)
+        use bytes <- decode.field(3, decode.int)
+        decode.success(#(session, id, preview, bytes))
+      },
+    ),
+  )
+  list.try_each(running, fn(row) {
+    let #(session, id, preview, bytes) = row
+    let path = capture_path(root, session, id)
+    case file_size(path) {
+      Error("missing") -> Ok(Nil)
+      Error(error) -> Error(error)
+      Ok(size) -> {
+        use kept <- result.try(complete(path, int.min(size, bytes)))
+        use _ <- result.try(case kept < size {
+          True -> truncate(path, kept)
+          False -> Ok(Nil)
+        })
+        store.run(
+          db,
+          "UPDATE shell_commands SET output=?,output_bytes=? WHERE session=? AND id=?",
+          [
+            sqlight.text(prefix(preview, kept)),
+            sqlight.int(kept),
+            sqlight.text(session),
+            sqlight.text(id),
+          ],
+        )
+      }
+    }
+  })
+}
+
+/// Removes capture files no row names: a crash between a session's deletion
+/// and its files' removal, or a fork whose transaction did not commit.
+fn sweep_captures(db: sqlight.Connection, root: String) -> Result(Nil, String) {
+  use sessions <- result.try(entries(root))
+  list.try_each(sessions, fn(session) {
+    use names <- result.try(entries(root <> "/" <> session))
+    use kept <- result.try(store.rows(
+      db,
+      "SELECT id FROM shell_commands WHERE session=?",
+      [sqlight.text(session)],
+      decode.field(0, decode.string, decode.success),
+    ))
+    case kept {
+      [] -> remove(root <> "/" <> session)
+      _ ->
+        list.try_each(names, fn(name) {
+          case list.contains(kept, name) {
+            True -> Ok(Nil)
+            False -> remove(capture_path(root, session, name))
+          }
+        })
+    }
+  })
 }
 
 fn decoder() -> decode.Decoder(Command) {
@@ -282,9 +365,14 @@ pub fn append(
               )
             False -> c.output
           }
-          use _ <- result.try(
-            insert_chunks(db, session, id, c.output_bytes, <<text:utf8>>),
-          )
+          use _ <- result.try(case capture_root(db) {
+            Some(root) ->
+              write_at(capture_path(root, session, id), c.output_bytes, <<
+                text:utf8,
+              >>)
+            None ->
+              insert_chunks(db, session, id, c.output_bytes, <<text:utf8>>)
+          })
           use _ <- result.try(
             store.run(
               db,
@@ -309,8 +397,10 @@ pub fn append(
   })
 }
 
-/// Frames carry up to 1 MiB; rows stay at most `chunk_limit` bytes so a page
-/// read loads at most a page plus its two edge rows.
+/// Captures of a database without a file (tests' in-memory stores) stay in
+/// rows of at most `chunk_limit` bytes, so a page read loads at most a page
+/// plus its two edge rows. Captures written before files were used are rows
+/// too, and stay readable.
 fn insert_chunks(
   db: sqlight.Connection,
   session: String,
@@ -343,6 +433,87 @@ fn insert_chunks(
     _, _ -> Error("invalid shell output chunk")
   }
 }
+
+/// Where a database file keeps its captures: `shell-output/<session>/<id>`
+/// beside it. None for a database without a file.
+fn capture_root(db: sqlight.Connection) -> Option(String) {
+  case
+    store.one(
+      db,
+      "SELECT file FROM pragma_database_list WHERE name='main'",
+      [],
+      decode.field(0, decode.string, decode.success),
+      "main database is unavailable",
+    )
+  {
+    Ok("") | Error(_) -> None
+    Ok(file) -> Some(directory_of(file) <> "/shell-output")
+  }
+}
+
+fn capture_path(root: String, session: String, id: String) -> String {
+  root <> "/" <> session <> "/" <> id
+}
+
+/// Flushes a capture file and its name to disk. A command's outcome is only
+/// recorded after this returns, so a recorded outcome never outlives its
+/// output in a power loss.
+pub fn sync(
+  ledger: store.Store,
+  session: String,
+  id: String,
+) -> Result(Nil, String) {
+  with_root(ledger, fn(root) { sync_file(capture_path(root, session, id)) })
+}
+
+/// Removes a deleted session's capture files, after its rows are gone.
+pub fn remove_session(
+  ledger: store.Store,
+  session: String,
+) -> Result(Nil, String) {
+  with_root(ledger, fn(root) { remove(root <> "/" <> session) })
+}
+
+fn with_root(
+  ledger: store.Store,
+  apply: fn(String) -> Result(Nil, String),
+) -> Result(Nil, String) {
+  case store.snapshot(ledger, fn(db) { Ok(capture_root(db)) }) {
+    Ok(Some(root)) -> apply(root)
+    Ok(None) -> Ok(Nil)
+    Error(error) -> Error(error)
+  }
+}
+
+@external(erlang, "filename", "dirname")
+fn directory_of(path: String) -> String
+
+@external(erlang, "albedo_shell_commands", "write_at")
+fn write_at(path: String, offset: Int, bytes: BitArray) -> Result(Nil, String)
+
+@external(erlang, "albedo_shell_commands", "read_at")
+fn read_at(path: String, offset: Int, length: Int) -> Result(BitArray, String)
+
+@external(erlang, "albedo_shell_commands", "size")
+fn file_size(path: String) -> Result(Int, String)
+
+@external(erlang, "albedo_shell_commands", "complete")
+fn complete(path: String, size: Int) -> Result(Int, String)
+
+@external(erlang, "albedo_shell_commands", "truncate")
+fn truncate(path: String, size: Int) -> Result(Nil, String)
+
+@external(erlang, "albedo_shell_commands", "sync")
+fn sync_file(path: String) -> Result(Nil, String)
+
+@external(erlang, "albedo_shell_commands", "link")
+fn link(source: String, target: String) -> Result(Nil, String)
+
+@external(erlang, "albedo_shell_commands", "remove")
+fn remove(path: String) -> Result(Nil, String)
+
+@external(erlang, "albedo_shell_commands", "entries")
+fn entries(path: String) -> Result(List(String), String)
 
 pub fn finish(
   ledger: store.Store,
@@ -397,33 +568,27 @@ pub fn output(
         False -> Error("invalid_shell_output_range")
       },
     )
-    use chunks <- result.try(
-      store.rows(
-        db,
-        "SELECT content,offset FROM shell_command_output WHERE session=? AND id=? AND offset>=COALESCE((SELECT MAX(offset) FROM shell_command_output WHERE session=? AND id=? AND offset<=?),0) AND offset<? AND offset+length(content)>? ORDER BY offset",
-        [
-          sqlight.text(session),
-          sqlight.text(id),
-          sqlight.text(session),
-          sqlight.text(id),
-          sqlight.int(offset),
-          sqlight.int(offset + limit + 4),
-          sqlight.int(offset),
-        ],
+    use #(bytes, start) <- result.try(case capture_root(db) {
+      Some(root) ->
+        case
+          read_at(
+            capture_path(root, session, id),
+            offset,
+            int.min(limit + 4, c.output_bytes - offset),
+          )
         {
-          use content <- decode.field(0, decode.bit_array)
-          use start <- decode.field(1, decode.int)
-          decode.success(#(content, start))
-        },
-      ),
-    )
-    // At most a page plus its two edge rows of `chunk_limit` bytes each.
-    let bytes =
-      list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.0:bits>> })
-    let start =
-      list.first(chunks) |> result.map(fn(c) { c.1 }) |> result.unwrap(offset)
+          Ok(bytes) -> Ok(#(bytes, offset))
+          Error("missing") -> stored_chunks(db, session, id, offset, limit)
+          Error(error) -> Error("shell output unreadable: " <> error)
+        }
+      None -> stored_chunks(db, session, id, offset, limit)
+    })
     use text <- result.try(slice(bytes, offset - start, limit))
     let next = offset + string.byte_size(text)
+    use _ <- result.try(case next == offset && offset < c.output_bytes {
+      True -> Error("shell_output_lost")
+      False -> Ok(Nil)
+    })
     Ok(
       #(text, case next < c.output_bytes {
         True -> Some(next)
@@ -431,6 +596,42 @@ pub fn output(
       }),
     )
   })
+}
+
+/// The rows covering one page, joined, and the offset the first starts at.
+fn stored_chunks(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+  offset: Int,
+  limit: Int,
+) -> Result(#(BitArray, Int), String) {
+  use chunks <- result.try(
+    store.rows(
+      db,
+      "SELECT content,offset FROM shell_command_output WHERE session=? AND id=? AND offset>=COALESCE((SELECT MAX(offset) FROM shell_command_output WHERE session=? AND id=? AND offset<=?),0) AND offset<? AND offset+length(content)>? ORDER BY offset",
+      [
+        sqlight.text(session),
+        sqlight.text(id),
+        sqlight.text(session),
+        sqlight.text(id),
+        sqlight.int(offset),
+        sqlight.int(offset + limit + 4),
+        sqlight.int(offset),
+      ],
+      {
+        use content <- decode.field(0, decode.bit_array)
+        use start <- decode.field(1, decode.int)
+        decode.success(#(content, start))
+      },
+    ),
+  )
+  // At most a page plus its two edge rows of `chunk_limit` bytes each.
+  let bytes =
+    list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.0:bits>> })
+  let start =
+    list.first(chunks) |> result.map(fn(c) { c.1 }) |> result.unwrap(offset)
+  Ok(#(bytes, start))
 }
 
 pub fn encode(c: Command) -> json.Json {
@@ -514,6 +715,8 @@ pub fn start(
 pub fn stop(worker: process.Pid) -> Nil
 
 /// A fork owns an independent retained copy, mapped by canonical row position.
+/// A capture file is immutable once its command is attached to the
+/// transcript, so the fork gets a second name for it rather than a copy.
 pub fn copy_in(
   db: sqlight.Connection,
   source: String,
@@ -533,11 +736,32 @@ pub fn copy_in(
       ],
     ),
   )
-  store.run(
-    db,
-    "INSERT INTO shell_command_output(session,id,offset,content) SELECT ?,o.id,o.offset,o.content FROM shell_command_output o JOIN shell_commands c ON c.session=o.session AND c.id=o.id WHERE c.session=? AND c.history_seq=?",
-    [sqlight.text(branch), sqlight.text(source), sqlight.int(old)],
+  use _ <- result.try(
+    store.run(
+      db,
+      "INSERT INTO shell_command_output(session,id,offset,content) SELECT ?,o.id,o.offset,o.content FROM shell_command_output o JOIN shell_commands c ON c.session=o.session AND c.id=o.id WHERE c.session=? AND c.history_seq=?",
+      [sqlight.text(branch), sqlight.text(source), sqlight.int(old)],
+    ),
   )
+  case capture_root(db) {
+    None -> Ok(Nil)
+    Some(root) -> {
+      use ids <- result.try(store.rows(
+        db,
+        "SELECT id FROM shell_commands WHERE session=? AND history_seq=?",
+        [sqlight.text(source), sqlight.int(old)],
+        decode.field(0, decode.string, decode.success),
+      ))
+      list.try_each(ids, fn(id) {
+        let path = capture_path(root, source, id)
+        case file_size(path) {
+          Error("missing") -> Ok(Nil)
+          Error(error) -> Error(error)
+          Ok(_) -> link(path, capture_path(root, branch, id))
+        }
+      })
+    }
+  }
 }
 
 /// A newly loaded actor has no live helper handle. Never rerun an orphan.

@@ -15,9 +15,10 @@ inspect(Home, Sessions) ->
         Known = sets:from_list(Sessions),
         {Kernels, OldKernels, _, _} = storage_files(filename:join(Home, <<"kernels">>), kernel, Known, Cutoff),
         {Backups, OldBackups, RecentBytes, RecentCount} = storage_files(filename:join(Home, <<"backups">>), backup, Known, Cutoff),
+        ShellOutput = shell_output(filename:join(Home, <<"shell-output">>)),
         Excluded = [<<"kernels">>, <<"backups">>, <<"albedo.sqlite">>, <<"albedo.sqlite-wal">>, <<"albedo.sqlite-shm">>],
         Other = lists:sum([size_if_regular(filename:join(Home, Name)) || Name <- names(Home), not lists:member(Name, Excluded)]),
-        {ok, {filesystem, OldKernels, OldBackups, DbBytes, Wal, Kernels, Backups, Other, RecentBytes, RecentCount}}
+        {ok, {filesystem, OldKernels, OldBackups, DbBytes, Wal, Kernels, Backups, Other, ShellOutput, RecentBytes, RecentCount}}
     catch
         throw:{storage_error, Reason} -> {error, Reason}
     end.
@@ -92,5 +93,20 @@ eligible(kernel, Name, Known) ->
     end;
 eligible(backup, Name, _) ->
     string:prefix(Name, <<"albedo-before-image-store-">>) =/= nomatch andalso has_suffix(Name, <<".sqlite">>).
+
+%% Shell captures, `<session>/<command>` files. A fork's capture is a second
+%% name for its source's file, so each file counts once.
+shell_output(Dir) ->
+    case directory(Dir) of
+        missing -> 0;
+        ok ->
+            Files = [entry_info(filename:join([Dir, Session, Name]))
+                     || Session <- names(Dir),
+                        directory(filename:join(Dir, Session)) =:= ok,
+                        Name <- names(filename:join(Dir, Session))],
+            Unique = maps:from_list([{{Major, Inode}, Size}
+                                     || #file_info{type = regular, size = Size, major_device = Major, inode = Inode} <- Files]),
+            lists:sum(maps:values(Unique))
+    end.
 
 fail(Path, Reason) -> throw({storage_error, <<Reason/binary, ": ", Path/binary>>}).

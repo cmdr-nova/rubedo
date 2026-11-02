@@ -1,6 +1,9 @@
-%% Native port lifetime and UTF-8 binary ranges. Domain state stays in Gleam.
+%% Native port lifetime, UTF-8 binary ranges and capture file I/O. Domain
+%% state stays in Gleam.
 -module(albedo_shell_commands).
+-include_lib("kernel/include/file.hrl").
 -export([start/4, stop/1, prefix/2, page/3]).
+-export([write_at/3, read_at/3, size/1, complete/2, truncate/2, sync/1, link/2, remove/1, entries/1]).
 
 prefix(Text, Bytes) when byte_size(Text) =< Bytes -> Text;
 prefix(_, Bytes) when Bytes =< 0 -> <<>>;
@@ -96,3 +99,143 @@ drain(Port, Monitor, Failed, Reason) ->
             port_command(Port, <<"stop">>),
             drain(Port, Monitor, Failed, Reason)
     end.
+
+%% Capture files. Every function answers {ok, _} or {error, Reason} with a
+%% readable reason; none of them raises.
+
+%% Writes Bytes at Offset, creating the file (0600) and its directories (0700).
+write_at(Path, Offset, Bytes) ->
+    attempt(fun() ->
+        ok = ensure_directory(filename:dirname(Path)),
+        {ok, Device} = file:open(Path, [read, write, raw, binary]),
+        try
+            ok = file:change_mode(Path, 8#600),
+            ok = file:pwrite(Device, Offset, Bytes)
+        after file:close(Device) end,
+        nil
+    end).
+
+%% At most Length bytes from Offset; a missing file is {error, <<"missing">>}.
+read_at(Path, Offset, Length) ->
+    case file:open(Path, [read, raw, binary]) of
+        {ok, Device} ->
+            try file:pread(Device, Offset, Length) of
+                {ok, Bytes} -> {ok, Bytes};
+                eof -> {ok, <<>>};
+                {error, Reason} -> {error, reason(Reason)}
+            after file:close(Device) end;
+        {error, enoent} -> {error, <<"missing">>};
+        {error, Reason} -> {error, reason(Reason)}
+    end.
+
+size(Path) ->
+    case file:read_file_info(Path, [raw]) of
+        {ok, #file_info{size = Size}} -> {ok, Size};
+        {error, enoent} -> {error, <<"missing">>};
+        {error, Reason} -> {error, reason(Reason)}
+    end.
+
+%% The largest length up to Size that does not end inside a UTF-8 sequence.
+complete(Path, Size) ->
+    From = max(0, Size - 3),
+    case read_at(Path, From, Size - From) of
+        {ok, Tail} -> {ok, From + complete_tail(Tail, byte_size(Tail))};
+        Error -> Error
+    end.
+
+complete_tail(Tail, Length) -> complete_tail(Tail, Length, Length - 1).
+
+complete_tail(_, Length, -1) -> Length;
+complete_tail(Tail, Length, At) ->
+    Byte = binary:at(Tail, At),
+    Width = if
+        Byte < 16#80 -> 1;
+        Byte band 16#E0 =:= 16#C0 -> 2;
+        Byte band 16#F0 =:= 16#E0 -> 3;
+        Byte band 16#F8 =:= 16#F0 -> 4;
+        true -> continuation
+    end,
+    case Width of
+        continuation -> complete_tail(Tail, Length, At - 1);
+        _ when At + Width > Length -> At;
+        _ -> Length
+    end.
+
+truncate(Path, Size) ->
+    attempt(fun() ->
+        {ok, Device} = file:open(Path, [read, write, raw, binary]),
+        try
+            {ok, Size} = file:position(Device, Size),
+            ok = file:truncate(Device),
+            ok = file:sync(Device)
+        after file:close(Device) end,
+        nil
+    end).
+
+%% Flushes the file's bytes, then its directory and the directory above, so
+%% both its contents and its name survive a power loss. A missing file has
+%% nothing to flush.
+sync(Path) ->
+    case filelib:is_regular(Path) of
+        false -> {ok, nil};
+        true ->
+            attempt(fun() ->
+                {ok, Device} = file:open(Path, [read, raw]),
+                try ok = file:sync(Device) after file:close(Device) end,
+                Directory = filename:dirname(Path),
+                ok = sync_directory(Directory),
+                ok = sync_directory(filename:dirname(Directory)),
+                nil
+            end)
+    end.
+
+%% A second name for an immutable capture; the new name is made durable.
+link(Source, Target) ->
+    attempt(fun() ->
+        ok = ensure_directory(filename:dirname(Target)),
+        case file:delete(Target) of ok -> ok; {error, enoent} -> ok end,
+        ok = file:make_link(Source, Target),
+        ok = sync_directory(filename:dirname(Target)),
+        ok = sync_directory(filename:dirname(filename:dirname(Target))),
+        nil
+    end).
+
+remove(Path) ->
+    case file:del_dir_r(Path) of
+        ok -> {ok, nil};
+        {error, enoent} -> {ok, nil};
+        {error, Reason} -> {error, reason(Reason)}
+    end.
+
+%% Names in a directory; a missing directory has none.
+entries(Path) ->
+    case file:list_dir(Path) of
+        {ok, Names} -> {ok, [unicode:characters_to_binary(Name) || Name <- Names]};
+        {error, enoent} -> {ok, []};
+        {error, Reason} -> {error, reason(Reason)}
+    end.
+
+ensure_directory(Directory) ->
+    case filelib:is_dir(Directory) of
+        true -> ok;
+        false ->
+            ok = ensure_directory(filename:dirname(Directory)),
+            case file:make_dir(Directory) of
+                ok -> file:change_mode(Directory, 8#700);
+                {error, eexist} -> ok
+            end
+    end.
+
+sync_directory(Directory) ->
+    {ok, Device} = file:open(Directory, [read, raw, directory]),
+    try file:sync(Device) after file:close(Device) end.
+
+attempt(Fun) ->
+    try {ok, Fun()}
+    catch
+        error:{badmatch, {error, Reason}} -> {error, reason(Reason)};
+        Class:Reason -> {error, unicode:characters_to_binary(io_lib:format("~p: ~p", [Class, Reason]))}
+    end.
+
+reason(Reason) when is_atom(Reason) -> atom_to_binary(Reason);
+reason(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).

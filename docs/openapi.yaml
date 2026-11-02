@@ -446,6 +446,7 @@ paths:
                         kernel_bytes: 0
                         backup_bytes: 0
                         other_bytes: 0
+                        shell_output_bytes: 0
                         recent_backup_bytes: 0
                         recent_backup_count: 0
                     measured_at: '2026-10-02T14:00:00Z'
@@ -7400,11 +7401,13 @@ components:
               $ref: '#/components/schemas/Counter'
             other_bytes:
               $ref: '#/components/schemas/Counter'
+            shell_output_bytes:
+              $ref: '#/components/schemas/Counter'
             recent_backup_bytes:
               $ref: '#/components/schemas/Counter'
             recent_backup_count:
               $ref: '#/components/schemas/Counter'
-          required: [kernel_bytes, backup_bytes, other_bytes, recent_backup_bytes, recent_backup_count]
+          required: [kernel_bytes, backup_bytes, other_bytes, shell_output_bytes, recent_backup_bytes, recent_backup_count]
           additionalProperties: false
       required: [items, next, totals]
       additionalProperties: false
@@ -7468,6 +7471,7 @@ components:
             kernel_bytes: 0
             backup_bytes: 0
             other_bytes: 0
+            shell_output_bytes: 0
             recent_backup_bytes: 0
             recent_backup_count: 0
         measured_at: '2026-10-02T14:00:00Z'

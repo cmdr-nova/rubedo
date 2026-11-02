@@ -2698,6 +2698,8 @@ fn start_shell(
         actor_call.try_call(self, 5000, ShellEnded(id, status, code, error, _))
       }
       let failed = fn(error) {
+        // Whatever was captured is flushed before the outcome is recorded.
+        let _ = shell_commands.sync(ledger, session, id)
         case ended("failed", None, Some(error)) {
           // No actor is left to own the outcome. A replacement actor also
           // reconciles running records before admitting any new command.
@@ -2729,12 +2731,14 @@ fn start_shell(
             ))
             notify(command)
           }
-          shell_commands.Ended(status, code, error) ->
+          shell_commands.Ended(status, code, error) -> {
+            use _ <- result.try(shell_commands.sync(ledger, session, id))
             ended(status, code, error)
             |> result.replace_error(
               "session did not acknowledge shell completion",
             )
             |> result.flatten
+          }
         }
       }
       let worker =

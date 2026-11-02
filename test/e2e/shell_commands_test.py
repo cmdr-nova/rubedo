@@ -111,6 +111,9 @@ class ShellCommandTests(unittest.TestCase):
             if item["kind"] == "shell_command"
         ]
 
+    def capture(self, command_id, session=None):
+        return self.app.home / "shell-output" / (session or self.session) / command_id
+
     def output_page(self, command_id, offset=0, limit=65536):
         with self.app.api(
             self.url(command_id) + f"/output?offset={offset}&limit={limit}"
@@ -307,6 +310,11 @@ class ShellCommandTests(unittest.TestCase):
         self.assertLessEqual(len(result["output"].encode()), 65536)
         tail = self.output_page(command_id, result["output_bytes"] - 32)
         self.assertEqual(tail, {"text": "x" * 32, "next_offset": None})
+        # The capture is one file beside the database, not rows in it.
+        self.assertEqual(self.capture(command_id).stat().st_size, 16 * 1024 * 1024)
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
+            [(rows,)] = db.execute("SELECT COUNT(*) FROM shell_command_output")
+        self.assertEqual(rows, 0)
         self.app.prompt(self.session, "Inspect the command output.").close()
         self.app.idle(self.session)
         sent = json.dumps(self.provider.requests[-1]["request"]["input"])
@@ -355,6 +363,13 @@ class ShellCommandTests(unittest.TestCase):
             f"/sessions/{branch}/shell-commands/{command_id}/output"
         ) as response:
             self.assertEqual(json.load(response)["text"], "forked-shell-output")
+        # A committed capture is immutable: the fork names the same file.
+        self.assertTrue(
+            self.capture(command_id).samefile(self.capture(command_id, branch))
+        )
+        with self.app.api("/storage") as response:
+            totals = json.load(response)["files"]["totals"]
+        self.assertEqual(totals["shell_output_bytes"], len("forked-shell-output"))
         self.app.prompt(branch, "What did the shell print?").close()
         self.app.idle(branch)
         self.assertIn(
@@ -390,7 +405,7 @@ class ShellCommandTests(unittest.TestCase):
         def fail_capture(_app):
             with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
                 db.execute(
-                    "CREATE TRIGGER bang_shell_capture_failure BEFORE INSERT ON shell_command_output "
+                    "CREATE TRIGGER bang_shell_capture_failure BEFORE UPDATE OF output_bytes ON shell_commands "
                     "BEGIN SELECT RAISE(ABORT, 'simulated capture failure'); END"
                 )
 
@@ -430,6 +445,9 @@ class ShellCommandTests(unittest.TestCase):
         marker = self.app.workspace / "pid"
         wait_until(marker.exists, 10, "shell process did not start")
         pid = int(marker.read_text())
+        wait_until(
+            lambda: self.capture(command_id).exists(), 10, "capture never started"
+        )
         resource = f"/sessions/{self.session}?view=configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
@@ -446,6 +464,41 @@ class ShellCommandTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as failure:
             self.read(command_id)
         self.assertEqual(failure.exception.code, 404)
+        self.assertFalse(self.capture(command_id).parent.exists())
+
+    def test_crash_mid_capture_keeps_a_whole_readable_prefix(self):
+        command_id = operation_id()
+        self.put(
+            command_id,
+            python_command(
+                'import sys,time; sys.stdout.write("é"*4000); sys.stdout.flush(); '
+                "time.sleep(120)"
+            ),
+        )
+        wait_until(
+            lambda: self.read(command_id)["output_bytes"] == 8000,
+            10,
+            "capture did not reach its row",
+        )
+
+        def lose_tail(_app):
+            # A power loss kept the row but not the file's last page cache
+            # write, ending it inside a two-byte character.
+            with self.capture(command_id).open("r+b") as capture:
+                capture.truncate(5001)
+
+        self.app.restart(crash=True, prepare=lose_tail)
+        result = self.done(command_id, committed=False)
+        self.assertEqual(result["status"], "interrupted")
+        self.assertEqual(result["output_bytes"], 5000)
+        self.assertEqual(self.capture(command_id).stat().st_size, 5000)
+        self.assertEqual(len(result["output"].encode()), 5000)
+        pieces, offset = [], 0
+        while offset is not None:
+            page = self.output_page(command_id, offset, 4000)
+            pieces.append(page["text"])
+            offset = page["next_offset"]
+        self.assertEqual("".join(pieces), "é" * 2500)
 
     def test_graceful_restart_stops_command_without_rerunning_it(self):
         command_id = operation_id()

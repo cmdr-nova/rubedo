@@ -962,6 +962,7 @@ pub fn storage(
                 #("kernel_bytes", json.int(files.kernels)),
                 #("backup_bytes", json.int(files.backups)),
                 #("other_bytes", json.int(files.other)),
+                #("shell_output_bytes", json.int(files.shell_output)),
                 #("recent_backup_bytes", json.int(files.recent_backups)),
                 #("recent_backup_count", json.int(files.recent_backup_count)),
               ]),

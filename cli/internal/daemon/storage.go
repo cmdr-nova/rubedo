@@ -34,6 +34,7 @@ type StorageReport struct {
 	Kernels           int64           `json:"kernels"`
 	Backups           int64           `json:"backups"`
 	Other             int64           `json:"other"`
+	ShellOutput       int64           `json:"shell_output"`
 	RecentBackups     int64           `json:"recent_backups"`
 	RecentBackupCount int             `json:"recent_backup_count"`
 }
@@ -61,6 +62,7 @@ func GetStorageReport(ctx context.Context, conn *Connection) (StorageReport, err
 		result.Kernels = w.Files.Totals.KernelBytes
 		result.Backups = w.Files.Totals.BackupBytes
 		result.Other = w.Files.Totals.OtherBytes
+		result.ShellOutput = w.Files.Totals.ShellOutputBytes
 		result.RecentBackups = w.Files.Totals.RecentBackupBytes
 		result.RecentBackupCount = int(w.Files.Totals.RecentBackupCount)
 		for _, row := range w.Sessions.Items {

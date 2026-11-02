@@ -2238,6 +2238,7 @@ export interface components {
                 kernel_bytes: components["schemas"]["Counter"];
                 backup_bytes: components["schemas"]["Counter"];
                 other_bytes: components["schemas"]["Counter"];
+                shell_output_bytes: components["schemas"]["Counter"];
                 recent_backup_bytes: components["schemas"]["Counter"];
                 recent_backup_count: components["schemas"]["Counter"];
             };
@@ -2269,6 +2270,7 @@ export interface components {
          *           "kernel_bytes": 0,
          *           "backup_bytes": 0,
          *           "other_bytes": 0,
+         *           "shell_output_bytes": 0,
          *           "recent_backup_bytes": 0,
          *           "recent_backup_count": 0
          *         }

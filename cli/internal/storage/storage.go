@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -104,6 +105,50 @@ func storageFiles(ctx context.Context, dir string, eligible func(string, os.File
 	return total, candidates, nil
 }
 
+// shellOutput totals the shell captures under dir, <session>/<command> files.
+// A fork's capture is a second name for its source's file, so each file
+// counts once.
+func shellOutput(ctx context.Context, dir string) (int64, error) {
+	sessions, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	type identity struct{ device, inode uint64 }
+	seen := map[identity]bool{}
+	var total int64
+	for _, session := range sessions {
+		if !session.IsDir() {
+			continue
+		}
+		captures, err := os.ReadDir(filepath.Join(dir, session.Name()))
+		if err != nil {
+			return 0, err
+		}
+		for _, capture := range captures {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			info, err := capture.Info()
+			if err != nil {
+				return 0, err
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !info.Mode().IsRegular() || !ok {
+				continue
+			}
+			key := identity{uint64(stat.Dev), stat.Ino}
+			if !seen[key] {
+				seen[key] = true
+				total += info.Size()
+			}
+		}
+	}
+	return total, nil
+}
+
 func (s *Service) OfflineReport(ctx context.Context) (daemon.StorageReport, error) {
 	return s.offlineReport(ctx, false)
 }
@@ -171,6 +216,9 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 		return false
 	})
 	if err != nil {
+		return p, err
+	}
+	if p.ShellOutput, err = shellOutput(ctx, filepath.Join(home, "shell-output")); err != nil {
 		return p, err
 	}
 	entries, err := os.ReadDir(home)

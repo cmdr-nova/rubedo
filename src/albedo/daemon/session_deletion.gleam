@@ -7,6 +7,7 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/daemon/session
+import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/harness/runtime
 import gleam/dict.{type Dict}
@@ -144,6 +145,8 @@ fn remove(
     runtime.cleaners(deletion.host),
   ))
   session.discard_state(deletion.home, id)
+  // A file left behind by a failure here is swept at the next start.
+  let _ = shell_commands.remove_session(runtime.ledger(deletion.host), id)
   Ok(Nil)
 }
 

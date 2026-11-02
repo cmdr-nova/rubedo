@@ -3527,10 +3527,11 @@ type StorageFilePage struct {
 		OtherBytes        Counter `json:"other_bytes"`
 		RecentBackupBytes Counter `json:"recent_backup_bytes"`
 		RecentBackupCount Counter `json:"recent_backup_count"`
+		ShellOutputBytes  Counter `json:"shell_output_bytes"`
 	} `json:"totals"`
 }
 
-// StorageReport Examples: {"database":{"free_page_count":0,"main_file_bytes":8192,"page_count":2,"page_size_bytes":4096,"used_bytes":8192,"wal_bytes":0},"files":{"items":[],"next":null,"totals":{"backup_bytes":0,"kernel_bytes":0,"other_bytes":0,"recent_backup_bytes":0,"recent_backup_count":0}},"images":{"bytes":0,"count":0},"measured_at":"2026-10-02T14:00:00Z","sessions":{"items":[],"next":null,"total_count":0,"total_estimated_content_bytes":0}}
+// StorageReport Examples: {"database":{"free_page_count":0,"main_file_bytes":8192,"page_count":2,"page_size_bytes":4096,"used_bytes":8192,"wal_bytes":0},"files":{"items":[],"next":null,"totals":{"backup_bytes":0,"kernel_bytes":0,"other_bytes":0,"recent_backup_bytes":0,"recent_backup_count":0,"shell_output_bytes":0}},"images":{"bytes":0,"count":0},"measured_at":"2026-10-02T14:00:00Z","sessions":{"items":[],"next":null,"total_count":0,"total_estimated_content_bytes":0}}
 type StorageReport struct {
 	Database struct {
 		FreePageCount Counter `json:"free_page_count"`

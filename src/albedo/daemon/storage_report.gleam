@@ -44,6 +44,7 @@ pub type Filesystem {
     kernels: Int,
     backups: Int,
     other: Int,
+    shell_output: Int,
     recent_backups: Int,
     recent_backup_count: Int,
   )

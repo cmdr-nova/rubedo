@@ -289,4 +289,9 @@ assistant generation, tools, or external effects occur exactly once.
 writer transaction after sessions/transcript exist. Its cold-boot data recovery
 marks unfinished running resources interrupted without spawning anything.
 Output chunks are session-owned and removed before session rows; forks and
-rewind maintain typed history references through the history owner.
+rewind maintain typed history references through the history owner. New
+captures are files under `shell-output/` beside the database (see
+[capture files](sessions.md#capture-files)); existing chunk rows stay where they
+are and remain readable, so there is no data migration. Cold-boot recovery also
+clamps a crashed capture's file and row to their common whole-UTF-8 prefix and
+sweeps capture files no row names.
