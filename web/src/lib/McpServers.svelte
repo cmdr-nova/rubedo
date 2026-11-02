@@ -1,5 +1,6 @@
 <script lang="ts">
   import { cancelLogin, mcpServers, readLogin, signInToMcp, signOutOfMcp, type McpAuth, type McpServer } from './api';
+  import { safeHref } from './markdown';
 
   // The HTTP MCP servers that sign in with OAuth, with where each sign-in
   // stands and the action it needs. A sign-in opens the authorization page
@@ -42,8 +43,10 @@
     signing = { server, id: '', url: null, progress: 'starting the sign-in' };
     try {
       const login = await signInToMcp(server);
-      signing = { server, id: login.id, url: login.url, progress: 'waiting for the browser' };
-      if (login.url) window.open(login.url, '_blank', 'noopener');
+      // The authorization page comes from the server's own metadata: only a web address opens.
+      const url = login.url ? safeHref(login.url) : null;
+      signing = { server, id: login.id, url, progress: 'waiting for the browser' };
+      if (url) window.open(url, '_blank', 'noopener');
       await follow(login.id);
     } catch (error) {
       failure = (error as Error).message;

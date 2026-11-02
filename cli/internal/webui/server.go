@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -136,6 +138,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Packaged files share an epoch mtime across releases. Validate the
 		// shell's bytes, never that date, including old date-only requests.
 		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(page)))
+		w.Header().Set("Content-Security-Policy", appPolicy(page))
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
 		return
 	}
@@ -153,6 +156,26 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 	// carries it; a browser refuses a Secure cookie from a plain-http page.
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// inlineScript is a script written into the page itself, as the theme
+// bootstrap in web/index.html is.
+var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+
+// appPolicy lets the client's page run only its own bundled scripts and the
+// inline ones it was built with, by hash. Transcripts carry text a tool
+// fetched, so HTML that gets past the renderer still cannot run script: no
+// inline handlers, no javascript: links, no eval.
+func appPolicy(page []byte) string {
+	scripts := []string{"'self'"}
+	for _, match := range inlineScript.FindAllSubmatch(page, -1) {
+		sum := sha256.Sum256(match[1])
+		scripts = append(scripts, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	}
+	return "default-src 'self'; script-src " + strings.Join(scripts, " ") +
+		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:" +
+		"; connect-src 'self'; frame-src 'self'; worker-src 'self' blob:" +
+		"; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 }
 
 // frameHeaders sandbox an artifact's page wherever it is opened, in a frame

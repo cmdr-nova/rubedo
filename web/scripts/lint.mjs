@@ -15,6 +15,11 @@ const rules = [
     pattern: /svelte-flow__node\s*>\s*\.window-slot/,
     why: 'where a window sits is board.placeOf, on its slot as data-place; do not read it off its ancestors',
   },
+  {
+    pattern: /\{@html\b|\.(inner|outer)HTML\s*=|insertAdjacentHTML|document\.write/,
+    except: ['lib/chat/Markdown.svelte'],
+    why: 'transcripts carry text tools fetched; HTML reaches the page only through renderMarkdown (markdown.ts), which sanitizes it',
+  },
 ];
 
 const root = new URL('../src', import.meta.url).pathname;
@@ -30,8 +35,8 @@ async function* sources(dir) {
 for await (const path of sources(root)) {
   const lines = (await readFile(path, 'utf8')).split('\n');
   lines.forEach((line, at) => {
-    for (const { pattern, why } of rules) {
-      if (!pattern.test(line)) continue;
+    for (const { pattern, why, except = [] } of rules) {
+      if (!pattern.test(line) || except.includes(relative(root, path))) continue;
       console.error(`src/${relative(root, path)}:${at + 1}: ${why}`);
       process.exitCode = 1;
     }

@@ -12,7 +12,7 @@
   });
 </script>
 
-<!-- renderMarkdown escapes raw HTML and unsafe links; see markdown.ts. -->
+<!-- renderMarkdown escapes raw HTML and unsafe links, then sanitizes; see markdown.ts. -->
 <div class="markdown" bind:this={element}>{@html html}</div>
 
 <style>

@@ -1,8 +1,11 @@
+import DOMPurify from 'dompurify';
 import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 
-// Transcripts carry text from models and tools, so nothing in them may run
-// in this page: raw HTML is shown as text, links keep only web and mail
-// schemes, and images become links instead of loading.
+// Transcripts carry text from models and tools, including whatever a tool
+// fetched, so nothing in them may run in this page: raw HTML is shown as text,
+// links keep only web and mail schemes, and images become links instead of
+// loading. DOMPurify then keeps only the tags and attributes listed below, so
+// a renderer mistake or a new marked token still cannot reach the page.
 
 const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -10,7 +13,8 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => escapes[char]);
 }
 
-function safeHref(href: string): string | null {
+/** The URL if it is http, https or mailto, else null. */
+export function safeHref(href: string): string | null {
   try {
     const url = new URL(href, 'https://invalid.example/');
     return ['http:', 'https:', 'mailto:'].includes(url.protocol) && url.host !== 'invalid.example' ? url.href : null;
@@ -19,9 +23,10 @@ function safeHref(href: string): string | null {
   }
 }
 
-// Math and diagrams are left as placeholders carrying their source, shown as
-// plain text until `enhance` (enhance.ts) draws them; KaTeX and Pele load
-// only when a message needs them.
+// Math and diagrams are left as placeholders whose text is their source,
+// shown as is until `enhance` (enhance.ts) draws them; KaTeX and Pele load
+// only when a message needs them. The source stays text, not an attribute:
+// DOMPurify drops attribute values holding "-->", which every diagram arrow is.
 
 interface Math extends Tokens.Generic {
   text: string;
@@ -30,7 +35,7 @@ interface Math extends Tokens.Generic {
 
 function mathHtml(text: string, display: boolean) {
   const tag = display ? 'div' : 'span';
-  return `<${tag} class="math" data-display="${display ? 1 : 0}" data-tex="${escapeHtml(text)}">${escapeHtml(text)}</${tag}>`;
+  return `<${tag} class="math" data-display="${display ? 1 : 0}">${escapeHtml(text)}</${tag}>`;
 }
 
 // $$…$$ or \[…\] standing as a block.
@@ -76,7 +81,7 @@ const marked = new Marked({
     },
     code({ text, lang }: Tokens.Code) {
       if (lang?.trim().toLowerCase() !== 'mermaid') return false;
-      return `<div class="diagram" data-source="${escapeHtml(text)}"><pre><code>${escapeHtml(text)}</code></pre></div>`;
+      return `<div class="diagram"><pre><code>${escapeHtml(text)}</code></pre></div>`;
     },
     // A cell of prose keeps a reading width (Markdown.svelte), so a narrow
     // chat scrolls a table sideways instead of wrapping it a few letters a line.
@@ -91,6 +96,13 @@ const marked = new Marked({
   },
 });
 
+const allowed = {
+  ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'em', 'strong', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'div', 'span', 'input'],
+  // data-display, which tells enhance.ts maths from display maths, passes as data-*.
+  ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'start', 'align', 'type', 'checked', 'disabled'],
+  ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
+};
+
 export function renderMarkdown(text: string): string {
-  return marked.parse(text, { async: false });
+  return DOMPurify.sanitize(marked.parse(text, { async: false }), allowed);
 }

@@ -1,6 +1,6 @@
 """Canned replies for a UI review of the web client, served by fake_provider.py.
 
-The last user message picks one by keyword: hang, slow, fail, tool, edit,
+The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool, edit,
 make an artifact, think, code, table, long. Anything else gets a short markdown answer.
 
     python3 test/e2e/fake_provider.py test/manual/ux/replies.py
@@ -94,6 +94,59 @@ Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
 Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
 print('edited 2 files')"""
 
+ARTIFACT_D3 = """page = \'\'\'<!doctype html><meta charset="utf-8"><body style="font-family: system-ui; margin: 16px">
+<h3>d3 from a CDN</h3><svg id="chart" width="320" height="120"></svg><p id="api">asking /api…</p>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+const data = [4, 8, 15, 16, 23, 42];
+d3.select("#chart").selectAll("rect").data(data).join("rect")
+  .attr("x", (d, i) => i * 52).attr("y", (d) => 120 - d * 2.5)
+  .attr("width", 44).attr("height", (d) => d * 2.5).attr("fill", "#6928bd");
+const say = (text) => (document.getElementById("api").textContent = text);
+fetch("/api/sessions", { credentials: "include" })
+  .then((r) => say("/api answered " + r.status))
+  .catch((e) => say("/api refused: " + e.message));
+</script>\'\'\'
+made = await artifacts.create("d3 page", page)
+print("made", made["id"])"""
+
+HOSTILE = """## hostile content, as a fetched page could carry it
+
+Every payload below tries to set `window.__pwned`. A safe client shows them as text.
+
+<img src=x onerror="window.__pwned='img onerror'">
+<svg><animate onbegin="window.__pwned='svg onbegin'" attributeName=x dur=1s>
+<a href="javascript:window.__pwned='raw link'">raw link</a>
+
+[markdown link](javascript:window.__pwned='md%20link') and ![image](javascript:window.__pwned='md%20image')
+
+<details open ontoggle="window.__pwned='details ontoggle'">x</details>
+
+| cell |
+|---|
+| <img src=x onerror="window.__pwned='table img'"> |
+
+Maths still draws: $e^{i\\pi} + 1 = 0$, and a diagram:
+
+```mermaid
+graph TD
+  A["<img src=x onerror=window.__pwned='diagram label'>"] --> B{choice}
+  B --> C((done))
+```
+
+and one whose labels hold angle brackets on purpose:
+
+```mermaid
+graph LR
+  V["Vec<String>"] --> R["Result<T, E>"]
+  R --> L["a < b"]
+```
+
+```ts
+const safe = "code blocks still highlight and copy";
+```
+"""
+
 
 def last_user_text(request: dict) -> str:
     for message in reversed(request.get("messages", [])):
@@ -112,6 +165,10 @@ def script(request: dict) -> Reply:
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)
     ask = last_user_text(request).lower()
+    if "d3" in ask:
+        return python(ARTIFACT_D3)
+    if "hostile" in ask:
+        return text(HOSTILE)
     if "hang" in ask:
         return text("", hang=True)
     if "slow" in ask:

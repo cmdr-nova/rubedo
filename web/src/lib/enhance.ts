@@ -2,6 +2,8 @@
 // Mermaid diagrams with Pele, each loaded the first time a message needs it.
 // A placeholder keeps its source as text, so a failure leaves it readable.
 
+import DOMPurify from 'dompurify';
+
 let katex: Promise<typeof import('katex')['default']> | null = null;
 let pele: Promise<typeof import('pele/lazy')> | null = null;
 
@@ -14,37 +16,44 @@ function loadPele() {
 }
 
 // Pele draws from text the model wrote; keep only drawing in what it returns.
+// Links, animation (which can set an href) and style elements (which would
+// style the whole page) are dropped too, though Pele draws none of them.
 function clean(svg: string): SVGElement | null {
-  const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
-  if (parsed.nodeName.toLowerCase() !== 'svg') return null;
-  for (const element of [parsed, ...parsed.querySelectorAll('*')]) {
-    if (['script', 'foreignobject', 'iframe'].includes(element.nodeName.toLowerCase())) element.remove();
-    for (const attribute of [...element.attributes]) {
-      const value = attribute.value.trim().toLowerCase();
-      if (attribute.name.startsWith('on') || ((attribute.name === 'href' || attribute.name.endsWith(':href')) && !value.startsWith('#'))) element.removeAttribute(attribute.name);
-    }
-  }
-  return parsed as unknown as SVGElement;
+  const fragment = DOMPurify.sanitize(svg, {
+    USE_PROFILES: { svg: true },
+    FORBID_TAGS: ['a', 'style', 'animate', 'animateMotion', 'animateTransform', 'set', 'image', 'use', 'foreignObject'],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  const drawn = fragment.firstElementChild;
+  return drawn?.nodeName.toLowerCase() === 'svg' ? (drawn as SVGElement) : null;
+}
+
+// The placeholders under root not drawn yet, each with its source, marked as
+// taken now: a later call could otherwise give a diagram's code block its
+// copy button, and that button's label, while this one waits for Pele.
+function claim(root: HTMLElement, selector: string): [HTMLElement, string][] {
+  return [...root.querySelectorAll<HTMLElement>(`${selector}:not([data-drawn])`)].map((element) => {
+    element.dataset.drawn = '1';
+    return [element, element.textContent ?? ''];
+  });
 }
 
 export async function enhance(root: HTMLElement) {
-  const maths = [...root.querySelectorAll<HTMLElement>('.math[data-tex]:not([data-drawn])')];
-  const diagrams = [...root.querySelectorAll<HTMLElement>('.diagram[data-source]:not([data-drawn])')];
+  const maths = claim(root, '.math');
+  const diagrams = claim(root, '.diagram');
   if (maths.length) {
     const render = await loadKatex();
-    for (const element of maths) {
-      element.dataset.drawn = '1';
+    for (const [element, tex] of maths) {
       try {
-        render.render(element.dataset.tex ?? '', element, { displayMode: element.dataset.display === '1', throwOnError: false, trust: false, output: 'htmlAndMathml' });
+        render.render(tex, element, { displayMode: element.dataset.display === '1', throwOnError: false, trust: false, output: 'htmlAndMathml' });
       } catch {}
     }
   }
   if (diagrams.length) {
     const { renderAsync } = await loadPele();
-    for (const element of diagrams) {
-      element.dataset.drawn = '1';
+    for (const [element, source] of diagrams) {
       try {
-        const { svg } = await renderAsync(element.dataset.source ?? '');
+        const { svg } = await renderAsync(source);
         const drawn = clean(svg);
         if (drawn) element.replaceChildren(drawn);
       } catch {}

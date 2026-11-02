@@ -3,7 +3,9 @@ package webui
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -278,6 +280,33 @@ func TestArtifactFrameBoundary(t *testing.T) {
 	server.ServeHTTP(response, request(http.MethodPost, "/frame/id.key/1/index.html", ""))
 	if response.Code != http.StatusMethodNotAllowed {
 		t.Errorf("post file answered %d", response.Code)
+	}
+}
+
+func TestTheClientPageRunsOnlyItsOwnScripts(t *testing.T) {
+	server, _ := newServer(t, nil)
+	inline := "document.documentElement.dataset.theme = 'dark';"
+	page := "<!doctype html><script>" + inline + "</script><script type=\"module\" src=\"/assets/index.js\"></script>"
+	if err := os.WriteFile(filepath.Join(server.dist, "index.html"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request(http.MethodGet, "/", ""))
+	policy := response.Header().Get("Content-Security-Policy")
+	sum := sha256.Sum256([]byte(inline))
+	scripts := ""
+	for _, directive := range strings.Split(policy, ";") {
+		if name, sources, _ := strings.Cut(strings.TrimSpace(directive), " "); name == "script-src" {
+			scripts = sources
+		}
+	}
+	if scripts != "'self' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'" {
+		t.Fatalf("script-src is %q in %q", scripts, policy)
+	}
+	for _, want := range []string{"object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'"} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("policy lacks %s: %q", want, policy)
+		}
 	}
 }
 
