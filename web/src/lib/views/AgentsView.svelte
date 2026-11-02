@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import type { Session } from '../api';
   import { stateOf, watchFamily } from '../agents';
-  import { BAR, CARD, fitView, hoverLineage, layoutTree, shapeOf, withoutInactive, type Placed } from '../agentTree';
+  import { BAR, CARD, fitView, hoverLineage, layoutTree, ranksOf, shapeOf, withoutInactive, type Placed } from '../agentTree';
   import { boards } from '../boards.svelte';
   import { busy } from '../live.svelte';
   import LiveFace from '../LiveFace.svelte';
@@ -110,7 +110,11 @@
   const shownFamily = $derived(hideInactive ? active : family);
   const hidden = $derived(family.length - shownFamily.length);
 
-  const tree = $derived(layoutTree(shownFamily, sessionId, makeWanted(), expanded));
+  // Siblings go working first, then by their latest turn; the order holds while a card is hovered.
+  let settled = new Map<string, number[]>();
+  const holding = $derived(hoveredId !== null);
+  const ranks = $derived((settled = ranksOf(family, busy, holding ? settled : undefined)));
+  const tree = $derived(layoutTree(shownFamily, sessionId, makeWanted(), expanded, (session) => ranks.get(session.id) ?? []));
   const lineage = $derived(hoverLineage(tree.nodes, hoveredId));
   const working = $derived(new Set(family.filter(busy).map((session) => session.id)));
   // The agents that have a window on this board.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Session } from './api';
   import { pokeFamily, stateOf, watchFamily } from './agents';
-  import { descendants } from './agentTree';
+  import { descendants, ranksOf } from './agentTree';
   import { ago } from './format';
   import MenuButton from './MenuButton.svelte';
 
@@ -12,8 +12,10 @@
   let { sessionId, rootId, busy = false, up = false, inline = false, onopen, ontree }: { sessionId: string; rootId: string; busy?: boolean; up?: boolean; inline?: boolean; onopen: (agent: Session) => void; ontree: () => void } = $props();
   let family = $state.raw<Session[]>([]);
   let listed = $state(false);
-  const order = { working: 0, idle: 1, closed: 2 };
-  const agents = $derived(descendants(family, sessionId, (agent) => [order[stateOf(agent)], agent.activity_at ? -Date.parse(agent.activity_at) : 0]));
+  // Working first, then by latest turn; the order holds while the list is open, so no row moves under the pointer.
+  let settled = new Map<string, number[]>();
+  const ranks = $derived((settled = ranksOf(family, (agent) => stateOf(agent) === 'working', listed ? settled : undefined)));
+  const agents = $derived(descendants(family, sessionId, (agent) => ranks.get(agent.id) ?? []));
   /** How far down the family this window's own session is, so the list indents what is below it, not what is below the root. */
   const own = $derived(family.find((session) => session.id === sessionId)?.depth ?? 0);
   const working = $derived(agents.filter((agent) => stateOf(agent) === 'working').length);

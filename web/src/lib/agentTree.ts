@@ -12,21 +12,19 @@ function pushMap<K, V>(map: Map<K, V[]>, key: K, value: V) {
   list.push(value);
 }
 
-function childrenOf(family: Session[]): Map<string, Session[]> {
+/** Where an agent goes among its siblings: lowest first, compared item by item. */
+export type Rank = (session: Session) => number[];
+
+/**
+ * Each parent's children, oldest first; with `rank`, lowest rank first, a
+ * branch ranked by the lowest in it, so a working agent's parents come up with
+ * it, and oldest first among equals.
+ */
+function childrenOf(family: Session[], rank?: Rank): Map<string, Session[]> {
   const children = new Map<string, Session[]>();
   for (const session of [...family].sort(oldestFirst)) {
     if (session.parent_id) pushMap(children, session.parent_id, session);
   }
-  return children;
-}
-
-/**
- * Every agent below a session, depth first, oldest first; with `rank`,
- * siblings go lowest rank first (ranks compare item by item), a branch ranked
- * by the lowest in it, so a working agent's parents come up with it.
- */
-export function descendants(family: Session[], id: string, rank?: (session: Session) => number[]): Session[] {
-  const children = childrenOf(family);
   if (rank) {
     const best = new Map<string, number[]>();
     const branch = (session: Session): number[] => {
@@ -36,6 +34,25 @@ export function descendants(family: Session[], id: string, rank?: (session: Sess
     };
     for (const list of children.values()) list.sort((a, b) => lower(branch(a), branch(b)));
   }
+  return children;
+}
+
+/** Working agents first, then idle, then closed; within each, the latest turn (its start or end) first. */
+export function agentRank(session: Session, working: boolean): number[] {
+  return [session.closed ? 2 : working ? 0 : 1, -(Date.parse(session.activity_at ?? session.created_at ?? '') || 0)];
+}
+
+/**
+ * Each agent's `agentRank`; an agent in `held` keeps the rank it has there, so
+ * nothing moves under the pointer until it lets go.
+ */
+export function ranksOf(family: Session[], working: (session: Session) => boolean, held?: ReadonlyMap<string, number[]>): Map<string, number[]> {
+  return new Map(family.map((session) => [session.id, held?.get(session.id) ?? agentRank(session, working(session))]));
+}
+
+/** Every agent below a session, depth first, in `childrenOf` order. */
+export function descendants(family: Session[], id: string, rank?: Rank): Session[] {
+  const children = childrenOf(family, rank);
   const found: Session[] = [];
   const walk = (parent: string) => {
     for (const child of children.get(parent) ?? []) {
@@ -182,8 +199,8 @@ interface TreeItem {
   isLead: boolean;
 }
 
-function buildHierarchy(family: Session[], root: Session, expanded: ReadonlySet<string>): TreeItem[] {
-  const children = childrenOf(family);
+function buildHierarchy(family: Session[], root: Session, expanded: ReadonlySet<string>, rank?: Rank): TreeItem[] {
+  const children = childrenOf(family, rank);
   const items: TreeItem[] = [
     {
       id: root.id,
@@ -293,11 +310,12 @@ export function layoutTree(
   rootId: string,
   wanted: (session: Session) => number = () => CARD.minWidth,
   expanded: ReadonlySet<string> = new Set(),
+  rank?: Rank,
 ): TreeLayout {
   const root = family.find((session) => session.id === rootId);
   if (!root) return { nodes: [], links: [], width: 0, height: 0, fitBox: { x: 0, y: 0, width: 0, height: 0 } };
 
-  const items = buildHierarchy(family, root, expanded);
+  const items = buildHierarchy(family, root, expanded, rank);
   const byParent = new Map<string, TreeItem[]>();
   for (const item of items) {
     if (item.parentId) pushMap(byParent, item.parentId, item);
