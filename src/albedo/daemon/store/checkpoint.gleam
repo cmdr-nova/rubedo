@@ -9,8 +9,8 @@ import gleam/result
 import gleam/string
 import sqlight
 
-/// Backfill once this much WAL was written since the last backfill, so a
-/// page every turn rewrites is copied into the database once per many turns.
+/// Backfill once the WAL's current cycle holds this much, so a page every
+/// turn rewrites is copied into the database once per many turns.
 const backfill_bytes = 4_194_304
 
 /// Backfill commits at the latest this long after the first of them.
@@ -114,9 +114,9 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   |> result.map_error(string.inspect)
 }
 
-/// Backfills commits once `backfill_bytes` of WAL were written since the
-/// last backfill or the oldest of them is `backfill_age_ms` old. Every
-/// commit already synced the WAL, so waiting costs no durability.
+/// Backfills commits once the WAL's current cycle holds `backfill_bytes` or
+/// the oldest of them is `backfill_age_ms` old. Every commit already synced
+/// the WAL, so waiting costs no durability.
 fn tick(state: State) -> State {
   let at = clock.monotonic_ms()
   let version = data_version(state.db)
@@ -126,15 +126,18 @@ fn tick(state: State) -> State {
     Error(Nil), False -> Ok(at)
   }
   let cycle = wal_frames(state.wal)
-  let written = case cycle, state.backfilled {
+  // Over the size bound, a cycle keeps being backfilled while it gains
+  // frames: a reader that kept the writer from restarting the WAL after the
+  // last backfill must not leave it growing until the age bound.
+  let over = case cycle, state.backfilled {
     Ok(#(salt, frames, page)), #(last, done) if salt == last ->
-      { frames - done } * page
-    Ok(#(_, frames, page)), _ -> frames * page
-    Error(Nil), _ -> 0
+      frames > done && frames * page >= backfill_bytes
+    Ok(#(_, frames, page)), _ -> frames * page >= backfill_bytes
+    Error(Nil), _ -> False
   }
   let due = case pending_since {
     Error(Nil) -> False
-    Ok(since) -> at - since >= backfill_age_ms || written >= backfill_bytes
+    Ok(since) -> at - since >= backfill_age_ms || over
   }
   case due {
     False -> State(..state, version:, pending_since:)
