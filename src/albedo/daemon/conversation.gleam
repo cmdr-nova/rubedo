@@ -2674,6 +2674,7 @@ pub fn commit_from(
     None,
     None,
     [],
+    no_follow,
   )
   |> result.map(fn(committed) { committed.0 })
 }
@@ -2681,6 +2682,15 @@ pub fn commit_from(
 pub type ToolIdentity {
   ToolIdentity(progress_id: String, title: Option(String), failed: Bool)
 }
+
+/// What a model response's commit also saves in its transaction: the seq of
+/// its first assistant row on the provider request row that produced it, and
+/// the session's latest usage. One commit, so one sync, per model response.
+pub type Follow {
+  Follow(request: Option(Int), usage: Option(usage.Metadata))
+}
+
+pub const no_follow = Follow(None, None)
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
 /// thought before it, is kept on the first that shows the thinking. Answers
@@ -2697,6 +2707,7 @@ pub fn commit_response(
   thought_ms: Option(Int),
   run_id: String,
   tool: Option(ToolIdentity),
+  follow: Follow,
 ) -> Result(#(Int, Option(Int)), String) {
   commit_with_letters(
     store,
@@ -2711,6 +2722,7 @@ pub fn commit_response(
     Some(#(run_id, None)),
     tool,
     [],
+    follow,
   )
 }
 
@@ -2741,6 +2753,7 @@ pub fn commit_operations(
     Some(#(turn_id, Some(workspace))),
     None,
     tool_outcomes,
+    no_follow,
   )
   |> result.map(fn(committed) { committed.0 })
 }
@@ -2758,6 +2771,7 @@ fn commit_with_letters(
   turn: Option(#(String, Option(String))),
   tool: Option(ToolIdentity),
   tool_outcomes: List(#(String, Bool)),
+  follow: Follow,
 ) -> Result(#(Int, Option(Int)), String) {
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
@@ -2874,21 +2888,31 @@ fn commit_with_letters(
       use _ <- result.try(settle_results_in(db, id, inputs))
       // COALESCE keeps the old title when no new user message suggests one,
       // and a title the model chose is kept whatever the person says next.
-      store.run(
-        db,
-        "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
-        [
-          sqlight.text(stage_name(stage)),
-          sqlight.nullable(
-            sqlight.text,
-            option.map(latest_user(titled_inputs), title),
-          ),
-          sqlight.int(timestamp),
-          sqlight.int(advances_assistant),
-          sqlight.text(id),
-        ],
+      use _ <- result.try(
+        store.run(
+          db,
+          "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
+          [
+            sqlight.text(stage_name(stage)),
+            sqlight.nullable(
+              sqlight.text,
+              option.map(latest_user(titled_inputs), title),
+            ),
+            sqlight.int(timestamp),
+            sqlight.int(advances_assistant),
+            sqlight.text(id),
+          ],
+        ),
       )
-      |> result.replace(linked)
+      use _ <- result.try(case follow.request, linked {
+        Some(row), Some(seq) -> requests.attach_in(db, id, row, seq)
+        _, _ -> Ok(Nil)
+      })
+      use _ <- result.try(case follow.usage {
+        Some(metadata) -> record_usage_in(db, id, metadata)
+        None -> Ok(Nil)
+      })
+      Ok(linked)
     })
     |> result.map(fn(linked) { #(timestamp, linked) })
   })
@@ -2970,6 +2994,14 @@ pub fn record_usage(
   id: String,
   metadata: usage.Metadata,
 ) -> Result(Nil, String) {
+  store.query(store, record_usage_in(_, id, metadata))
+}
+
+fn record_usage_in(
+  db: sqlight.Connection,
+  id: String,
+  metadata: usage.Metadata,
+) -> Result(Nil, String) {
   let usage.Metadata(model, recorded_at, tokens, cache, _, cache_loss) =
     metadata
   let #(missed, drifted) = usage.loss_tokens(cache_loss)
@@ -2997,8 +3029,8 @@ pub fn record_usage(
   }
   let cache =
     option.map(cache, fn(fade) { json.to_string(cache_fade.to_json(fade)) })
-  store.write(
-    store,
+  store.run(
+    db,
     "UPDATE sessions SET usage_model=?,usage_recorded_at=?,usage_prompt_tokens=?,usage_completion_tokens=?,usage_cached_prompt_tokens=?,usage_cache_creation_tokens=?,usage_cache_write_5m_tokens=?,usage_cache_write_1h_tokens=?,usage_reasoning_tokens=?,usage_cache=?,usage_cache_miss_tokens=?,usage_cache_drift_tokens=? WHERE id=?",
     [
       sqlight.text(model),

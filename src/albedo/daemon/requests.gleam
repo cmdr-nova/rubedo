@@ -391,18 +391,19 @@ fn values(call: Call) -> List(sqlight.Value) {
   ]
 }
 
-/// Attaches the transcript row a recorded call produced.
-pub fn attach(
-  database: store.Store,
+/// Attaches the transcript row a recorded call produced, in the transaction
+/// that commits that row.
+pub fn attach_in(
+  db: sqlight.Connection,
   session: String,
   row: Int,
   seq: Int,
 ) -> Result(Nil, String) {
-  store.write(
-    database,
-    "UPDATE provider_requests SET seq=? WHERE id=? AND session=?",
-    [sqlight.int(seq), sqlight.int(row), sqlight.text(session)],
-  )
+  store.run(db, "UPDATE provider_requests SET seq=? WHERE id=? AND session=?", [
+    sqlight.int(seq),
+    sqlight.int(row),
+    sqlight.text(session),
+  ])
 }
 
 /// One stored row, as the read path answers it.

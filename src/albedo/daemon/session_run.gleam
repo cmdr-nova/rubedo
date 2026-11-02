@@ -50,6 +50,7 @@ pub type Messages(message) {
       conversation.Stage,
       Option(Int),
       Option(conversation.ToolIdentity),
+      conversation.Follow,
       Subject(Result(#(Int, Option(Int)), String)),
     ) -> message,
     fits: fn(String, List(transcript.ImageFit), Subject(Result(Nil, String))) ->
@@ -58,7 +59,6 @@ pub type Messages(message) {
       message,
     context: fn(String, context_snapshot.Snapshot, Bool, Subject(Nil)) ->
       message,
-    usage: fn(String, usage.Metadata, Subject(Result(Nil, String))) -> message,
     drain: fn(String, Subject(Result(List(types.Input), String))) -> message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
@@ -220,14 +220,16 @@ pub fn commit_fn(
   conversation.Stage,
   Option(Int),
   Option(conversation.ToolIdentity),
+  conversation.Follow,
 ) -> Result(#(Int, Option(Int)), String) {
-  fn(inputs, stage, thought_ms, tool) {
+  fn(inputs, stage, thought_ms, tool, follow) {
     confirm(owner, "commit", waiting: timeout, sending: messages.commit(
       run_id,
       inputs,
       stage,
       thought_ms,
       tool,
+      follow,
       _,
     ))
   }
@@ -258,21 +260,6 @@ fn fits_fn(
     confirm(owner, "image fit", waiting: timeout, sending: messages.fits(
       run_id,
       fits,
-      _,
-    ))
-  }
-}
-
-pub fn usage_fn(
-  owner: Subject(message),
-  run_id: String,
-  messages: Messages(message),
-  waiting timeout: Int,
-) -> fn(usage.Metadata) -> Result(Nil, String) {
-  fn(metadata) {
-    confirm(owner, "usage", waiting: timeout, sending: messages.usage(
-      run_id,
-      metadata,
       _,
     ))
   }
@@ -513,7 +500,6 @@ pub fn start(
         // the session actor stalls; leave the message queued after the bound.
         report(owner, messages.context(run_id, snapshot, compacted, _))
       },
-      usage_fn(owner, run_id, messages, waiting: 10_000),
       drain_fn(owner, run_id, messages, waiting: 10_000),
       fn(head) { report(owner, messages.pin(run_id, head, _)) },
       fn(call) { report(owner, messages.sent(run_id, call, _)) },

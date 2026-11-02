@@ -69,6 +69,7 @@ pub fn commit(
           thought_ms,
           run.id,
           None,
+          conversation.no_follow,
         )
       {
         Error(error) -> #(state, Error(error))

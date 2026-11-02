@@ -310,6 +310,7 @@ pub type Message {
     conversation.Stage,
     Option(Int),
     Option(conversation.ToolIdentity),
+    conversation.Follow,
     Subject(Result(#(Int, Option(Int)), String)),
   )
   CommitFits(String, List(transcript.ImageFit), Subject(Result(Nil, String)))
@@ -317,7 +318,6 @@ pub type Message {
   /// the turn goes on from that output.
   Salvage(String, String, Subject(Result(List(types.Input), String)))
   RecordContext(String, context_snapshot.Snapshot, Bool, Subject(Nil))
-  RecordUsage(String, usage.Metadata, Subject(Result(Nil, String)))
   ReportPin(String, Option(Int), Subject(Nil))
   /// The worker's turn call succeeded; the session's extensions hear it.
   /// Fire-and-forget, like the pin report.
@@ -2142,7 +2142,7 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
-    Commit(id, inputs, stage, thought_ms, tool, reply) ->
+    Commit(id, inputs, stage, thought_ms, tool, follow, reply) ->
       case turn.owner(state.activity, id) {
         Some(_) -> {
           // Completed tool results are saved even when cancellation was requested.
@@ -2156,6 +2156,7 @@ fn handle(
               thought_ms,
               id,
               tool,
+              follow,
             )
           case written {
             Ok(#(timestamp, _)) ->
@@ -2168,7 +2169,8 @@ fn handle(
                   inputs,
                   timestamp,
                   thought_ms,
-                ),
+                )
+                  |> remember_usage(follow.usage),
                 reply,
                 written,
               )
@@ -2390,32 +2392,6 @@ fn handle(
       let #(state, snapshot) = context_read(state)
       answer(state, reply, snapshot)
     }
-    RecordUsage(id, metadata, reply) ->
-      case turn.owner(state.activity, id) {
-        Some(_) -> {
-          let written =
-            conversation.record_usage(
-              runtime.ledger(state.host),
-              state.info.id,
-              metadata,
-            )
-          case written {
-            Ok(_) ->
-              answer(
-                session_state.State(
-                  ..state,
-                  latest_usage: Some(metadata),
-                  context: context_snapshot.with_usage(state.context, metadata),
-                )
-                  |> session_state.emit(view.Usage(metadata)),
-                reply,
-                written,
-              )
-            Error(_) -> answer(state, reply, written)
-          }
-        }
-        _ -> answer(state, reply, Error("stale run"))
-      }
     Finished(id, outcome) ->
       case turn.owner(state.activity, id) {
         Some(run) -> finish_run(state, run, outcome)
@@ -4954,6 +4930,23 @@ fn start_worker(
   |> session_state.announce
 }
 
+/// Usage a committed model response carried becomes the session's latest.
+fn remember_usage(
+  state: session_state.State(Message),
+  metadata: Option(usage.Metadata),
+) -> session_state.State(Message) {
+  case metadata {
+    None -> state
+    Some(metadata) ->
+      session_state.State(
+        ..state,
+        latest_usage: Some(metadata),
+        context: context_snapshot.with_usage(state.context, metadata),
+      )
+      |> session_state.emit(view.Usage(metadata))
+  }
+}
+
 /// The messages a run's worker sends this actor.
 fn run_messages() -> session_run.Messages(Message) {
   session_run.Messages(
@@ -4966,7 +4959,6 @@ fn run_messages() -> session_run.Messages(Message) {
     CommitFits,
     Salvage,
     RecordContext,
-    RecordUsage,
     DrainSteering,
     ReportPin,
     ReportSent,

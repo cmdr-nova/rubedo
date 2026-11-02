@@ -5,7 +5,6 @@ import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/session_run
 import albedo/daemon/turn
-import albedo/daemon/usage
 import albedo/harness/extension
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
@@ -38,11 +37,10 @@ fn messages() -> session_run.Messages(Owner) {
     tool_progress_running: fn(_, _, _, _, _, _, reply) { Progress(reply) },
     tool_progress_reset: fn(_, _, _) { Unused },
     tool_progress_finish: fn(_, _, _) { Unused },
-    commit: fn(_, _, _, _, _, reply) { Commit(reply) },
+    commit: fn(_, _, _, _, _, _, reply) { Commit(reply) },
     fits: fn(_, _, _) { Unused },
     salvage: fn(_, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
-    usage: fn(_, _, _) { Unused },
     drain: fn(_, _) { Unused },
     pin: fn(_, _, _) { Unused },
     sent: fn(_, _, _) { Unused },
@@ -123,6 +121,7 @@ fn commit(owner: Subject(Owner)) -> Result(#(Int, option.Option(Int)), String) {
     conversation.Tool,
     None,
     None,
+    conversation.no_follow,
   )
 }
 
@@ -130,15 +129,6 @@ pub fn a_dead_owner_ends_the_turn_instead_of_the_worker_test() -> Nil {
   let dies = fn() { server(fn(_) { actor.stop() }) }
   commit(dies())
   |> should.equal(Error("commit unconfirmed: the session stopped"))
-  session_run.usage_fn(dies(), "run", messages(), waiting: 20)(usage.Metadata(
-    "model",
-    0,
-    None,
-    None,
-    None,
-    None,
-  ))
-  |> should.equal(Error("usage unconfirmed: the session stopped"))
   session_run.drain_fn(dies(), "run", messages(), waiting: 20)()
   |> should.equal(Error("steering unconfirmed: the session stopped"))
 }
