@@ -385,7 +385,7 @@ start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, To
               python => Python, bridge => Bridge, cwd => Cwd, remote => Remote, spare => Spare,
               modules => Modules, run_dir => RunDir, kernel => Kernel, token => Token,
               observation_table => ObservationTable,
-              grace => Grace, in => 0, acked => 0, kack => 0, out => OutSeq,
+              grace => Grace, in => 0, acked => 0, kack => 0, kdropped => 0, out => OutSeq,
               calls => #{}, stopping => #{}, asking => #{}, bundle => none, kernel_bundle => none, retries => 0, flush => none, give_up => none, stale => none},
         Mode = case Fresh of true -> start; false -> attach end,
         case open_bridge(S, Mode) of
@@ -1190,9 +1190,10 @@ wire(Data, S) ->
         _ -> invalid
     end.
 
-%% The kernel has everything up to Ack: drop it from the durable outbox.
+%% The kernel has everything up to Ack. The next frame the outbox saves drops
+%% those from it in the same commit; until then they would only be resent,
+%% and the kernel drops frames it has seen.
 acknowledged(#{<<"ack">> := Ack}, S = #{kack := Seen}) when is_integer(Ack), Ack > Seen ->
-    link_ack(S, Ack),
     S#{kack => Ack};
 acknowledged(_, S) -> S.
 
@@ -1365,7 +1366,7 @@ host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
                               <<",\"value\":">>, Reply, <<"}">>]),
     link_reply(S, Id, Seq, Frame),
     write_envelope(S, Seq, Frame),
-    S#{calls => maps:remove(Id, Calls), out => Seq, acked => maps:get(in, S)}.
+    S#{calls => maps:remove(Id, Calls), out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}.
 
 %% One host call's reply, with the fixed fallback when the host itself fails to answer.
 host_call(Host, Method, Args) ->
@@ -1424,7 +1425,7 @@ send_encoded(Frame, S = #{out := Out}) ->
     Seq = Out + 1,
     link_persist(S, Seq, Frame),
     write_envelope(S, Seq, Frame),
-    S#{out => Seq, acked => maps:get(in, S)}.
+    S#{out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}.
 
 write_envelope(S = #{in := In}, Seq, Frame) ->
     write(S, [<<"{\"seq\":">>, integer_to_binary(Seq), <<",\"ack\":">>, integer_to_binary(In),
@@ -1468,7 +1469,7 @@ remove_stop_caller(Caller, S) ->
 %% The Gleam link: the durable outbox and host-call ledger. A storage failure
 %% is logged and never stops the kernel; the frame still goes out. Once the
 %% store is gone (its owner died) there is nothing left to record.
-link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame) -> guarded(S, fun() -> Persist(Seq, Frame) end).
+link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame) -> guarded(S, fun() -> Persist(Seq, Frame, undropped(S)) end).
 link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
 link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _}}) ->
     case guarded(S, Pending) of Frames when is_list(Frames) -> Frames; _ -> [] end.
@@ -1477,7 +1478,10 @@ link_call(S = #{link := {link, _, _, _, Call, _, _, _, _, _}}, Id) ->
         State when State =:= fresh; State =:= answered; State =:= unknown -> State;
         _ -> fresh
     end.
-link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame) end).
+link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame, undropped(S)) end).
+%% The acknowledgment the outbox has not applied yet, or 0.
+undropped(#{kack := Ack, kdropped := Dropped}) when Ack > Dropped -> Ack;
+undropped(_) -> 0.
 link_record(S = #{link := {link, _, _, _, _, _, Record, _, _, _}}, Fields) ->
     guarded(S, fun() -> Record(maps:filter(fun(_, V) -> V =/= nil end, Fields)) end).
 link_forget(S = #{link := {link, _, _, _, _, _, _, Forget, _, _}}) -> guarded(S, Forget).

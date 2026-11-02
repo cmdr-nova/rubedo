@@ -17,6 +17,7 @@
 import albedo/clock
 import albedo/daemon/store
 import albedo/harness/settings
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -65,11 +66,13 @@ pub type CallState {
 /// The callbacks the erlang port owner persists through, bound to one kernel.
 pub type Link {
   Link(
-    persist: fn(Int, String) -> Nil,
+    /// Saves a frame before it is sent, and drops what the kernel has
+    /// acknowledged up to the given seq (0 for nothing) in the same commit.
+    persist: fn(Int, String, Int) -> Nil,
     ack: fn(Int) -> Nil,
     pending: fn() -> List(#(Int, String)),
     call: fn(String) -> CallState,
-    reply: fn(String, Int, String) -> Nil,
+    reply: fn(String, Int, String, Int) -> Nil,
     record: fn(Dynamic) -> Nil,
     forget: fn() -> Result(Nil, String),
     own: fn(String) -> Nil,
@@ -678,11 +681,15 @@ pub fn forget_orphan(
 /// The callbacks for one recorded kernel.
 pub fn bind(storage: store.Store, record: Record) -> Link {
   Link(
-    persist: fn(seq, frame) { log(persist(storage, record, seq, frame)) },
+    persist: fn(seq, frame, acked) {
+      log(persist(storage, record, seq, frame, acked))
+    },
     ack: fn(upto) { log(ack(storage, record, upto)) },
     pending: fn() { pending(storage, record) },
     call: fn(id) { call(storage, record, id) },
-    reply: fn(id, seq, frame) { log(reply(storage, record, id, seq, frame)) },
+    reply: fn(id, seq, frame, acked) {
+      log(reply(storage, record, id, seq, frame, acked))
+    },
     record: fn(fields) { log(identify(storage, record, fields)) },
     forget: fn() { forget(storage, record) },
     own: fn(groups) { log(own(storage, record, groups)) },
@@ -749,9 +756,13 @@ pub fn persist(
   record: Record,
   seq: Int,
   frame: String,
+  acked: Int,
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
-    store.transaction(db, fn() { insert(db, record, seq, frame) })
+    store.transaction(db, fn() {
+      use _ <- result.try(forget_acked(db, record, acked))
+      insert(db, record, seq, frame)
+    })
   })
 }
 
@@ -763,24 +774,33 @@ pub fn ack(
   upto: Int,
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
-    store.transaction(db, fn() {
-      use _ <- result.try(
-        store.run(
-          db,
-          "DELETE FROM kernel_outbox WHERE session=? AND kernel=? AND seq<=?",
-          [
-            sqlight.text(record.session),
-            sqlight.text(record.kernel),
-            sqlight.int(upto),
-          ],
-        ),
-      )
-      store.run(db, "DELETE FROM kernel_calls WHERE kernel=? AND reply_seq<=?", [
+    store.transaction(db, fn() { forget_acked(db, record, upto) })
+  })
+}
+
+/// An acknowledgment needs no commit of its own: a frame kept past it is
+/// resent on the next attach, and the kernel drops frames it has seen.
+fn forget_acked(
+  db: sqlight.Connection,
+  record: Record,
+  upto: Int,
+) -> Result(Nil, String) {
+  use <- bool.guard(upto <= 0, Ok(Nil))
+  use _ <- result.try(
+    store.run(
+      db,
+      "DELETE FROM kernel_outbox WHERE session=? AND kernel=? AND seq<=?",
+      [
+        sqlight.text(record.session),
         sqlight.text(record.kernel),
         sqlight.int(upto),
-      ])
-    })
-  })
+      ],
+    ),
+  )
+  store.run(db, "DELETE FROM kernel_calls WHERE kernel=? AND reply_seq<=?", [
+    sqlight.text(record.kernel),
+    sqlight.int(upto),
+  ])
 }
 
 /// Unacknowledged frames, oldest first.
@@ -837,9 +857,11 @@ pub fn reply(
   id: String,
   seq: Int,
   frame: String,
+  acked: Int,
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
+      use _ <- result.try(forget_acked(db, record, acked))
       use _ <- result.try(insert(db, record, seq, frame))
       store.run(
         db,
