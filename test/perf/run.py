@@ -43,6 +43,27 @@ def slope(points):
     )
 
 
+def robust_slope(points):
+    """Theil-Sen: the median of every pairwise slope. A binary a socket or
+    cache holds across one checkpoint moves BEAM memory 130 KB for that point
+    alone, which a least-squares slope over 20 points cannot ignore."""
+    return statistics.median(
+        (y2 - y1) / (x2 - x1)
+        for i, (x1, y1) in enumerate(points)
+        for x2, y2 in points[i + 1 :]
+        if x2 != x1
+    )
+
+
+def beam_kept(point):
+    """BEAM memory at a checkpoint without empty process heap space, which a
+    GC resizes in steps, and without binaries no process references
+    (albedo_perf_probe:heap_slack/0 and owned_binary/0)."""
+    beam = point["beam"]
+    unowned = beam["binary"] - beam.get("owned_binary", beam["binary"])
+    return beam["total"] - beam.get("heap_slack", 0) - unowned
+
+
 def memory_metrics(run):
     checkpoints = run["checkpoints"]
     if not checkpoints:
@@ -62,6 +83,65 @@ def memory_metrics(run):
         if item["kind"] in ("kernel", "forked")
     )
     return result
+
+
+# SQLite copies WAL frames into the database at checkpoints, which a timer
+# starts: how often a page is copied depends on when. Every other file's bytes
+# follow from what the daemon wrote.
+DATABASE = "home/albedo.sqlite"
+
+
+def appended(point):
+    """Bytes write calls gave every file but the database, by a checkpoint."""
+    return sum(
+        size for path, size in point["written_files"].items() if path != DATABASE
+    )
+
+
+def write_window(name, run):
+    """The checkpoints a scenario's writes are counted between: long after
+    warm-up, idle over its hour, any other from boot to the end."""
+    points = run["checkpoints"]
+    if name == "long":
+        first = next(
+            p for p in points if (p["label"], p["count"]) == ("turn", WARMUP_TURNS)
+        )
+    elif name == "idle":
+        first = next(p for p in points if p["label"] == "idle")
+    else:
+        first = points[0]
+    return first, points[-1]
+
+
+def written_files(first, last):
+    """Bytes written per file between two checkpoints."""
+    changes = {
+        path: size - first["written_files"].get(path, 0)
+        for path, size in last["written_files"].items()
+    }
+    return {path: size for path, size in changes.items() if size}
+
+
+def write_report(name, runs):
+    """What the tree wrote over the scenario's window, and to which files
+    (each file's median over the runs, largest first)."""
+    windows = [write_window(name, run) for run in runs]
+    files = [written_files(first, last) for first, last in windows]
+    paths = {path for row in files for path in row}
+    medians = {
+        path: statistics.median(row.get(path, 0) for row in files) for path in paths
+    }
+    return {
+        "from": [windows[0][0]["label"], windows[0][0]["count"]],
+        "written": summary(
+            [
+                last["writes"]["written"] - first["writes"]["written"]
+                for first, last in windows
+            ]
+        ),
+        "boot": summary([run["checkpoints"][0]["writes"]["written"] for run in runs]),
+        "files": dict(sorted(medians.items(), key=lambda item: -item[1])),
+    }
 
 
 def aggregate(name, runs):
@@ -89,7 +169,7 @@ def warmup_retained(runs):
     return {
         "turns": WARMUP_TURNS,
         "tree_uss": summary([change(run, lambda p: p["tree_uss"]) for run in runs]),
-        "beam": summary([change(run, lambda p: p["beam"]["total"]) for run in runs]),
+        "beam": summary([change(run, beam_kept) for run in runs]),
     }
 
 
@@ -164,12 +244,14 @@ def derived(runs, mode):
         for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
 
             def value(point):
-                return point["beam"]["total"] if field == "beam" else point[field]
+                return beam_kept(point) if field == "beam" else point[field]
+
+            fit = robust_slope if field == "beam" else slope
 
             add(
                 "idle_session_" + label,
                 [
-                    slope(
+                    fit(
                         [
                             (point["count"], value(point))
                             for point in run["checkpoints"]
@@ -182,7 +264,7 @@ def derived(runs, mode):
             add(
                 "retained_turn_" + label,
                 [
-                    slope(
+                    fit(
                         [
                             (point["count"], value(point))
                             for point in run["checkpoints"]
@@ -203,6 +285,48 @@ def derived(runs, mode):
                     if "peak_tree_uss" in turn
                 )
                 for i in range(len(runs["long"]))
+            ],
+        )
+    if runs["boot"][0]["checkpoints"]:
+        add(
+            "disk_written_boot",
+            [run["checkpoints"][0]["writes"]["written"] for run in runs["boot"]],
+        )
+        # A median, not a slope: a turn that lands on a WAL checkpoint, or
+        # rewrites pages still dirty from the last one, is lumpy.
+        add(
+            "disk_written_per_turn",
+            [
+                statistics.median(
+                    turn["written"]
+                    for turn in run["turns"]
+                    if turn["turn"] > WARMUP_TURNS
+                )
+                for run in runs["long"]
+            ],
+        )
+        add(
+            "disk_appended_per_turn",
+            [
+                (appended(last) - appended(first)) / (last["count"] - first["count"])
+                for first, last in (
+                    (
+                        next(
+                            p
+                            for p in run["checkpoints"]
+                            if (p["label"], p["count"]) == ("turn", WARMUP_TURNS)
+                        ),
+                        [p for p in run["checkpoints"] if p["label"] == "turn"][-1],
+                    )
+                    for run in runs["long"]
+                )
+            ],
+        )
+        add(
+            "disk_written_idle_hour",
+            [
+                last["writes"]["written"] - first["writes"]["written"]
+                for first, last in (write_window("idle", run) for run in runs["idle"])
             ],
         )
     add(
@@ -360,6 +484,8 @@ def main():
                 )
             if name == "pool" and args.mode == "replay" and raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["pool"] = pool_report(raw[name])
+            if raw[name][0]["checkpoints"]:
+                result["scenarios"][name]["writes"] = write_report(name, raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
         # A recording is not a measurement: slow live replies release kernels.

@@ -1,19 +1,26 @@
-"""Retained major-GC BEAM bytes and Linux tree PSS/USS, reusing density accounting."""
+"""Retained major-GC BEAM bytes, Linux tree PSS/USS reusing density accounting,
+and bytes the tree writes to storage."""
 
 from __future__ import annotations
 
+import ctypes
+import functools
 import json
+import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from typing import Any
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/manual"))
-from manual.agent_density import processes  # noqa: E402
+from manual.agent_density import linux_home, processes  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
 
@@ -42,6 +49,195 @@ def tree(app):
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
         )
     return items
+
+
+LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+@functools.cache
+def write_shim():
+    """writes_shim.c built once per run, for LD_PRELOAD."""
+    directory = Path(tempfile.mkdtemp(prefix="albedo-perf-shim-"))
+    library = directory / "writes_shim.so"
+    subprocess.run(
+        [
+            "cc",
+            "-shared",
+            "-fPIC",
+            "-O2",
+            "-o",
+            str(library),
+            str(Path(__file__).with_name("writes_shim.c")),
+            "-ldl",
+        ],
+        check=True,
+    )
+    return library
+
+
+def proc_io(pid):
+    """A process's /proc/<pid>/io counters, or None once it is gone or while
+    it is unreadable (mid-exec of a program with other credentials); its
+    bytes reach its parent when it is reaped."""
+    try:
+        lines = Path(f"/proc/{pid}/io").read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return None
+    return {key: int(value) for key, value in (line.split(": ") for line in lines)}
+
+
+# Long runs of digits or hex (session ids, pids, temp-file suffixes) differ
+# between runs; a path keeps its shape so runs aggregate by file.
+VARYING = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-fA-F]{8,}|[0-9]{4,}"
+)
+
+
+class Writes:
+    """Bytes the daemon's process tree writes to storage, and to which files.
+
+    The total is /proc/<pid>/io write_bytes less cancelled_write_bytes (pages
+    dirtied, then truncated before writeback), summed over the daemon, its
+    descendants and the helpers that name themselves albedo-* with this home.
+    A reaped child's counters move into its parent's, so a process that exits
+    under a measured parent stays counted there; one reparented outside the
+    tree (a fork whose zygote exited) keeps its last sampled value.
+
+    The by-file breakdown comes from writes_shim.c, preloaded into the tree:
+    bytes each write call returned, per file. It counts calls, not pages, and
+    misses writes through shared mappings and stdio, so it names files rather
+    than adding up to the total."""
+
+    SLOT = struct.Struct("=QQQQQ216s")
+    SLOTS = 2048
+
+    def __init__(self):
+        # tmpfs: the table is written through a shared mapping, which on a
+        # disk-backed file would count as the tree's own writes.
+        handle, name = tempfile.mkstemp(
+            prefix="albedo-perf-writes-",
+            dir="/dev/shm" if Path("/dev/shm").is_dir() else None,
+        )
+        os.ftruncate(handle, self.SLOT.size * self.SLOTS)
+        os.close(handle)
+        self.table = Path(name)
+        self.env = {"LD_PRELOAD": str(write_shim()), "ALBEDO_PERF_WRITES": name}
+        # The fixture, once attach() has a booted daemon to count.
+        self.app: Any = None
+        self.seen = {}
+        self.departed = {"write_bytes": 0, "cancelled_write_bytes": 0}
+        self.lock = threading.Lock()
+
+    def attach(self, app):
+        """Start counting for a booted daemon whose home accounts writes."""
+        self.app = app
+        calibration = app.root / "write-calibration"
+        before = proc_io("self")
+        with open(calibration, "wb") as handle:
+            handle.write(os.urandom(1 << 18))
+            os.fsync(handle.fileno())
+        after = proc_io("self")
+        calibration.unlink()
+        if (
+            not before
+            or not after
+            or after["write_bytes"] - before["write_bytes"] < 1 << 18
+        ):
+            raise RuntimeError(
+                f"{app.root} does not account written bytes (tmpfs?); "
+                "disk writes need a disk-backed TMPDIR"
+            )
+        self.sample()
+
+    def ours(self):
+        """Pid to parent pid for every process of the measured tree."""
+        parents, names = {}, {}
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = Path(f"/proc/{entry.name}/stat").read_text()
+            except OSError:
+                continue
+            head, tail = stat.rsplit(")", 1)
+            parents[int(entry.name)] = int(tail.split()[1])
+            names[int(entry.name)] = head.split("(", 1)[1]
+        roots = {self.app.connection["pid"]}
+        roots.update(
+            pid
+            for pid, name in names.items()
+            if name.startswith("albedo-") and linux_home(pid) == str(self.app.home)
+        )
+        children = {}
+        for pid, parent in parents.items():
+            children.setdefault(parent, []).append(pid)
+        found, frontier = set(), list(roots)
+        while frontier:
+            pid = frontier.pop()
+            if pid in found or pid not in parents:
+                continue
+            found.add(pid)
+            frontier.extend(children.get(pid, []))
+        return {pid: parents[pid] for pid in found}
+
+    def sample(self):
+        with self.lock:
+            current = {}
+            for pid, parent in self.ours().items():
+                counters = proc_io(pid)
+                if counters is not None:
+                    current[pid] = (parent, counters)
+            for pid, (parent, counters) in self.seen.items():
+                # Reaped by a measured parent: already in that parent's counters.
+                if pid not in current and parent not in current:
+                    for key in self.departed:
+                        self.departed[key] += counters[key]
+            self.seen = current
+            totals = dict(self.departed)
+            for _, counters in current.values():
+                for key in totals:
+                    totals[key] += counters[key]
+            totals["written"] = totals["write_bytes"] - totals["cancelled_write_bytes"]
+            return totals
+
+    def files(self):
+        """Bytes written per file, by path relative to the fixture root."""
+        app = self.app
+        inodes = {}
+        for directory, _, names in os.walk(app.root):
+            for name in names:
+                path = Path(directory, name)
+                try:
+                    info = path.lstat()
+                except OSError:
+                    continue
+                inodes[(info.st_dev, info.st_ino)] = path
+        data = self.table.read_bytes()
+        result = {}
+        for offset in range(0, len(data), self.SLOT.size):
+            key, size, _, device, inode, raw = self.SLOT.unpack_from(data, offset)
+            if not key or not size:
+                continue
+            path = inodes.get((device, inode)) or Path(
+                raw.split(b"\0", 1)[0].decode(errors="replace")
+            )
+            if path.is_relative_to(app.root):
+                path = path.relative_to(app.root)
+            name = VARYING.sub("*", str(path))
+            result[name] = result.get(name, 0) + size
+        return result
+
+    def flush(self):
+        """Write back the home filesystem's dirty pages (syncfs)."""
+        handle = os.open(self.app.home, os.O_RDONLY)
+        try:
+            if LIBC.syncfs(handle) != 0:
+                raise OSError(ctypes.get_errno(), "syncfs")
+        finally:
+            os.close(handle)
+
+    def close(self):
+        self.table.unlink(missing_ok=True)
 
 
 class Probe:
@@ -115,8 +311,10 @@ class Probe:
 
 
 class Measurement:
-    def __init__(self, app):
+    def __init__(self, app, writes):
         self.app = app
+        self.writes = writes
+        writes.attach(app)
         self.probe = Probe(app)
         self.probe.call_json("start")
         self.peak_pss = 0
@@ -127,6 +325,19 @@ class Measurement:
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.sample, daemon=True)
         self.thread.start()
+        # Its own thread: a /proc scan takes long enough to thin the memory
+        # sampler's peaks.
+        self.write_thread = threading.Thread(target=self.sample_writes, daemon=True)
+        self.write_thread.start()
+
+    def sample_writes(self):
+        # Often enough to see a reparented helper before it exits.
+        while not self.done.wait(0.5):
+            try:
+                self.writes.sample()
+            except Exception as error:
+                self.errors.append(str(error))
+                return
 
     def sample(self):
         while not self.done.is_set():
@@ -152,6 +363,8 @@ class Measurement:
         time.sleep(0.3)
         snapshot = self.probe.call_json("snapshot")
         snapshot["processes"] = tree(self.app)
+        snapshot["writes"] = self.writes.sample()
+        snapshot["written_files"] = self.writes.files()
         snapshot["tree_pss"] = sum(item["pss"] for item in snapshot["processes"])
         snapshot["tree_uss"] = sum(item["uss"] for item in snapshot["processes"])
         by_pid = {item["pid"]: item for item in snapshot["processes"]}
@@ -162,6 +375,13 @@ class Measurement:
                 "kernel_uss"
             ] = by_pid[pid]["uss"]
         return snapshot
+
+    def written(self):
+        """Bytes the tree has written so far, net of cancelled writes."""
+        return self.writes.sample()["written"]
+
+    def flush(self):
+        self.writes.flush()
 
     def kernels(self):
         """Held session kernels by session id, and the tree's processes."""
@@ -182,6 +402,7 @@ class Measurement:
     def close(self):
         self.done.set()
         self.thread.join()
+        self.write_thread.join()
         self.probe.call_json("stop")
         self.probe.close()
         if self.errors:

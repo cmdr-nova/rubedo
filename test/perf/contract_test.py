@@ -48,6 +48,18 @@ class PerformanceContract(unittest.TestCase):
             "fail",
         )
 
+    def test_disk_regression_ignores_the_percentage_share(self):
+        budgets = {
+            "metrics": {"cost": {"ceiling": 600_000, "floor": 6_000, "kind": "disk"}}
+        }
+        baseline = self.result(446_000, 1_000)
+        self.assertEqual(
+            compare(self.result(451_000), baseline, budgets)["verdict"], "pass"
+        )
+        self.assertEqual(
+            compare(self.result(457_000), baseline, budgets)["verdict"], "fail"
+        )
+
     def test_rejects_credentials_split_across_sse_deltas_without_replacing_output(self):
         secret = "private-value-for-this-test"
         scanner = SecretScanner(extra=[secret])

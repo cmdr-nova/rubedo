@@ -95,6 +95,17 @@ def pool_report(pool):
     return {"warmPss": median(pool.get("warm_pss")), **kernels}
 
 
+def writes_report(writes):
+    """What a scenario wrote over its window, and its ten largest files."""
+    if not writes:
+        return None
+    return {
+        "from": writes["from"],
+        "written": median(writes["written"]),
+        "files": list(writes["files"].items())[:10],
+    }
+
+
 def timeline(scenario):
     """What the scenario charts draw: settled memory and per-request bytes."""
     observation = median_observation(scenario)
@@ -122,6 +133,7 @@ def timeline(scenario):
         "memory": {m: v["median"] for m, v in scenario.get("memory", {}).items()},
         "wallMs": scenario.get("wall_ms", {}).get("median"),
         "pool": pool_report(scenario.get("pool")),
+        "writes": writes_report(scenario.get("writes")),
         "runs": scenario.get("runs"),
     }
 

@@ -405,6 +405,29 @@ details td:nth-child(n + 2) {
 details td:last-child {
   color: var(--faint);
 }
+table.files {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+table.files td {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+table.files td:first-child {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+table.files td:last-child {
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  padding-left: 12px;
+}
 .tabs {
   display: flex;
   flex-wrap: wrap;

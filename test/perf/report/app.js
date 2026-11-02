@@ -66,12 +66,24 @@
       "Kernel pool at rest",
       "pre-started kernels waiting: zygote and spares",
     ],
+    [
+      "disk_written_per_turn",
+      "Written per turn",
+      "bytes the daemon and its kernels write to disk each long-conversation turn",
+    ],
+    [
+      "disk_written_idle_hour",
+      "Written per idle hour",
+      "what a resting daemon with three sessions writes to disk in an hour",
+    ],
   ];
   const NAMES = Object.fromEntries([
     ...TILES.map(([key, name]) => [key, name]),
     ["idle_session_beam", "BEAM memory per idle session"],
     ["retained_turn_tree_uss", "Process memory per turn"],
     ["request_bytes_slope", "Request growth per turn"],
+    ["disk_written_boot", "Written at boot"],
+    ["disk_appended_per_turn", "Appended per turn, without checkpoints"],
   ]);
 
   const SCENARIOS = {
@@ -94,6 +106,10 @@
     pool: [
       "Kernel pool",
       "warm pool, then a session's first kernel and an adopted one",
+    ],
+    idle: [
+      "Idle hour",
+      "3 sessions, one holding a kernel, left alone for an hour of 60× timers",
     ],
   };
 
@@ -301,6 +317,16 @@
           notes.append(warm);
         }
         if (notes.childElementCount) tile.append(notes);
+      }
+      const appended = run.gated.disk_appended_per_turn;
+      if (key === "disk_written_per_turn" && appended) {
+        const line = el(
+          "p",
+          "secondary",
+          `${size(appended.value)} by write calls, without checkpoints`,
+        );
+        line.title = `${exact(appended.value)} per turn to every file but the database, which checkpoints copy into on a timer`;
+        tile.append(line);
       }
       if (metric.budget) {
         const used = Math.min(1, metric.value / metric.budget);
@@ -531,6 +557,9 @@
       }
       if (scenario.wire.provider_sent)
         factRows.push(["sent to model", size(scenario.wire.provider_sent)]);
+      const writes = scenario.writes;
+      if (writes?.written != null)
+        factRows.push(["written to disk", size(writes.written)]);
       if (scenario.wallMs)
         factRows.push(["took", `${(scenario.wallMs / 1000).toFixed(1)} s`]);
       for (const [label, value] of factRows)
@@ -591,6 +620,30 @@
             ],
           }),
         );
+      }
+
+      if (writes?.files.length) {
+        const [label, count] = writes.from;
+        const since =
+          name === "long"
+            ? `after turn ${count}`
+            : name === "idle"
+              ? "over the hour"
+              : label === "empty"
+                ? "after boot"
+                : `from ${label}`;
+        card.append(
+          el("p", "plot-title", `Written to disk by file, ${since}`),
+        );
+        const files = el("table", "files");
+        for (const [path, bytes] of writes.files) {
+          const tr = files.insertRow();
+          tr.insertCell().textContent = path;
+          const cell = tr.insertCell();
+          cell.textContent = size(bytes);
+          cell.title = exact(bytes);
+        }
+        card.append(files);
       }
 
       const details = el("details");

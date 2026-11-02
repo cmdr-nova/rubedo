@@ -40,6 +40,10 @@ def compare(result, baseline=None, budgets=None):
         elif old is not None and previous is not None:
             if rule["kind"] == "bytes":
                 tolerance = abs(previous) * 0.01
+            elif rule["kind"] == "disk":
+                # Page counts, not allocator steps: no 5% share, or 10 KB more
+                # per 450 KB turn would pass.
+                tolerance = max(old["noise"] * 3, rule["floor"])
             else:
                 # The baseline's noise, not this run's: the deliberate leak
                 # raised per-turn BEAM MAD from 1.5 KB to 11 KB, which would

@@ -15,10 +15,20 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/e2e"))
 import harness  # noqa: E402
 from harness import Albedo, Daemon, operation_id  # noqa: E402
-from measurement import Measurement  # noqa: E402
+from measurement import Measurement, Writes  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
 
-NAMES = ("boot", "chat", "coding", "long", "fan-out", "agents", "kernel", "pool")
+NAMES = (
+    "boot",
+    "chat",
+    "coding",
+    "long",
+    "fan-out",
+    "agents",
+    "kernel",
+    "pool",
+    "idle",
+)
 # long fills one-time caches (the SQLite writer page cache) for this many turns
 # before the gated per-turn slope starts; LONG_TURNS - WARMUP_TURNS are gated.
 WARMUP_TURNS = 20
@@ -52,6 +62,12 @@ KERNEL_WORK = (
 # reply, and puts a run's waits at about half a minute.
 POOL_TIME_SCALE = "6"
 POOL_WAIT_SECONDS = 60
+# idle leaves a daemon with three sessions (one never used, one after a text
+# turn, one holding a kernel) alone for an hour of its timers: sweeps,
+# maintenance, kernel release and the pool's cool-down fire as they would in
+# an hour. Deadlines compared against the wall clock (session unload after an
+# hour) do not.
+IDLE_TIME_SCALE = 60
 
 
 # After warm-up, long and kernel measure every MEASURE_EVERY-th turn: a slope
@@ -148,11 +164,16 @@ def run_scenario(
     )
     daemon = Daemon("perf-" + name)
     cleanup = ExitStack()
+    writes = None
+    if sys.platform == "linux":
+        writes = Writes()
+        cleanup.callback(writes.close)
     cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
     cleanup.callback(daemon.shutdown)
     meter = api = None
     checkpoints, turns, wire, requests = [], [], {}, []
     pool_sessions = {}
+    idle = {}
     started = time.monotonic()
 
     def prepare(app):
@@ -178,6 +199,10 @@ def run_scenario(
         )
         if name == "pool":
             app.env["ALBEDO_TEST_TIME_SCALE"] = POOL_TIME_SCALE
+        if name == "idle":
+            app.env["ALBEDO_TEST_TIME_SCALE"] = str(IDLE_TIME_SCALE)
+        if writes:
+            app.env.update(writes.env)
         if executable:
             app.env["ALBEDO_DAEMON"] = executable
         if cli:
@@ -193,6 +218,14 @@ def run_scenario(
         (a full GC before and after, and the peak between) only when measured."""
         measure = measure and meter is not None
         before_wire = recording.proxy.totals()
+        # In long, whose writes are gated, pages a turn dirties are written
+        # back before the next one, as they would be between a person's
+        # turns. A flush can take seconds on a busy disk, longer than the
+        # pool's scaled kernel release, so the other scenarios skip it.
+        flushed = meter if name == "long" else None
+        if flushed:
+            flushed.flush()
+        before_written = meter.written() if meter else None
         recording.turn = ordinal
         retained = meter.retained() if measure and meter else None
         if measure and meter:
@@ -204,6 +237,10 @@ def run_scenario(
         peak = meter.peaks() if measure and meter else None
         client = measured_read(app, api, f"/sessions/{session}?tail=1")
         item = {"turn": ordinal, **delta, "client_received": client["received"]}
+        if flushed:
+            flushed.flush()
+        if meter:
+            item["written"] = meter.written() - before_written
         if measure:
             assert peak is not None and retained is not None
             item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
@@ -230,7 +267,8 @@ def run_scenario(
             ) as app,
         ):
             if sys.platform == "linux":
-                meter = Measurement(app)
+                assert writes is not None
+                meter = Measurement(app, writes)
                 cleanup.callback(meter.close)
             elif not record:
                 raise RuntimeError(
@@ -378,16 +416,58 @@ def run_scenario(
                     )
                     checkpoint("rest", 3)
                 pool_sessions.update(first=first, second=second)
+            elif name == "idle":
+                app.session()
+                turn(app.session(), f"Turn 1. {SHORT}", 1)
+                kept = app.session()
+                # Last, so its kernel is usually still held when the hour
+                # starts; a model wait over 50 ms (3 s scaled) releases it
+                # sooner, so whether it was is reported, not required.
+                turn(kept, cell("print('cold')"), 2)
+                checkpoint("idle", 0)
+                idle["kernel_held"] = kept in checkpoints[-1]["kernels"]
+                if meter:
+                    # Kernel writeback is not scaled with the daemon's timers:
+                    # flushing every 30 scaled seconds writes a page rewritten
+                    # every 10 s as often as the kernel's 30 s dirty expiry
+                    # would, instead of letting 60x as many rewrites coalesce.
+                    # Written bytes every scaled minute say when it wrote.
+                    begun = time.monotonic()
+                    origin = checkpoints[-1]["writes"]["written"]
+                    timeline = []
+                    for step in range(1, 121):
+                        due = begun + step * 30 / IDLE_TIME_SCALE
+                        time.sleep(max(0, due - time.monotonic()))
+                        meter.flush()
+                        if step % 2 == 0:
+                            timeline.append(meter.written() - origin)
+                    idle.update(scale=IDLE_TIME_SCALE, timeline=timeline)
+                checkpoint("idle", 60)
             checkpoint("final", len(turns))
             provider_totals = recording.proxy.totals()
             provider_rows = [
                 row for row in recording.proxy.rows if row.get("method") == "POST"
             ]
+            # Replay serves one recorded response per proxied request, so the
+            # two must pair up. A live provider may refuse or drop a request
+            # the proxy still counted: keep what was answered, without byte
+            # counts that could belong to another request, and report how many
+            # requests the proxy saw beside provider_requests, the answered ones.
+            paired = len(provider_rows) == len(recording.requests)
+            if not paired and mode == "replay":
+                raise AssertionError(
+                    f"{len(provider_rows)} proxied requests, "
+                    f"{len(recording.requests)} answered"
+                )
+            unknown = {"sent": None, "received": None}
+            counts = provider_rows if paired else [unknown] * len(recording.requests)
             requests = [
                 {key: info[key] for key in ("turn", "prompt_tokens", "cached_tokens")}
-                | {key: counts[key] for key in ("sent", "received")}
-                for info, counts in zip(recording.requests, provider_rows, strict=True)
+                | {key: row[key] for key in ("sent", "received")}
+                for info, row in zip(recording.requests, counts, strict=True)
             ]
+            if not paired:
+                wire["proxied_requests"] = len(provider_rows)
             wire.update(
                 provider_sent=provider_totals["sent"],
                 provider_received=provider_totals["received"],
@@ -406,4 +486,5 @@ def run_scenario(
                 "wire": wire,
                 "requests": requests,
                 "pool_sessions": pool_sessions,
+                "idle": idle,
             }

@@ -26,7 +26,67 @@ snapshot() ->
     Sessions = [{Id, P} || P <- processes(),
         {albedo_session, Id} <- [proc_lib:get_label(P)]],
     Owned = maps:from_list([{Id, owned(P)} || {Id, P} <- Sessions]),
-    json:encode(#{beam => maps:from_list(erlang:memory()), sessions => Owned, kernels => held()}).
+    Beam = maps:from_list(erlang:memory()),
+    json:encode(#{beam => Beam#{heap_slack => heap_slack(), owned_binary => owned_binary()},
+                  sessions => Owned, kernels => held(), top => top(12)}).
+
+%% Bytes of the off-heap binaries some process references, each counted once.
+%% erlang:memory(binary) also counts binaries no process holds (kept by ETS
+%% or a NIF): in fan-out those grew in 130 KB steps at random sessions, while
+%% process-held binaries grew 95 KB with every session.
+owned_binary() ->
+    Refs = lists:usort(lists:append(
+        [[{Id, Size} || {Id, Size, _} <- Bins]
+         || P <- processes(), {binary, Bins} <- [process_info(P, binary)]])),
+    lists:sum([Size || {_, Size} <- Refs]).
+
+%% Bytes of process heap blocks that hold no data after the GC. A major GC
+%% sizes a heap to the next step of the heap-size table above its live data,
+%% so a process whose data sits near a step boundary flips between two heap
+%% sizes from one checkpoint to the next: the runtime actor moved 1.0 MB
+%% back and forth at sessions 17 to 20 of fan-out in every run.
+heap_slack() ->
+    Words = lists:sum([slack(P) || P <- processes()]),
+    Words * erlang:system_info(wordsize).
+
+slack(P) ->
+    case process_info(P, garbage_collection_info) of
+        {garbage_collection_info, Info} ->
+            Get = fun(Key) -> proplists:get_value(Key, Info, 0) end,
+            Get(heap_block_size) - Get(heap_size) - Get(stack_size)
+                + Get(old_heap_block_size) - Get(old_heap_size);
+        undefined -> 0
+    end.
+
+%% The largest processes after the GC, so a step in BEAM memory names its owner.
+top(N) ->
+    Sized = [{memory(P), P} || P <- processes()],
+    [#{name => name(P), memory => Bytes, binary => binary_bytes(P)}
+     || {Bytes, P} <- lists:sublist(lists:reverse(lists:sort(Sized)), N)].
+
+name(P) ->
+    try label(P) catch _:_ -> <<"exited">> end.
+
+label(P) ->
+    case process_info(P, registered_name) of
+        {registered_name, Name} -> atom_to_binary(Name);
+        _ ->
+            case proc_lib:get_label(P) of
+                undefined ->
+                    {M, F, A} = case proc_lib:initial_call(P) of
+                        false -> element(2, process_info(P, current_function));
+                        Call -> Call
+                    end,
+                    iolist_to_binary(io_lib:format("~s:~s/~p", [M, F, A]));
+                Label -> iolist_to_binary(io_lib:format("~0p", [Label]))
+            end
+    end.
+
+binary_bytes(P) ->
+    case process_info(P, binary) of
+        {binary, Refs} -> lists:sum([Size || {_, Size, _} <- Refs]);
+        undefined -> 0
+    end.
 
 %% Held session kernels by session id, without a GC.
 kernels() -> json:encode(held()).
