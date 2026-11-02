@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { ClientRequest } from 'node:http';
+import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -23,8 +23,7 @@ function daemonProxy({ port, token }: Endpoint, rewrite: (path: string) => strin
       };
       proxy.on('proxyReq', stripBrowserHeaders);
       proxy.on('proxyReqWs', (outgoing, incoming, socket) => {
-        const origin = incoming.headers.origin;
-        if (origin && origin !== `http://${incoming.headers.host}`) {
+        if (foreignOrigin(incoming)) {
           outgoing.destroy();
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;
@@ -34,6 +33,25 @@ function daemonProxy({ port, token }: Endpoint, rewrite: (path: string) => strin
       if (answer) proxy.on('proxyRes', (res) => Object.assign(res.headers, answer));
     },
   };
+}
+
+// The proxy drops Origin and adds the token, so it checks the origin first, as
+// `albedo web` does: a request a browser sent from any page but the dev
+// server's own (a sandboxed artifact's is "null") never reaches the daemon.
+function foreignOrigin(incoming: IncomingMessage): boolean {
+  const origin = incoming.headers.origin;
+  return !!origin && origin !== `http://${incoming.headers.host}`;
+}
+
+// Refuses an ordinary /api request from a foreign origin before it is proxied;
+// Vite stops at a response that has ended. An upgrade has no response here and
+// is refused in proxyReqWs. /frame/ is left open as `albedo web` leaves it: an
+// artifact's own requests come from its opaque origin, and the key in the path
+// is the capability.
+function refuseForeignOrigin(req: IncomingMessage, res: ServerResponse | undefined): string | undefined {
+  if (!res || !foreignOrigin(req)) return undefined;
+  res.writeHead(403, { 'content-type': 'text/plain' }).end('origin is not allowed');
+  return req.url;
 }
 
 // Artifact pages are sandboxed by the same headers `albedo web` sets on its
@@ -77,7 +95,7 @@ export default defineConfig(({ command }) => {
       allowedHosts: ownNames(),
       proxy: daemon
         ? {
-            '/api': daemonProxy(daemon, (path) => path.replace(/^\/api/, '')),
+            '/api': { ...daemonProxy(daemon, (path) => path.replace(/^\/api/, '')), bypass: refuseForeignOrigin },
             '/frame/': daemonProxy(daemon, (path) => path.replace(/^\/frame/, '/extensions/artifacts/frame'), FRAME_HEADERS),
           }
         : undefined,
