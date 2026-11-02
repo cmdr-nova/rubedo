@@ -8,7 +8,7 @@ import importlib
 import inspect
 import keyword
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from albedo_protocol import (
     Execute as Execute,
@@ -83,6 +83,15 @@ class Record(dict):
 
     def __await__(self):
         return _ready(self)
+
+
+def nested_record(value: Any) -> Any:
+    """Convert dictionaries inside lists and records to attribute-accessible records."""
+    if isinstance(value, dict):
+        return Record({key: nested_record(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return [nested_record(item) for item in value]
+    return value
 
 
 MAX_JOB_SECONDS = 86400  # a day: long builds fit, a deadline in ms does not

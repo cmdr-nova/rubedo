@@ -21,7 +21,7 @@ import tempfile
 import uuid
 from typing import Any, cast
 
-from albedo_api import PythonApi, Record, check_timeout
+from albedo_api import PythonApi, Record, check_timeout, nested_record as _record
 import albedo_trace
 from albedo_plugins import hook
 
@@ -50,14 +50,6 @@ class CuaError(RuntimeError):
 
     def to_dict(self) -> dict[str, Any]:
         return {"code": self.code, "message": str(self), **self.details}
-
-
-def _record(value: Any) -> Any:
-    if isinstance(value, dict):
-        return Record({key: _record(item) for key, item in value.items()})
-    if isinstance(value, list):
-        return [_record(item) for item in value]
-    return value
 
 
 class Observation(Record):
