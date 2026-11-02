@@ -134,16 +134,15 @@
   }
 
   /**
-   * Opens the diff client: beside the window, or over the phone's chat. A line
-   * of work about one file opens the checkout's changes there, as on the board.
+   * Opens the diff client on the turn's changes: beside the window, or over the
+   * phone's chat, with `path` in view when a line of work asked about one file.
    */
   function review(at: string, turnId: string, from: number, path?: string) {
     if (!inline) return boards.board?.openReview(sessionId, turnId, from, windowId, path);
     const jump = path ? { path, at: Date.now() } : undefined;
-    const scope: Scope = path ? 'uncommitted' : 'turn';
-    if (onopen) return onopen({ kind: 'review', turnId, from, scope, jump });
+    if (onopen) return onopen({ kind: 'review', turnId, from, scope: 'turn', jump });
     if (!shown) history.pushState({ ...history.state, sheet: 'changes' }, '');
-    shown = { at, turnId, from, scope, jump };
+    shown = { at, turnId, from, scope: 'turn', jump };
   }
 
   // The sheet is a page of its own to the browser: its back closes it, and

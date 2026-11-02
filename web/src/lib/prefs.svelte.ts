@@ -71,6 +71,8 @@ interface Saved {
   deskLeft: boolean;
   /** Whether windows have 24px title bars, a chat's chips moved under its composer. */
   compactBars: boolean;
+  /** Whether diffs and files wrap long lines instead of scrolling sideways. */
+  wrapCode: boolean;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
   text: Text;
@@ -113,7 +115,7 @@ export function readPalette(value: unknown, mode: Mode): Palette {
 }
 
 function load(): Saved {
-  const fallback: Saved = { theme: 'system', dots: true, canvasOnPhone: false, sidebarRight: false, deskLeft: false, compactBars: false, palettes: { ...DEFAULTS }, fonts: { ui: '', code: '' }, text: { ...TEXT_DEFAULTS } };
+  const fallback: Saved = { theme: 'system', dots: true, canvasOnPhone: false, sidebarRight: false, deskLeft: false, compactBars: false, wrapCode: false, palettes: { ...DEFAULTS }, fonts: { ui: '', code: '' }, text: { ...TEXT_DEFAULTS } };
   try {
     const saved = (readCookie() ?? JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) as Record<string, any> | null;
     if (saved) {
@@ -124,6 +126,7 @@ function load(): Saved {
         sidebarRight: saved.sidebarRight === true,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
+        wrapCode: saved.wrapCode === true,
         palettes: { light: readPalette(saved.palettes?.light, 'light'), dark: readPalette(saved.palettes?.dark, 'dark') },
         fonts: readFonts(saved.fonts),
         text: readText(saved.text),
@@ -160,6 +163,7 @@ class Prefs {
   sidebarRight = $state(this.#saved.sidebarRight);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
+  wrapCode = $state(this.#saved.wrapCode);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
@@ -183,7 +187,7 @@ class Prefs {
           else root.style.removeProperty(name);
         }
         for (const [name, value] of Object.entries(textScales(this.text))) root.style.setProperty(name, value);
-        const saved = JSON.stringify({ theme: this.theme, dots: this.dots, canvasOnPhone: this.canvasOnPhone, sidebarRight: this.sidebarRight, deskLeft: this.deskLeft, compactBars: this.compactBars, palettes: this.palettes, fonts: this.fonts, text: this.text });
+        const saved = JSON.stringify({ theme: this.theme, dots: this.dots, canvasOnPhone: this.canvasOnPhone, sidebarRight: this.sidebarRight, deskLeft: this.deskLeft, compactBars: this.compactBars, wrapCode: this.wrapCode, palettes: this.palettes, fonts: this.fonts, text: this.text });
         localStorage.setItem(STORAGE_KEY, saved);
         document.cookie = `${COOKIE}=${encodeURIComponent(saved)}; path=/; max-age=31536000; samesite=strict`;
       });

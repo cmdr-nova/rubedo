@@ -639,15 +639,14 @@ export class Board {
   }
 
   /**
-   * Opens the session's diff client beside the window it was asked from: on
-   * the turn's changes, or, asked from a line of work about one file, on the
-   * checkout's changes with that file in view unless `scope` says otherwise.
+   * Opens the session's diff client beside the window it was asked from, on
+   * the turn's changes, with `path` in view when it was asked about one file.
    */
-  openReview(sessionId: string, turnId: string, from: number, parent?: string, path?: string, scope: Scope = path ? 'uncommitted' : 'turn') {
+  openReview(sessionId: string, turnId: string, from: number, parent?: string, path?: string) {
     const id = `review:${sessionId}`;
     const jump = path ? { path, at: Date.now() } : undefined;
-    this.#open({ id, type: 'review', data: { sessionId, turnId, from, scope, parent, jump } }, 900);
-    this.#patchData(id, 'review', () => ({ turnId, from, scope, ...(jump ? { jump } : {}) }));
+    this.#open({ id, type: 'review', data: { sessionId, turnId, from, scope: 'turn', parent, jump } }, 900);
+    this.#patchData(id, 'review', () => ({ turnId, from, scope: 'turn' as const, ...(jump ? { jump } : {}) }));
   }
 
   /** Keeps which changes a diff client shows across reloads. */

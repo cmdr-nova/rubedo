@@ -6,6 +6,7 @@
   import { namer } from '../burst';
   import { FILE_CHANGE, fromCheckout, fromTurn, partChange, type ChangedFile, type Scope } from '../changeset';
   import { busy } from '../live.svelte';
+  import { prefs } from '../prefs.svelte';
   import { readTurn, turnChanges } from '../review';
   import { sessions } from '../sessions.svelte';
   import FileTree from './FileTree.svelte';
@@ -210,6 +211,10 @@
 
   /** Does what `key` asks, and says whether the key is the client's. */
   function act(key: string): boolean {
+    if (key === 'w') {
+      prefs.wrapCode = !prefs.wrapCode;
+      return true;
+    }
     if (key === '[' || key === ']') {
       const order = [null, ...tabs];
       const at = order.indexOf(active);
@@ -309,6 +314,8 @@
           <button class="tab-close" aria-label="close {tab.split('/').pop()}" onclick={() => close(tab)}>×</button>
         </div>
       {/each}
+      <span class="grow"></span>
+      <button class="wrap" aria-pressed={prefs.wrapCode} title="wrap long lines (w)" onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button>
     </nav>
 
     {#if active === null}
@@ -355,7 +362,7 @@
           {/each}
           {#if checkout?.truncated}<p class="quiet">more files changed than one read lists</p>{/if}
           {#if !unread}<p class="quiet">٩(ˊᗜˋ*)و every file read</p>{/if}
-          <p class="keys">j k files · n p changes · v read · o open · [ ] tabs</p>
+          <p class="keys">j k files · n p changes · v read · o open · [ ] tabs · w wrap</p>
         {/if}
       </div>
     {:else}
@@ -556,6 +563,27 @@
   .tab:hover .tab-close,
   .tab.on .tab-close {
     opacity: 1;
+  }
+  .wrap {
+    flex: none;
+    align-self: center;
+    margin-bottom: 4px;
+    padding: 2px 9px;
+    color: var(--muted);
+    font: inherit;
+    font-size: calc(12px * var(--canvas-scale));
+    background: none;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .wrap:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .wrap[aria-pressed='true'] {
+    color: var(--text);
+    background: var(--well);
   }
   .rail-toggle {
     display: none;

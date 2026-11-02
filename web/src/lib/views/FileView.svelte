@@ -57,10 +57,11 @@
 
   $effect(() => {
     if (!container || !file || rendered) return;
+    const wrap = prefs.wrapCode;
     const shown = new File({
       theme: { dark: 'pierre-dark', light: 'pierre-light' },
       themeType: untrack(() => prefs.resolved),
-      overflow: 'scroll',
+      overflow: wrap ? 'wrap' : 'scroll',
       disableFileHeader: true,
       enableGutterUtility: !!oncomment,
       onGutterUtilityClick: (range) => {

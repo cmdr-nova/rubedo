@@ -17,6 +17,6 @@
     earlier={data.earlier ?? 0}
     onearlier={(earlier) => boards.board?.traceEarlier(id, earlier)}
     onjob={(sessionId, job) => boards.board?.openTerminal(sessionId, job, id)}
-    onreview={(sessionId, turn, from, path) => boards.board?.openReview(sessionId, turn, from, id, path, 'turn')}
+    onreview={(sessionId, turn, from, path) => boards.board?.openReview(sessionId, turn, from, id, path)}
   />
 </WindowFrame>

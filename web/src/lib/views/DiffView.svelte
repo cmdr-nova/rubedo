@@ -36,11 +36,12 @@
 
   $effect(() => {
     if (!container) return;
+    const wrap = prefs.wrapCode;
     const created = new FileDiff({
       theme: { dark: 'pierre-dark', light: 'pierre-light' },
       themeType: untrack(() => prefs.resolved),
       diffStyle: 'unified',
-      overflow: 'scroll',
+      overflow: wrap ? 'wrap' : 'scroll',
       disableFileHeader: true,
       hunkSeparators: 'line-info',
       lineDiffType: 'word',
