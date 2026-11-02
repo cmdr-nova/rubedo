@@ -620,18 +620,16 @@ pub fn overrides(
   ledger: store.Store,
   session: String,
 ) -> Result(List(#(String, Bool)), String) {
-  store.snapshot(ledger, fn(db) {
-    store.rows(
-      db,
-      "SELECT name,enabled FROM session_extensions WHERE session=?",
-      [sqlight.text(session)],
-      {
-        use name <- decode.field(0, decode.string)
-        use enabled <- decode.field(1, decode.int)
-        decode.success(#(name, enabled == 1))
-      },
-    )
-  })
+  store.read(
+    ledger,
+    "SELECT name,enabled FROM session_extensions WHERE session=?",
+    [sqlight.text(session)],
+    {
+      use name <- decode.field(0, decode.string)
+      use enabled <- decode.field(1, decode.int)
+      decode.success(#(name, enabled == 1))
+    },
+  )
 }
 
 /// A compaction strategy the session enabled by name displaces one that only

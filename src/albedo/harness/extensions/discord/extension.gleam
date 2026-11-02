@@ -41,15 +41,17 @@ pub fn extension() -> extension.Extension {
 }
 
 /// The bot manager lives as long as the storage it reads: it starts once per
-/// VM, under its own supervisor, idles while no bot is enabled, and stops when
-/// that storage closes (the daemon stopping, or a test's runtime), so a later
-/// store starts a manager of its own.
+/// VM, under its own supervisor, idles while no bot is enabled, and stops
+/// before that storage closes (the daemon stopping, or a test's runtime), so
+/// it never reads a closed store and a later store starts a manager of its
+/// own. A store that stops without closing ends it too.
 fn start_manager(db: store.Store) -> Result(Nil, String) {
   case manager.running() {
     True -> Nil
     False -> {
       process.spawn_unlinked(fn() {
         let closed = process.monitor(store.owner(db))
+        let closing = process.new_subject()
         let started =
           supervisor.new(supervisor.OneForOne)
           |> supervisor.restart_tolerance(intensity: 10, period: 60)
@@ -57,10 +59,21 @@ fn start_manager(db: store.Store) -> Result(Nil, String) {
           |> supervisor.start
         case started {
           // Returning ends the linked supervisor and the manager with it.
-          Ok(_) ->
+          Ok(started) -> {
+            store.stop_before_close(db, fn() {
+              let stopped = process.monitor(started.pid)
+              process.send(closing, Nil)
+              let _ =
+                process.new_selector()
+                |> process.select_specific_monitor(stopped, fn(_) { Nil })
+                |> process.selector_receive(stop_timeout_ms)
+              Nil
+            })
             process.new_selector()
             |> process.select_specific_monitor(closed, fn(_) { Nil })
+            |> process.select(closing)
             |> process.selector_receive_forever
+          }
           Error(_) -> Nil
         }
       })
@@ -69,3 +82,6 @@ fn start_manager(db: store.Store) -> Result(Nil, String) {
   }
   Ok(Nil)
 }
+
+/// How long a closing store waits for the manager and its bots to stop.
+const stop_timeout_ms = 2000

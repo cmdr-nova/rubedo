@@ -216,23 +216,19 @@ pub fn changed(bot: String) -> Nil {
 
 /// Whether the discord extension is enabled for sessions without their own
 /// choice, which is what mounts its service.
-fn globally_enabled(db: store.Store) -> Bool {
-  case selection.overrides(db, "") {
-    Ok(overrides) ->
-      case list.key_find(overrides, "discord") {
-        Ok(enabled) -> enabled
-        Error(_) ->
-          list.contains(selection.resolved_defaults([], []), "discord")
-      }
-    Error(_) -> False
+fn globally_enabled(db: store.Store) -> Result(Bool, String) {
+  use overrides <- result.map(selection.overrides(db, ""))
+  case list.key_find(overrides, "discord") {
+    Ok(enabled) -> enabled
+    Error(_) -> list.contains(selection.resolved_defaults([], []), "discord")
   }
 }
 
+/// A failed read keeps every bot as it is until the next tick.
 fn reconciled(state: State) -> State {
-  case ledger.runnable(state.db) {
-    Error(_) -> state
-    Ok(rows) -> {
-      let global = globally_enabled(state.db)
+  case ledger.runnable(state.db), globally_enabled(state.db) {
+    Error(_), _ | _, Error(_) -> state
+    Ok(rows), Ok(global) -> {
       let wanted = list.map(rows, fn(row) { row.id })
       let state =
         dict.fold(state.bots, state, fn(state, bot, live) {

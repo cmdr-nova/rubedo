@@ -275,15 +275,13 @@ pub fn for_session(db: store.Store, session: String) -> Result(Bot, Error) {
 }
 
 pub fn runnable(db: store.Store) -> Result(List(Runnable), Error) {
-  store.snapshot(
-    db,
-    query(_, "SELECT id,token,enabled FROM discord_bots", [], {
-      use id <- decode.field(0, decode.string)
-      use token <- decode.field(1, decode.string)
-      use enabled <- decode.field(2, decode.int)
-      decode.success(Runnable(id, token, enabled == 1))
-    }),
-  )
+  store.read(db, "SELECT id,token,enabled FROM discord_bots", [], {
+    use id <- decode.field(0, decode.string)
+    use token <- decode.field(1, decode.string)
+    use enabled <- decode.field(2, decode.int)
+    decode.success(Runnable(id, token, enabled == 1))
+  })
+  |> result.map_error(Storage)
 }
 
 pub fn create(
