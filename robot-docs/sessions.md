@@ -234,12 +234,15 @@ resolution, the projection into events, and the tool-call argument merge all
 read the decoded parts, and a decoded `json` part keeps the stored bytes as its
 value rather than another JSON encoding of them.
 
-The maintenance sweep releases an idle kernel after `ALBEDO_IDLE_SECONDS`
-(default 10 minutes) and unloads a session whose last turn (`activity_at`) is
-older than `ALBEDO_UNLOAD_SECONDS` (default one hour): the provider's prompt
-cache has expired by then. The session refuses while a turn runs or waits, a
-client watches its stream, a background job is live, or one of its children
-works — runs a turn, or sits between turns on a job of its own, or has a child
+The maintenance sweep releases a kernel that went `ALBEDO_IDLE_SECONDS`
+(default 10 minutes) without a client request, a backstop to the resting
+release two minutes after the last turn, cell or job (robot-docs/kernel.md);
+neither waits for a client watching the stream to leave, since the stream needs
+the session, not its interpreter. The sweep also unloads a session whose last
+turn (`activity_at`) is older than `ALBEDO_UNLOAD_SECONDS` (default one hour):
+the provider's prompt cache has expired by then. An unload refuses while a turn
+runs or waits, a client watches its stream (stopping the actor would end it), a
+background job is live, or one of its children works — runs a turn, or sits between turns on a job of its own, or has a child
 that works: that child's report will wake it, and its prompt cache may be kept
 warm meanwhile (robot-docs/cache-warming.md). Unloading saves the kernel's
 variables like a release, and refuses when that save fails or misses names. The next request loads it again.

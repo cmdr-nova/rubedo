@@ -175,6 +175,30 @@ class KernelLazyTests(unittest.TestCase):
         ]
         self.assertEqual(notices, [], after)
 
+    # exclusive: boots with the sweep's idle release pushed back
+    @exclusive
+    def test_a_watched_session_still_releases_its_idle_kernel(self):
+        # An open TUI or web view streams the session; a turn ending while it
+        # watches still starts the idle wait. The sweep's own idle release is
+        # pushed past the test so only that wait can release.
+        app = self.start(ALBEDO_IDLE_SECONDS="400")
+        existing = set(kernels(app.home))
+        session = app.session()
+        stream = app.api(
+            f"/sessions/{session}", headers={"Accept": "text/event-stream"}
+        )
+        self.addCleanup(stream.close)
+        next(line for line in stream if line.startswith(b"data: "))
+
+        self.cells["remember"] = "answer = 7"
+        self.turn(app, session, "remember")
+        self.assertTrue(
+            wait_until(lambda: not set(kernels(app.home)) - existing),
+            "a watched idle session kept its kernel",
+        )
+        self.assertFalse(stream.isclosed())
+        self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
+
     def test_a_kernel_whose_workspace_was_removed_is_still_released(self):
         # A worktree deleted under an idle session: saving the namespace
         # before the release must not need the kernel's working directory.

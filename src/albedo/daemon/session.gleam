@@ -1607,7 +1607,7 @@ fn handle(
           case restable(state, id, token), state.kernel {
             True, Some(kernel) ->
               actor.continue(release_kernel(state, kernel, None, True))
-            // Work still running, a watcher, or a transition: look again.
+            // Work still running or a transition: look again.
             _, _ -> {
               rest_later(state.self, id, token)
               actor.continue(state)
@@ -1615,10 +1615,18 @@ fn handle(
           }
       }
     IdleKernel(token) ->
-      case token == state.rest_token {
+      case
+        token == state.rest_token,
+        uses_kernel_transition(state) || state.booting != None
+      {
         // A turn, a cell or a job ending since armed a newer timer.
-        False -> actor.continue(state)
-        True -> begin_release(state, None, True)
+        False, _ -> actor.continue(state)
+        // A swap or boot under way: look again once it settles.
+        True, True -> {
+          let _ = clock.send_after(state.self, 1000, IdleKernel(token))
+          actor.continue(state)
+        }
+        True, False -> begin_release(state, None, True)
       }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
@@ -3431,7 +3439,6 @@ fn restable(state: State, id: String, token: Int) -> Bool {
   && turn.live(state.activity, id)
   && !uses_kernel_transition(state)
   && state.booting == None
-  && state.watchers == []
   && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
 }
 
@@ -4440,15 +4447,14 @@ const idle_release_ms = 120_000
 
 /// Releases a resting session's kernel once it goes `idle_release_ms`
 /// without a turn, cell or job, or at once when live kernels are near the
-/// memory budget. Runs when a turn ends and when the kernel reports changed
-/// facts (a job ended), each run restarting the wait; `begin_release`
-/// rechecks every condition.
+/// memory budget; a client watching the session holds none. Runs when a turn
+/// ends and when the kernel reports changed facts (a job ended), each run
+/// restarting the wait; `begin_release` rechecks every condition.
 fn request_resting_release(state: State) -> State {
   case
     state.kernel,
     turn.running(state.activity),
-    state.watchers == []
-    && state.releasing == None
+    state.releasing == None
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
     Some(_), None, True -> {
