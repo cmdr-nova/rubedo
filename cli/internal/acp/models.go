@@ -43,7 +43,7 @@ func (a *adapter) setConfigOption(message request) {
 		a.respond(message.ID, nil, problem(-32603, "observation_uncertain", "Resume the session before changing its model"))
 		return
 	}
-	if current.buffering || current.active != nil || current.turn != "" || len(current.inherited) > 0 {
+	if current.turnPendingLocked() {
 		current.mu.Unlock()
 		a.respond(message.ID, nil, problem(-32602, "busy", "Wait for the current turn before changing its model"))
 		return

@@ -360,6 +360,19 @@ func (s *session) finish(reason string, failure error) {
 		s.admitSuccessor()
 	}()
 }
+
+// turnPendingLocked reports whether a turn runs or waits to. A prompt whose
+// response is queued has finished: the editor may already have that response
+// and act on it before the write barrier clears the prompt.
+func (s *session) turnPendingLocked() bool {
+	if s.buffering || s.successor != nil || len(s.inherited) > 0 {
+		return true
+	}
+	if s.active != nil {
+		return !s.active.finishing
+	}
+	return s.turn != ""
+}
 func (s *session) admitSuccessor() {
 	if s.successor == nil || s.active != nil || s.turn != "" || len(s.inherited) > 0 {
 		return

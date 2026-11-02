@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -215,5 +216,38 @@ func TestReconciliationLimitFailsWithoutRetainingState(t *testing.T) {
 	}
 	if !s.uncertain || len(s.tools) != 0 {
 		t.Fatal("identity limit did not quarantine and release state")
+	}
+}
+
+type modelBackend struct {
+	*fakeBackend
+	set chan string
+}
+
+func (m modelBackend) SetModel(_ context.Context, _ string, model string) (app.ACPModels, error) {
+	m.set <- model
+	return app.ACPModels{Current: model}, nil
+}
+
+// The editor can read a finished prompt's response and change the model
+// before the response's write barrier clears the prompt.
+func TestModelChangeAfterQueuedResponseIsNotBusy(t *testing.T) {
+	s, backend := testSession(t)
+	models := modelBackend{backend, make(chan string, 1)}
+	s.adapter.backend = models
+	s.adapter.sessions = map[string]*session{s.id: s}
+	s.models = app.ACPModels{Current: "first/a", Available: []string{"first/a", "second/b"}}
+	s.turn = "turn"
+	s.active = &pendingPrompt{request: request{ID: json.RawMessage("1")}, finishing: true}
+	s.adapter.setConfigOption(request{ID: json.RawMessage("2"), Params: json.RawMessage(`{"sessionId":"session","configId":"model","value":"second/b"}`)})
+	if got := receive(t, models.set); got != "second/b" {
+		t.Fatalf("model change sent %q", got)
+	}
+	s.active.finishing = false
+	s.adapter.setConfigOption(request{ID: json.RawMessage("3"), Params: json.RawMessage(`{"sessionId":"session","configId":"model","value":"first/a"}`)})
+	select {
+	case got := <-models.set:
+		t.Fatalf("changed the model of a running turn to %q", got)
+	default:
 	}
 }
