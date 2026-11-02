@@ -432,6 +432,27 @@ class DaemonTest(unittest.TestCase):
             ):
                 self.assertNotIn(marker, tail)
 
+    # exclusive: shuts down and restarts the daemon
+    @exclusive
+    def test_store_readers_on_a_timer_stop_before_the_store_closes(self):
+        # The Discord manager rereads its bots every two seconds, with or
+        # without a bot. Shutdown used to close the store under it: its next
+        # read crashed it, and each restart read again at once until its
+        # supervisor gave up (reached_max_restart_intensity). The probe holds
+        # the reader pool closing for three seconds, so a tick always lands
+        # in the close.
+        with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
+            probe = Inspection(
+                app, Path(__file__).with_name("albedo_store_close_probe.erl")
+            )
+            log = app.home / "daemon.log"
+            before = log.stat().st_size
+            self.assertEqual(probe.call_json("hold_json"), {"held": True})
+            app.restart()
+            tail = log.read_text(errors="replace")[before:]
+            for marker in ("the store stopped", "reached_max_restart_intensity"):
+                self.assertNotIn(marker, tail)
+
     def test_a_late_request_body_keeps_the_keep_alive_connection(self):
         # mist parses every later TCP read as the next keep-alive request, so
         # a route that answers without reading its request body leaves those
