@@ -142,8 +142,24 @@
     const jump = path ? { path, at: Date.now() } : undefined;
     const scope: Scope = path ? 'uncommitted' : 'turn';
     if (onopen) return onopen({ kind: 'review', turnId, from, scope, jump });
+    if (!shown) history.pushState({ ...history.state, sheet: 'changes' }, '');
     shown = { at, turnId, from, scope, jump };
   }
+
+  // The sheet is a page of its own to the browser: its back closes it, and
+  // so does the close button, by going back.
+  function closeSheet() {
+    if (history.state?.sheet === 'changes') history.back();
+    else shown = null;
+  }
+  $effect(() => {
+    if (!inline) return;
+    const back = () => {
+      if (history.state?.sheet !== 'changes') shown = null;
+    };
+    addEventListener('popstate', back);
+    return () => removeEventListener('popstate', back);
+  });
 
   // svelte-ignore state_referenced_locally
   const transcript = new Transcript(sessionId);
@@ -702,7 +718,7 @@
     <section class="review-sheet" aria-label="changes">
       <header>
         <span>changes</span>
-        <button onclick={() => (shown = null)} aria-label="close the changes">close</button>
+        <button onclick={closeSheet} aria-label="close the changes">close</button>
       </header>
       <DiffClient
         {sessionId}
