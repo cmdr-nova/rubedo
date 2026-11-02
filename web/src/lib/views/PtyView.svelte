@@ -131,16 +131,23 @@
       return false;
     });
 
+    // Replayed history still holds the shell's old queries (reedline's CSI 6n
+    // before every prompt); answering them again hands the shell stale cursor
+    // positions, and it draws its prompt over the output.
+    let replaying = false;
+
     terminal.onData((data) => {
-      client?.sendInput(data);
+      if (!replaying) client?.sendInput(data);
     });
 
     terminal.onBinary((data) => {
-      client?.sendInput(new Uint8Array(data.split('').map((c) => c.charCodeAt(0))));
+      if (!replaying) client?.sendInput(new Uint8Array(data.split('').map((c) => c.charCodeAt(0))));
     });
 
-    client.onOutput((chunk) => {
-      terminal.write(chunk);
+    client.onOutput((chunk, replay) => {
+      if (!replay) return terminal.write(chunk);
+      replaying = true;
+      terminal.write(chunk, () => (replaying = false));
     });
 
     client.onExit((code) => {
@@ -149,11 +156,10 @@
       onexit?.(code);
     });
 
-    client.connect();
-
-    // Initial fit after next frame
+    // After the first fit, so the shell starts at the size it is shown at.
     requestAnimationFrame(() => {
       fitTerminal();
+      client?.connect();
       terminal.focus();
     });
 

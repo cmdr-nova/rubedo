@@ -234,6 +234,7 @@ fn send_ready(
       #("rows", json.int(ready.rows)),
       #("state", json.string(state_label)),
       #("exit_code", json.nullable(ready.exit_code, json.int)),
+      #("history", json.int(bit_array.byte_size(ready.history))),
     ]),
   ))
   use _ <- result.try(case bit_array.byte_size(ready.history) > 0 {

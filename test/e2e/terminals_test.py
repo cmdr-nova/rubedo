@@ -125,6 +125,7 @@ class TerminalsTest(unittest.TestCase):
         self.assertEqual(ready["cols"], 80)
         self.assertEqual(ready["rows"], 24)
         self.assertEqual(ready["state"], "running")
+        self.assertEqual(ready["history"], 0)
 
         # 2. Send command to PTY
         ws.send_bytes(b"echo ALBEDO_TERM_OK\r\n")
@@ -177,10 +178,12 @@ class TerminalsTest(unittest.TestCase):
         ready2 = json.loads(payload.decode("utf-8"))
         self.assertEqual(ready2["id"], tid)
 
-        # Following frame is binary history
+        # Following frame is binary history, as long as ready said, so the
+        # client can tell it from live output and not answer its old queries.
         opcode, history = ws2.receive_frame()
         self.assertEqual(opcode, 2)
         self.assertIn(b"ALBEDO_TERM_OK", history)
+        self.assertEqual(ready2["history"], len(history))
 
         # 7. Test in-stream restart
         observer = TerminalWebSocket(self.app, tid, shell="/bin/sh")

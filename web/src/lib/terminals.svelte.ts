@@ -27,7 +27,9 @@ export class PtyClient {
 
   #ws: WebSocket | null = null;
   #options: TerminalOptions;
-  #onOutput: ((data: Uint8Array | string) => void) | null = null;
+  #onOutput: ((data: Uint8Array | string, replay: boolean) => void) | null = null;
+  /** Whether the next binary frame is the history `ready` announced. */
+  #replay = false;
   #onExit: ((code: number) => void) | null = null;
   #disposed = false;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -37,7 +39,8 @@ export class PtyClient {
     this.#options = options;
   }
 
-  onOutput(callback: (data: Uint8Array | string) => void) {
+  /** `replay` marks the output an attach replays from before it. */
+  onOutput(callback: (data: Uint8Array | string, replay: boolean) => void) {
     this.#onOutput = callback;
   }
 
@@ -75,7 +78,9 @@ export class PtyClient {
         if (this.#ws !== ws) return;
         if (event.data instanceof ArrayBuffer) {
           const bytes = new Uint8Array(event.data);
-          this.#onOutput?.(bytes);
+          const replay = this.#replay;
+          this.#replay = false;
+          this.#onOutput?.(bytes, replay);
         } else if (typeof event.data === 'string') {
           try {
             const msg = JSON.parse(event.data);
@@ -89,6 +94,13 @@ export class PtyClient {
                 state: msg.state,
                 exit_code: msg.exit_code ?? null,
               };
+              // The view can measure itself after this socket asked for a size, and
+              // resize() drops what it gets before the socket opens.
+              const { cols, rows } = this.#options;
+              if (cols && rows && (cols !== msg.cols || rows !== msg.rows)) {
+                ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+              }
+              this.#replay = msg.history > 0;
               if (msg.state === 'exited' && typeof msg.exit_code === 'number') {
                 this.exitCode = msg.exit_code;
                 this.#onExit?.(msg.exit_code);
@@ -103,7 +115,7 @@ export class PtyClient {
             }
           } catch {
             // raw text output
-            this.#onOutput?.(event.data);
+            this.#onOutput?.(event.data, false);
           }
         }
       };
