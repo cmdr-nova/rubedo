@@ -385,7 +385,10 @@ shell, then `/bin/sh`. It runs from the captured session workspace with stdin
 `DEVNULL`, merged stdout/stderr, no PTY and no persistent shell state. The
 standalone `priv/python/albedo_user_shell.py` is a process supervisor, not the
 session kernel. Its port has one acknowledged output frame in flight, applying
-backpressure through persistence and actor publication. It strips terminal
+backpressure through persistence and actor publication. Output that arrives
+while a frame is being stored joins the next frame, up to 1 MiB; past that the
+helper stops reading until the ack. The store splits a frame into rows of at
+most 64 KiB, so a page read loads at most a page and its two edge rows. It strips terminal
 controls and replaces invalid UTF-8 incrementally before storing any output.
 Capture retains a head prefix of at most 16 MiB, continuing to drain after the
 cap. Byte pages never split codepoints and stop at their captured cutoff.

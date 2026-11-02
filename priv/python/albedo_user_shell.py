@@ -22,10 +22,10 @@ import threading
 import albedo_proc
 
 CAP = 16 * 1024 * 1024
-# Each frame waits for the daemon to store it, so a frame takes everything
-# the pipe holds, up to this much: in 16 KiB reads a 16 MiB capture was a
-# thousand round trips, most of its time under load.
-FRAME = 256 * 1024
+# Each frame waits for the daemon to store it. Output read while one is
+# stored waits for the next, up to this much; past it, reading stops until
+# the stored frame is acknowledged.
+FRAME = 1024 * 1024
 
 
 def read_exact(size: int) -> bytes:
@@ -157,24 +157,42 @@ def main() -> None:
                     cancelled.set()
                     end_group()
                 elif data == b"ack":
-                    ack.set()
+                    acknowledged()
         except (OSError, EOFError, ValueError):
             pass
         disconnected.set()
         cancelled.set()
-        ack.set()
+        acknowledged()
         end_group()
 
-    def emit(value: dict[str, object]) -> None:
+    def acknowledged() -> None:
+        ack.set()
+        try:
+            os.write(wake_write, b"\0")
+        except BlockingIOError:
+            pass
+
+    def send(value: dict[str, object]) -> None:
+        ack.wait()
         if disconnected.is_set():
             raise BrokenPipeError
         ack.clear()
         data = json.dumps(value, ensure_ascii=False).encode()
         sys.stdout.buffer.write(struct.pack(">I", len(data)) + data)
         sys.stdout.buffer.flush()
+
+    def emit(value: dict[str, object]) -> None:
+        send(value)
         ack.wait()
         if disconnected.is_set():
             raise BrokenPipeError
+
+    # No frame is in flight until the first one is sent. The wake pipe lets
+    # the read loop send waiting output as soon as the previous frame is acked.
+    ack.set()
+    wake_read, wake_write = os.pipe()
+    os.set_blocking(wake_read, False)
+    os.set_blocking(wake_write, False)
 
     # Start the child before the control reader so an immediate EOF cannot race
     # group publication and leave a just-started child without cleanup.
@@ -197,13 +215,17 @@ def main() -> None:
         sanitizer = Sanitizer()
         captured = 0
         truncated = False
+        pending: list[str] = []
+        pending_bytes = 0
+        dirty = False
 
         def drain() -> tuple[bytes, bool]:
-            """What the pipe holds now, up to FRAME, and whether output ended."""
+            """What the pipe holds now, up to the room left in the next frame,
+            and whether output ended."""
             data = bytearray()
-            while len(data) < FRAME:
+            while len(data) < max(1, FRAME - pending_bytes):
                 try:
-                    chunk = os.read(fd, FRAME - len(data))
+                    chunk = os.read(fd, max(1, FRAME - pending_bytes) - len(data))
                 except BlockingIOError:
                     return bytes(data), False
                 if not chunk:
@@ -212,7 +234,7 @@ def main() -> None:
             return bytes(data), False
 
         def capture(data: bytes, final: bool = False) -> None:
-            nonlocal captured, truncated
+            nonlocal captured, truncated, pending_bytes, dirty
             text = sanitizer.feed(data, final)
             encoded = text.encode()
             kept = (
@@ -220,17 +242,32 @@ def main() -> None:
                 if truncated
                 else encoded[: max(0, CAP - captured)].decode("utf-8", "ignore")
             )
-            dropped = len(kept.encode()) < len(encoded)
-            changed = dropped and not truncated
+            size = len(kept.encode())
+            dropped = size < len(encoded)
+            dirty = dirty or bool(kept) or (dropped and not truncated)
             truncated = truncated or dropped
-            captured += len(kept.encode())
-            if kept or changed:
-                emit({"type": "output", "text": kept, "truncated": truncated})
+            captured += size
+            if kept:
+                pending.append(kept)
+                pending_bytes += size
+
+        def flush(wait: bool) -> None:
+            """Send waiting output when no frame is in flight, or once it is
+            acknowledged if waiting."""
+            nonlocal pending_bytes, dirty
+            if dirty and (wait or ack.is_set()):
+                send(
+                    {"type": "output", "text": "".join(pending), "truncated": truncated}
+                )
+                pending.clear()
+                pending_bytes = 0
+                dirty = False
 
         output_eof = False
         while True:
             if cleanup_error is not None:
                 raise RuntimeError(cleanup_error)
+            flush(pending_bytes >= FRAME)
             if child.poll() is not None:
                 # A shell may exit while a background descendant holds stdout.
                 # End all descendants before bounded final draining.
@@ -241,14 +278,15 @@ def main() -> None:
                     data, ended = drain()
                     if data:
                         capture(data)
-                    if ended or len(data) < FRAME:
+                    flush(pending_bytes >= FRAME)
+                    if ended or not data:
                         break
                 break
-            if output_eof:
-                select.select([], [], [], 0.1)
-                continue
-            ready, _, _ = select.select([fd], [], [], 0.1)
-            if ready:
+            watched = [wake_read] if output_eof else [fd, wake_read]
+            ready, _, _ = select.select(watched, [], [], 0.1)
+            if wake_read in ready:
+                os.read(wake_read, 4096)
+            if fd in ready:
                 data, ended = drain()
                 if data:
                     capture(data)
@@ -256,6 +294,7 @@ def main() -> None:
                 # output descriptors and keep running. Keep control alive.
                 output_eof = ended
         capture(b"", final=True)
+        flush(True)
         end_group()
         if cleanup_error is not None:
             raise RuntimeError(cleanup_error)

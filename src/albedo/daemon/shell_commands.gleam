@@ -5,6 +5,8 @@
 import albedo/daemon/operations
 import albedo/daemon/store
 import albedo/daemon/usage
+import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -18,6 +20,8 @@ import sqlight
 pub const output_limit = 16_777_216
 
 pub const preview_limit = 65_536
+
+const chunk_limit = 65_536
 
 pub type Command {
   Command(
@@ -278,20 +282,9 @@ pub fn append(
               )
             False -> c.output
           }
-          use _ <- result.try(case text {
-            "" -> Ok(Nil)
-            _ ->
-              store.run(
-                db,
-                "INSERT INTO shell_command_output(session,id,offset,content) VALUES(?,?,?,?)",
-                [
-                  sqlight.text(session),
-                  sqlight.text(id),
-                  sqlight.int(c.output_bytes),
-                  sqlight.blob(<<text:utf8>>),
-                ],
-              )
-          })
+          use _ <- result.try(
+            insert_chunks(db, session, id, c.output_bytes, <<text:utf8>>),
+          )
           use _ <- result.try(
             store.run(
               db,
@@ -314,6 +307,41 @@ pub fn append(
       }
     })
   })
+}
+
+/// Frames carry up to 1 MiB; rows stay at most `chunk_limit` bytes so a page
+/// read loads at most a page plus its two edge rows.
+fn insert_chunks(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+  offset: Int,
+  bytes: BitArray,
+) -> Result(Nil, String) {
+  let size = bit_array.byte_size(bytes)
+  let length = int.min(size, chunk_limit)
+  use <- bool.guard(size == 0, Ok(Nil))
+  case
+    bit_array.slice(bytes, 0, length),
+    bit_array.slice(bytes, length, size - length)
+  {
+    Ok(chunk), Ok(rest) -> {
+      use _ <- result.try(
+        store.run(
+          db,
+          "INSERT INTO shell_command_output(session,id,offset,content) VALUES(?,?,?,?)",
+          [
+            sqlight.text(session),
+            sqlight.text(id),
+            sqlight.int(offset),
+            sqlight.blob(chunk),
+          ],
+        ),
+      )
+      insert_chunks(db, session, id, offset + length, rest)
+    }
+    _, _ -> Error("invalid shell output chunk")
+  }
 }
 
 pub fn finish(
@@ -389,8 +417,7 @@ pub fn output(
         },
       ),
     )
-    // At most a page plus two 48 KiB sanitized edge chunks are assembled.
-    // Invalid raw UTF-8 can expand 16 KiB input into 48 KiB replacement text.
+    // At most a page plus its two edge rows of `chunk_limit` bytes each.
     let bytes =
       list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.0:bits>> })
     let start =

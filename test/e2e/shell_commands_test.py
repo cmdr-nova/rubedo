@@ -91,7 +91,7 @@ class ShellCommandTests(unittest.TestCase):
         with self.app.api(self.url(command_id)) as response:
             return json.load(response)["shell_command"]
 
-    def done(self, command_id, *, committed=True):
+    def done(self, command_id, *, committed=True, seconds=15):
         observed = []
 
         def ready():
@@ -101,7 +101,7 @@ class ShellCommandTests(unittest.TestCase):
                 not committed or command["history_seq"] is not None
             )
 
-        wait_until(ready, 15, f"shell command {command_id} did not finish")
+        wait_until(ready, seconds, f"shell command {command_id} did not finish")
         return observed[0]
 
     def shell_history(self):
@@ -300,7 +300,8 @@ class ShellCommandTests(unittest.TestCase):
         command_id = operation_id()
         command = python_command('import sys; sys.stdout.write("x"*(17*1024*1024))')
         self.put(command_id, command)
-        result = self.done(command_id)
+        # Capture is a few frames of up to 1 MiB each, well under a second.
+        result = self.done(command_id, seconds=5)
         self.assertTrue(result["truncated"])
         self.assertEqual(result["output_bytes"], 16 * 1024 * 1024)
         self.assertLessEqual(len(result["output"].encode()), 65536)
