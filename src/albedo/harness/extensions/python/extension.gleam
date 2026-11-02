@@ -143,12 +143,8 @@ fn invoke(
         Ok(#(_, Some(failed))) -> failed
         _ -> id
       }
-      use _ <- result.try(
-        journal.settle(context.store, id, outcome)
-        |> result.map_error(extension.Fatal),
-      )
-      let _ =
-        list.try_each(python.events(context.kernel), fn(event) {
+      let traces =
+        list.filter_map(python.events(context.kernel), fn(event) {
           let decoder = {
             use kind <- decode.field("type", decode.string)
             use id <- decode.field("id", decode.string)
@@ -156,11 +152,14 @@ fn invoke(
             decode.success(#(kind, id, trace))
           }
           case json.parse(event, decoder) {
-            Ok(#("trace", id, trace)) ->
-              journal.save_trace(context.store, id, trace)
-            _ -> Ok(Nil)
+            Ok(#("trace", id, trace)) -> Ok(#(id, trace))
+            _ -> Error(Nil)
           }
         })
+      use _ <- result.try(
+        journal.settle(context.store, id, outcome, traces)
+        |> result.map_error(extension.Fatal),
+      )
       Ok(outcome_output(context, id, outcome, failed))
     }
     Error(_) ->

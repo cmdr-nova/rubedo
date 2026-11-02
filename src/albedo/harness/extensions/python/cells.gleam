@@ -5,6 +5,7 @@ import albedo/daemon/images
 import albedo/daemon/store
 import albedo/harness/extensions/python/kernel as python
 import albedo/openai_api/types
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -120,42 +121,60 @@ pub fn finish(
   outcome: Result(python.Outcome, python.Error),
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
-    store.transaction(db, fn() {
-      use saved <- result.try(case outcome {
-        Ok(finished) ->
-          images.store_images(db, finished.images)
-          |> result.map(fn(stored) {
-            Ok(python.Outcome(..finished, images: stored))
-          })
-        Error(_) -> Ok(outcome)
-      })
-      use rows <- result.try(store.rows(
-        db,
-        "UPDATE cells SET status='finished',payload=? WHERE id=? AND status='saved' RETURNING id",
-        [sqlight.blob(pack(saved)), sqlight.text(id)],
-        decode.dynamic,
-      ))
-      case rows {
-        [_] -> Ok(Nil)
-        _ -> Error("cell already finished or missing")
-      }
-    })
+    store.transaction(db, fn() { finish_in(db, id, outcome) })
   })
+}
+
+fn finish_in(
+  db: sqlight.Connection,
+  id: String,
+  outcome: Result(python.Outcome, python.Error),
+) -> Result(Nil, String) {
+  use saved <- result.try(case outcome {
+    Ok(finished) ->
+      images.store_images(db, finished.images)
+      |> result.map(fn(stored) {
+        Ok(python.Outcome(..finished, images: stored))
+      })
+    Error(_) -> Ok(outcome)
+  })
+  use rows <- result.try(store.rows(
+    db,
+    "UPDATE cells SET status='finished',payload=? WHERE id=? AND status='saved' RETURNING id",
+    [sqlight.blob(pack(saved)), sqlight.text(id)],
+    decode.dynamic,
+  ))
+  case rows {
+    [_] -> Ok(Nil)
+    _ -> Error("cell already finished or missing")
+  }
 }
 
 /// Record how an execution ended, unless it has not: a cell that outlived
 /// its deadline while out of reach, or returns early as backgrounded, stays
-/// started until the kernel records its final result.
+/// started until the kernel records its final result. `traces` (cell id and
+/// trace) are saved in the same commit.
 pub fn settle(
   storage: store.Store,
   id: String,
   outcome: Result(python.Outcome, python.Error),
+  traces: List(#(String, Dynamic)),
 ) -> Result(Nil, String) {
-  case outcome {
-    Error(python.Detached) -> Ok(Nil)
-    Ok(python.Outcome(status: python.Backgrounded, ..)) -> Ok(Nil)
-    _ -> finish(storage, id, outcome)
+  let finished = case outcome {
+    Error(python.Detached) -> False
+    Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
+    _ -> True
   }
+  use <- bool.guard(!finished && traces == [], Ok(Nil))
+  store.query(storage, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(case finished {
+        True -> finish_in(db, id, outcome)
+        False -> Ok(Nil)
+      })
+      list.try_each(traces, fn(trace) { save_trace_in(db, trace.0, trace.1) })
+    })
+  })
 }
 
 /// Image references a session's cells hold; collect before deleting their rows.
@@ -376,16 +395,15 @@ pub fn prepare(
   Ok(Cell(new_id, original.session, source, False, Some(id), None))
 }
 
-pub fn save_trace(
-  storage: store.Store,
+fn save_trace_in(
+  db: sqlight.Connection,
   id: String,
   value: Dynamic,
 ) -> Result(Nil, String) {
-  store.write(
-    storage,
-    "INSERT OR REPLACE INTO cell_traces(id,payload) VALUES(?,?)",
-    [sqlight.text(id), sqlight.blob(pack_trace(value))],
-  )
+  store.run(db, "INSERT OR REPLACE INTO cell_traces(id,payload) VALUES(?,?)", [
+    sqlight.text(id),
+    sqlight.blob(pack_trace(value)),
+  ])
 }
 
 pub fn trace(storage: store.Store, id: String) -> Option(Json) {

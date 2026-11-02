@@ -626,7 +626,7 @@ pub fn execute(
       False,
     )
     |> result.map(fn(ran) { ran.0 })
-  use _ <- result.try(journal.settle(runtime.ledger, id, outcome))
+  use _ <- result.try(journal.settle(runtime.ledger, id, outcome, []))
   Ok(Execution(id, outcome))
 }
 

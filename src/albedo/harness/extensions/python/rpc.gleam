@@ -157,7 +157,7 @@ fn cells(
       ))
       case outcome.id == id {
         True ->
-          journal.settle(store, id, Ok(outcome))
+          journal.settle(store, id, Ok(outcome), [])
           |> result.replace(json.null())
         False -> Error("cell result id differs")
       }
