@@ -3,6 +3,7 @@
 import http.cookiejar
 import json
 import os
+import random
 import re
 import socket
 import subprocess
@@ -259,9 +260,7 @@ class WebTest(unittest.TestCase):
                 "issues no certificate", self.refused("--tailnet-https", "--port", "0")
             )
             self.assertNotIn("serve", (root / "calls").read_text())
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = free_port_below_ephemeral()
         with self.subTest("our root opened to the internet by Funnel"):
             funnel = {
                 "Web": {
@@ -286,3 +285,18 @@ class WebTest(unittest.TestCase):
             )
             self.assertEqual(json.loads((root / "state.json").read_text())["serve"], {})
             self.assertFalse((self.app.home / "web.json").exists())
+
+
+def free_port_below_ephemeral():
+    """A free loopback port below the OS's ephemeral range, so no daemon on
+    port 0 or outgoing connection takes it between the probe and the CLI's
+    listen."""
+    for _ in range(50):
+        port = random.randrange(20_000, 30_000)
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise AssertionError("no free port below the ephemeral range")
