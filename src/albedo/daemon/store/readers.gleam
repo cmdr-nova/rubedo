@@ -138,8 +138,9 @@ pub fn owner(pool: Pool) -> process.Pid {
   pid
 }
 
-/// Queues a read-only callback and waits for its result.
-pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> a {
+/// Queues a read-only callback and waits for its result, or `Error(Nil)` when
+/// the pool closed or stopped before running it.
+pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
   let Pool(subject) = pool
   let monitor = process.monitor(owner(pool))
   let reply = process.new_subject()
@@ -150,8 +151,7 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> a {
     |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
     |> process.selector_receive_forever
   process.demonitor_process(monitor)
-  let assert Ok(value) = answer as "the store stopped"
-  value
+  answer
 }
 
 pub fn close(pool: Pool) -> Nil {

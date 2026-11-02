@@ -277,7 +277,9 @@ Writer callbacks held for at least one second are logged once with their duratio
 
 Store and reader initialisers allow 60 seconds for disk I/O and dirty-I/O scheduler queues, matching runtime initialisation. Startup errors preserve the underlying actor or SQLite reason.
 
-Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
+Reader connections use private SQLite caches with a 128 KiB suggested page-cache limit each (512 KiB across four readers), rather than four default-sized caches. Schema and connection allocations are additional; this is not a total memory cap. Reader connections belong to the store lifetime and close before the writer. A failed connection owner fails the store rather than leaving a live handle with reduced capacity.
+
+Closing a store first runs every `stop_before_close` callback, latest first, then closes its connections, the way a supervisor stops later children before earlier ones. A process that reads the store on its own schedule (a timer, a manager with its own supervisor) registers one, so it is gone before any read could meet a closed store; the Discord manager does. The callbacks run in the store's process, must not use the store, and share the close's five seconds. Once a store has closed or stopped, `read` and `write` answer `Error("the store stopped")`; `query` and `snapshot`, whose callbacks choose their own result type, panic with that message, since a caller that outlives its store is a bug to see, not to absorb. Private in-memory databases retain one connection and serialize snapshots with writes. Their snapshots still enforce read-only access.
 
 ## stall monitor
 

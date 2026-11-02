@@ -47,9 +47,13 @@ type Message {
     run: fn(sqlight.Connection) -> fn() -> Nil,
   )
   Close(Subject(Nil))
+  StopBeforeClose(fn() -> Nil)
   ReaderStopped
   CheckpointStopped
 }
+
+/// What `read` and `write` answer once the store has closed or stopped.
+const closed = "the store stopped"
 
 pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
@@ -96,7 +100,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
             )
         }
         Ok(
-          actor.initialised(#(db, resources, subject))
+          actor.initialised(#(db, resources, subject, []))
           |> actor.selecting(selector)
           |> actor.returning(Store(
             subject,
@@ -108,16 +112,18 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
     }
   })
   |> actor.on_message(fn(state, message) {
-    let #(db, resources, subject) = state
+    let #(db, resources, subject, users) = state
     case message {
       Run(..) as first ->
         case group(db, subject, first) {
-          Some(reply) -> close_connections(db, resources, reply)
+          Some(reply) -> close_connections(db, resources, users, reply)
           None -> actor.continue(state)
         }
+      StopBeforeClose(stop) ->
+        actor.continue(#(db, resources, subject, [stop, ..users]))
       ReaderStopped -> actor.stop_abnormal("storage reader stopped")
       CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
-      Close(reply) -> close_connections(db, resources, reply)
+      Close(reply) -> close_connections(db, resources, users, reply)
     }
   })
   |> actor.start
@@ -128,11 +134,17 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
 /// that the first caller is not kept waiting behind a long queue.
 const batch_runs = 64
 
+/// Stops the store's users, latest first, then closes its connections.
 fn close_connections(
   db: sqlight.Connection,
   resources: Option(FileConnections),
+  users: List(fn() -> Nil),
   reply: Subject(Nil),
 ) -> actor.Next(state, Message) {
+  list.each(users, fn(stop) {
+    let _ = protect.guarded(fn() { Ok(stop()) })
+    Nil
+  })
   option.map(resources, fn(connections) {
     readers.close(connections.captures)
     readers.close(connections.readers)
@@ -321,6 +333,15 @@ pub fn close(store: Store) -> Nil {
   actor.call(subject, 5000, Close)
 }
 
+/// Runs `stop` when the store closes, before its connections close, so a
+/// process that reads the store on its own schedule is gone first. `stop` runs
+/// in the store's process: it must not use the store, and every `stop` shares
+/// the close's five seconds.
+pub fn stop_before_close(store: Store, stop: fn() -> Nil) -> Nil {
+  let Store(subject, _, _) = store
+  process.send(subject, StopBeforeClose(stop))
+}
+
 /// The result of `run` in the store. A queued `run` executes even after its
 /// caller stopped waiting, so a deadline would report a failure for work that
 /// still happens: the caller waits as long as the store is alive.
@@ -335,6 +356,16 @@ fn query_alone(store: Store, run: fn(sqlight.Connection) -> a) -> a {
 }
 
 fn submit(store: Store, alone: Bool, run: fn(sqlight.Connection) -> a) -> a {
+  let assert Ok(value) = try_submit(store, alone, run) as closed
+  value
+}
+
+/// `submit`, or `Error(Nil)` when the store closed before answering.
+fn try_submit(
+  store: Store,
+  alone: Bool,
+  run: fn(sqlight.Connection) -> a,
+) -> Result(a, Nil) {
   let Store(writer, _, _) = store
   call_subject(writer, fn(reply) {
     Run(process.self(), callback_name(run), alone, fn(db) {
@@ -353,13 +384,7 @@ pub fn capture_snapshot(
 ) -> a {
   case store.captures {
     None -> run(None)
-    Some(pool) ->
-      readers.run(pool, fn(db) {
-        let assert Ok(_) = exec(db, "BEGIN")
-        let value = run(Some(db))
-        let assert Ok(_) = exec(db, "ROLLBACK")
-        value
-      })
+    Some(pool) -> in_snapshot(pool, fn(db) { run(Some(db)) })
   }
 }
 
@@ -367,27 +392,37 @@ pub fn capture_snapshot(
 pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
   let Store(_, pool, _) = store
   case pool {
-    None ->
-      query_alone(store, fn(db) {
-        let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
-        let value = run(db)
-        let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
-        value
-      })
-    Some(pool) ->
-      readers.run(pool, fn(db) {
-        let assert Ok(_) = exec(db, "BEGIN")
-        let value = run(db)
-        let assert Ok(_) = exec(db, "ROLLBACK")
-        value
-      })
+    None -> query_alone(store, read_only(_, run))
+    Some(pool) -> in_snapshot(pool, run)
   }
+}
+
+/// `run` in one read-only transaction on a private in-memory store's writer.
+fn read_only(db: sqlight.Connection, run: fn(sqlight.Connection) -> a) -> a {
+  let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
+  let value = run(db)
+  let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
+  value
+}
+
+/// `run` in one read transaction on a connection from `pool`; panics once the
+/// store has closed, since `run` chooses the result type.
+fn in_snapshot(pool: readers.Pool, run: fn(sqlight.Connection) -> a) -> a {
+  let assert Ok(value) =
+    readers.run(pool, fn(db) {
+      let assert Ok(_) = exec(db, "BEGIN")
+      let value = run(db)
+      let assert Ok(_) = exec(db, "ROLLBACK")
+      value
+    })
+    as closed
+  value
 }
 
 fn call_subject(
   subject: Subject(message),
   make: fn(Subject(a)) -> message,
-) -> a {
+) -> Result(a, Nil) {
   let assert Ok(owner) = process.subject_owner(subject)
   let monitor = process.monitor(owner)
   let reply = process.new_subject()
@@ -398,20 +433,22 @@ fn call_subject(
     |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
     |> process.selector_receive_forever
   process.demonitor_process(monitor)
-  let assert Ok(value) = answer as "the store stopped"
-  value
+  answer
 }
 
-/// Runs one statement in the store for its effect.
+/// Runs one statement in the store for its effect; an error once the store
+/// has closed.
 pub fn write(
   store: Store,
   sql: String,
   arguments: List(sqlight.Value),
 ) -> Result(Nil, String) {
-  query(store, run(_, sql, arguments))
+  try_submit(store, False, run(_, sql, arguments))
+  |> result.replace_error(closed)
+  |> result.flatten
 }
 
-/// Reads rows in the store.
+/// Reads rows in the store; an error once the store has closed.
 pub fn read(
   store: Store,
   sql: String,
@@ -419,9 +456,12 @@ pub fn read(
   decoder: decode.Decoder(a),
 ) -> Result(List(a), String) {
   case store.readers {
-    None -> snapshot(store, rows(_, sql, arguments, decoder))
+    None ->
+      try_submit(store, True, read_only(_, rows(_, sql, arguments, decoder)))
     Some(pool) -> readers.run(pool, rows(_, sql, arguments, decoder))
   }
+  |> result.replace_error(closed)
+  |> result.flatten
 }
 
 /// Runs one or more statements that return nothing, such as a schema.

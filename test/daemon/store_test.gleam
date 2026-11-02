@@ -1,5 +1,6 @@
 //// Snapshot isolation and connection-owner death need gates inside store callbacks.
-//// HTTP tests cannot stop an individual connection owner or interleave snapshot reads.
+//// HTTP tests cannot stop an individual connection owner or interleave snapshot reads,
+//// nor read at the moment a store closes.
 
 import albedo/daemon/store
 import gleam/dynamic/decode
@@ -110,6 +111,30 @@ pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
     |> process.select_specific_monitor(monitor, fn(down) { down })
     |> process.selector_receive(30_000)
     as "the snapshot caller is still waiting"
+  cleanup(path)
+}
+
+pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(database) = store.start(path, schema)
+  let read = fn() {
+    store.read(database, "SELECT value FROM samples", [], {
+      use value <- decode.field(0, decode.int)
+      decode.success(value)
+    })
+  }
+  let seen = process.new_subject()
+  // A user stopping mid-read: its read runs in its own process.
+  store.stop_before_close(database, fn() {
+    let done = process.new_subject()
+    process.spawn_unlinked(fn() { process.send(done, read()) })
+    let assert Ok(answer) = process.receive(done, 5000)
+    process.send(seen, answer)
+  })
+  store.close(database)
+  process.receive(seen, 0) |> should.equal(Ok(Ok([1])))
+  read() |> should.be_error
+  store.write(database, "INSERT INTO samples VALUES(2)", []) |> should.be_error
   cleanup(path)
 }
 
