@@ -147,8 +147,17 @@ pub fn subscribe_filtered(
 @external(erlang, "albedo_bus", "unsubscribe")
 pub fn unsubscribe(subscription: Subscription) -> Nil
 
+/// Capture before reading membership. A concurrent invalidation invalidates it.
+@external(erlang, "albedo_bus", "filter_revision")
+pub fn filter_revision(subscription: Subscription) -> Int
+
+/// Replace only if no invalidation widened the filter during the read.
 @external(erlang, "albedo_bus", "set_filter")
-pub fn set_filter(subscription: Subscription, session_ids: List(String)) -> Nil
+pub fn set_filter(
+  subscription: Subscription,
+  revision: Int,
+  session_ids: List(String),
+) -> Nil
 
 /// Take one bounded batch, keeping notification latched until sending finishes.
 @external(erlang, "albedo_bus", "drain")

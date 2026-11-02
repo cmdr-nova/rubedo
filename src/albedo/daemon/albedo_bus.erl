@@ -1,7 +1,7 @@
 %% Bounded subscriber queues. Publishers admit directly into ETS; subscriber
 %% mailboxes carry only a coalesced wake, never event payloads.
 -module(albedo_bus).
--export([subscribe_filtered/3, unsubscribe/1, set_filter/2, drain/1, rearm/2, publish/1, publish_invalidate/2, publish_activity/2, publish_mail/3, has_subscribers/0,
+-export([subscribe_filtered/3, unsubscribe/1, filter_revision/1, set_filter/3, drain/1, rearm/2, publish/1, publish_invalidate/2, publish_activity/2, publish_mail/3, has_subscribers/0,
          mark_running/2, running/1, forget/2, register_progress/3, progress/2]).
 
 -define(TABLE, albedo_bus).
@@ -11,7 +11,7 @@
 -define(CAS_ATTEMPTS, 32).
 
 subscribe_filtered(Owner, Notify, Sessions) ->
-    Filter = maps:from_keys(Sessions, true),
+    Filter = {0, maps:from_keys(Sessions, true)},
     Ref = make_ref(),
     Control = atomics:new(2, [{signed, false}]),
     Caller = self(),
@@ -67,49 +67,55 @@ publish_invalidate(Event, Sessions) ->
         _ ->
             lists:foreach(
                 fun({Ref, {_Owner, Notify, Control, _Filter}}) ->
-                    widen_filter(Ref, Sessions, ?CAS_ATTEMPTS),
+                    widen_filter(Ref, Sessions, Notify, Control, ?CAS_ATTEMPTS),
                     admit(Ref, Event, byte_size(Event), true, Notify, Control, ?CAS_ATTEMPTS)
                 end,
                 ets:tab2list(?TABLE)),
             nil
     end.
 
-widen_filter(_Ref, [], _Attempts) -> ok;
-widen_filter(_Ref, _Sessions, 0) -> ok;
-widen_filter(Ref, Sessions, Attempts) ->
+widen_filter(Ref, _Sessions, Notify, Control, 0) -> overflow(Ref, Notify, Control);
+widen_filter(Ref, Sessions, Notify, Control, Attempts) ->
     case ets:lookup(?TABLE, Ref) of
-        [{Ref, {Owner, Notify, Control, Filter} = Previous}] ->
+        [{Ref, {Owner, Notify, Control, {Revision, Filter}} = Previous}] ->
             Wider = lists:foldl(fun(Session, Kept) -> Kept#{Session => true} end, Filter, Sessions),
-            Next = {Owner, Notify, Control, Wider},
+            Next = {Owner, Notify, Control, {Revision + 1, Wider}},
             Replaced = ets:select_replace(?TABLE, [
                 {{Ref, '$1'}, [{'=:=', '$1', {const, Previous}}], [{const, {Ref, Next}}]}
             ]),
             case Replaced of
                 1 -> ok;
-                _ -> widen_filter(Ref, Sessions, Attempts - 1)
+                _ -> widen_filter(Ref, Sessions, Notify, Control, Attempts - 1)
             end;
         [] -> ok
     end.
 
-%% Selection changes cannot recreate a dead or overflowed queue.
-set_filter({Ref, _Watcher}, Sessions) ->
-    case ets:whereis(?TABLE) of
-        undefined -> nil;
-        _ ->
-            case ets:lookup(?TABLE, Ref) of
-                [{Ref, {Owner, Notify, Control, _}}] ->
-                    ets:update_element(?TABLE, Ref, {2,
-                        {Owner, Notify, Control, maps:from_keys(Sessions, true)}});
-                [] -> ok
-            end,
-            nil
+%% Capture before reading the collection, not after. An invalidation that
+%% widens the filter during that read must survive its stale result.
+filter_revision({Ref, _Watcher}) ->
+    case ets:lookup(?TABLE, Ref) of
+        [{Ref, {_, _, _, {Revision, _}}}] -> Revision;
+        [] -> -1
     end.
+
+%% A later queued invalidation will refresh skipped results. A CAS cannot
+%% recreate a subscription removed while the collection was being read.
+set_filter({Ref, _Watcher}, Revision, Sessions) ->
+    case ets:lookup(?TABLE, Ref) of
+        [{Ref, {Owner, Notify, Control, {Revision, _}} = Previous}] ->
+            Next = {Owner, Notify, Control, {Revision + 1, maps:from_keys(Sessions, true)}},
+            ets:select_replace(?TABLE, [
+                {{Ref, '$1'}, [{'=:=', '$1', {const, Previous}}], [{const, {Ref, Next}}]}
+            ]);
+        _ -> ok
+    end,
+    nil.
 
 publish_activity(Session, Event) ->
     case ets:whereis(?TABLE) of
         undefined -> nil;
         _ ->
-            lists:foreach(fun({Ref, {_Owner, Notify, Control, Filter}}) ->
+            lists:foreach(fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
                 case maps:is_key(Session, Filter) of
                     true -> admit(Ref, Event, byte_size(Event), false, Notify, Control, ?CAS_ATTEMPTS);
                     false -> ok
@@ -124,7 +130,7 @@ publish_mail(Sender, Recipient, Event) ->
     case ets:whereis(?TABLE) of
         undefined -> nil;
         _ ->
-            lists:foreach(fun({Ref, {_Owner, Notify, Control, Filter}}) ->
+            lists:foreach(fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
                 Interested = maps:is_key(Recipient, Filter)
                     orelse case Sender of {some, Id} -> maps:is_key(Id, Filter); _ -> false end,
                 case Interested of

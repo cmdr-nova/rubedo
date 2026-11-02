@@ -78,9 +78,13 @@ Idle means idle, including after restart; it does not imply the task is complete
 Narrow terminals show the card below the graph. Mail animation deduplicates IDs
 with a bounded cache, while distinct messages with identical text remain visible.
 
-The view reads `GET /sessions?scope=family&root_id={root_id}` and subscribes
-to the same collection with `Accept: text/event-stream`. Child creation and
-messages use the core session and input resources. The
+The view reads `GET /sessions?family_id={root_id}` and subscribes
+to the same collection with `Accept: text/event-stream`. The collection stream
+reads matching session IDs in one database snapshot. Each invalidation advances
+the subscriber filter revision and admits its named sessions before publication.
+A refresh installs its IDs only if that revision is unchanged, so an older read
+cannot remove a newly admitted child. A later refresh removes sessions that no
+longer match. Child creation and messages use the core session and input resources. The
 [HTTP contract](../docs/http-api-design.md#collection-watch-and-overload)
 defines activity replacements, mail animation metadata, and invalidations.
 

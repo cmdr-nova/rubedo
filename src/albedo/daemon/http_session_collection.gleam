@@ -9,7 +9,6 @@ import albedo/daemon/http_wire
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/session_collection
-import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/runtime
 import gleam/dynamic/decode
@@ -298,23 +297,6 @@ type CollectionStream {
   )
 }
 
-fn collection_ids(
-  ledger: store.Store,
-  filter: session_collection.Filter,
-  after: Option(session_collection.Key),
-  ids: List(String),
-) -> Result(List(String), http_api.Failure) {
-  use page <- result.try(
-    session_collection.page(ledger, filter, after, 200)
-    |> result.map_error(http_api.failure),
-  )
-  let ids = list.fold(page.items, ids, fn(ids, item) { [item.info.id, ..ids] })
-  case page.next {
-    None -> Ok(ids)
-    Some(next) -> collection_ids(ledger, filter, Some(next), ids)
-  }
-}
-
 pub fn overflow_batch() -> String {
   json.object([
     #(
@@ -367,15 +349,17 @@ pub fn open(
 }
 
 fn refresh(follow: Follow) -> Result(Nil, http_api.Failure) {
+  let revision = bus.filter_revision(follow.subscription)
   use filter <- result.try(collection_filter(
     follow.config,
     follow.host,
     follow.parameters,
   ))
   use ids <- result.try(
-    collection_ids(runtime.ledger(follow.host), filter, None, []),
+    session_collection.ids(runtime.ledger(follow.host), filter)
+    |> result.map_error(http_api.failure),
   )
-  bus.set_filter(follow.subscription, ids)
+  bus.set_filter(follow.subscription, revision, ids)
   Ok(Nil)
 }
 
