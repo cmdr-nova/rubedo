@@ -10,6 +10,7 @@ decision to stop supporting that upgrade path.
 | Supported data | Implementation owner | Coverage |
 | --- | --- | --- |
 | Older core and extension schemas, inline images, and session preferences | Core migrations, extension-contributed migrations, and preference import | [startup scenarios](../test/e2e/migrations_test.py), [mail schema upgrade](../test/daemon/mail_migration_test.gleam), [migration ordering](../test/harness/migration_test.gleam) |
+| Session prompts on the session row | Session prompt move | [startup scenarios](../test/e2e/migrations_test.py) |
 | Older transcript metadata, titles, and timestamps | Conversation columns and transcript classification | [conversation tests](../test/daemon/conversation_test.gleam), [metadata backfill](../test/daemon/transcript_sources_test.gleam) |
 | Inline image records and TEXT image payloads | Image-store and cell-image migrations | [image-store tests](../test/daemon/image_store_test.gleam), [cell image readers](../test/harness/tool_image_test.gleam) |
 | Legacy item-count compaction state | Rolling's lazy compatibility reader | [rolling tests](../test/harness/rolling_test.gleam) |
@@ -96,7 +97,13 @@ sessions; session selection and live reload never rerun migrations.
    `session_profiles` (each session's distinct row providers, what a profile
    rename looks up; see [settings](settings.md#provider-and-mcp-values)) from
    every transcript row and installs the triggers that keep it. That first
-   start reads the whole transcript, about 7 seconds for a 3 GB store. `runtime.migrate(host, backup)` then collects installed
+   start reads the whole transcript, about 7 seconds for a 3 GB store.
+   `session_prompts.run` then moves the known and pinned prompts an older
+   store kept on `sessions` (`known_*`, `pinned_*`) into `session_prompts`, 16
+   sessions per transaction, clearing each copied row in the same commit, and
+   finally drops those columns. It has no marker: the columns' presence is the
+   pending state, so an interrupted start copies only what it had not cleared.
+   A legacy value replaces the table's, since only an older daemon writes it. `runtime.migrate(host, backup)` then collects installed
    extensions' `DataMigration` callbacks in registry/plugin order and applies
    them with the same backup path. python contributes `cell_images.run`, which
    requires the core image and marker tables. callbacks report named row counts;
@@ -222,6 +229,7 @@ Legacy secret-file backups and their migration notices are unchanged.
 | `paperclips/ledger.initialise`: title addition | `paperclips/migrations/title.apply`, contributed by paperclips |
 | `paperclips/ledger.initialise`: `paperclips_cwd` index creation | dropped from the schema; `paperclips/migrations/scope.apply` removes it from existing stores |
 | `paperclips/ledger.initialise`: reply column | `paperclips/migrations/reply.apply`, added with the global ledger |
+| `conversation_columns`: `known_*` / `pinned_*` session columns | `session_prompts` table; `migrations/session_prompts.run` moves old rows and drops the columns |
 | `rolling.initialise`: `rolling_compaction_observation` creation | dropped from the schema; `rolling/migrations/observation.apply` removes it from existing stores |
 
 `images.migrate` and `cells.migrate_images` are removed rather than wrapped:

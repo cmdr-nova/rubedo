@@ -511,6 +511,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             <> "CREATE TABLE IF NOT EXISTS transcript_traces(session TEXT NOT NULL REFERENCES sessions(id),cell_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,cell_id));"
             <> "CREATE TABLE IF NOT EXISTS transcript_quarantine(seq INTEGER PRIMARY KEY,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,healed_at INTEGER NOT NULL);"
             <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
+            <> "CREATE TABLE IF NOT EXISTS session_prompts(session TEXT NOT NULL REFERENCES sessions(id),kind TEXT NOT NULL CHECK(kind IN ('known','pinned')),instructions TEXT NOT NULL,context BLOB NOT NULL,tools TEXT,head INTEGER,PRIMARY KEY(session,kind));"
             <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
             <> creation_schema,
         ))
@@ -1264,6 +1265,7 @@ fn delete_in(
         "session_family",
         "session_profile_renames",
         "session_profiles",
+        "session_prompts",
       ],
       fn(table) {
         case list.contains(tables, table) {
@@ -2314,15 +2316,12 @@ pub fn append_capability_update(
       use _ <- result.try(
         store.run(
           db,
-          "UPDATE sessions SET "
-            <> "pinned_context=CASE WHEN pinned_instructions IS NULL THEN ? ELSE pinned_context END, "
-            <> "pinned_head=CASE WHEN pinned_instructions IS NULL THEN ? ELSE pinned_head END, "
-            <> "pinned_instructions=COALESCE(pinned_instructions, ?) WHERE id=?",
+          "INSERT OR IGNORE INTO session_prompts(session,kind,instructions,context,head) VALUES(?,'pinned',?,?,?)",
           [
+            sqlight.text(id),
+            sqlight.text(pinned.instructions),
             sqlight.blob(pack_list(pinned.context)),
             sqlight.int(head),
-            sqlight.text(pinned.instructions),
-            sqlight.text(id),
           ],
         ),
       )
@@ -2354,7 +2353,7 @@ pub fn prompt_pin(
     use rows <- result.try(
       store.rows(
         db,
-        "SELECT pinned_instructions, pinned_context, COALESCE(pinned_head, 0) FROM sessions WHERE id=?",
+        "SELECT p.instructions, p.context, COALESCE(p.head, 0) FROM sessions s LEFT JOIN session_prompts p ON p.session=s.id AND p.kind='pinned' WHERE s.id=?",
         [sqlight.text(id)],
         {
           use instructions <- decode.field(0, decode.optional(decode.string))
@@ -2382,7 +2381,7 @@ pub fn prompt_pin(
 pub fn clear_prompt_pin(store: store.Store, id: String) -> Result(Nil, String) {
   store.write(
     store,
-    "UPDATE sessions SET pinned_instructions=NULL, pinned_context=NULL, pinned_head=NULL WHERE id=?",
+    "DELETE FROM session_prompts WHERE session=? AND kind='pinned'",
     [sqlight.text(id)],
   )
 }
@@ -2397,7 +2396,7 @@ pub fn known_prompt(
   use rows <- result.try(
     store.read(
       store,
-      "SELECT known_instructions, known_context, known_tools FROM sessions WHERE id=? AND known_instructions IS NOT NULL",
+      "SELECT instructions, context, tools FROM session_prompts WHERE session=? AND kind='known'",
       [sqlight.text(id)],
       {
         use instructions <- decode.field(0, decode.string)
@@ -2420,6 +2419,7 @@ pub fn known_prompt(
   }
 }
 
+/// Saves the known prompt; an unchanged one writes nothing.
 pub fn remember_prompt(
   store: store.Store,
   id: String,
@@ -2428,12 +2428,12 @@ pub fn remember_prompt(
 ) -> Result(Nil, String) {
   store.write(
     store,
-    "UPDATE sessions SET known_instructions=?, known_context=?, known_tools=? WHERE id=?",
+    "INSERT INTO session_prompts(session,kind,instructions,context,tools) SELECT ?,'known',?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE id=?1) ON CONFLICT(session,kind) DO UPDATE SET instructions=excluded.instructions,context=excluded.context,tools=excluded.tools WHERE instructions IS NOT excluded.instructions OR context IS NOT excluded.context OR tools IS NOT excluded.tools",
     [
+      sqlight.text(id),
       sqlight.text(prompt.instructions),
       sqlight.blob(pack_list(prompt.context)),
       sqlight.text(tools),
-      sqlight.text(id),
     ],
   )
 }

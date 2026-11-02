@@ -455,13 +455,15 @@ class StorageTests(unittest.TestCase):
                     "INSERT INTO transcript(session,payload) VALUES(?,?)",
                     (session, image_reference),
                 )
-                if "pinned_context" in {
-                    row[1] for row in db.execute("PRAGMA table_info(sessions)")
-                }:
-                    db.execute(
-                        "UPDATE sessions SET pinned_context=? WHERE id=?",
-                        ("pin", session),
-                    )
+                db.execute(
+                    "DELETE FROM session_prompts WHERE session=? AND kind='pinned'",
+                    (session,),
+                )
+                db.execute(
+                    "INSERT INTO session_prompts(session,kind,instructions,context)"
+                    " VALUES(?,'pinned','',?)",
+                    (session, b"pin"),
+                )
                 db.execute(
                     "INSERT INTO images(hash,data) VALUES(?,?)",
                     ("storage-report-image", b"imagebytes"),
@@ -589,8 +591,13 @@ class StorageTests(unittest.TestCase):
                     (session, b"b" * 2048),
                 )
                 db.execute(
-                    "UPDATE sessions SET pinned_context=? WHERE id=?",
-                    ("a" * 1024, session),
+                    "DELETE FROM session_prompts WHERE session=? AND kind='pinned'",
+                    (session,),
+                )
+                db.execute(
+                    "INSERT INTO session_prompts(session,kind,instructions,context)"
+                    " VALUES(?,'pinned','',?)",
+                    (session, b"a" * 1024),
                 )
                 db.commit()
             stop, ready = threading.Event(), threading.Event()
@@ -609,8 +616,8 @@ class StorageTests(unittest.TestCase):
                         size = 1024 if commits % 2 else 2048
                         with db:
                             db.execute(
-                                "UPDATE sessions SET pinned_context=? WHERE id=?",
-                                ("a" * size, session),
+                                "UPDATE session_prompts SET context=? WHERE session=? AND kind='pinned'",
+                                (b"a" * size, session),
                             )
                             db.execute(
                                 "UPDATE transcript SET payload=? WHERE session=?",

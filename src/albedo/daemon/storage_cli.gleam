@@ -211,6 +211,7 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
   )
   use session_columns <- result.try(columns(connection, "sessions", ["id"]))
   use _ <- result.try(columns(connection, "transcript", ["session", "payload"]))
+  // Older layouts kept the pinned prompt on the session row.
   let pinned = case list.contains(session_columns, "pinned_context") {
     True -> "COALESCE(length(pinned_context),0)"
     False -> "0"
@@ -252,6 +253,19 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
     sessions,
     "SELECT session,COALESCE(sum(length(payload)),0) FROM transcript GROUP BY session",
   ))
+  use sessions <- result.try(case list.contains(tables, "session_prompts") {
+    False -> Ok(sessions)
+    True -> {
+      use _ <- result.try(
+        columns(connection, "session_prompts", ["session", "kind", "context"]),
+      )
+      add_sizes(
+        connection,
+        sessions,
+        "SELECT session,COALESCE(sum(length(context)),0) FROM session_prompts WHERE kind='pinned' GROUP BY session",
+      )
+    }
+  })
   use sessions <- result.try(case list.contains(tables, "transcript_traces") {
     False -> Ok(sessions)
     True -> {

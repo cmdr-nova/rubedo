@@ -96,10 +96,14 @@ fn projection(db: sqlight.Connection) -> Result(Database, String) {
       "COALESCE((SELECT SUM(LENGTH(CAST(payload AS BLOB))) FROM transcript_traces WHERE session=s.id),0)"
     False -> "0"
   }
+  let prompts =
+    "COALESCE((SELECT SUM(LENGTH(context)) FROM session_prompts WHERE session=s.id AND kind='pinned'),0)"
   use sessions <- result.try(
     store.rows(
       db,
-      "SELECT s.id,COALESCE(LENGTH(s.pinned_context),0)+"
+      "SELECT s.id,"
+        <> prompts
+        <> "+"
         <> transcript
         <> "+"
         <> cells

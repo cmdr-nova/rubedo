@@ -28,6 +28,16 @@ LEGACY_CELL = base64.b64decode(
     "QURhDWEDYRhqag=="
 )
 
+# The session row columns that held its prompts before session_prompts.
+LEGACY_PROMPT_COLUMNS = (
+    ("known_instructions", "TEXT"),
+    ("known_context", "BLOB"),
+    ("known_tools", "TEXT"),
+    ("pinned_instructions", "TEXT"),
+    ("pinned_context", "BLOB"),
+    ("pinned_head", "INTEGER"),
+)
+
 
 def legacy_cell(cell_id):
     # Replace only this fixture's ETF binary field, including its length.
@@ -42,6 +52,93 @@ def legacy_cell(cell_id):
 # exclusive: seeds legacy global schema and restarts the daemon
 @exclusive
 class MigrationsTest(unittest.TestCase):
+    def test_session_prompts_leave_the_session_row_and_survive_restarts(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            providers={
+                f"fixture-{provider.route}": {
+                    "extension": "openai",
+                    "baseUrl": provider.url,
+                    "apiKey": "fixture-key",
+                    "model": "fixture",
+                    "protocol": "responses",
+                }
+            },
+        ) as app:
+            database = app.home / "albedo.sqlite"
+            agents = app.workspace / "AGENTS.md"
+            # Large enough to overflow into many pages, like a real session row.
+            conventions = "".join(f"convention {n}: keep it.\n" for n in range(6000))
+            agents.write_text("FIRST_VERSION\n" + conventions)
+
+            def turn(session, prompt):
+                before = len(provider.requests)
+                app.prompt(session, prompt).close()
+                app.idle(session)
+                (entry,) = provider.requests[before:]
+                return entry["request"]
+
+            pinned, moved = app.session(), app.session()
+            first = turn(pinned, "first turn")["instructions"]
+            turn(moved, "first turn")
+            agents.write_text("SECOND_VERSION\n" + conventions)
+            with app.api(f"/sessions/{pinned}/reload", {"target": "session"}):
+                pass
+            self.assertEqual(turn(pinned, "after reload")["instructions"], first)
+
+            def prompts(db):
+                return db.execute(
+                    "SELECT session,kind,instructions,context,tools,head"
+                    " FROM session_prompts ORDER BY session,kind"
+                ).fetchall()
+
+            with sqlite3.connect(database) as db:
+                saved = prompts(db)
+            self.assertEqual(
+                {(row[0], row[1]) for row in saved},
+                {(pinned, "known"), (pinned, "pinned"), (moved, "known")},
+            )
+            self.assertGreater(min(len(row[2]) + len(row[3]) for row in saved), 100_000)
+
+            def legacy_layout(_app):
+                # An older daemon kept the prompts on the session row; `moved`
+                # stands for a session an interrupted upgrade already copied.
+                with sqlite3.connect(database) as db:
+                    for column, kind in LEGACY_PROMPT_COLUMNS:
+                        db.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
+                    db.execute(
+                        "UPDATE sessions SET known_instructions=p.instructions,"
+                        "known_context=p.context,known_tools=p.tools"
+                        " FROM session_prompts p WHERE p.session=sessions.id"
+                        " AND p.kind='known' AND sessions.id=?",
+                        (pinned,),
+                    )
+                    db.execute(
+                        "UPDATE sessions SET pinned_instructions=p.instructions,"
+                        "pinned_context=p.context,pinned_head=p.head"
+                        " FROM session_prompts p WHERE p.session=sessions.id"
+                        " AND p.kind='pinned' AND sessions.id=?",
+                        (pinned,),
+                    )
+                    db.execute("DELETE FROM session_prompts WHERE session=?", (pinned,))
+                agents.write_text("THIRD_VERSION\n" + conventions)
+
+            app.restart(prepare=legacy_layout)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(prompts(db), saved)
+                columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            self.assertFalse(columns & {column for column, _ in LEGACY_PROMPT_COLUMNS})
+            # The pin still holds the first prompt, and the known prompt let the
+            # restart notice the file changed while the daemon was down.
+            request = turn(pinned, "after upgrade")
+            self.assertEqual(request["instructions"], first)
+            self.assertIn("THIRD_VERSION", json.dumps(request["input"]))
+            app.restart()
+            self.assertEqual(turn(pinned, "after restart")["instructions"], first)
+
     def test_installed_extensions_upgrade_legacy_tables_before_their_routes_run(self):
         provider = Provider(
             lambda request: (

@@ -128,7 +128,7 @@ pub fn release(
   let payload = decode.field(0, decode.bit_array, decode.success)
   use rows <- result.try(store.rows(
     db,
-    "SELECT payload FROM transcript WHERE instr(payload,CAST('stored_data' AS BLOB))>0 UNION ALL SELECT pinned_context FROM sessions WHERE pinned_context IS NOT NULL",
+    "SELECT payload FROM transcript WHERE instr(payload,CAST('stored_data' AS BLOB))>0 UNION ALL SELECT context FROM session_prompts WHERE kind='pinned'",
     [],
     payload,
   ))
