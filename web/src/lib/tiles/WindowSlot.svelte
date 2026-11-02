@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mount, untrack, type Component } from 'svelte';
-  import type { Board, Window, WindowType } from '../board.svelte';
+  import { windowData, type Board, type Window, type WindowType } from '../board.svelte';
   import AgentsNode from '../nodes/AgentsNode.svelte';
   import ArtifactNode from '../nodes/ArtifactNode.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
@@ -43,12 +43,13 @@
       untrack(() => {
         // A closed window stays mounted until its host is swept, a frame later, still showing what it last held.
         let data: Window['data'] = owner.windows[id].data;
+        const current = windowData(owner, id);
         return mount(components[owner.windows[id].type], {
           target,
           props: {
             id,
             get data() {
-              return (data = owner.windows[id]?.data ?? data);
+              return (data = current() ?? data);
             },
             get selected() {
               return owner.selected === id;

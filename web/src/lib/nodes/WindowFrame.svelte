@@ -160,7 +160,7 @@
   }
   h2 {
     flex: 1 1 80px;
-    min-width: 48px;
+    min-width: 0;
     margin: 0;
     overflow: hidden;
     color: var(--muted);
@@ -193,9 +193,13 @@
     height: 20px;
     border-radius: 6px;
   }
+  /* Below the bar's width the title, then this, give way: the window's own
+     buttons always stay inside it. */
   .meta {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
     align-items: center;
     gap: 6px;
     color: var(--muted);

@@ -123,11 +123,14 @@
     return reading;
   }
 
-  // A new scope, turn or session starts over.
+  // A new scope, turn or session starts over. The window hands over a new
+  // `turn` object whenever its data changes (a jump to another file), so
+  // this follows the id, which only changes for another turn.
+  const turnId = $derived(turn?.turnId);
   $effect(() => {
     sessionId;
     scope;
-    turn?.turnId;
+    turnId;
     untrack(() => {
       entries = [];
       hydrated.clear();

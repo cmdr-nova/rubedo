@@ -346,6 +346,16 @@ function paneRect(canvas: string | undefined) {
 /** What one board gives another (`Board.give`): a piece of its layout, its windows, and a name for the board it becomes. */
 type Given = { name: string; root: Tile; windows: Record<string, Window> };
 
+/**
+ * One window's data, read so that a patch to another window does not reach
+ * it: `windows` is replaced whole on every patch, so a window reading it
+ * straight saw a note's every keystroke and redid its own loading.
+ */
+export function windowData(board: Board, id: string): () => Window['data'] | undefined {
+  const data = $derived(board.windows[id]?.data);
+  return () => data;
+}
+
 /** One board's windows and layout. Only the active board is on screen, so each canvas's flow is known only while it is. */
 export class Board {
   readonly id: string;
