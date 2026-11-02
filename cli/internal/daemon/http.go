@@ -154,8 +154,8 @@ func encodeOperation(operation operation) ([]byte, error) {
 	return json.Marshal(operation.Body)
 }
 
-func recoverOperation(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error) (bool, error) {
-	if operation.Policy == noRecovery || ctx.Err() != nil {
+func recoverOperation(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error, attempt int) (bool, error) {
+	if attempt != 0 || operation.Policy == noRecovery || ctx.Err() != nil {
 		return false, nil
 	}
 	apiError, rejected := errors.AsType[*APIError](failure)
@@ -167,7 +167,7 @@ func recoverOperation(ctx context.Context, conn *Connection, operation operation
 		return false, nil
 	}
 	if err := conn.Refresh(ctx); err != nil {
-		return false, err
+		return false, errors.Join(failure, err)
 	}
 	latest := conn.Snapshot()
 	return !authRefusal || latest.Port != snapshot.Port || latest.Token != snapshot.Token, nil
@@ -208,14 +208,12 @@ func requestBytes(ctx context.Context, conn *Connection, operation operation, li
 		operation.Method = req.Method
 		res, err := conn.HTTPClient().Do(req)
 		if err != nil {
-			if attempt == 0 {
-				recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err)
-				if recoveryErr != nil {
-					return nil, errors.Join(err, recoveryErr)
-				}
-				if recovered {
-					continue
-				}
+			recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
+			if recoveryErr != nil {
+				return nil, recoveryErr
+			}
+			if recovered {
+				continue
 			}
 			if canceled := ctx.Err(); canceled != nil {
 				err = errors.Join(err, canceled)
@@ -254,14 +252,12 @@ func requestBytes(ctx context.Context, conn *Connection, operation operation, li
 		if err == nil {
 			return body, nil
 		}
-		if attempt == 0 {
-			recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err)
-			if recoveryErr != nil {
-				return nil, errors.Join(err, recoveryErr)
-			}
-			if recovered {
-				continue
-			}
+		recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
+		if recoveryErr != nil {
+			return nil, recoveryErr
+		}
+		if recovered {
+			continue
 		}
 		if canceled := ctx.Err(); canceled != nil {
 			err = errors.Join(err, canceled)
@@ -298,14 +294,12 @@ func scanEventStream(ctx context.Context, conn *Connection, operation operation,
 		operation.Method = req.Method
 		res, err := conn.HTTPClient().Do(req)
 		if err != nil {
-			if attempt == 0 {
-				recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err)
-				if recoveryErr != nil {
-					return errors.Join(err, recoveryErr)
-				}
-				if recovered {
-					continue
-				}
+			recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
+			if recoveryErr != nil {
+				return recoveryErr
+			}
+			if recovered {
+				continue
 			}
 			if canceled := ctx.Err(); canceled != nil {
 				err = errors.Join(err, canceled)
@@ -323,14 +317,12 @@ func scanEventStream(ctx context.Context, conn *Connection, operation operation,
 				err = readHTTPError(res, limits.errorBytes)
 			}
 			_ = res.Body.Close()
-			if attempt == 0 {
-				recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err)
-				if recoveryErr != nil {
-					return errors.Join(err, recoveryErr)
-				}
-				if recovered {
-					continue
-				}
+			recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, err, attempt)
+			if recoveryErr != nil {
+				return recoveryErr
+			}
+			if recovered {
+				continue
 			}
 			if canceled := ctx.Err(); canceled != nil {
 				err = errors.Join(err, canceled)

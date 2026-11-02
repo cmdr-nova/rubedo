@@ -291,6 +291,10 @@ func TestOperationSurfacesRefreshFailureWithoutReplaying(t *testing.T) {
 			} else if !errors.Is(err, cause) {
 				t.Fatalf("discovery failure hidden: %v", err)
 			}
+			apiError, ok := errors.AsType[*APIError](err)
+			if !ok || apiError.StatusCode != http.StatusUnauthorized || apiError.Code != "authentication_required" {
+				t.Fatalf("original authentication failure hidden: %v", err)
+			}
 			if operations.Load() != 1 || rediscoveries.Load() != 1 || conn.Snapshot().Token != "old" {
 				t.Fatalf("failed refresh changed endpoint or replayed: operations=%d rediscoveries=%d token=%s", operations.Load(), rediscoveries.Load(), conn.Snapshot().Token)
 			}
