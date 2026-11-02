@@ -75,6 +75,18 @@ func init() {
 			m.SignInURL = "https://login.example/authorize?client_id=albedo&state=7f3c"
 			m.LoginInstructions = "Finish signing in in your browser."
 		})},
+		shotState{"browser-wait-long", loginShot(func(m *LoginModel) {
+			m.enterStep(StepOAuth)
+			m.Status = "waiting for the browser…"
+			m.SignInURL = "https://auth.example.com/oauth2/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openai+profile+email+offline_access&code_challenge=Zk3pQ9vXn2LrTfKc4NwZ8bHyD1sPaE6gJ3uVo5RiCnW&code_challenge_method=S256&state=7f3c9a1e"
+			m.LoginInstructions = "Finish signing in in your browser."
+		})},
+		shotState{"instructions-url-long", loginShot(func(m *LoginModel) {
+			m.enterStep(StepOAuth)
+			m.LoginFlow = "manual"
+			m.Status = "waiting for the pasted code"
+			m.LoginInstructions = "Open https://auth.example.com/oauth2/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openai+profile+email+offline_access&code_challenge=Zk3pQ9vXn2LrTfKc4NwZ8bHyD1sPaE6gJ3uVo5RiCnW&code_challenge_method=S256&state=7f3c9a1e and enter ABCD-1234."
+		})},
 		shotState{"manual-code", loginShot(func(m *LoginModel) {
 			m.enterStep(StepOAuth)
 			m.LoginFlow = "manual"
