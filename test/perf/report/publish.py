@@ -3,7 +3,7 @@
 Records (rkey = commit sha) are the store: a run is its record and its result
 blob, and nothing per run is deployed. The `albedo-perf` site is a static app
 that reads the records at view time; it is deployed only when its own files
-change, from a main push or a manual run, never from a pull request.
+change, from a push or manual run on main, never from another branch or a PR.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from records import (
     SITE_URL,
     Repo,
     http,
-    is_main_push,
     run_url,
 )
 from render import SCANNER, build_site, read_result, summary, timeline
@@ -55,9 +54,9 @@ def live_version():
 
 
 def should_deploy(event, ref, served, built):
-    """Deploy only a changed app, and only from a main push or a manual run."""
-    trusted = is_main_push({"event": event, "ref": ref}) or event == "manual"
-    return trusted and served != built
+    """Deploy only a changed app, and only from a push or manual run on main."""
+    on_main = ref in ("main", "refs/heads/main")
+    return on_main and event in ("push", "manual") and served != built
 
 
 def deploy(directory, password):

@@ -60,7 +60,7 @@ Live results are observations and never fail the gate. Live replies are slow eno
 
 ## Results site
 
-CI records each run in okami.mom's atproto repo (`pet.nekomimi.albedo.perf.run`, rkey = commit sha, the full result as a blob; live runs in `.perf.live`) and logs its page, `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`. `albedo-perf` is one static app (wisp SPA mode) that reads the records and the run's own blob from the PDS at view time; `/` lists runs and `/main/` is the latest main push. Nothing is deployed per run: the site is redeployed only when its own files change (its `version.json` hash differs from the served one), from a main push or a manual run, never a pull request. `test/perf/report/README.md` has the record layout, routes and caching.
+CI records each run in okami.mom's atproto repo (`pet.nekomimi.albedo.perf.run`, rkey = commit sha, the full result as a blob; live runs in `.perf.live`) and logs its page, `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`. `albedo-perf` is one static app (wisp SPA mode) that reads the records and the run's own blob from the PDS at view time; `/` lists runs and `/main/` is the latest main push. Nothing is deployed per run: the site is redeployed only when its own files change (its `version.json` hash differs from the served one), from a push or manual run on main, never another branch or a pull request. `test/perf/report/README.md` has the record layout, routes and caching.
 
 ## Output safety
 

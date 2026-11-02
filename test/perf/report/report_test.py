@@ -168,7 +168,9 @@ class ReportTest(unittest.TestCase):
         deploy = publish.should_deploy
         self.assertTrue(deploy("push", "refs/heads/main", "old", "new"))
         self.assertTrue(deploy("push", "main", None, "new"))
-        self.assertTrue(deploy("manual", "refs/heads/perf-one-site", "old", "new"))
+        self.assertTrue(deploy("manual", "refs/heads/main", "old", "new"))
+        self.assertFalse(deploy("manual", "refs/heads/perf-one-site", "old", "new"))
+        self.assertFalse(deploy("manual", "local", "old", "new"))
         self.assertFalse(deploy("push", "refs/heads/main", "new", "new"))
         self.assertFalse(deploy("pull_request", "refs/heads/main", "old", "new"))
         self.assertFalse(deploy("push", "refs/heads/feature", "old", "new"))
