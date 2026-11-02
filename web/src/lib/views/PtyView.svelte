@@ -7,6 +7,7 @@
   import { PtyClient, type TerminalReady } from '../terminals.svelte';
   import { prefs } from '../prefs.svelte';
   import { option } from '../keys';
+  import { MINIMUM_CONTRAST, terminalColors, toHex } from '../terminal-theme';
 
   let {
     terminalId,
@@ -36,43 +37,27 @@
   let currentCwd = $state(cwd);
   let error = $state<string | null>(null);
 
-  function resolveTheme() {
-    if (!container) return undefined;
-    const style = getComputedStyle(container);
-    const well = style.getPropertyValue('--well').trim() || '#161217';
-    const text = style.getPropertyValue('--text').trim() || '#e8e2eb';
-    const accent = style.getPropertyValue('--accent').trim() || '#9d4edd';
-    const surface = style.getPropertyValue('--surface').trim() || '#221a24';
-    const danger = style.getPropertyValue('--danger').trim() || '#ef4444';
-    const added = style.getPropertyValue('--added').trim() || '#10b981';
-    const muted = style.getPropertyValue('--muted').trim() || '#a398a8';
-    const shade = style.getPropertyValue('--shade').trim() || '#0a080b';
+  // The client's colours are color-mix() expressions; a probe's computed colour
+  // painted on a 1×1 canvas gives the hex the contrast maths needs.
+  function resolveColors(names: string[]): string[] {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    if (!container || !context) return [];
+    const probe = container.appendChild(document.createElement('span'));
+    const colors = names.map((name) => {
+      probe.style.color = `var(${name})`;
+      context.fillStyle = getComputedStyle(probe).color;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+      return toHex([r, g, b]);
+    });
+    probe.remove();
+    return colors;
+  }
 
-    return {
-      background: well,
-      foreground: text,
-      cursor: accent,
-      cursorAccent: surface,
-      selectionBackground: 'rgba(157, 78, 221, 0.35)',
-      selectionForeground: text,
-      selectionInactiveBackground: 'rgba(157, 78, 221, 0.18)',
-      black: shade,
-      red: danger,
-      green: added,
-      yellow: '#f59e0b',
-      blue: '#3b82f6',
-      magenta: accent,
-      cyan: '#06b6d4',
-      white: text,
-      brightBlack: muted,
-      brightRed: danger,
-      brightGreen: added,
-      brightYellow: '#fbbf24',
-      brightBlue: '#60a5fa',
-      brightMagenta: accent,
-      brightCyan: '#22d3ee',
-      brightWhite: '#ffffff',
-    };
+  function resolveTheme() {
+    const [background, foreground, accent, added, danger] = resolveColors(['--well', '--text', '--accent', '--added', '--danger']);
+    if (!background) return undefined;
+    return terminalColors({ mode: prefs.resolved, background, foreground, accent, added, danger });
   }
 
   function applyTheme() {
@@ -125,6 +110,7 @@
       lineHeight: 1.35,
       allowTransparency: true,
       drawBoldTextInBrightColors: true,
+      minimumContrastRatio: MINIMUM_CONTRAST,
       scrollback: 10000,
     });
     term = terminal;
