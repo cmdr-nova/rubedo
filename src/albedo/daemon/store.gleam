@@ -36,8 +36,16 @@ type FileConnections {
   )
 }
 
+/// `run` does its work and answers what delivers its result; the writer
+/// delivers only after the work is committed. An `alone` run manages its own
+/// transaction state across messages and is never grouped.
 type Message {
-  Run(caller: process.Pid, callback: String, run: fn(sqlight.Connection) -> Nil)
+  Run(
+    caller: process.Pid,
+    callback: String,
+    alone: Bool,
+    run: fn(sqlight.Connection) -> fn() -> Nil,
+  )
   Close(Subject(Nil))
   ReaderStopped
   CheckpointStopped
@@ -88,7 +96,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
             )
         }
         Ok(
-          actor.initialised(#(db, resources))
+          actor.initialised(#(db, resources, subject))
           |> actor.selecting(selector)
           |> actor.returning(Store(
             subject,
@@ -100,31 +108,137 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
     }
   })
   |> actor.on_message(fn(state, message) {
-    let #(db, resources) = state
+    let #(db, resources, subject) = state
     case message {
-      Run(caller, callback, run) -> {
-        let began = clock.monotonic_ms()
-        run(db)
-        log_duration(caller, callback, began)
-        collect_over(131_072)
-        actor.continue(state)
-      }
+      Run(..) as first ->
+        case group(db, subject, first) {
+          Some(reply) -> close_connections(db, resources, reply)
+          None -> actor.continue(state)
+        }
       ReaderStopped -> actor.stop_abnormal("storage reader stopped")
       CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
-      Close(reply) -> {
-        option.map(resources, fn(connections) {
-          readers.close(connections.captures)
-          readers.close(connections.readers)
-          checkpoint.close(connections.checkpoint)
-        })
-        let _ = sqlight.close(db)
-        process.send(reply, Nil)
-        actor.stop()
-      }
+      Close(reply) -> close_connections(db, resources, reply)
     }
   })
   |> actor.start
   |> result.map(fn(started) { started.data })
+}
+
+/// Most runs in a batch: enough that a burst shares a commit, few enough
+/// that the first caller is not kept waiting behind a long queue.
+const batch_runs = 64
+
+fn close_connections(
+  db: sqlight.Connection,
+  resources: Option(FileConnections),
+  reply: Subject(Nil),
+) -> actor.Next(state, Message) {
+  option.map(resources, fn(connections) {
+    readers.close(connections.captures)
+    readers.close(connections.readers)
+    checkpoint.close(connections.checkpoint)
+  })
+  let _ = sqlight.close(db)
+  process.send(reply, Nil)
+  actor.stop()
+}
+
+/// Runs `first` and every run already queued behind it in one transaction,
+/// then delivers their results: a burst of writes pays for one commit, and
+/// nothing is acknowledged before that commit. A lone run, or one that must
+/// manage its own transaction, runs as it is. Answers a close request met
+/// while gathering, for the caller to honour after the batch.
+fn group(
+  db: sqlight.Connection,
+  subject: Subject(Message),
+  first: Message,
+) -> Option(Subject(Nil)) {
+  let queued = case first, autocommit(db) {
+    Run(alone: False, ..), True -> gather(subject, [], batch_runs - 1)
+    _, _ -> #([], None)
+  }
+  case queued {
+    #([], leftover) -> {
+      deliver([run_one(db, first)])
+      after(db, leftover)
+    }
+    #(rest, leftover) -> {
+      let batch = [first, ..rest]
+      let delivered = case exec(db, "BEGIN IMMEDIATE") {
+        Error(_) -> list.map(batch, run_one(db, _))
+        Ok(_) -> {
+          let results =
+            list.map(batch, fn(run) {
+              let assert Ok(_) = exec(db, "SAVEPOINT albedo_group")
+              let result = run_one(db, run)
+              let assert Ok(_) = exec(db, "RELEASE albedo_group")
+              result
+            })
+          case exec(db, "COMMIT") {
+            Ok(_) -> results
+            // Nothing was acknowledged: each run again on its own, so each
+            // caller hears its own outcome.
+            Error(_) -> {
+              let _ = exec(db, "ROLLBACK")
+              list.map(batch, run_one(db, _))
+            }
+          }
+        }
+      }
+      deliver(delivered)
+      after(db, leftover)
+    }
+  }
+}
+
+/// Takes runs already in the mailbox, without waiting, up to `room`; stops
+/// at a run that must be alone or at a close, and hands that back.
+fn gather(
+  subject: Subject(Message),
+  taken: List(Message),
+  room: Int,
+) -> #(List(Message), Option(Message)) {
+  case room {
+    0 -> #(list.reverse(taken), None)
+    _ ->
+      case process.receive(subject, 0) {
+        Error(Nil) -> #(list.reverse(taken), None)
+        Ok(Run(alone: False, ..) as run) ->
+          gather(subject, [run, ..taken], room - 1)
+        Ok(other) -> #(list.reverse(taken), Some(other))
+      }
+  }
+}
+
+fn after(
+  db: sqlight.Connection,
+  leftover: Option(Message),
+) -> Option(Subject(Nil)) {
+  case leftover {
+    Some(Close(reply)) -> Some(reply)
+    Some(Run(..) as run) -> {
+      deliver([run_one(db, run)])
+      None
+    }
+    _ -> None
+  }
+}
+
+fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
+  case message {
+    Run(caller, callback, _, run) -> {
+      let began = clock.monotonic_ms()
+      let delivery = run(db)
+      log_duration(caller, callback, began)
+      collect_over(131_072)
+      delivery
+    }
+    _ -> fn() { Nil }
+  }
+}
+
+fn deliver(deliveries: List(fn() -> Nil)) -> Nil {
+  list.each(deliveries, fn(delivery) { delivery() })
 }
 
 fn open_connections(
@@ -211,10 +325,21 @@ pub fn close(store: Store) -> Nil {
 /// caller stopped waiting, so a deadline would report a failure for work that
 /// still happens: the caller waits as long as the store is alive.
 pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
+  submit(store, False, run)
+}
+
+/// `query` for a run that opens or closes a transaction it leaves to a later
+/// run, which a shared batch transaction would break.
+fn query_alone(store: Store, run: fn(sqlight.Connection) -> a) -> a {
+  submit(store, True, run)
+}
+
+fn submit(store: Store, alone: Bool, run: fn(sqlight.Connection) -> a) -> a {
   let Store(writer, _, _) = store
   call_subject(writer, fn(reply) {
-    Run(process.self(), callback_name(run), fn(db) {
-      process.send(reply, run(db))
+    Run(process.self(), callback_name(run), alone, fn(db) {
+      let value = run(db)
+      fn() { process.send(reply, value) }
     })
   })
 }
@@ -240,16 +365,14 @@ pub fn capture_snapshot(
 
 /// Runs a callback on one independent read connection in one read snapshot.
 pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
-  let Store(writer, pool, _) = store
+  let Store(_, pool, _) = store
   case pool {
     None ->
-      call_subject(writer, fn(reply) {
-        Run(process.self(), callback_name(run), fn(db) {
-          let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
-          let value = run(db)
-          let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
-          process.send(reply, value)
-        })
+      query_alone(store, fn(db) {
+        let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
+        let value = run(db)
+        let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
+        value
       })
     Some(pool) ->
       readers.run(pool, fn(db) {
@@ -387,14 +510,14 @@ pub fn initialise(
   store: Store,
   body: fn() -> Result(a, String),
 ) -> Result(a, String) {
-  use _ <- result.try(query(store, exec(_, "SAVEPOINT albedo_schema")))
+  use _ <- result.try(query_alone(store, exec(_, "SAVEPOINT albedo_schema")))
   case protect.guarded(body) {
     Ok(value) ->
-      case query(store, exec(_, "RELEASE albedo_schema")) {
+      case query_alone(store, exec(_, "RELEASE albedo_schema")) {
         Ok(_) -> Ok(value)
         Error(error) -> {
           let _ =
-            query(store, exec(
+            query_alone(store, exec(
               _,
               "ROLLBACK TO albedo_schema; RELEASE albedo_schema",
             ))
@@ -403,7 +526,10 @@ pub fn initialise(
       }
     Error(error) -> {
       let _ =
-        query(store, exec(_, "ROLLBACK TO albedo_schema; RELEASE albedo_schema"))
+        query_alone(store, exec(
+          _,
+          "ROLLBACK TO albedo_schema; RELEASE albedo_schema",
+        ))
       Error(error)
     }
   }

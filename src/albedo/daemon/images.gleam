@@ -151,20 +151,7 @@ pub fn elide_evicted(
   retained_calls: List(String),
 ) -> Result(Int, String) {
   store.query(ledger, fn(db) {
-    use _ <- result.try(
-      sqlight.exec("BEGIN IMMEDIATE", db)
-      |> result.map_error(fn(e) { e.message }),
-    )
-    case elide_rows(db, session, retained_calls) {
-      Ok(count) ->
-        sqlight.exec("COMMIT", db)
-        |> result.replace(count)
-        |> result.map_error(fn(e) { e.message })
-      Error(e) -> {
-        let _ = sqlight.exec("ROLLBACK", db)
-        Error(e)
-      }
-    }
+    store.transaction(db, fn() { elide_rows(db, session, retained_calls) })
   })
 }
 
