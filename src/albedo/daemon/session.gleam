@@ -2142,6 +2142,22 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
+    Commit(id, [], stage, _, _, conversation.Follow(None, None), reply) ->
+      // The worker's move to the model after its tools' results saves
+      // nothing new: a restart resumes a turn left at Tool or Model alike,
+      // so the stage reaches the store with the response's own commit.
+      case turn.owner(state.activity, id) {
+        Some(_) ->
+          answer(
+            session_state.State(
+              ..state,
+              activity: turn.committed(state.activity, id, stage),
+            ),
+            reply,
+            Ok(#(usage.now(), None)),
+          )
+        _ -> answer(state, reply, Error("stale run"))
+      }
     Commit(id, inputs, stage, thought_ms, tool, follow, reply) ->
       case turn.owner(state.activity, id) {
         Some(_) -> {
