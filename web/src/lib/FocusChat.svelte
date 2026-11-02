@@ -13,7 +13,7 @@
   import { deleteTerminal } from './terminals.svelte';
   import ArtifactView from './views/ArtifactView.svelte';
   import PtyView from './views/PtyView.svelte';
-  import ReviewView from './views/ReviewView.svelte';
+  import DiffClient from './views/DiffClient.svelte';
   import TerminalView from './views/TerminalView.svelte';
   import ShellCommandView from './views/ShellCommandView.svelte';
 
@@ -52,7 +52,7 @@
     if (tab.kind === 'artifact') return `artifact:${tab.id}`;
     if (tab.kind === 'job') return `job:${tab.job}`;
     if (tab.kind === 'command') return `command:${tab.commandId}`;
-    if (tab.kind === 'review') return `review:${tab.turnId}`;
+    if (tab.kind === 'review') return 'review';
     return 'terminal';
   }
 
@@ -195,10 +195,17 @@
             {@const id = panel.commandId}
             {#key id}<ShellCommandView {sessionId} commandId={id} oncommand={(found) => (commands[id] = found.command)} />{/key}
           {:else if panel.kind === 'review'}
+            {@const review = panel}
             <div class="review">
-              {#key panel.turnId}
-                <ReviewView {sessionId} turnId={panel.turnId} from={panel.from} workspace={session?.workspace ?? ''} jump={panel.jump} keyOf={(path, change) => `focus:${sessionId}#${path}#${change}`} />
-              {/key}
+              <DiffClient
+                {sessionId}
+                workspace={session?.workspace ?? ''}
+                turn={{ turnId: review.turnId, from: review.from }}
+                scope={review.scope}
+                onscope={(scope) => open({ ...review, scope })}
+                jump={review.jump}
+                keyOf={(path, change) => `focus:${sessionId}#${path}#${change}`}
+              />
             </div>
           {/if}
           {#if shell}
@@ -457,14 +464,10 @@
     background: var(--title-bar);
   }
   .review {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-height: 0;
-    padding: 12px 14px 16px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    --review-ground: var(--title-bar);
-    --review-sticky-top: -12px;
   }
   .shell {
     display: flex;

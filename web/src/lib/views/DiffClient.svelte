@@ -199,6 +199,63 @@
     active = null;
   }
 
+  // Keys work while the client has focus (a press anywhere in it gives it focus),
+  // and stop there, so the board's own shortcuts (n for a note) don't also fire.
+  function keydown(event: KeyboardEvent) {
+    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
+    if (!act(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  /** Does what `key` asks, and says whether the key is the client's. */
+  function act(key: string): boolean {
+    if (key === '[' || key === ']') {
+      const order = [null, ...tabs];
+      const at = order.indexOf(active);
+      active = order[(at + (key === ']' ? 1 : order.length - 1)) % order.length];
+      return true;
+    }
+    if (active !== null) {
+      if (key !== 'Escape') return false;
+      active = null;
+      return true;
+    }
+    const at = shown.findIndex((file) => file.path === inView);
+    const here = shown[Math.max(0, at)];
+    if (key === 'j' || key === 'k') {
+      const next = shown[Math.min(shown.length - 1, Math.max(0, at + (key === 'j' ? 1 : -1)))];
+      if (next) goto(next.path);
+    } else if (key === 'n' || key === 'p') hunk(key === 'n' ? 1 : -1);
+    else if (key === 'v' && here) {
+      if (read.has(here.path)) read.delete(here.path);
+      else read.add(here.path);
+    } else if (key === 'o' && here && here.status !== 'deleted') open(absolute(here.path));
+    else return 'jknpvo'.includes(key);
+    return true;
+  }
+
+  /** Scrolls to the next or previous run of changed lines, across files. */
+  function hunk(direction: 1 | -1) {
+    if (!stream) return;
+    // On a zoomed canvas the window is scaled: measure in its own pixels.
+    const scale = stream.clientHeight ? stream.getBoundingClientRect().height / stream.clientHeight : 1;
+    const origin = stream.getBoundingClientRect().top;
+    const tops: number[] = [];
+    for (const host of stream.querySelectorAll('diffs-container')) {
+      let before = false;
+      for (const row of host.shadowRoot?.querySelectorAll<HTMLElement>('[data-line]') ?? []) {
+        const changed = /addition|deletion/.test(row.dataset.lineType ?? '');
+        if (changed && !before) tops.push(stream.scrollTop + (row.getBoundingClientRect().top - origin) / scale);
+        before = changed;
+      }
+    }
+    tops.sort((a, b) => a - b);
+    const from = stream.scrollTop + 60;
+    const target = direction > 0 ? tops.find((top) => top > from + 1) : tops.findLast((top) => top < from - 1);
+    if (target !== undefined) stream.scrollTo({ top: target - 60, behavior: 'instant' });
+  }
+
   /** The lines of a file this checkout changed, for marking a Markdown document's blocks. */
   function addedLines(path: string): Set<number> {
     const file = changedFile.get(path);
@@ -216,7 +273,8 @@
   }
 </script>
 
-<div class="client" class:rail-open={rail}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the client takes keys while focused) -->
+<div class="client" class:rail-open={rail} tabindex="-1" role="region" aria-label="changes" onkeydown={keydown}>
   <aside class="side" aria-label="files">
     <div class="side-head">
       <div class="seg" role="tablist">
@@ -297,6 +355,7 @@
           {/each}
           {#if checkout?.truncated}<p class="quiet">more files changed than one read lists</p>{/if}
           {#if !unread}<p class="quiet">٩(ˊᗜˋ*)و every file read</p>{/if}
+          <p class="keys">j k files · n p changes · v read · o open · [ ] tabs</p>
         {/if}
       </div>
     {:else}
@@ -600,6 +659,20 @@
   .check input {
     margin: 0;
     accent-color: var(--accent);
+  }
+  .client:focus {
+    outline: none;
+  }
+  .keys {
+    margin: 22px 0 0;
+    color: var(--faint);
+    font-size: calc(11.5px * var(--canvas-scale));
+    text-align: center;
+  }
+  @media (pointer: coarse) {
+    .keys {
+      display: none;
+    }
   }
   .quiet {
     margin: 18px 0;

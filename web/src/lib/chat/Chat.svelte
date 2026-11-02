@@ -68,7 +68,8 @@
   import WorkSteps from './WorkSteps.svelte';
   import ShellCommand from './ShellCommand.svelte';
   import { pendingShell, resolveShell } from './shellAttempts';
-  import ReviewView from '../views/ReviewView.svelte';
+  import DiffClient from '../views/DiffClient.svelte';
+  import type { Scope } from '../changeset';
   import TerminalView from '../views/TerminalView.svelte';
   import ShellCommandView from '../views/ShellCommandView.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
@@ -112,7 +113,8 @@
     onback?: () => void;
   } = $props();
 
-  let shown = $state<{ at: string; turnId: string; from: number; jump?: { path: string; at: number } } | null>(null);
+  /** The phone's diff client, open as a sheet over the chat. */
+  let shown = $state<{ at: string; turnId: string; from: number; scope: Scope; jump?: { path: string; at: number } } | null>(null);
   /** A job's output opened inside the phone's chat, where there is no canvas to put a window on. */
   let terminal = $state<{ job: string; command: string } | null>(null);
   /** Human command output opened in the phone's dock; its process outlives the view. */
@@ -131,12 +133,16 @@
     else boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
   }
 
-  /** Opens a turn's review: beside the window, or under the line it was asked from. */
+  /**
+   * Opens the diff client: beside the window, or over the phone's chat. A line
+   * of work about one file opens the checkout's changes there, as on the board.
+   */
   function review(at: string, turnId: string, from: number, path?: string) {
     if (!inline) return boards.board?.openReview(sessionId, turnId, from, windowId, path);
     const jump = path ? { path, at: Date.now() } : undefined;
-    if (onopen) return onopen({ kind: 'review', turnId, from, jump });
-    shown = shown?.at === at && shown.turnId === turnId && !path ? null : { at, turnId, from, jump };
+    const scope: Scope = path ? 'uncommitted' : 'turn';
+    if (onopen) return onopen({ kind: 'review', turnId, from, scope, jump });
+    shown = { at, turnId, from, scope, jump };
   }
 
   // svelte-ignore state_referenced_locally
@@ -637,15 +643,6 @@
         {:else if group.kind === 'compaction'}
           <p class="note" data-block={group.key}>{'(>_<)'} earlier context was compacted here</p>
         {/if}
-        {#if shown?.at === group.key}
-          <section class="inline-review" aria-label="changes">
-            <header>
-              <span>changes</span>
-              <button onclick={() => (shown = null)} aria-label="close the changes">close</button>
-            </header>
-            <ReviewView sessionId={sessionId} turnId={shown.turnId} from={shown.from} workspace={session?.workspace ?? ''} jump={shown.jump} keyOf={(path, change) => `${windowId}#${path}#${change}`} onfiles={() => pinned && toBottom()} />
-          </section>
-        {/if}
       {/each}
 
       {#if running}
@@ -700,6 +697,24 @@
     {/if}
     <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
+  {#if inline && shown}
+    {@const open = shown}
+    <section class="review-sheet" aria-label="changes">
+      <header>
+        <span>changes</span>
+        <button onclick={() => (shown = null)} aria-label="close the changes">close</button>
+      </header>
+      <DiffClient
+        {sessionId}
+        workspace={session?.workspace ?? ''}
+        turn={{ turnId: open.turnId, from: open.from }}
+        scope={open.scope}
+        onscope={(scope) => (shown = { ...open, scope })}
+        jump={open.jump}
+        keyOf={(path, change) => `${windowId}#${path}#${change}`}
+      />
+    </section>
+  {/if}
 </div>
 
 {#snippet tools()}
@@ -1039,34 +1054,40 @@
       opacity: 0.6;
     }
   }
-  .inline-review {
-    margin: 4px 0 14px;
-    padding: 10px 12px 14px;
-    background: var(--well);
-    border-radius: 12px;
-    --review-ground: var(--well);
-    --review-sticky-top: -1px;
-  }
-  .inline-review header {
+  /* The phone's diff client covers the whole chat, its header and composer too. */
+  .review-sheet {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
     display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--surface);
+  }
+  .review-sheet header {
+    display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    gap: 8px;
+    padding: 10px 10px 10px 16px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(13px * var(--canvas-scale));
   }
-  .inline-review header button {
-    padding: 2px 8px;
-    color: var(--muted);
-    font: inherit;
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
+  .review-sheet header span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .inline-review header button:hover {
+  .review-sheet header button {
+    padding: 6px 12px;
     color: var(--text);
-    background: var(--hover);
+    font: inherit;
+    background: var(--well);
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
   }
   .inline-terminal,
   .inline-artifact {
