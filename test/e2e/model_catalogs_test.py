@@ -90,6 +90,22 @@ CLAUDE_MODELS = [
     },
 ]
 
+# Antigravity serves the same Claude id at one effort. Its catalog comes
+# before Claude's, so a claude profile without a base url must still be
+# answered by Claude's own list.
+ANTIGRAVITY_MODELS = {
+    "models": [
+        {
+            "id": "claude-fixture-6-low",
+            "name": "Claude Fixture 6 (Low)",
+            "context": 200000,
+            "output": 16000,
+            "images": True,
+        }
+    ],
+    "renamed": {},
+}
+
 
 # exclusive: writes global model caches/settings and reloads provider catalogs
 @exclusive
@@ -110,6 +126,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
 
         def prepare(app):
             (app.home / "claude-models.json").write_text(json.dumps(CLAUDE_MODELS))
+            (app.home / "antigravity.json").write_text(json.dumps(ANTIGRAVITY_MODELS))
             (app.home / "models.json").unlink(missing_ok=True)
             app.write_extensions({"models": {"url": self.catalog.url + "/models.json"}})
 
@@ -141,6 +158,7 @@ class ModelCatalogReloadTests(unittest.TestCase):
         )
         self.app.__enter__()
         self.addCleanup((self.app.home / "claude-models.json").unlink, missing_ok=True)
+        self.addCleanup((self.app.home / "antigravity.json").unlink, missing_ok=True)
         self.addCleanup(
             shutil.rmtree, self.app.home / "model-lists", ignore_errors=True
         )

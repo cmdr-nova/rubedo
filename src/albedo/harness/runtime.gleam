@@ -1552,7 +1552,7 @@ pub fn listed_models(
   let enabled = global(runtime) |> result.unwrap([])
   model_names(runtime, provider, endpoint)
   |> list.map(fn(id) {
-    let info = extension.model_info(enabled, id, endpoint)
+    let info = extension.provider_model_info(enabled, provider, id, endpoint)
     let efforts =
       info
       |> option.map(fn(i) { i.efforts })
@@ -1561,21 +1561,17 @@ pub fn listed_models(
   })
 }
 
-/// The reasoning efforts the catalog publishes for a model at `endpoint`.
+/// The reasoning efforts the catalog publishes for a model the extension
+/// named `provider` serves at `endpoint`.
 pub fn model_efforts(
   runtime: Runtime,
+  provider: String,
   model: String,
   endpoint: Option(String),
 ) -> List(String) {
-  efforts_in(global(runtime) |> result.unwrap([]), model, endpoint)
-}
-
-fn efforts_in(
-  enabled: List(extension.Extension),
-  model: String,
-  endpoint: Option(String),
-) -> List(String) {
-  extension.model_info(enabled, model, endpoint)
+  global(runtime)
+  |> result.unwrap([])
+  |> extension.provider_model_info(provider, model, endpoint)
   |> option.map(fn(info) { info.efforts })
   |> option.unwrap([])
 }

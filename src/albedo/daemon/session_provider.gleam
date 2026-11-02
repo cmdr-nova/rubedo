@@ -84,9 +84,24 @@ pub fn model_efforts(
     option.Some(efforts) -> efforts
     option.None -> {
       let endpoint = profile_endpoint(home, provider)
-      runtime.model_efforts(host, model, endpoint)
+      runtime.model_efforts(
+        host,
+        profile_extension(home, provider),
+        model,
+        endpoint,
+      )
     }
   }
+}
+
+/// The extension a saved profile uses; profiles predating the field are openai.
+fn profile_extension(home: String, provider: String) -> String {
+  configuration.settings(
+    home,
+    provider,
+    decode.optional_field("extension", "openai", decode.string, decode.success),
+  )
+  |> result.unwrap("openai")
 }
 
 /// Only a saved Bedrock Converse profile has these verified wire controls.
@@ -97,19 +112,8 @@ pub fn profile_effort_override(
   provider: String,
   model: String,
 ) -> option.Option(List(String)) {
-  let provider_extension =
-    configuration.settings(
-      home,
-      provider,
-      decode.optional_field(
-        "extension",
-        "openai",
-        decode.string,
-        decode.success,
-      ),
-    )
-  case provider_extension {
-    Ok("bedrock") -> {
+  case profile_extension(home, provider) {
+    "bedrock" -> {
       let api =
         configuration.settings(
           home,
@@ -253,7 +257,11 @@ pub fn read_compact_at(
   let info =
     runtime.global(state.host)
     |> result.unwrap([])
-    |> extension.model_info(state.info.model, endpoint)
+    |> extension.provider_model_info(
+      profile_extension(state.home, state.info.provider),
+      state.info.model,
+      endpoint,
+    )
   let model_window = option.then(info, selection.window)
   let effective = option.or(session_window, model_window)
   let #(source, message) = case session_window, model_window {

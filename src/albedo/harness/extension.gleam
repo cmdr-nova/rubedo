@@ -956,7 +956,29 @@ pub fn model_info(
   model: String,
   endpoint: Option(String),
 ) -> Option(ModelInfo) {
-  catalogs(installed)
+  first_answer(catalogs(installed), model, endpoint)
+}
+
+/// `model_info` with the catalog of the extension named `owner` asked first,
+/// so a profile without a base url gets its own provider's facts for an id
+/// that an earlier catalog also lists, such as Antigravity's Claude models.
+pub fn provider_model_info(
+  installed: List(Extension),
+  owner: String,
+  model: String,
+  endpoint: Option(String),
+) -> Option(ModelInfo) {
+  let #(own, others) =
+    list.partition(catalogs(installed), fn(entry) { entry.0 == owner })
+  first_answer(list.append(own, others), model, endpoint)
+}
+
+fn first_answer(
+  catalogs: List(#(String, ModelCatalog)),
+  model: String,
+  endpoint: Option(String),
+) -> Option(ModelInfo) {
+  catalogs
   |> list.fold_until(None, fn(_, entry) {
     case { entry.1 }.lookup(model, endpoint) {
       Some(info) -> list.Stop(Some(with_context_limit(info, endpoint)))
