@@ -1526,6 +1526,15 @@ pub fn model_names(
   extension.provider_model_names(installed(runtime), provider, endpoint)
 }
 
+/// Whether `model_names` answers without waiting on a first fetch.
+pub fn model_names_ready(
+  runtime: Runtime,
+  provider: String,
+  endpoint: Option(String),
+) -> Bool {
+  extension.provider_model_names_ready(installed(runtime), provider, endpoint)
+}
+
 /// One model a provider lists, with what the catalog knows about it.
 pub type ListedModel {
   ListedModel(

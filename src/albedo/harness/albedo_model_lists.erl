@@ -7,7 +7,7 @@
 %% a failed one keeps the saved list. Every period here is divided by
 %% ALBEDO_TEST_TIME_SCALE (albedo_clock).
 
--export([ids/4, refetch/3, saved/2]).
+-export([ids/4, refetch/3, saved/2, ready/2]).
 
 -define(TABLE, albedo_model_lists).
 -define(DIR, "model-lists").
@@ -56,6 +56,12 @@ saved(Owner, Key) ->
         {ok, Ids} -> {ok, Ids};
         none -> {error, nil}
     end.
+
+%% Whether ids/4 for this owner and key answers without waiting on a first
+%% fetch: a list was saved, or a recent answer (a failure included) is known.
+ready(Owner, Key) ->
+    Entry = entry(Owner, Key),
+    fresh(Entry) =/= none orelse saved_entry(Entry) =/= none.
 
 first(Entry, Fetcher, Fallback) ->
     Monitor = monitor(process, Fetcher),

@@ -35,7 +35,10 @@ await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
   model first and its own profile's models included, so which profile a choice
   runs on is always visible. spawn and switch still accept a bare model id: it
   stays on the caller's profile when that lists it, else moves to the one other
-  profile that does.
+  profile that does. A caller's list already at hand ([model
+  lists](models.md#model-lists)) is read alone; one that must be fetched is
+  asked together with every other profile's, so a lookup waits at most one
+  first fetch (8 s), and the caller's answer still decides before any other's.
 - `switch(model)` accepts a bare model id or `provider/model`, like spawn, but
   refuses any id no profile lists. It returns `{model: "provider/model", pending:
   bool}`: idle sessions change now; a running request and its tools finish on the

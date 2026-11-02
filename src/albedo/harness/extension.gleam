@@ -1057,6 +1057,28 @@ pub fn provider_model_names(
   |> result.unwrap([])
 }
 
+/// Whether `provider_model_names` answers without waiting on a first fetch:
+/// the first catalog that lists the provider's namespace has its ids at hand.
+pub fn provider_model_names_ready(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> Bool {
+  case catalog_provider(installed, provider) {
+    Error(Nil) -> True
+    Ok(catalog_provider) ->
+      catalogs(installed)
+      |> list.find_map(fn(entry) {
+        case { entry.1 }.list(catalog_provider, endpoint) {
+          Unlisted | Local([]) -> Error(Nil)
+          Local(_) -> Ok(True)
+          Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))
+        }
+      })
+      |> result.unwrap(True)
+  }
+}
+
 /// The catalog namespace the extension named `provider` declares.
 fn catalog_provider(
   installed: List(Extension),

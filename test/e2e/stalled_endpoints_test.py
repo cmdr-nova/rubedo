@@ -5,7 +5,10 @@ profile, and a generic profile asks its endpoint's `/models`. An endpoint that
 accepts connections and never answers costs one fetch timeout: asked one after
 another, three of them held a spawn for three timeouts, and two spawns that
 arrived together each opened their own connection and waited their own
-timeout. The wait is the daemon's, so this runs through the real daemon.
+timeout. The parent's own profile, when its list must be fetched, is asked
+with them, so a slow parent endpoint does not put its wait ahead of theirs; a
+parent list at hand answers alone. The wait is the daemon's, so this runs
+through the real daemon.
 """
 
 import json
@@ -14,11 +17,29 @@ import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, operation_id, text
+from harness import Albedo, Provider, exclusive, operation_id, text
 
 STALLED = 3
-# One fetch timeout is 5 s; asked in sequence, three took at least 15.
+# A list never fetched is waited on for 8 s (robot-docs/models.md); asked in
+# sequence, three stalled endpoints took 24, and a parent answering in 6 s
+# before them took 14.
 TOGETHER_SECONDS = 12
+
+
+class Listing(Provider):
+    """A provider whose /models lists `ids` after `delay` seconds, counting asks."""
+
+    def __init__(self, ids):
+        super().__init__(
+            lambda _request: text("ok"), catalog={"data": [{"id": i} for i in ids]}
+        )
+        self.delay = 0
+        self.asked = 0
+
+    def _get(owner, self):
+        owner.asked += 1
+        time.sleep(owner.delay)
+        super()._get(self)
 
 
 class StalledEndpointsTests(unittest.TestCase):
@@ -26,12 +47,18 @@ class StalledEndpointsTests(unittest.TestCase):
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.held = []
-        profiles = {}
-        for name in ("alpha", "beta"):
-            profiles[f"{name}-{self.provider.route}"] = self.profile(
-                self.provider.url + f"/{name}/v1",
-                f"fixture-{name}-{self.provider.route}",
-            )
+        route = self.provider.route
+        self.shared = f"shared-{route}"
+        self.parent = Listing([f"fixture-alpha-{route}", self.shared])
+        self.addCleanup(self.parent.close)
+        profiles = {
+            f"alpha-{route}": self.profile(
+                self.parent.url + "/v1", f"fixture-alpha-{route}"
+            ),
+            f"beta-{route}": self.profile(
+                self.provider.url + "/beta/v1", f"fixture-beta-{route}"
+            ),
+        }
         for number in range(STALLED):
             profiles[f"stalled{number}-{self.provider.route}"] = self.profile(
                 self.stall(), f"fixture-stalled{number}-{self.provider.route}"
@@ -69,7 +96,7 @@ class StalledEndpointsTests(unittest.TestCase):
         self.addCleanup(server.close)
         return f"http://127.0.0.1:{server.getsockname()[1]}/v1"
 
-    def spawn(self, parent, name):
+    def spawn(self, parent, name, model=None):
         session = operation_id()
         body = {
             "kind": "child",
@@ -78,7 +105,7 @@ class StalledEndpointsTests(unittest.TestCase):
             "name": name,
             "initial_input_id": operation_id(),
             "task": "scan",
-            "model": self.model,
+            "model": model or self.model,
         }
         with self.app.api(
             f"/sessions/{session}", body, method="PUT", headers={"If-None-Match": "*"}
@@ -93,6 +120,30 @@ class StalledEndpointsTests(unittest.TestCase):
         self.assertEqual(made["provider_profile"], self.beta)
         self.assertLess(elapsed, TOGETHER_SECONDS)
         self.assertEqual([len(c) for c in self.held], [1] * STALLED)
+
+    def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self):
+        parent = self.app.session()
+        self.parent.delay = 6
+        began = time.monotonic()
+        made = self.spawn(parent, "scout")
+        elapsed = time.monotonic() - began
+        self.assertEqual(made["provider_profile"], self.beta)
+        self.assertLess(elapsed, TOGETHER_SECONDS)
+        self.assertEqual(self.parent.asked, 1)
+        self.assertEqual([len(c) for c in self.held], [1] * STALLED)
+
+    # exclusive: on the shared daemon, other tests' spawns ask every saved
+    # profile, these stalled ones included
+    @exclusive
+    def test_a_parent_list_at_hand_asks_no_other_endpoint(self):
+        parent = self.app.session()
+        with self.app.api(f"/models?provider_profile={self.alpha}") as response:
+            listed = [item["id"] for item in json.load(response)["items"]]
+        self.assertIn(self.shared, listed)
+        made = self.spawn(parent, "scout", model=self.shared)
+        self.assertEqual(made["provider_profile"], self.alpha)
+        self.assertEqual(self.parent.asked, 1)
+        self.assertEqual([len(c) for c in self.held], [0] * STALLED)
 
     def test_spawns_that_arrive_together_share_one_connection_per_endpoint(self):
         parent = self.app.session()

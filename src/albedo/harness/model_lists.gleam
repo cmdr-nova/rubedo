@@ -23,3 +23,8 @@ pub fn refetch(
 /// The list last fetched for `owner` and `key`, without reaching the network.
 @external(erlang, "albedo_model_lists", "saved")
 pub fn saved(owner: String, key: String) -> Result(List(String), Nil)
+
+/// Whether `ids` answers without waiting on a first fetch: a list was saved,
+/// or a recent answer is known.
+@external(erlang, "albedo_model_lists", "ready")
+pub fn ready(owner: String, key: String) -> Bool

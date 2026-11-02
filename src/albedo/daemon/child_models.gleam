@@ -25,8 +25,8 @@ pub type Choice =
 
 /// `requested` is "provider/model", a bare model, or "" for the parent's. A
 /// bare model stays on the parent's provider when it lists it, and otherwise
-/// moves to the one other provider that does. Only the profiles a decision
-/// needs are listed.
+/// moves to the one other provider that does. Other profiles are listed only
+/// when the parent's provider may not list it (see `moved`).
 pub fn resolve(
   host: runtime.Runtime,
   home: String,
@@ -62,17 +62,15 @@ pub fn resolve(
         "" -> parent.model
         _ -> requested
       }
-      case offers(host, home, current, model) {
-        True -> Ok(#(current, model))
-        False ->
-          case other_offers(host, home, profiles, current, model) {
-            [profile] -> Ok(#(profile, model))
-            [] -> Ok(#(current, model))
-            _ ->
-              Error(
-                "model is available from multiple providers; use provider/model",
-              )
-          }
+      let others =
+        list.filter(profiles, fn(profile) { profile.name != current.name })
+      case moved(host, home, current, others, model) {
+        Ok([profile]) -> Ok(#(profile, model))
+        Error(Nil) | Ok([]) -> Ok(#(current, model))
+        Ok(_) ->
+          Error(
+            "model is available from multiple providers; use provider/model",
+          )
       }
     }
   }
@@ -101,7 +99,12 @@ pub fn available(
 ) -> List(String) {
   let profiles = configuration.providers(home) |> result.unwrap([])
   let listings =
-    concurrently(profiles, fn(profile) { listed(host, home, profile) }, [])
+    concurrently(
+      profiles,
+      fn(profile) { listed(host, home, profile) },
+      [],
+      fn(_) { False },
+    )
     |> list.zip(profiles, _)
   let #(same, other) =
     list.partition(listings, fn(listing) { { listing.0 }.name == info.provider })
@@ -114,29 +117,43 @@ pub fn available(
   ])
 }
 
-/// The profiles other than `current` that offer `model`, in profile order. Each
-/// is asked at once, so stalled endpoints cost one wait together.
-fn other_offers(
+/// `Error(Nil)` when `current` offers `model`, else the `others` that do, in
+/// profile order. `current` is asked first when its list is at hand; one that
+/// must be fetched is asked together with the others, so a slow endpoint and
+/// stalled ones cost one wait, not two. Its answer is still awaited before
+/// the others count.
+fn moved(
   host: runtime.Runtime,
   home: String,
-  profiles: List(configuration.Provider),
   current: configuration.Provider,
+  others: List(configuration.Provider),
   model: String,
-) -> List(configuration.Provider) {
-  let others =
-    list.filter(profiles, fn(profile) { profile.name != current.name })
-  concurrently(
-    others,
-    fn(profile) { offers(host, home, profile, model) },
-    False,
-  )
-  |> list.zip(others, _)
-  |> list.filter_map(fn(asked) {
-    case asked.1 {
-      True -> Ok(asked.0)
-      False -> Error(Nil)
-    }
-  })
+) -> Result(List(configuration.Provider), Nil) {
+  let ask = fn(profile) { offers(host, home, profile, model) }
+  let asked = case current.model == model || ready(host, home, current) {
+    True ->
+      case ask(current) {
+        True -> [True]
+        False -> [False, ..concurrently(others, ask, False, fn(_) { False })]
+      }
+    False ->
+      concurrently([current, ..others], ask, False, fn(received) {
+        dict.get(received, 0) == Ok(True)
+      })
+  }
+  case asked {
+    [True, ..] -> Error(Nil)
+    [_, ..rest] ->
+      list.zip(others, rest)
+      |> list.filter_map(fn(answer) {
+        case answer.1 {
+          True -> Ok(answer.0)
+          False -> Error(Nil)
+        }
+      })
+      |> Ok
+    [] -> Error(Nil)
+  }
 }
 
 /// How long one profile's endpoint may take before it counts as offering
@@ -144,14 +161,31 @@ fn other_offers(
 const listing_timeout_ms = 15_000
 
 /// `work` on every item at once, in item order; `fallback` for one that has not
-/// answered by the deadline.
-fn concurrently(items: List(a), work: fn(a) -> b, fallback: b) -> List(b) {
-  let answers = process.new_subject()
-  list.index_map(items, fn(item, index) {
-    process.spawn_unlinked(fn() { process.send(answers, #(index, work(item))) })
+/// answered by the deadline, or by the time the answers so far are `enough`.
+/// The answers are collected in a process of their own, so ones that land
+/// after the caller stops listening never reach its mailbox.
+fn concurrently(
+  items: List(a),
+  work: fn(a) -> b,
+  fallback: b,
+  enough: fn(dict.Dict(Int, b)) -> Bool,
+) -> List(b) {
+  let reply = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let answers = process.new_subject()
+    list.index_map(items, fn(item, index) {
+      process.spawn_unlinked(fn() {
+        process.send(answers, #(index, work(item)))
+      })
+    })
+    let deadline = clock.monotonic_ms() + listing_timeout_ms
+    let received =
+      collect(answers, list.length(items), deadline, enough, dict.new())
+    process.send(reply, received)
   })
-  let deadline = clock.monotonic_ms() + listing_timeout_ms
-  let received = collect(answers, list.length(items), deadline, dict.new())
+  let received =
+    process.receive(reply, listing_timeout_ms + 1000)
+    |> result.unwrap(dict.new())
   list.index_map(items, fn(_, index) {
     dict.get(received, index) |> result.unwrap(fallback)
   })
@@ -161,11 +195,12 @@ fn collect(
   answers: process.Subject(#(Int, b)),
   remaining: Int,
   deadline: Int,
+  enough: fn(dict.Dict(Int, b)) -> Bool,
   received: dict.Dict(Int, b),
 ) -> dict.Dict(Int, b) {
-  case remaining {
-    0 -> received
-    _ ->
+  case remaining == 0 || enough(received) {
+    True -> received
+    False ->
       case
         process.receive(answers, int.max(0, deadline - clock.monotonic_ms()))
       {
@@ -174,6 +209,7 @@ fn collect(
             answers,
             remaining - 1,
             deadline,
+            enough,
             dict.insert(received, index, value),
           )
         Error(Nil) -> received
@@ -188,6 +224,16 @@ fn offers(
   model: String,
 ) -> Bool {
   provider.model == model || list.contains(listed(host, home, provider), model)
+}
+
+/// Whether listing `provider`'s models answers without waiting on a fetch.
+fn ready(
+  host: runtime.Runtime,
+  home: String,
+  provider: configuration.Provider,
+) -> Bool {
+  let endpoint = session_provider.profile_endpoint(home, provider.name)
+  runtime.model_names_ready(host, provider.extension, endpoint)
 }
 
 fn listed(
