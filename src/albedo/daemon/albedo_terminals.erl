@@ -280,6 +280,9 @@ start_worker(Id, Cwd, Shell, Cols, Rows) ->
                     rows => Rows,
                     status => running,
                     history => <<>>,
+                    %% Output from before the first attachment was never shown,
+                    %% so its queries (a prompt's CSI 6n) still wait for an answer.
+                    attached => false,
                     watchers => #{},
                     idle_timer => Timer,
                     flush_timer => none
@@ -384,9 +387,19 @@ handle(Message, S = #{port := Port, watchers := Watchers, history := History}) -
                     Watchers#{Caller => {erlang:monitor(process, Caller), Notify, none}}
             end,
             S2 = maybe_resize(S1#{watchers => Watchers1}, clamp_cols(Cols), clamp_rows(Rows)),
-            Ready = build_ready(S2),
-            Caller ! {Ref, {ok, Ready}},
-            worker_loop(S2);
+            case maps:get(attached, S2) of
+                true ->
+                    Caller ! {Ref, {ok, build_ready(S2)}};
+                false ->
+                    %% The first viewer gets the shell's early output live, after
+                    %% its ready frame, so the terminal answers what it asked.
+                    Caller ! {Ref, {ok, build_ready(S2#{history => <<>>})}},
+                    case History of
+                        <<>> -> ok;
+                        _ -> notify(Notify, {terminal_output, History})
+                    end
+            end,
+            worker_loop(S2#{attached => true});
 
         {detach, Caller} ->
             S1 = remove_watcher(Caller, S),
