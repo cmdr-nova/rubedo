@@ -2,6 +2,10 @@
 
 ![albedo in a terminal](docs/screenshot.png)
 
+![the web client's canvas: chats, a review with notes tied to its lines, a terminal and an artifact](docs/web-canvas.png)
+
+![the web client tiled: three windows side by side](docs/web-tiling.png)
+
 Albedo is an agentic coding harness that can act on your device and soon able to manage sessions on other devices with agents that can act remotely on different machines or within containers. Our hope is that it being built on BEAM allows it to maintain low memory usage while running many concurrent agents and subagents across devices.
 
 It is daemonized with the CLI and the web client being clients of this daemon. This ensures the agents can be programatically created, controlled, and even stopped all while still providing an experience similar to other harnesses like Claude Code and Codex. Albedo provides a Python REPL for the agents to use as a scratchpad and data manipulation allowing them to experiment, reason, and play with code before actually writing it down. This is similar to what other harnesses call CodeMode, and is based on [prime-agent's](https://github.com/PrimeIntellect-ai/prime-agent/)'s Python REPL and design.
@@ -97,10 +101,6 @@ The [ACP reference](robot-docs/acp.md) covers model selection, sessions, cancell
 The web client is a canvas of chat windows on a desktop and one chat at a
 time on a phone. It lives in `web/` (Svelte). The Nix package includes it, so
 `albedo web` works straight away:
-
-![the web client's canvas: chats, a review with notes tied to its lines, a terminal and an artifact](docs/web-canvas.png)
-
-![the web client tiled: three windows side by side](docs/web-tiling.png)
 
 ```sh
 nix run . -- web           # serves on 127.0.0.1:4317 and opens the browser
