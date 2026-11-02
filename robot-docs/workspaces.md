@@ -172,6 +172,15 @@ same folder and VCS readers. The nearest enclosing repository wins; a
 colocated `.jj` takes precedence over `.git`. VCS commands have short deadlines,
 and unavailable optional facts do not discard the folder listing.
 
+`include=files` adds the directory's files after its directories, with
+`kind`, `size` and `ignored`. Ignored marks come from one
+`git ls-files --others --ignored --exclude-standard --directory` in the
+directory (`vcs.ignored`): an ignored directory is listed once as `name/`, so
+a child is ignored when its name, or its name and `/`, is listed. A jj
+checkout without git has no git to ask and marks nothing (null); a colocated
+one asks git. Remotely the list gather runs the same command (`files: true`
+makes it find the checkout and run its plans).
+
 Language shares use tracked file sizes and the bundled GitHub Linguist data.
 The tree shows tracked or changed paths, excluding ignored build output.
 Browsing jj uses `--ignore-working-copy` and does not create a snapshot.
@@ -185,6 +194,42 @@ answer uses; the answer is `{path, size, modified_at, text}`. Over 1 MiB (or a
 JSON answer past the 1 MiB response limit) is 413 `file_too_large`, binary or
 non-UTF-8 content 415 `file_not_text`, and a missing file or a directory 404
 `file_not_found`.
+
+## changes
+
+`GET /sessions/{session_id}/changes?base=uncommitted|upstream` (capability
+`checkout_changes`) is the diff client's view of a checkout: every file the
+working copy changes against a base, with its diff. `daemon/changes.gleam`
+owns it; the HTTP contract is in the API docs. It runs its commands in two
+or three batches, each batch side by side: `albedo_changes.erl` locally
+(stderr dropped, stdout cut at 4 MiB, exit status and timeout told apart),
+or one gather route `run` per batch on a remote host after a `repo` gather
+finds the checkout. Every batch shares one 15 s deadline (a diff of a large
+tree takes longer than the 2 s browsing questions get); missing it is 504.
+
+- git: `git status --porcelain=v2 --branch -z --untracked-files=all` gives
+  HEAD, branch, upstream and the untracked files; `upstream` also tries
+  `merge-base HEAD` with `@{upstream}`, `origin/HEAD` and `origin/main` at
+  once and takes the first that answers. Then
+  `git diff -M --raw --numstat -z <base>` lists the files and counts and
+  `git diff -M <base>` gives the patch, split per file by its `diff --git`
+  line; untracked files are read here (a head of at most 256 KiB each, 1 MiB
+  in all, lines counted up to 64 MiB) and shown as git shows a new file. An
+  unborn HEAD compares with the empty tree.
+- jj colocated with git: jj resolves the base (`@`'s first parent, or
+  `fork_point(trunk() | @)`) with `--ignore-working-copy`, then git diffs
+  the files on disk against it. jj keeps git's index at `@-` with new files
+  added intent-to-add, so this is `@` as it is now, including edits jj has
+  not snapshotted; a file git does not know yet is reported `added`, since
+  jj tracks it at its next snapshot. Stale only if `@-` itself moved since
+  jj last ran.
+- jj without git: `jj diff --git` with `--ignore-working-copy`, so the answer
+  is as fresh as jj's last snapshot (any jj command the agent or person
+  runs). Nothing here snapshots, because that would write an operation on
+  every poll.
+
+The ETag hashes the encoded answer, so a 304 still computes the whole diff:
+on this repository with 26 changed files that is about 50–90 ms locally.
 
 `GET /hosts` lists recent and SSH-config targets with cached probe state.
 `POST /hosts/{host}/probe` starts or joins a probe. Clients poll `GET /hosts?target=<host>`

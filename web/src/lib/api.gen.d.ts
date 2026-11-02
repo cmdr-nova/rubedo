@@ -603,6 +603,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read every change of the session's checkout
+         * @description Diffs the working copy of the checkout enclosing the session's workspace, on the machine the workspace is on (the daemon, or the host through SSH gathers). Read-only: git runs without optional locks and jj with `--ignore-working-copy`. `uncommitted` compares the working tree, staged and unstaged, with HEAD (git) or `@-` (jj); `upstream` compares it with the merge base of HEAD and the branch's upstream, else origin/HEAD, else origin/main (git), or with `fork_point(trunk() | @)` (jj). Untracked files that are not ignored are listed whole. A jj checkout colocated with git is answered by git and so includes edits jj has not snapshotted, listing a file new to git as `added`; one without git is as fresh as jj's last snapshot. Files sort by path, at most 1000 (`truncated` past that). A diff over 256 KiB is omitted `too_large`; once the JSON-encoded diffs reach 768 KiB, that file and every later one are omitted `budget`. Binary content, and text that is not UTF-8, is `binary`. `diff` is null exactly when `omitted` is set; counts are always filled (0 for binary, and for an untracked file over 64 MiB). The ETag hashes the answer: `If-None-Match` with it answers 304. A missing workspace folder is 404 `workspace_unavailable`. Requires capability `checkout_changes: 1`.
+         */
+        get: operations["getSessionChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/reload": {
         parameters: {
             query?: never;
@@ -712,7 +732,7 @@ export interface paths {
         };
         /**
          * Browse recent locations or a directory
-         * @description Without location return recent workspaces. include=preview requires location. Paths resolve on the daemon host; cached host state does not perform SSH sign-in. Requires capability `workspace_browsing: 1`.
+         * @description Without location return recent workspaces. include requires location. Paths resolve on the daemon host; cached host state does not perform SSH sign-in. Requires capability `workspace_browsing: 1`.
          */
         get: operations["getWorkspaces"];
         put?: never;
@@ -3608,6 +3628,43 @@ export interface components {
             /** @description The file's contents. At most 1 MiB of UTF-8 without NUL. */
             text: string;
         };
+        ChangedFile: {
+            /** @description Relative to the checkout root. */
+            path: string;
+            /** @description Where a renamed file came from. */
+            old_path: string | null;
+            /** @enum {string} */
+            status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+            added: components["schemas"]["Counter"];
+            removed: components["schemas"]["Counter"];
+            /** @description Binary content, or text that is not UTF-8. */
+            binary: boolean;
+            /** @description Unified diff with git's `diff --git` and `---`/`+++` headers, without a trailing newline. Null exactly when `omitted` is set. */
+            diff: string | null;
+            omitted: ("binary" | "too_large" | "budget") | null;
+        };
+        CheckoutChanges: {
+            checkout: {
+                /** @enum {string} */
+                kind: "git" | "jj";
+                root: components["schemas"]["Workspace"];
+                /** @description The short HEAD commit (git) or `@`'s change id (jj); null when unborn. */
+                head: string | null;
+                /** @description The branch (git) or the bookmark `@` works on (jj). */
+                branch: string | null;
+            };
+            base: {
+                /** @enum {string} */
+                spec: "uncommitted" | "upstream";
+                /** @description What the working copy was compared with, such as HEAD, @-, origin/main or trunk(). */
+                label: string;
+                /** @description The short commit compared with; null for an unborn HEAD or jj's root. */
+                commit: string | null;
+            };
+            files: components["schemas"]["ChangedFile"][];
+            /** @description More files changed than are listed. */
+            truncated: boolean;
+        };
         ContextRead: components["schemas"]["ContextSummary"] | components["schemas"]["ContextSectionPage"] | components["schemas"]["RequestRecordPage"];
         FormField: {
             name: string;
@@ -4008,6 +4065,15 @@ export interface components {
                 vcs: ("git" | "jj") | null;
                 modified_at: components["schemas"]["Timestamp"] | null;
                 hidden: boolean;
+                /**
+                 * @description Only with `include=files`. A link to a file is a file.
+                 * @enum {string}
+                 */
+                kind?: "directory" | "file";
+                /** @description Only with `include=files`. Bytes for a file, null for a directory. */
+                size?: components["schemas"]["Counter"] | null;
+                /** @description Only with `include=files`. Whether git (or a colocated jj) ignores it; null outside a repository, in a jj checkout without git, or when git cannot say. */
+                ignored?: boolean | null;
             }[];
             next: components["schemas"]["PageToken"] | null;
             preview?: components["schemas"]["WorkspacePreview"];
@@ -6843,6 +6909,76 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    getSessionChanges: {
+        parameters: {
+            query?: {
+                base?: "uncommitted" | "upstream";
+            };
+            header?: {
+                /** @description The ETag of an earlier answer. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutChanges"];
+                };
+            };
+            /** @description The answer named by `If-None-Match` is still current. No body. */
+            304: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            /** @description The workspace is in no git or jj checkout (`not_a_repository`), or `base=upstream` has nothing to compare with (`no_upstream`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description git or jj failed or is not installed (`vcs_failed`), or the gather on the workspace's host failed (`workspace_unavailable`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Problem503"];
+            /** @description The commands missed their 15 s deadline (`vcs_timeout`). */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reloadSession: {
         parameters: {
             query?: never;
@@ -7033,7 +7169,8 @@ export interface operations {
         parameters: {
             query?: {
                 location?: components["schemas"]["Workspace"];
-                include?: "preview";
+                /** @description `preview` adds repository facts and a tree; `files` lists the directory's files after its directories, each item with `kind`, `size` and `ignored`. */
+                include?: "preview" | "files" | "preview,files" | "files,preview";
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];
             };

@@ -305,7 +305,7 @@ Capabilities are a map from stable feature names to integer contract versions.
 The required version-1 features are `durable_inputs`,
 `collection_invalidation`, and `tool_progress`; `session_replay` requires
 version 2. Optional features include
-`context`, `catalog`, `workspace_browsing`, `file_reading`, `host_probes`, `provider_auth`,
+`context`, `catalog`, `workspace_browsing`, `file_reading`, `checkout_changes`, `host_probes`, `provider_auth`,
 `history_rewind`, and `storage_report`. Extension entries identify enabled services and their
 contract versions. Builds cannot substitute for protocol compatibility.
 
@@ -1046,6 +1046,10 @@ Metadata includes source and freshness.
 use counts and last activity. With `location`, it returns `directory`, child
 directories, canonical parent, home, host state, and pagination. `include=preview`
 adds repository facts, language shares, and a bounded two-level file tree.
+`include=files` (alone or as `preview,files`) lists the directory's files
+after its directories, each by name under the same pagination, and gives every
+item `kind`, `size` (null for a directory) and `ignored` (whether git, or a
+colocated jj, ignores it; null outside a repository or in jj without git).
 Git and jj facts retain their distinct typed variants. A missing optional VCS
 fact is null with a diagnostic, rather than loss of the entire directory.
 The tree has at most 12 top-level entries and four children per directory;
@@ -1062,6 +1066,23 @@ read: over 1 MiB, or too large to answer within the response limit, is 413
 `file_too_large`; binary or invalid UTF-8 is 415 `file_not_text`; missing, a
 directory, or not a regular file is 404 `file_not_found`. A host that is not
 ready is 503 `workspace_unavailable`, as for browsing.
+
+`GET /sessions/{session_id}/changes?base=uncommitted|upstream` reads every
+change of the checkout enclosing the session's workspace, on the machine the
+workspace is on. It answers the checkout (kind, root, head, branch), the base
+it compared with (spec, label such as `HEAD`, `@-`, `origin/main` or
+`trunk()`, and short commit), and the files sorted by path, each with status,
+the path a rename came from, line counts, a binary flag, and a unified diff or
+the reason it was omitted (`binary`, `too_large` past 256 KiB, `budget` once
+768 KiB of encoded diffs is spent, in order). At most 1000 files are listed,
+then `truncated`. It never writes: no index refresh, no jj snapshot or
+operation. Each answer has an ETag over its body, and `If-None-Match` with it
+answers 304, so a client polls it while a session works. A workspace outside
+any checkout is 409 `not_a_repository`, an upstream base with nothing to
+compare with 409 `no_upstream`, a host that is not ready 503
+`workspace_unavailable`, a failing git or jj 502 `vcs_failed`, and commands
+past their 15 s deadline 504 `vcs_timeout`. Capability `checkout_changes: 1`
+covers it and `include=files`.
 
 `GET /hosts` returns known SSH targets and cached state, optionally filtered by
 `target`. State is `unknown`, `probing`, `ready`, `needs_auth`, `unreachable`,

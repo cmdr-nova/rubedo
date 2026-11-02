@@ -114,6 +114,17 @@ const git_head =
 const git_tracked =
   Command("git", ["--no-optional-locks", "ls-files", "-z"], AtDir)
 
+/// Ignored paths under the directory, an ignored directory once as `name/`.
+pub const git_ignored =
+  Command(
+    "git",
+    [
+      "--no-optional-locks", "ls-files", "-z", "--others", "--ignored",
+      "--exclude-standard", "--directory",
+    ],
+    AtDir,
+  )
+
 const jj_at =
   Command(
     "jj",
@@ -135,7 +146,7 @@ const jj_changes =
   Command("jj", ["diff", "-r", "@", "--name-only", ..jj_flags], AtRoot)
 
 /// After every jj subcommand: never snapshot, never page, never colour.
-const jj_flags = ["--ignore-working-copy", "--no-pager", "--color=never"]
+pub const jj_flags = ["--ignore-working-copy", "--no-pager", "--color=never"]
 
 /// The repository rooted at `dir` itself, if any.
 pub fn at(shell: Shell, dir: String) -> Option(Checkout) {
@@ -201,6 +212,25 @@ pub fn changes(shell: Shell, checkout: Checkout) -> Result(List(String), Nil) {
     JjCheckout(root) ->
       shell.run(jj_changes, root) |> result.map(lines(_, "\n"))
   }
+}
+
+/// What git ignores under `dir`, relative to it: an ignored directory ends
+/// in `/`. jj ignores what git would, but only a colocated checkout has a
+/// git repository to ask, so a jj-only one answers Error.
+pub fn ignored(
+  shell: Shell,
+  checkout: Checkout,
+  dir: String,
+) -> Result(List(String), Nil) {
+  case checkout {
+    JjCheckout(root) ->
+      case shell.exists(child(root, ".git")) {
+        True -> shell.run(git_ignored, dir)
+        False -> Error(Nil)
+      }
+    GitCheckout(_) -> shell.run(git_ignored, dir)
+  }
+  |> result.map(lines(_, "\u{0}"))
 }
 
 type Status {
@@ -299,18 +329,22 @@ const fork = "heads(::@ & ::bookmarks())"
 /// newest bookmark that grew from the fork.
 fn nearest_bookmark(shell: Shell, root: String) -> Option(Bookmark) {
   shell.run(jj_bookmarks(), root)
-  |> result.try(fn(out) {
-    let changes = lines(out, "\n") |> list.map(string.split(_, "\t"))
-    let ahead =
-      list.count(changes, fn(change) { list.first(change) == Ok("@") })
-    use name <- result.map(fork_bookmark(changes))
-    Bookmark(name, ahead - 1)
-  })
+  |> result.map(bookmark)
+  |> option.from_result
+  |> option.flatten
+}
+
+/// The bookmark in what `jj_bookmarks` printed.
+pub fn bookmark(out: String) -> Option(Bookmark) {
+  let changes = lines(out, "\n") |> list.map(string.split(_, "\t"))
+  let ahead = list.count(changes, fn(change) { list.first(change) == Ok("@") })
+  fork_bookmark(changes)
+  |> result.map(Bookmark(_, ahead - 1))
   |> option.from_result
 }
 
 /// One line per change on `@`'s path and the bookmarks grown from the fork.
-fn jj_bookmarks() -> Command {
+pub fn jj_bookmarks() -> Command {
   let within = fn(revset, mark) {
     "if(self.contained_in(\"" <> revset <> "\"), \"" <> mark <> "\", \"\")"
   }

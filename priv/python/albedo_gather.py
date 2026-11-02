@@ -9,14 +9,19 @@ collects: directory entries, which repository markers exist, the vcs
 commands the daemon planned, file sizes, and project files. Everything comes
 back in one ssh round trip per question.
 
-Request: `{route, dir, plans, tracked, deadline, counted}`, `dir` absolute
-and normalised. `route` is list, repo, preview or project, or exists, which
-answers `directory` alone. The file route takes `{route, path, limit}` instead
+Request: `{route, dir, files, plans, tracked, deadline, counted}`, `dir`
+absolute and normalised. `route` is list, repo, preview or project, or exists,
+which answers `directory` alone. A list runs its plans only with `files`. The file route takes `{route, path, limit}` instead
 and answers `{size, modified, data}` (base64, left out past `limit`) or
-`{error}`. `tracked` names, per kind, the planned command
+`{error}`. The run route takes `{route, root, commands, reads, cap,
+head_limit, head_budget, deadline}`: it runs each command (an argv) at `root`
+side by side and answers `{outputs, heads}`, an output `{status, stdout,
+truncated}` (stdout base64, at most `cap` bytes) or `{timed_out}` or
+`{missing}`, a head `{size, lines, data}` (as albedo_changes.erl reads it) or
+null. `tracked` names, per kind, the planned command
 that lists a preview's tracked files and the separator its output uses.
 
-Snapshot: `{directory, entries: {dir: [[name, dir, modified, symlink]]}, exists:
+Snapshot: `{directory, entries: {dir: [[name, dir, modified, symlink, size]]}, exists:
 [path], outputs: {key: stdout}, sizes: {path: bytes}, files: {relative:
 base64}}`. An output's key is its program and arguments joined by NUL; only
 commands that exit 0 within the deadline answer.
@@ -64,10 +69,16 @@ def entries(directory: str) -> list[list[object]]:
         try:
             info = os.stat(path)
             listed.append(
-                [name, stat.S_ISDIR(info.st_mode), int(info.st_mtime), symlink]
+                [
+                    name,
+                    stat.S_ISDIR(info.st_mode),
+                    int(info.st_mtime),
+                    symlink,
+                    info.st_size,
+                ]
             )
         except OSError:
-            listed.append([name, False, 0, symlink])
+            listed.append([name, False, 0, symlink, 0])
     return listed
 
 
@@ -178,9 +189,82 @@ def read(path: str, limit: int) -> dict[str, object]:
     return found
 
 
+SNIFF = 8000  # bytes that tell a binary file
+COUNTED = 64 * 1024 * 1024  # lines are counted in files up to this size
+
+
+def ran(command: list[str], root: str, deadline: float, cap: int) -> dict:
+    try:
+        done = subprocess.run(
+            command,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=deadline,
+        )
+    except subprocess.TimeoutExpired:
+        return {"timed_out": True}
+    except OSError:
+        return {"missing": True}
+    return {
+        "status": done.returncode,
+        "stdout": base64.b64encode(done.stdout[:cap]).decode(),
+        "truncated": len(done.stdout) > cap,
+    }
+
+
+def head(path: str, limit: int, budget: int) -> tuple[dict | None, int]:
+    """A file's size, line count and first bytes: all of them while it fits
+    `limit` and `budget`, else enough to tell binary content."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None, budget
+    if not stat.S_ISREG(info.st_mode):
+        return None, budget
+    size = info.st_size
+    whole = size <= limit and size <= budget
+    want = size if whole else min(size, SNIFF)
+    lines, kept, last = 0, b"", b""
+    try:
+        with open(path, "rb") as handle:
+            if size > COUNTED:
+                kept = handle.read(want)
+            else:
+                while chunk := handle.read(1 << 20):
+                    if len(kept) < want:
+                        kept += chunk[: want - len(kept)]
+                    lines += chunk.count(b"\n")
+                    last = chunk[-1:]
+                if last not in (b"", b"\n"):
+                    lines += 1
+    except OSError:
+        return None, budget
+    found = {"size": size, "lines": lines, "data": base64.b64encode(kept).decode()}
+    return found, budget - (size if whole else 0)
+
+
+def changes(request: dict) -> dict[str, object]:
+    root, deadline = request["root"], float(request["deadline"])
+    commands = request["commands"]
+    with ThreadPoolExecutor(max_workers=max(1, len(commands))) as pool:
+        outputs = list(
+            pool.map(lambda c: ran(c, root, deadline, int(request["cap"])), commands)
+        )
+    heads = []
+    budget = int(request["head_budget"])
+    for relative in request["reads"]:
+        found, budget = head(child(root, relative), int(request["head_limit"]), budget)
+        heads.append(found)
+    return {"outputs": outputs, "heads": heads}
+
+
 def gather(request: dict) -> dict[str, object]:
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
+    if request["route"] == "run":
+        return changes(request)
     route, directory = request["route"], request["dir"]
     snapshot: dict[str, object] = {"directory": os.path.isdir(directory)}
     if not snapshot["directory"] or route == "exists":
@@ -192,15 +276,16 @@ def gather(request: dict) -> dict[str, object]:
     listed = {directory: entries(directory)}
     snapshot.update(entries=listed, exists=exists)
     if route == "list":
-        for name, is_directory, _, _symlink in listed[directory]:
+        for name, is_directory, *_ in listed[directory]:
             if is_directory:
                 marks(child(directory, str(name)), exists)
-        return snapshot
+        if not request.get("files"):
+            return snapshot
     found = checkout(directory, exists)
     if route == "preview":
         children = [
             child(directory, str(name))
-            for name, is_directory, _, _symlink in listed[directory]
+            for name, is_directory, *_ in listed[directory]
             if is_directory and not str(name).startswith(".")
         ]
         for path in children[:SUBDIRECTORIES]:

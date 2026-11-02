@@ -1,5 +1,6 @@
 //// Daemon catalogs, workspace browsing, host observations, and storage reports.
 
+import albedo/daemon/changes
 import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/folders
@@ -16,6 +17,7 @@ import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/ssh
+import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -132,7 +134,7 @@ pub fn workspaces(
       Error(_) -> {
         use _ <- result.try(case list.key_find(parameters, "include") {
           Error(_) -> Ok(Nil)
-          _ -> Error(http_api.invalid("include=preview requires location"))
+          _ -> Error(http_api.invalid("include requires location"))
         })
         use sessions <- result.try(
           registry.list(registry) |> result.map_error(http_api.failure),
@@ -198,8 +200,11 @@ pub fn workspaces(
         ))
       }
       Ok(at) -> {
+        use #(preview, files) <- result.try(
+          workspace_include(list.key_find(parameters, "include")),
+        )
         use directory <- result.try(
-          folders.directory(at) |> result.map_error(folder_failure),
+          folders.directory(at, files) |> result.map_error(folder_failure),
         )
         let revision = http_api.etag(string.inspect(directory))
         use offset <- result.try(http_api.page_offset(
@@ -241,20 +246,38 @@ pub fn workspaces(
           #(
             "items",
             json.array(shown, fn(item) {
+              let listed = case files {
+                False -> []
+                True -> [
+                  #(
+                    "kind",
+                    json.string(case item.file {
+                      True -> "file"
+                      False -> "directory"
+                    }),
+                  ),
+                  #("size", case item.file {
+                    True -> json.int(item.size)
+                    False -> json.null()
+                  }),
+                  #("ignored", json.nullable(item.ignored, json.bool)),
+                ]
+              }
               json.object([
                 #("name", json.string(item.name)),
                 #("location", json.string(item.location)),
                 #("vcs", json.nullable(item.vcs, json.string)),
                 #("modified_at", http_wire.timestamp(item.modified * 1000)),
                 #("hidden", json.bool(item.hidden)),
+                ..listed
               ])
             }),
           ),
           #("next", next),
         ]
-        use fields <- result.try(case list.key_find(parameters, "include") {
-          Error(_) -> Ok(fields)
-          Ok("preview") ->
+        use fields <- result.try(case preview {
+          False -> Ok(fields)
+          True ->
             folders.observe_preview(directory.location)
             |> result.map_error(folder_failure)
             |> result.map(fn(preview) {
@@ -266,13 +289,165 @@ pub fn workspaces(
                 ..fields
               ]
             })
-          _ -> Error(http_api.invalid("unknown workspace include"))
         })
         Ok(http_api.reply(200, json.object(fields)))
       }
     }
   }
   http_api.answer(outcome)
+}
+
+/// Whether `include` asks for the preview and for files: `preview`,
+/// `files`, or both comma-separated.
+fn workspace_include(
+  include: Result(String, Nil),
+) -> Result(#(Bool, Bool), http_api.Failure) {
+  case include {
+    Error(Nil) -> Ok(#(False, False))
+    Ok(include) ->
+      string.split(include, ",")
+      |> list.try_fold(#(False, False), fn(wanted, part) {
+        case part {
+          "preview" -> Ok(#(True, wanted.1))
+          "files" -> Ok(#(wanted.0, True))
+          _ -> Error(http_api.invalid("unknown workspace include"))
+        }
+      })
+  }
+}
+
+/// A session checkout's changes against a base, read on the machine the
+/// workspace is on. The ETag hashes the answer, so a client polling with
+/// `If-None-Match` gets 304 while nothing changed.
+pub fn changes(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use parameters <- result.try(http_api.json_parameters(req, ["base"]))
+    use base <- result.try(case list.key_find(parameters, "base") {
+      Error(Nil) | Ok("uncommitted") -> Ok(changes.Uncommitted)
+      Ok("upstream") -> Ok(changes.Upstream)
+      Ok(_) -> Error(http_api.invalid("base must be uncommitted or upstream"))
+    })
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
+    )
+    use info <- result.try(
+      conversation.get(runtime.ledger(host), id)
+      |> result.map_error(http_api.failure),
+    )
+    use workspace <- result.try(
+      location.parse(info.cwd)
+      |> result.map_error(fn(why) {
+        http_api.Failure(503, "workspace_unavailable", why)
+      }),
+    )
+    use found <- result.try(
+      changes.read(workspace, base) |> result.map_error(changes_failure),
+    )
+    let body = fitted(found)
+    let encoded = json.to_string(body)
+    let etag = http_api.etag(encoded)
+    Ok(
+      case request.get_header(req, "if-none-match") == Ok(etag) {
+        True ->
+          response.new(304)
+          |> response.set_header("cache-control", "no-store")
+          |> response.set_body(mist.Bytes(bytes_tree.new()))
+        False -> http_api.raw(200, encoded)
+      }
+      |> response.set_header("etag", etag),
+    )
+  }
+  http_api.answer(outcome)
+}
+
+/// The answer's JSON, with the diff budget cut further when paths and
+/// escaping would carry it past the response limit.
+fn fitted(found: changes.Changes) -> json.Json {
+  let body = changes_json(found)
+  let over = http_api.encoded_size(body) - http_api.response_limit
+  case over > 0 {
+    False -> body
+    True -> {
+      let spent = changes.spend(found, changes.budget - over - 65_536)
+      changes_json(spent)
+    }
+  }
+}
+
+fn changes_json(found: changes.Changes) -> json.Json {
+  json.object([
+    #(
+      "checkout",
+      json.object([
+        #("kind", json.string(found.kind)),
+        #("root", json.string(found.root)),
+        #("head", json.nullable(found.head, json.string)),
+        #("branch", json.nullable(found.branch, json.string)),
+      ]),
+    ),
+    #(
+      "base",
+      json.object([
+        #(
+          "spec",
+          json.string(case found.base {
+            changes.Uncommitted -> "uncommitted"
+            changes.Upstream -> "upstream"
+          }),
+        ),
+        #("label", json.string(found.label)),
+        #("commit", json.nullable(found.commit, json.string)),
+      ]),
+    ),
+    #(
+      "files",
+      json.array(found.files, fn(file) {
+        json.object([
+          #("path", json.string(file.path)),
+          #("old_path", json.nullable(file.old_path, json.string)),
+          #(
+            "status",
+            json.string(case file.status {
+              changes.Modified -> "modified"
+              changes.Added -> "added"
+              changes.Deleted -> "deleted"
+              changes.Renamed -> "renamed"
+              changes.Untracked -> "untracked"
+            }),
+          ),
+          #("added", json.int(file.added)),
+          #("removed", json.int(file.removed)),
+          #("binary", json.bool(file.binary)),
+          #("diff", case file.diff {
+            Ok(diff) -> json.string(diff)
+            Error(_) -> json.null()
+          }),
+          #("omitted", case file.diff {
+            Ok(_) -> json.null()
+            Error(changes.Binary) -> json.string("binary")
+            Error(changes.TooLarge) -> json.string("too_large")
+            Error(changes.OverBudget) -> json.string("budget")
+          }),
+        ])
+      }),
+    ),
+    #("truncated", json.bool(found.truncated)),
+  ])
+}
+
+fn changes_failure(failure: changes.Failure) -> http_api.Failure {
+  case failure {
+    changes.NotARepository(detail) ->
+      http_api.Failure(409, "not_a_repository", detail)
+    changes.NoUpstream(detail) -> http_api.Failure(409, "no_upstream", detail)
+    changes.TimedOut(detail) -> http_api.Failure(504, "vcs_timeout", detail)
+    changes.CommandFailed(detail) -> http_api.Failure(502, "vcs_failed", detail)
+    changes.Unavailable(failure) -> folder_failure(failure)
+  }
 }
 
 /// A UTF-8 text file in a session's workspace, read on the machine the

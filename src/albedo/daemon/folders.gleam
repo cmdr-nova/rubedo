@@ -41,14 +41,15 @@ type Machine {
 
 /// What a route needs gathered on a remote host.
 type Route {
-  Listing
+  /// Child directories, and with `files` the files and what git ignores.
+  Listing(files: Bool)
   Preview
 }
 
 /// A directory entry preserves its link identity while following its target
 /// to determine whether the folder picker can enter it.
 pub type Entry {
-  Entry(name: String, dir: Bool, modified: Int, symlink: Bool)
+  Entry(name: String, dir: Bool, modified: Int, symlink: Bool, size: Int)
 }
 
 pub type DirectoryItem {
@@ -58,6 +59,12 @@ pub type DirectoryItem {
     vcs: Option(String),
     modified: Int,
     hidden: Bool,
+    /// False for a directory; a file is anything else, a link to one too.
+    file: Bool,
+    size: Int,
+    /// Whether git or jj ignores it; None outside a repository, in a jj
+    /// checkout without git, or when the listing left files out.
+    ignored: Option(Bool),
   )
 }
 
@@ -70,19 +77,36 @@ pub type Directory {
   )
 }
 
-pub fn directory(path: String) -> Result(Directory, Failure) {
-  use #(machine, dir) <- result.try(open(path, Listing))
-  let items =
+/// The child directories of `path`, and with `files` its files after them.
+pub fn directory(path: String, files: Bool) -> Result(Directory, Failure) {
+  use #(machine, dir) <- result.try(open(path, Listing(files)))
+  let ignored = case files {
+    True -> ignored_names(machine, dir)
+    False -> fn(_, _) { None }
+  }
+  let #(dirs, others) =
     machine.entries(dir)
-    |> list.filter(fn(entry) { entry.dir })
     |> list.sort(fn(a, b) { by_name(a.name, b.name) })
-    |> list.map(fn(entry) {
+    |> list.partition(fn(entry) { entry.dir })
+  let shown = case files {
+    True -> list.append(dirs, others)
+    False -> dirs
+  }
+  let items =
+    list.map(shown, fn(entry) {
       DirectoryItem(
         entry.name,
         machine.show(child(dir, entry.name)),
-        option.map(vcs.at(machine.shell, child(dir, entry.name)), vcs_name),
+        case entry.dir {
+          True ->
+            option.map(vcs.at(machine.shell, child(dir, entry.name)), vcs_name)
+          False -> None
+        },
         entry.modified,
         string.starts_with(entry.name, "."),
+        !entry.dir,
+        entry.size,
+        ignored(entry.name, entry.dir),
       )
     })
   let parent = case dir {
@@ -90,6 +114,32 @@ pub fn directory(path: String) -> Result(Directory, Failure) {
     _ -> Some(machine.show(parent_path(dir)))
   }
   Ok(Directory(machine.show(dir), parent, machine.show(machine.home), items))
+}
+
+/// Whether git ignores a child of `dir`, by name and whether it is a
+/// directory: None outside a repository or when git cannot say.
+fn ignored_names(
+  machine: Machine,
+  dir: String,
+) -> fn(String, Bool) -> Option(Bool) {
+  let found =
+    vcs.find(machine.shell, dir)
+    |> option.to_result(Nil)
+    |> result.try(vcs.ignored(machine.shell, _, dir))
+  case found {
+    Error(Nil) -> fn(_, _) { None }
+    Ok(paths) -> {
+      let paths = set.from_list(paths)
+      fn(name, directory) {
+        // git lists a link to a directory as a file, without the slash.
+        Some(
+          set.contains(paths, name)
+          || directory
+          && set.contains(paths, name <> "/"),
+        )
+      }
+    }
+  }
 }
 
 fn parent_path(path: String) -> String {
@@ -232,6 +282,14 @@ fn open(path: String, route: Route) -> Result(#(Machine, String), Failure) {
   }
 }
 
+/// A local workspace path, `~` expanded, normalised.
+pub fn local_path(path: String) -> String {
+  location.normalise_absolute_path(expand(
+    path,
+    location.normalise_absolute_path(home()),
+  ))
+}
+
 fn expand(path: String, home: String) -> String {
   case path {
     "~" -> home
@@ -283,6 +341,7 @@ fn remote(path: String, route: Route) -> Result(#(Machine, String), Failure) {
     json.object([
       #("route", json.string(route_name(route))),
       #("dir", json.string(dir)),
+      #("files", json.bool(route == Listing(True))),
       #("plans", plans(route)),
       #(
         "tracked",
@@ -508,13 +567,22 @@ fn checked(
 
 fn route_name(route: Route) -> String {
   case route {
-    Listing -> "list"
+    Listing(_) -> "list"
     Preview -> "preview"
   }
 }
 
+/// A listing with files runs only the ignored check, which needs git even
+/// in a (colocated) jj checkout.
 fn plans(route: Route) -> Json {
-  let plan = fn(jj) { json.array(vcs.plan(jj, route == Preview), command) }
+  let plan = fn(jj) {
+    case route {
+      Listing(False) -> []
+      Listing(True) -> [vcs.git_ignored]
+      Preview -> vcs.plan(jj, True)
+    }
+    |> json.array(command)
+  }
   json.object([#("git", plan(False)), #("jj", plan(True))])
 }
 
@@ -540,7 +608,7 @@ fn command(command: vcs.Command) -> Json {
 
 /// A host without a ready probe answers with the probe's state, so the
 /// picker can show it on the row.
-fn unreachable(target: String, why: ssh.Failure) -> Failure {
+pub fn unreachable(target: String, why: ssh.Failure) -> Failure {
   let #(state, extra) = case why {
     ssh.NeedsAuth(_, control) -> #("needs_auth", [
       #("control_path", json.string(control)),
@@ -576,7 +644,8 @@ fn snapshot_decoder() -> decode.Decoder(Snapshot) {
     use dir <- decode.field(1, decode.bool)
     use modified <- decode.field(2, decode.int)
     use symlink <- decode.field(3, decode.bool)
-    decode.success(Entry(name, dir, modified, symlink))
+    use size <- decode.field(4, decode.int)
+    decode.success(Entry(name, dir, modified, symlink, size))
   }
   use directory <- decode.field("directory", decode.bool)
   use entries <- decode.optional_field(

@@ -1183,10 +1183,12 @@ print('fallback stdin, output, and exit status preserved')
         self.assertEqual(by_host["configured-box"]["state"], "unknown")
         self.assertIsNone(by_host["configured-box"]["observed_at"])
 
-    def browse(self, location, *, preview=False):
+    def browse(self, location, *, preview=False, include=None):
         query = {"location": str(location)}
         if preview:
             query["include"] = "preview"
+        if include:
+            query["include"] = include
         with self.app.api("/workspaces?" + urllib.parse.urlencode(query)) as response:
             return json.load(response)
 
@@ -1345,6 +1347,45 @@ print('fallback stdin, output, and exit status preserved')
                 (400, "invalid_request"),
             )
         self.assertEqual(self.refused_file(operation_id(), "src/main.py")[0], 404)
+
+    def test_changes_and_file_listings_come_from_the_host(self):
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], cwd=self.project, check=True)
+        (self.project / "kept.txt").write_text("one\n")
+        (self.project / ".gitignore").write_text("*.log\n")
+        subprocess.run([*git, "add", "."], cwd=self.project, check=True)
+        subprocess.run([*git, "commit", "-qm", "one"], cwd=self.project, check=True)
+        (self.project / "kept.txt").write_text("two\n")
+        (self.project / "new.txt").write_text("new\n")
+        (self.project / "blob.bin").write_bytes(b"\0\1")
+        (self.project / "run.log").write_text("ignored\n")
+        local = self.create(str(self.project))["id"]
+        remote = self.create(f"fakehost:{self.project}")["id"]
+
+        def changes(session):
+            with self.app.api(f"/sessions/{session}/changes") as response:
+                return json.load(response)
+
+        here, there = changes(local), changes(remote)
+        self.assertEqual(there["checkout"]["root"], f"fakehost:{self.project}")
+        there["checkout"]["root"] = here["checkout"]["root"]
+        self.assertEqual(there, here)
+        self.assertEqual(
+            [(f["path"], f["status"]) for f in here["files"]],
+            [
+                ("blob.bin", "untracked"),
+                ("kept.txt", "modified"),
+                ("new.txt", "untracked"),
+            ],
+        )
+
+        remote_items = self.browse(f"fakehost:{self.project}", include="files")["items"]
+        local_items = self.browse(self.project, include="files")["items"]
+        for row in remote_items:
+            row["location"] = row["location"].removeprefix("fakehost:")
+        self.assertEqual(remote_items, local_items)
+        ignored = {row["name"]: row["ignored"] for row in local_items}
+        self.assertEqual((ignored["run.log"], ignored["new.txt"]), (True, False))
 
     def test_project_instructions_and_skills_come_from_the_host(self):
         (self.project / "AGENTS.md").write_text("remote rule: always say banana\n")

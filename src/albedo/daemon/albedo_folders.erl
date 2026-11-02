@@ -30,10 +30,10 @@ entry(Dir, Name0) ->
         _ -> false
     end,
     case file:read_file_info(Path, [{time, posix}]) of
-        {ok, #file_info{type = Type, mtime = Mtime}} ->
-            {entry, Name, Type =:= directory, Mtime, Symlink};
+        {ok, #file_info{type = Type, mtime = Mtime, size = Size}} ->
+            {entry, Name, Type =:= directory, Mtime, Symlink, Size};
         {error, _} ->
-            {entry, Name, false, 0, Symlink}
+            {entry, Name, false, 0, Symlink, 0}
     end.
 
 file_size(Path) ->
