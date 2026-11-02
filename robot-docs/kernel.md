@@ -668,7 +668,10 @@ the ledger. The daemon's shutdown deadline still bounds this drain.
 Booting, attaching, swapping a stale kernel at open, an explicit upgrade,
 recomposing for a reload (proposed or desired), and a composition read all
 queue as a `BootRequest` and run through `boot_next`, which admits them into
-`boot_slots` workers, one class never starving the other. A handler that
+`boot_slots` workers, one class never starving the other. A composition read
+for a session whose composition is being prepared waits until it is, then
+reads the prepared one instead of repeating its discovery (a new child's
+creation reply observes its composition while the child prepares it). A handler that
 queues a request ends in `|> boot.boot_next` in `serve`; nothing spawns a
 kernel worker outside `start`. Each worker computes off the actor, then
 `deliver`s its message or, when the runtime stopped meanwhile, releases what
