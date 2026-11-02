@@ -149,17 +149,22 @@ fn open_connections(
       ))
       case mode {
         "wal" -> {
-          use _ <- result.try(exec(db, "PRAGMA wal_autocheckpoint=0"))
+          // The checkpoint worker backfills; a WAL a pinned reader let grow
+          // is cut back to this size when the writer next restarts it.
+          use _ <- result.try(exec(
+            db,
+            "PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=8388608",
+          ))
           let uri = "file:" <> uri.percent_encode(path)
-          let path = uri <> "?mode=ro&cache=private"
-          use pool <- result.try(readers.start(path, 4))
-          case readers.start(path, 1) {
+          let read_only = uri <> "?mode=ro&cache=private"
+          use pool <- result.try(readers.start(read_only, 4))
+          case readers.start(read_only, 1) {
             Error(error) -> {
               readers.close(pool)
               Error(error)
             }
             Ok(captures) ->
-              case checkpoint.start(uri <> "?mode=rw&cache=private") {
+              case checkpoint.start(uri <> "?mode=rw&cache=private", path) {
                 Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
                 Error(error) -> {
                   readers.close(captures)
