@@ -26,6 +26,7 @@ import albedo/harness/runtime
 import albedo/harness/usage_feed
 import albedo/startup
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -148,6 +149,21 @@ const listener_wait = 5000
 
 const bind_attempts = 32
 
+/// Where the intake starts without ALBEDO_WEBHOOK_PORT.
+const webhook_port = 8088
+
+/// 8088 for the default home, so senders' urls stay put. Any other home takes
+/// the port its last daemon recorded when that is outside 8088's walk, else
+/// one the OS picks (0), so it never takes the default home's port.
+fn default_webhook_port(home: String) -> Int {
+  use <- bool.guard(home == default_home(), webhook_port)
+  case recorded_webhook_port(home) {
+    Ok(port) if port < webhook_port || port >= webhook_port + bind_attempts ->
+      port
+    _ -> 0
+  }
+}
+
 /// A restarted intake that fails this many starts in a row stops for good.
 const intake_restarts = 5
 
@@ -162,18 +178,23 @@ fn bind_listener(
     response.Response(mist.ResponseData),
 ) -> Result(Int, String) {
   let address = prefix <> int.to_string(port)
-  let started =
-    listener.keep(
-      port,
-      fn() {
-        mist.new(handler)
-        |> mist.bind("127.0.0.1")
-        |> mist.port(port)
-        |> mist.start
-      },
-      listener_wait,
-      restarts,
-    )
+  // A port known to be in use is skipped without starting the listener, whose
+  // tree would log the failure as a crash.
+  let started = case bind_failure(port) {
+    Error(AddressInUse) -> Error(listener.Failed("address in use"))
+    _ ->
+      listener.keep(
+        port,
+        fn() {
+          mist.new(handler)
+          |> mist.bind("127.0.0.1")
+          |> mist.port(port)
+          |> mist.start
+        },
+        listener_wait,
+        restarts,
+      )
+  }
   case started {
     Ok(Nil) -> Ok(port)
     Error(listener.TimedOut as failure) ->
@@ -183,8 +204,12 @@ fn bind_listener(
     Error(listener.Failed(_)) ->
       case bind_failure(port) {
         Error(Unbindable(why)) -> Error(address <> ": " <> why)
-        _ if attempts_left > 1 && port < 65_535 ->
+        _ if attempts_left > 1 && port < 65_535 -> {
+          io.println_error(
+            address <> " is in use; trying " <> int.to_string(port + 1),
+          )
           bind_listener(prefix, port + 1, attempts_left - 1, restarts, handler)
+        }
         _ -> Error(address <> ": address in use")
       }
   }
@@ -192,6 +217,7 @@ fn bind_listener(
 
 /// A port that will not bind, and why.
 type BindFailure {
+  AddressInUse
   Unbindable(reason: String)
 }
 
@@ -757,7 +783,7 @@ pub fn main() -> Nil {
     start(
       config,
       setting("ALBEDO_PORT", 0, 0, 65_535),
-      setting("ALBEDO_WEBHOOK_PORT", 8088, 0, 65_535),
+      setting("ALBEDO_WEBHOOK_PORT", default_webhook_port(home), 0, 65_535),
     )
   {
     Ok(ports) -> ports
@@ -806,6 +832,12 @@ fn free_port() -> Int
 
 @external(erlang, "albedo_daemon", "bind_failure")
 fn bind_failure(port: Int) -> Result(Nil, BindFailure)
+
+@external(erlang, "albedo_daemon", "default_home")
+fn default_home() -> String
+
+@external(erlang, "albedo_daemon", "recorded_webhook_port")
+fn recorded_webhook_port(home: String) -> Result(Int, Nil)
 
 @external(erlang, "albedo_daemon", "forget_webhook_port")
 fn forget_webhook_port(home: String) -> Nil

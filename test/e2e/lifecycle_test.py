@@ -14,7 +14,7 @@ import time
 import unittest
 
 from inspect_support import Inspection
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import Albedo, Provider, alive, exclusive, operation_id, python, text
 
 
 def direct_start(daemon):
@@ -101,6 +101,28 @@ class TerminalCommand:
 # exclusive: owns daemon startup and restart behavior
 @exclusive
 class LifecycleTest(unittest.TestCase):
+    def test_a_daemon_whose_parent_exits_stops_and_says_why(self):
+        parent = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(parent.wait)
+        self.addCleanup(parent.kill)
+
+        def prepare(app):
+            app.env["ALBEDO_PARENT_PID"] = str(parent.pid)
+
+        with Albedo(prepare=prepare) as app:
+            daemon = app.connection["pid"]
+            parent.kill()
+            parent.wait()
+            deadline = time.monotonic() + 20
+            while alive(daemon):
+                self.assertLess(time.monotonic(), deadline, "the daemon kept running")
+                time.sleep(0.1)
+            log = (app.home / "daemon.log").read_text(errors="replace")
+            self.assertIn(
+                f"stopping: parent process {parent.pid} (ALBEDO_PARENT_PID) exited",
+                log,
+            )
+
     def test_standalone_default_home_authentication_and_vm_defaults_match_cli(self):
         def prepare(app):
             app.home = app.daemon.home = app.root / "user-home" / ".albedo"

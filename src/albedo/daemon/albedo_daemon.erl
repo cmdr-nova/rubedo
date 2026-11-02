@@ -1,15 +1,14 @@
 -module(albedo_daemon).
 -include_lib("kernel/include/file.hrl").
--export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,refuse_home/1,env/1,free_port/0,bind_failure/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
+-export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,default_home/0,refuse_home/1,env/1,free_port/0,bind_failure/1,recorded_webhook_port/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
 env(Name) -> case os:getenv(binary_to_list(Name)) of false -> <<>>; Value -> unicode:characters_to_binary(Value) end.
 %% Home and authentication belong to the daemon, including direct starts.
 defaults() ->
     try
-        Home = case env(<<"ALBEDO_HOME">>) of
-            <<>> -> filename:join(unicode:characters_to_binary(os:getenv("HOME")), <<".albedo">>);
-            Specified -> Specified
+        Absolute = case env(<<"ALBEDO_HOME">>) of
+            <<>> -> default_home();
+            Specified -> filename:absname(Specified)
         end,
-        Absolute = filename:absname(Home),
         ok = filelib:ensure_dir(filename:join(Absolute, <<"daemon.lock">>)),
         ok = file:change_mode(Absolute, 8#700),
         Token = case env(<<"ALBEDO_TOKEN">>) of
@@ -21,6 +20,10 @@ defaults() ->
     catch Class:Reason ->
         {error, unicode:characters_to_binary(io_lib:format("daemon defaults failed: ~p:~p", [Class, Reason]))}
     end.
+
+%% The home a daemon uses when ALBEDO_HOME is unset: ~/.albedo, absolute.
+default_home() ->
+    filename:absname(filename:join(unicode:characters_to_binary(os:getenv("HOME")), <<".albedo">>)).
 
 refuse_home(Home) ->
     io:format(standard_error, "storage is in use by another albedo daemon or maintenance command for ALBEDO_HOME=~ts~n", [Home]),
@@ -176,6 +179,14 @@ ready(Home,Port,WebhookPort,Token) ->
         Digest -> Labelled#{digest=>Digest}
     end).
 
+%% The intake port daemon.json still records from this home's last daemon.
+recorded_webhook_port(Home) ->
+    try json:decode(element(2, {ok, _} = file:read_file(filename:join(Home, <<"daemon.json">>)))) of
+        #{<<"webhook_port">> := Port} when is_integer(Port), Port > 0, Port =< 65535 -> {ok, Port};
+        _ -> {error, nil}
+    catch _:_ -> {error, nil}
+    end.
+
 %% daemon.json without the intake port, once no listener holds it.
 forget_webhook_port(Home) ->
     case file:read_file(filename:join(Home,<<"daemon.json">>)) of
@@ -216,14 +227,22 @@ shutdown() ->
 hold(Connection) -> put(albedo_home_lock, Connection), nil.
 
 %% Stop when the process named by Parent exits, so a killed test runner cannot leave
-%% its detached daemon behind. The sh loop also ends if this VM dies first.
+%% its detached daemon behind, and say so in the log. The sh loop also ends if this
+%% VM dies first.
 watch_parent(Parent) ->
     case string:to_integer(Parent) of
         {Pid, <<>>} when Pid > 0 ->
             Script = "while kill -0 " ++ integer_to_list(Pid) ++ " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done",
             spawn(fun() ->
                 Port = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", Script]}, exit_status, hide]),
-                receive {Port, {exit_status, _}} -> albedo_code:cleanup(), init:stop() end
+                receive
+                    {Port, {exit_status, 0}} ->
+                        io:format(standard_error, "stopping: parent process ~b (ALBEDO_PARENT_PID) exited~n", [Pid]);
+                    {Port, {exit_status, Status}} ->
+                        io:format(standard_error, "stopping: the watch on parent process ~b ended with status ~b~n", [Pid, Status])
+                end,
+                albedo_code:cleanup(),
+                init:stop()
             end),
             nil;
         _ -> nil

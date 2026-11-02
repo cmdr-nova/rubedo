@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 from daemon_test import delayed_request, kill_listener_supervisor, refused_request
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Daemon, Provider, exclusive, python, text
 
 
 class WebhookTests(unittest.TestCase):
@@ -350,6 +350,38 @@ class WebhookIntakeWalkUpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.URLError) as refused:
             deliver(self.taken)
         self.assertIsInstance(refused.exception.reason, ConnectionRefusedError)
+        log = (self.app.home / "daemon.log").read_text(errors="replace")
+        self.assertIn(
+            f"webhook intake on 127.0.0.1:{self.taken} is in use; "
+            f"trying {self.taken + 1}",
+            log,
+        )
+        self.assertNotIn("Eaddrinuse", log)
+
+
+# exclusive: boots daemons without ALBEDO_WEBHOOK_PORT and restarts one
+@exclusive
+class WebhookIntakeHomeTests(unittest.TestCase):
+    def test_daemons_on_their_own_homes_keep_their_own_intake_ports(self):
+        with Albedo(prepare=lambda app: app.env.pop("ALBEDO_WEBHOOK_PORT")) as app:
+            other = Daemon("second-home")
+            self.addCleanup(other.shutdown)
+            other.env.pop("ALBEDO_WEBHOOK_PORT")
+            other.boot()
+            assert other.connection is not None
+            ports = [app.connection["webhook_port"], other.connection["webhook_port"]]
+            self.assertNotEqual(ports[0], ports[1])
+            for daemon, port in zip((app.daemon, other), ports):
+                # Neither takes 8088 or a port its walk could reach.
+                self.assertFalse(8088 <= port < 8088 + 32, port)
+                with daemon.api("/server") as response:
+                    self.assertEqual(json.load(response)["state"], "ready")
+                with self.assertRaises(urllib.error.HTTPError) as answered:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10)
+                self.assertEqual(answered.exception.code, 404)
+                self.assertIn(b"webhook intake", answered.exception.read())
+            app.restart()
+            self.assertEqual(app.connection["webhook_port"], ports[0])
 
 
 # exclusive: boots daemons whose intake cannot bind, and crashes the intake
