@@ -20,10 +20,13 @@ import unittest
 from harness import Albedo, Provider, exclusive, operation_id, text
 
 STALLED = 3
-# A list never fetched is waited on for 8 s (robot-docs/models.md); asked in
-# sequence, three stalled endpoints took 24, and a parent answering in 6 s
-# before them took 14.
-TOGETHER_SECONDS = 12
+# A list never fetched is waited on for 8 s (robot-docs/models.md). Asked
+# together, the stalled endpoints are reached within moments of each other;
+# asked in sequence, each one 8 s after the last. The spawn's wall time also
+# holds the child's creation, which stretches on a starved machine, so it is
+# only bounded below two sequential waits.
+WINDOW_SECONDS = 4
+CEILING_SECONDS = 16
 
 
 class Listing(Provider):
@@ -35,11 +38,13 @@ class Listing(Provider):
         )
         self.delay = 0
         self.asked = 0
+        self.answered_at = None
 
     def _get(owner, self):
         owner.asked += 1
         time.sleep(owner.delay)
         super()._get(self)
+        owner.answered_at = time.monotonic()
 
 
 class StalledEndpointsTests(unittest.TestCase):
@@ -47,6 +52,7 @@ class StalledEndpointsTests(unittest.TestCase):
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.held = []
+        self.accepted = []
         route = self.provider.route
         self.shared = f"shared-{route}"
         self.parent = Listing([f"fixture-alpha-{route}", self.shared])
@@ -82,16 +88,19 @@ class StalledEndpointsTests(unittest.TestCase):
         """An endpoint url whose server accepts connections and never answers."""
         server = socket.create_server(("127.0.0.1", 0))
         connections = []
+        accepted = []
 
         def hold():
             while True:
                 try:
                     connections.append(server.accept()[0])
+                    accepted.append(time.monotonic())
                 except OSError:
                     return
 
         threading.Thread(target=hold, daemon=True).start()
         self.held.append(connections)
+        self.accepted.append(accepted)
         self.addCleanup(lambda: [c.close() for c in connections])
         self.addCleanup(server.close)
         return f"http://127.0.0.1:{server.getsockname()[1]}/v1"
@@ -112,14 +121,22 @@ class StalledEndpointsTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
+    def asked_together(self):
+        """When the stalled endpoints were first reached, after checking
+        they were reached within one window of each other."""
+        self.assertEqual([len(c) for c in self.held], [1] * STALLED)
+        first = [times[0] for times in self.accepted]
+        self.assertLess(max(first) - min(first), WINDOW_SECONDS)
+        return first
+
     def test_stalled_endpoints_are_asked_together_not_in_sequence(self):
         parent = self.app.session()
         began = time.monotonic()
         made = self.spawn(parent, "scout")
         elapsed = time.monotonic() - began
         self.assertEqual(made["provider_profile"], self.beta)
-        self.assertLess(elapsed, TOGETHER_SECONDS)
-        self.assertEqual([len(c) for c in self.held], [1] * STALLED)
+        self.asked_together()
+        self.assertLess(elapsed, CEILING_SECONDS)
 
     def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self):
         parent = self.app.session()
@@ -128,9 +145,11 @@ class StalledEndpointsTests(unittest.TestCase):
         made = self.spawn(parent, "scout")
         elapsed = time.monotonic() - began
         self.assertEqual(made["provider_profile"], self.beta)
-        self.assertLess(elapsed, TOGETHER_SECONDS)
         self.assertEqual(self.parent.asked, 1)
-        self.assertEqual([len(c) for c in self.held], [1] * STALLED)
+        # The stalled endpoints were reached while the parent's was still
+        # answering, not after it.
+        self.assertLess(max(self.asked_together()), self.parent.answered_at)
+        self.assertLess(elapsed, CEILING_SECONDS)
 
     # exclusive: on the shared daemon, other tests' spawns ask every saved
     # profile, these stalled ones included
