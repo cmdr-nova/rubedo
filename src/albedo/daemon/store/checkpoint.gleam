@@ -1,6 +1,7 @@
-//// WAL sync and backfill run separately from committing writers.
+//// WAL backfill runs separately from committing writers.
 
 import albedo/clock
+import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/io
 import gleam/otp/actor
@@ -8,12 +9,12 @@ import gleam/result
 import gleam/string
 import sqlight
 
-/// Backfill once this much WAL is waiting, so a page every turn rewrites is
-/// copied into the database once per many turns rather than once per turn.
+/// Backfill once this much WAL was written since the last backfill, so a
+/// page every turn rewrites is copied into the database once per many turns.
 const backfill_bytes = 4_194_304
 
-/// Backfill a smaller WAL once the writer has been quiet this long.
-const quiet_ms = 30_000
+/// Backfill commits at the latest this long after the first of them.
+const backfill_age_ms = 30_000
 
 const tick_ms = 1000
 
@@ -31,28 +32,27 @@ type State {
   State(
     db: sqlight.Connection,
     self: Subject(Message),
-    shm: String,
-    seen: Int,
-    changed_at: Int,
+    wal: String,
+    /// `PRAGMA data_version` when last read: it changes when another
+    /// connection commits.
+    version: Int,
+    /// When the oldest commit not yet backfilled was seen.
+    pending_since: Result(Int, Nil),
+    /// The WAL cycle and frame count at the last backfill.
+    backfilled: #(BitArray, Int),
   )
 }
 
-/// Where the WAL stands, from SQLite's wal-index header: a counter every
-/// commit bumps, the frames written, the frames backfilled, and the page size.
-type Progress {
-  Progress(change: Int, frames: Int, backfilled: Int, page: Int)
-}
-
-@external(erlang, "albedo_wal", "progress")
-fn read_progress(shm: String) -> Result(#(Int, Int, Int, Int), Nil)
-
-fn progress(shm: String) -> Result(Progress, Nil) {
-  use #(change, frames, backfilled, page) <- result.map(read_progress(shm))
-  Progress(change, frames, backfilled, page)
-}
+/// The WAL's current cycle (its header salt), the frames written in it,
+/// and the page size.
+@external(erlang, "albedo_wal", "frames")
+fn wal_frames(wal: String) -> Result(#(BitArray, Int, Int), Nil)
 
 /// `uri` opens the database; `path` is its file, beside which SQLite keeps
-/// the `-shm` wal-index.
+/// the `-wal` file. Nothing here opens the `-shm` file: closing any
+/// descriptor of it would drop the POSIX locks this process's SQLite
+/// connections hold on it, and another process would then rebuild it under
+/// their memory maps (the daemon dies of SIGBUS).
 pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
@@ -69,7 +69,12 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
       }
       Ok(_) -> {
         let _ = clock.send_after(self, tick_ms, Tick)
-        let state = State(db, self, path <> "-shm", -1, 0)
+        let wal = path <> "-wal"
+        // Loads the helper now: loading it at the first tick fails when the
+        // daemon has run out of file descriptors.
+        let _ = wal_frames(wal)
+        let state =
+          State(db, self, wal, data_version(db), Error(Nil), #(<<>>, 0))
         Ok(
           actor.initialised(state)
           |> actor.selecting(
@@ -92,13 +97,13 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
         actor.continue(state)
       }
       Close(reply) -> {
-        backfill(state.db)
+        let _ = backfill(state.db)
         let _ = sqlight.close(state.db)
         process.send(reply, Nil)
         actor.stop()
       }
       WriterStopped -> {
-        backfill(state.db)
+        let _ = backfill(state.db)
         let _ = sqlight.close(state.db)
         actor.stop()
       }
@@ -109,42 +114,78 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   |> result.map_error(string.inspect)
 }
 
-/// Backfills once enough WAL waits or the writer has gone quiet. Every
-/// commit already synced the WAL, so waiting costs no durability. An
-/// unreadable wal-index falls back to backfilling every tick.
+/// Backfills commits once `backfill_bytes` of WAL were written since the
+/// last backfill or the oldest of them is `backfill_age_ms` old. Every
+/// commit already synced the WAL, so waiting costs no durability.
 fn tick(state: State) -> State {
-  case progress(state.shm) {
-    Error(Nil) -> {
-      backfill(state.db)
-      state
-    }
-    Ok(now) -> {
-      let at = clock.monotonic_ms()
-      let changed_at = case now.change == state.seen {
-        True -> state.changed_at
-        False -> at
+  let at = clock.monotonic_ms()
+  let version = data_version(state.db)
+  let pending_since = case state.pending_since, version == state.version {
+    Ok(since), _ -> Ok(since)
+    Error(Nil), True -> Error(Nil)
+    Error(Nil), False -> Ok(at)
+  }
+  let cycle = wal_frames(state.wal)
+  let written = case cycle, state.backfilled {
+    Ok(#(salt, frames, page)), #(last, done) if salt == last ->
+      { frames - done } * page
+    Ok(#(_, frames, page)), _ -> frames * page
+    Error(Nil), _ -> 0
+  }
+  let due = case pending_since {
+    Error(Nil) -> False
+    Ok(since) -> at - since >= backfill_age_ms || written >= backfill_bytes
+  }
+  case due {
+    False -> State(..state, version:, pending_since:)
+    True ->
+      case backfill(state.db) {
+        // A reader still on older frames: try again next tick.
+        False -> State(..state, version:, pending_since:)
+        True ->
+          State(
+            ..state,
+            version:,
+            pending_since: Error(Nil),
+            backfilled: case cycle {
+              Ok(#(salt, frames, _)) -> #(salt, frames)
+              Error(Nil) -> state.backfilled
+            },
+          )
       }
-      let waiting = now.frames - now.backfilled
-      let due =
-        waiting > 0
-        && {
-          waiting * now.page >= backfill_bytes || at - changed_at >= quiet_ms
-        }
-      case due {
-        True -> backfill(state.db)
-        False -> Nil
-      }
-      State(..state, seen: now.change, changed_at:)
-    }
   }
 }
 
-// PASSIVE never waits for a reader or writer lock. A pinned reader leaves
-// frames for a later tick instead of blocking commits.
-fn backfill(db: sqlight.Connection) -> Nil {
-  case sqlight.exec("PRAGMA wal_checkpoint(PASSIVE)", db) {
-    Ok(_) -> Nil
-    Error(error) -> io.println_error("store: checkpoint: " <> error.message)
+fn data_version(db: sqlight.Connection) -> Int {
+  case
+    sqlight.query(
+      "PRAGMA data_version",
+      db,
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
+  {
+    Ok([version]) -> version
+    _ -> -1
+  }
+}
+
+/// Whether every WAL frame reached the database. PASSIVE never waits for a
+/// reader or writer lock, so a pinned reader leaves frames for a later tick
+/// instead of blocking commits.
+fn backfill(db: sqlight.Connection) -> Bool {
+  let counts = {
+    use log <- decode.field(1, decode.int)
+    use done <- decode.field(2, decode.int)
+    decode.success(log == done)
+  }
+  case sqlight.query("PRAGMA wal_checkpoint(PASSIVE)", db, [], counts) {
+    Ok([complete]) -> complete
+    Ok(_) -> False
+    Error(error) -> {
+      io.println_error("store: checkpoint: " <> error.message)
+      False
+    }
   }
 }
 
