@@ -867,7 +867,9 @@
     const hit = await store?.match(url);
     if (hit && Date.now() - Number(hit.headers.get("x-fetched-at")) < ttl)
       return hit.json();
-    const response = await fetch(url);
+    // The PDS varies its CORS headers by Origin; a copy the HTTP cache kept
+    // for another origin or a plain navigation fails CORS here, so skip it.
+    const response = await fetch(url, { cache: "no-store" });
     let body = await response.text();
     // getRecord answers a missing record with 400 RecordNotFound; keep it as null.
     if (response.status === 400 && body.includes("RecordNotFound")) body = "null";
