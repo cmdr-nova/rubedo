@@ -33,13 +33,15 @@ async function request<T>(method: string, path: string, init: { signal?: AbortSi
     headers: { accept: 'application/json', ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...init.headers },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  if (!response.ok) {
-    // The daemon answers problems as RFC 9457 bodies; `albedo web` uses {error}.
-    const body = await response.json().catch(() => null);
-    const problem = body?.error ?? body ?? {};
-    throw new ApiError(response.status, problem.code ?? 'http_error', problem.detail ?? problem.title ?? response.statusText);
-  }
+  if (!response.ok) throw await failure(response);
   return response.status === 204 ? (undefined as T) : response.json();
+}
+
+// The daemon answers problems as RFC 9457 bodies; `albedo web` uses {error}.
+async function failure(response: Response): Promise<ApiError> {
+  const body = await response.json().catch(() => null);
+  const problem = body?.error ?? body ?? {};
+  return new ApiError(response.status, problem.code ?? 'http_error', problem.detail ?? problem.title ?? response.statusText);
 }
 
 function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -265,6 +267,43 @@ export function recentWorkspaces(): Promise<RecentWorkspace[]> {
 
 export function browse(location: string): Promise<Directory> {
   return get<Directory>(`/workspaces?location=${encodeURIComponent(location)}&limit=200`);
+}
+
+/** A folder's directories and files, for the diff client's tree: its pages read in turn, at most `cap` entries. */
+export async function browseFiles(location: string, cap = 2000, signal?: AbortSignal): Promise<Directory> {
+  const base = `/workspaces?location=${encodeURIComponent(location)}&include=files&limit=200`;
+  const first = await get<Directory>(base, signal);
+  const items = [...first.items];
+  for (let next = first.next; next && items.length < cap; ) {
+    const page = await get<Directory>(`${base}&next=${encodeURIComponent(next)}`, signal);
+    items.push(...page.items);
+    next = page.next;
+  }
+  return { ...first, items };
+}
+
+/** One text file on the machine of the session's workspace. */
+export type FileText = components['schemas']['SessionFile'];
+
+export function readFile(sessionId: string, path: string, signal?: AbortSignal): Promise<FileText> {
+  return get<FileText>(`/sessions/${sessionId}/files?path=${encodeURIComponent(path)}`, signal);
+}
+
+/** What the session's checkout changed, against HEAD (`uncommitted`) or where its branch left its upstream. */
+export type CheckoutBase = components['schemas']['CheckoutChanges']['base']['spec'];
+export type CheckoutFile = components['schemas']['ChangedFile'];
+export type CheckoutChanges = components['schemas']['CheckoutChanges'];
+
+/**
+ * The checkout's changes, or null when they are the ones `etag` names: a
+ * window following a working session asks every few seconds, and an
+ * unchanged answer costs no body.
+ */
+export async function readChanges(sessionId: string, base: CheckoutBase, etag?: string, signal?: AbortSignal): Promise<{ etag: string; changes: CheckoutChanges } | null> {
+  const response = await fetch(`/api/sessions/${sessionId}/changes?base=${base}`, { signal, headers: { accept: 'application/json', ...(etag ? { 'if-none-match': etag } : {}) } });
+  if (response.status === 304) return null;
+  if (!response.ok) throw await failure(response);
+  return { etag: response.headers.get('etag') ?? '', changes: await response.json() };
 }
 
 /** The ssh hosts the daemon knows of: ones sessions worked on and its ssh config's, with their cached probe state. */

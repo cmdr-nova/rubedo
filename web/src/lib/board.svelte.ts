@@ -1,5 +1,6 @@
 import { getViewportForBounds, Position, type Edge, type Node, type Viewport, type useSvelteFlow } from '@xyflow/svelte';
 import { uuidv7 } from './api';
+import type { Scope } from './changeset';
 import { growInto } from './agentTree';
 import { deleteTerminal } from './terminals.svelte';
 import {
@@ -59,11 +60,13 @@ import { windowTitle } from './tiles/title';
 type Of<T extends string, D> = { id: string; type: T; data: D };
 export type SessionWindow = Of<'session', { sessionId: string; parent?: string; zoom?: number }>;
 /**
- * The changes one turn made, walked file by file. `from` is the turn's first
- * history position; `jump` asks the window to bring one file into view, and
- * `at` makes each ask new.
+ * The session's diff client: the changes one turn made, or the checkout's
+ * against HEAD or its upstream (`scope`; a board saved before scopes holds a
+ * turn's). `turnId` and `from` (the turn's first history position) name the
+ * turn; `jump` asks the window to bring one file into view, and `at` makes
+ * each ask new.
  */
-export type ReviewWindow = Of<'review', { sessionId: string; turnId: string; from: number; parent?: string; jump?: { path: string; at: number }; zoom?: number }>;
+export type ReviewWindow = Of<'review', { sessionId: string; turnId: string; from: number; scope?: Scope; parent?: string; jump?: { path: string; at: number }; zoom?: number }>;
 /** A background job's output, following the job; `job` is its id in the session's kernel. */
 export type TerminalWindow = Of<'terminal', { sessionId: string; job: string; parent?: string; zoom?: number }>;
 /** Read-only output from one shell command, addressed by its session resource id. */
@@ -635,12 +638,21 @@ export class Board {
     }
   }
 
-  /** Opens the review of one turn's changes beside the window it was asked from. */
-  openReview(sessionId: string, turnId: string, from: number, parent?: string, path?: string) {
-    const id = `review:${sessionId}:${turnId}`;
+  /**
+   * Opens the session's diff client beside the window it was asked from: on
+   * the turn's changes, or, asked from a line of work about one file, on the
+   * checkout's changes with that file in view unless `scope` says otherwise.
+   */
+  openReview(sessionId: string, turnId: string, from: number, parent?: string, path?: string, scope: Scope = path ? 'uncommitted' : 'turn') {
+    const id = `review:${sessionId}`;
     const jump = path ? { path, at: Date.now() } : undefined;
-    this.#open({ id, type: 'review', data: { sessionId, turnId, from, parent, jump } }, 640);
-    if (jump) this.#patchData(id, 'review', () => ({ jump }));
+    this.#open({ id, type: 'review', data: { sessionId, turnId, from, scope, parent, jump } }, 900);
+    this.#patchData(id, 'review', () => ({ turnId, from, scope, ...(jump ? { jump } : {}) }));
+  }
+
+  /** Keeps which changes a diff client shows across reloads. */
+  setReviewScope(id: string, scope: Scope) {
+    this.#patchData(id, 'review', () => ({ scope }));
   }
 
   /** Opens a background job's output beside the window of the session that started it. */

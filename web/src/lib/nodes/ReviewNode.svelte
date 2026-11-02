@@ -1,86 +1,34 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
-  import { tick } from 'svelte';
   import { diffKey, diffs, quoteLines } from '../anchors';
   import { sendMessage, uuidv7 } from '../api';
   import type { ReviewWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
+  import type { ChangedFile } from '../changeset';
   import { sendNotes } from '../notes';
-  import type { FileChanges } from '../review';
   import { sessions } from '../sessions.svelte';
-  import ReviewView from '../views/ReviewView.svelte';
+  import DiffClient from '../views/DiffClient.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
-  // A turn's review as a window on the canvas. The margin beside any line
-  // (drag for several) leaves a note out on the canvas beside the window,
-  // tied to those lines; "send review" sends every note tied into this
-  // review as one message.
+  // The session's diff client as a window on the canvas. The margin beside
+  // any line (drag for several), in a diff or a file, leaves a note out on
+  // the canvas beside the window, tied to those lines; "send review" sends
+  // every note tied into this window as one message.
   let { id, data, selected }: WindowProps<ReviewWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
 
-  let files = $state<FileChanges[] | null>(null);
-  let body = $state<HTMLElement>();
+  let files = $state.raw<ChangedFile[] | null>(null);
   let node = $state<HTMLElement>();
   let summary = $state('');
   let sending = $state(false);
   let problem = $state('');
-  let pinned = false;
-  let lastTop = 0;
   // Where the last press in the window was, so a note lands level with the line it came from.
   let pointerY = 0;
-  const hasFiles = $derived(!!files?.length);
 
   const notes = $derived(boards.board?.notesOn(id) ?? []);
   const waiting = $derived(notes.filter((note) => !note.data.sent && note.data.text.trim()));
   const added = $derived(files?.reduce((sum, file) => sum + file.added, 0) ?? 0);
   const removed = $derived(files?.reduce((sum, file) => sum + file.removed, 0) ?? 0);
-
-  // Scrolls only the body: scrollIntoView would also scroll the canvas
-  // behind the window, which is not meant to scroll at all.
-  function scroll(target: HTMLElement) {
-    if (!body) return;
-    const scale = body.clientHeight ? body.getBoundingClientRect().height / body.clientHeight : (boards.board?.zoomOf(id) ?? 1);
-    const top = body.scrollTop + (target.getBoundingClientRect().top - body.getBoundingClientRect().top) / scale - 8;
-    pinned = body.scrollHeight - top - body.clientHeight < 40;
-    body.scrollTop = top;
-  }
-
-  function scrolled() {
-    if (!body) return;
-    if (body.scrollHeight - body.scrollTop - body.clientHeight < 40) pinned = true;
-    else if (body.scrollTop < lastTop) pinned = false;
-    lastTop = body.scrollTop;
-  }
-
-  function toBottom() {
-    if (!body) return;
-    body.scrollTop = body.scrollHeight;
-    lastTop = body.scrollTop;
-  }
-
-  // Stay at the bottom as new changes arrive, while the reader is at the end.
-  $effect(() => {
-    data.sessionId;
-    data.turnId;
-    const content = body?.firstElementChild;
-    if (!body || !content || !hasFiles) return;
-    let settled = false;
-    let lastHeight = content.clientHeight;
-    const observer = new ResizeObserver(() => {
-      if (!body) return;
-      const height = content.clientHeight;
-      if (!settled) {
-        settled = true;
-        pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-        lastTop = body.scrollTop;
-      } else if (pinned && height > lastHeight) {
-        toBottom();
-      }
-      lastHeight = height;
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
-  });
 
   /** Leaves a note beside the window, level with the lines it is about. */
   function comment(path: string, change: number, range: SelectedLineRange) {
@@ -114,7 +62,7 @@
 </script>
 
 <div class="review-node" bind:this={node} onpointerdowncapture={(event) => (pointerY = event.clientY)}>
-<WindowFrame {id} selected={!!selected} title="review · {session?.name || 'untitled session'}">
+<WindowFrame {id} selected={!!selected} title="changes · {session?.name || 'untitled session'}">
   {#snippet meta()}
     {#if files}
       <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
@@ -122,25 +70,21 @@
     {/if}
   {/snippet}
 
-  <div class="review nowheel" bind:this={body} onscroll={scrolled}>
-    <ReviewView
+  <div class="review">
+    <DiffClient
       sessionId={data.sessionId}
-      turnId={data.turnId}
-      from={data.from}
       workspace={session?.workspace ?? ''}
+      turn={data.turnId ? { turnId: data.turnId, from: data.from } : null}
+      scope={data.scope ?? (data.turnId ? 'turn' : 'uncommitted')}
+      onscope={(scope) => boards.board?.setReviewScope(id, scope)}
       jump={data.jump}
       keyOf={(path, change) => diffKey(id, path, change)}
-      {scroll}
       oncomment={comment}
       {count}
-      onfiles={(found) => {
-        const had = !!files?.length;
-        files = found;
-        if (had && pinned) tick().then(toBottom);
-      }}
+      onfiles={(found) => (files = found)}
     />
   </div>
-  {#if files?.length}
+  {#if files?.length || waiting.length}
     <footer class="send">
       <textarea bind:value={summary} rows="1" placeholder={waiting.length ? 'overall, optional' : 'overall, or + beside a line to leave a note'} onkeydown={(event) => event.key === 'Escape' && event.currentTarget.blur()}></textarea>
       {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
@@ -164,10 +108,6 @@
   .review {
     flex: 1;
     min-height: 0;
-    padding: 14px 16px 24px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
   }
   .counts {
     font-variant-numeric: tabular-nums;

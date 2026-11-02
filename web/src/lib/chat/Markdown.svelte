@@ -1,9 +1,11 @@
 <script lang="ts">
   import { enhance } from '../enhance';
-  import { renderMarkdown } from '../markdown';
+  import { renderDocument, renderMarkdown } from '../markdown';
 
-  let { text }: { text: string } = $props();
-  const html = $derived(renderMarkdown(text));
+  // `changed` renders a whole document opened as a file: its blocks carry
+  // their lines, and the ones with a changed line are marked.
+  let { text, changed }: { text: string; changed?: ReadonlySet<number> } = $props();
+  const html = $derived(changed ? renderDocument(text, changed) : renderMarkdown(text));
   let element = $state<HTMLElement>();
 
   $effect(() => {

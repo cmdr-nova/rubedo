@@ -106,3 +106,24 @@ const allowed = {
 export function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false }), allowed);
 }
+
+/**
+ * A document opened as a file, as one block per top-level element, each
+ * carrying the lines it came from (`data-from`, `data-to`) and marked
+ * `changed` when one of them is in `changed`.
+ */
+export function renderDocument(text: string, changed: ReadonlySet<number>): string {
+  const tokens = marked.lexer(text);
+  let line = 1;
+  let html = '';
+  for (const token of tokens) {
+    const from = line;
+    line += token.raw.split('\n').length - 1;
+    if (token.type === 'space') continue;
+    const to = Math.max(from, line - (token.raw.endsWith('\n') ? 1 : 0));
+    let touched = false;
+    for (let n = from; n <= to && !touched; n++) touched = changed.has(n);
+    html += `<div class="block${touched ? ' changed' : ''}" data-from="${from}" data-to="${to}">${marked.parser(Object.assign([token], { links: tokens.links }))}</div>`;
+  }
+  return DOMPurify.sanitize(html, allowed);
+}
