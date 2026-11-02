@@ -7,7 +7,7 @@ gleam = ">= 1.19.0"
 # your project to the Hex package manager.
 #
 # description = ""
-licences = ["MPL-2.0"]
+licences = ["AGPL-3.0-only"]
 # repository = { type = "github", user = "", repo = "" }
 # links = [{ title = "Website", href = "" }]
 #

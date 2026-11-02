@@ -3,7 +3,7 @@ name = "albedo-render"
 version = "0.1.0"
 edition = "2024"
 description = "Renders a range of a source file as syntax-highlighted PNG pages, and fits images to a size"
-license = "MPL-2.0"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

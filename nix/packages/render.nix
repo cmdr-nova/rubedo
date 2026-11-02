@@ -20,7 +20,7 @@ in
     cargoLock.lockFile = ../../native/render/Cargo.lock;
     meta = {
       description = "renders a range of a source file as syntax-highlighted PNG pages";
-      license = lib.licenses.mpl20;
+      license = lib.licenses.agpl3Only;
       mainProgram = "albedo-render";
       platforms = lib.platforms.unix;
     };

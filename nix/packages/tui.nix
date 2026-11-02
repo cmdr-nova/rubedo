@@ -38,7 +38,7 @@ in
     '';
     meta = {
       description = "Charm terminal client for the albedo coding agent";
-      license = lib.licenses.mpl20;
+      license = lib.licenses.agpl3Only;
       mainProgram = "albedo";
       platforms = lib.platforms.unix;
     };

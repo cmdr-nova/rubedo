@@ -111,7 +111,7 @@ in
     '';
     meta = {
       description = "coding agent daemon with its runtime and native helpers";
-      license = lib.licenses.mpl20;
+      license = lib.licenses.agpl3Only;
       mainProgram = "albedo-daemon";
       platforms = lib.platforms.unix;
     };
