@@ -226,35 +226,10 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertEqual(finished["state"]["tail"], "finished\n")
 
     def test_delayed_sigint_preserves_an_interrupted_job_await_note(self):
-        # The owner and kernel both enforce deadlines. A signal delayed until
-        # cancellation reaches the await must not replace that cancellation.
-        self.channel.send(
-            {
-                "type": "execute",
-                "id": "observe-deadline",
-                "code": (
-                    "import signal\n"
-                    "runtime = signal.getsignal(signal.SIGINT).__globals__\n"
-                    "original_receive = runtime['receive']\n"
-                    "deadline_state = {}\n"
-                    "def job_states():\n"
-                    "    return [dict(id=j.id, done=j.task.done(),\n"
-                    "                 cancelled=j.task.cancelled(), exit_code=j.exit_code,\n"
-                    "                 duration=j.duration) for j in list(jobs.values())]\n"
-                    "def observe_deadline(frame):\n"
-                    "    if (frame.get('id') == 'delayed-signal'\n"
-                    "            and frame.get('reason') == 'deadline'):\n"
-                    "        task = runtime['CELL_TASKS'].get('delayed-signal')\n"
-                    "        deadline_state['cell_done'] = None if task is None else task.done()\n"
-                    "        deadline_state['jobs'] = job_states()\n"
-                    "        runtime['receive'] = original_receive\n"
-                    "    original_receive(frame)\n"
-                    "runtime['receive'] = observe_deadline\n"
-                ),
-            }
-        )
-        setup = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        self.assertEqual(setup["status"], "ok", setup)
+        # A signal delayed until the deadline's cancellation reaches a job
+        # await must not replace that cancellation. The owner sends the
+        # deadline after job_start, when the cell is in that await; a short
+        # timeout_ms could fire while traced run() had not made the job yet.
         code = (
             "import signal\n"
             "def delayed_signal(frame, event, arg):\n"
@@ -267,24 +242,17 @@ class KernelInvokeTest(unittest.TestCase):
             "sys.settrace(delayed_signal)\n"
             "await run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
         )
+        self.channel.send({"type": "execute", "id": "delayed-signal", "code": code})
+        self.channel.wait_for(lambda frame: frame["type"] == "job_start")
         self.channel.send(
-            {"type": "execute", "id": "delayed-signal", "code": code, "timeout_ms": 200}
+            {"type": "interrupt", "id": "delayed-signal", "reason": "deadline"}
         )
         result = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        self.channel.send(
-            {
-                "type": "execute",
-                "id": "deadline-state",
-                "code": "print(dict(deadline=deadline_state, jobs_after=job_states()))",
-            }
-        )
-        diagnostic = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        detail = f"cell elapsed={result['duration']}s; {diagnostic=}"
-        self.assertEqual(result["status"], "interrupted", detail)
-        self.assertIn("delayed signal", result["output"], detail)
-        self.assertIn("cell deadline exceeded", result["output"], detail)
-        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running", detail)
-        self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]", detail)
+        self.assertEqual(result["status"], "interrupted", result)
+        self.assertIn("delayed signal", result["output"])
+        self.assertIn("cell deadline exceeded", result["output"])
+        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running")
+        self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]")
 
     def test_a_deadline_landing_in_a_job_step_leaves_the_job_running(self):
         # The deadline's SIGINT runs in whatever task holds the main thread. A
