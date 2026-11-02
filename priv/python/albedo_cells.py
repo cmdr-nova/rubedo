@@ -102,6 +102,13 @@ RESOURCE_OWNERS: list[Callable[[], bool]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
 STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
 LAST_WORK: tuple[int, bool, bool] | None = None
+# Bumped by every message that may change what a snapshot writes: anything the
+# owner sends but a snapshot, a read, or an interrupt (whose cell already
+# counted), and every job start and end. A snapshot at an unchanged count, to
+# an unchanged file, answers with the last one.
+CHANGES = 0
+SAVED: tuple[str, int, tuple[int, int], dict[str, object]] | None = None
+UNCHANGING = frozenset({"snapshot", "interrupt", "introspect", "job_list", "job_read"})
 READY = threading.Event()
 NAMESPACE: dict[str, object] = {"__name__": "__main__"}
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
@@ -128,6 +135,9 @@ def show(value: object) -> str:
 
 
 def send(value: dict[str, object]) -> None:
+    global CHANGES
+    if value.get("type") in ("job_start", "job"):
+        CHANGES += 1
     LINK.send(value)
 
 
@@ -266,6 +276,9 @@ def hello() -> dict[str, object]:
 
 
 def deliver(message: albedo_api.Incoming) -> None:
+    global CHANGES
+    if message["type"] not in UNCHANGING:
+        CHANGES += 1
     if message["type"] == "interrupt":
         interrupt_queued(message)
     elif message["type"] == "reply":
@@ -1060,15 +1073,38 @@ def restore_kernel(saved: object) -> list[str]:
     return lost
 
 
+def snapshot(path: str) -> dict[str, object]:
+    """Save the namespace to `path`, unless nothing changed since the last save
+    there: an idle kernel kept for names it cannot save writes nothing."""
+    global SAVED
+    if SAVED is not None and SAVED[:2] == (path, CHANGES) and file_id(path) == SAVED[2]:
+        return SAVED[3]
+    changes = CHANGES
+    state = albedo_state.save_state(
+        path, NAMESPACE, DEFINITIONS, INJECTED, save_kernel(path)
+    )
+    written = file_id(path)
+    SAVED = (
+        None if "error" in state or written is None else (path, changes, written, state)
+    )
+    return state
+
+
+def file_id(path: str) -> tuple[int, int] | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
 def state_reply(
     message: albedo_api.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
     if state is None:
         path = message["path"]
         state = (
-            albedo_state.save_state(
-                path, NAMESPACE, DEFINITIONS, INJECTED, save_kernel(path)
-            )
+            snapshot(path)
             if message["type"] == "snapshot"
             else albedo_state.load_state(path, NAMESPACE, DEFINITIONS, restore_kernel)
         )

@@ -27,6 +27,7 @@ pub type Sweep {
     unload_ms: Int,
     budget_kb: Int,
     detached_ms: Int,
+    kept_ms: Int,
     state_expiry_seconds: Int,
     expire_states: Bool,
     now_seconds: Int,
@@ -111,7 +112,7 @@ fn release_idle(
   // Near the budget, a kernel goes when its turn ends or its model wait runs
   // long, and idle ones past the detachment grace go here, even when their
   // save misses names; under it, only the idle limit releases one, and keeps
-  // a kernel whose save missed names.
+  // a kernel whose save missed names until it has idled past `kept_ms`.
   let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
   set_kernel_pressure(pressed)
   case list.length(candidates) + list.length(unowned_pids) {
@@ -132,7 +133,7 @@ fn release_idle(
         let _ =
           actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
             _,
-            automatic: !pressed,
+            automatic: !pressed && victim.idle_ms < sweep.kept_ms,
           ))
         Nil
       }
@@ -189,8 +190,8 @@ fn unload_quiet(
 
 /// Save and stop kernels no session actor is loaded for, once their session's
 /// last turn is older than the idle limit and no job or cell runs in them,
-/// keeping one whose save missed names unless the daemon is pressed, as the
-/// sweep does for loaded sessions.
+/// keeping one whose save missed names unless the daemon is pressed or it has
+/// idled past `kept_ms`, as the sweep does for loaded sessions.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(
@@ -206,14 +207,16 @@ fn release_unowned(
   list.each(unowned, fn(entry) {
     let #(id, kernel) = entry
     let last = list.key_find(activity, id) |> result.unwrap(0)
+    let idle = sweep.now_seconds * 1000 - last
     case
       session.live(id) == None
       && runtime.live_work(kernel) == Ok(0)
-      && sweep.now_seconds * 1000 - last >= idle_ms
+      && idle >= idle_ms
     {
       True -> {
         let saved = session_namespace.save_state(sweep.home, id, kernel)
-        case session_namespace.may_release(saved, automatic: !pressed) {
+        let automatic = !pressed && idle < sweep.kept_ms
+        case session_namespace.may_release(saved, automatic:) {
           True -> runtime.forget_session(sweep.host, id)
           False -> Nil
         }

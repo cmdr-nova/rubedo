@@ -36,6 +36,24 @@ def kernels(home):
     ]
 
 
+def identity(path):
+    stat = path.stat()
+    return stat.st_mtime_ns, stat.st_size
+
+
+def write_bytes(pid):
+    """Bytes the process sent to storage, where Linux counts them; else None."""
+    try:
+        io = Path(f"/proc/{pid}/io").read_text()
+    except OSError:
+        return None
+    return next(
+        int(line.split()[1])
+        for line in io.splitlines()
+        if line.startswith("write_bytes")
+    )
+
+
 # exclusive: changes the daemon idle timeout and counts all its kernels
 @exclusive
 class IdleReapTests(unittest.TestCase):
@@ -190,38 +208,51 @@ class IdleReapTests(unittest.TestCase):
             )
         )
 
-    def test_idle_sweep_keeps_a_loaded_kernel_holding_an_unsaved_value(self):
-        app = self.app
-        session = app.session()
-        self.turn(session, "keep a generator")
-        with sqlite3.connect(app.home / "albedo.sqlite") as database:
+    def kernel_of(self, session):
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
             (kernel,) = database.execute(
                 "SELECT pid FROM kernel_links WHERE session=?", (session,)
             ).fetchone()
-        saved = app.home / "kernels" / f"{session}.state"
-        # The resting release saves first; saves past the idle limit are the
-        # sweep's, which kept the kernel only if it is still alive after them.
+        return kernel
+
+    def first_save(self, session):
+        """The state file once a release has written it, with its identity."""
+        saved = self.app.home / "kernels" / f"{session}.state"
         deadline = time.monotonic() + IDLE_SECONDS * 5
         while time.monotonic() < deadline and not saved.exists():
             time.sleep(0.1)
         self.assertTrue(saved.exists(), "the idle kernel was never saved")
-        time.sleep(IDLE_SECONDS)
-        first = saved.stat().st_mtime_ns
-        while time.monotonic() < deadline and saved.stat().st_mtime_ns == first:
-            time.sleep(0.1)
+        time.sleep(0.5)  # past the rename, so the identity below is final
+        return saved, identity(saved)
+
+    def assert_idle_and_kept(self, kernel, saved, before):
+        """Several sweeps pass a kept kernel without stopping it or writing."""
+        written = write_bytes(kernel)
+        time.sleep(IDLE_SECONDS * 2)
         self.assertTrue(alive(kernel), "a kernel with an unsaved value was stopped")
-        self.assertNotEqual(saved.stat().st_mtime_ns, first, "the sweep never saved")
-        self.turn(session, "advance the generator")
+        self.assertEqual(identity(saved), before, "an idle kept kernel saved again")
+        self.assertEqual(write_bytes(kernel), written, "an idle kept kernel wrote")
+
+    def assert_advanced(self, count):
+        inputs = self.provider.requests[-1]["request"]["input"]
         self.assertTrue(
-            any(
-                "advanced 0 42" in item.get("output", "")
-                for item in self.provider.requests[-1]["request"]["input"]
-            ),
-            self.provider.requests[-1]["request"]["input"],
+            any(f"advanced {count} 42" in item.get("output", "") for item in inputs),
+            inputs,
         )
 
-    @exclusive
-    def test_reattached_kernel_holding_an_unsaved_value_is_kept(self):
+    def test_idle_sweep_keeps_a_loaded_kernel_holding_an_unsaved_value(self):
+        session = self.app.session()
+        self.turn(session, "keep a generator")
+        kernel = self.kernel_of(session)
+        saved, before = self.first_save(session)
+        # Past the idle limit, the sweep's own release keeps it too.
+        self.assert_idle_and_kept(kernel, saved, before)
+        self.turn(session, "advance the generator")
+        self.assert_advanced(0)
+
+    def keep_a_generator_then_crash(self, idle_ms=0):
+        """A kernel holding a generator, reattached by a daemon that never
+        loads its session, whose last turn is set `idle_ms` further back."""
         app = self.app
         app.restart(
             prepare=lambda a: a.env.update(
@@ -230,38 +261,48 @@ class IdleReapTests(unittest.TestCase):
         )
         session = app.session()
         self.turn(session, "keep a generator")
-        with sqlite3.connect(app.home / "albedo.sqlite") as database:
-            (kernel,) = database.execute(
-                "SELECT pid FROM kernel_links WHERE session=?", (session,)
-            ).fetchone()
-        saved = app.home / "kernels" / f"{session}.state"
-        app.restart(
-            crash=True,
-            prepare=lambda a: a.env.update(
+        kernel = self.kernel_of(session)
+
+        def prepare(a):
+            a.env.update(
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_TEST_TIME_SCALE="100"
-            ),
-        )
-        # The sweep saves what it can; the generator cannot be pickled, so
-        # stopping the kernel would lose it.
-        deadline = time.monotonic() + IDLE_SECONDS * 5
-        while time.monotonic() < deadline and not saved.exists():
-            time.sleep(0.1)
-        self.assertTrue(saved.exists(), "the idle sweep never saved the kernel")
-        # A later sweep saving again shows the kernel was kept for it.
-        first = saved.stat().st_mtime_ns
-        deadline = time.monotonic() + IDLE_SECONDS * 5
-        while time.monotonic() < deadline and saved.stat().st_mtime_ns == first:
-            time.sleep(0.1)
-        self.assertTrue(alive(kernel), "a kernel with an unsaved value was stopped")
-        self.assertNotEqual(saved.stat().st_mtime_ns, first, "no later sweep saved")
+            )
+            with sqlite3.connect(a.home / "albedo.sqlite") as database:
+                database.execute(
+                    "UPDATE sessions SET activity_at=activity_at-? WHERE id=?",
+                    (idle_ms, session),
+                )
+
+        app.restart(crash=True, prepare=prepare)
+        return session, kernel
+
+    @exclusive
+    def test_reattached_kernel_holding_an_unsaved_value_is_kept(self):
+        session, kernel = self.keep_a_generator_then_crash()
+        saved, before = self.first_save(session)
+        self.assert_idle_and_kept(kernel, saved, before)
         self.turn(session, "advance the generator")
-        self.assertTrue(
-            any(
-                "advanced 0 42" in item.get("output", "")
-                for item in self.provider.requests[-1]["request"]["input"]
-            ),
-            self.provider.requests[-1]["request"]["input"],
+        self.assert_advanced(0)
+
+    @exclusive
+    def test_kept_kernel_is_released_once_idle_past_a_day(self):
+        # Scaled by 100, the day-long cap is 864 s of idling; the last turn is
+        # set back so it passes a few seconds after the first sweep kept it.
+        session, kernel = self.keep_a_generator_then_crash(
+            idle_ms=86_400_000 // 100 - 8000
         )
+        saved, before = self.first_save(session)
+        self.assertTrue(alive(kernel), "the kernel was not kept at first")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and alive(kernel):
+            time.sleep(0.1)
+        self.assertFalse(alive(kernel), "a kept kernel outlived the idle cap")
+        # Nothing ran, so the releasing save wrote nothing either.
+        self.assertEqual(identity(saved), before)
+        self.app.restart(prepare=lambda a: a.env.update(ALBEDO_TEST_TIME_SCALE="1"))
+        self.turn(session, "advance the generator")
+        prompt = latest_user(self.provider.requests[-1]["request"])
+        self.assertIn("These were not restored: pending", prompt)
 
     def test_blocked_sweep_admits_one_worker_and_continues_after_owner_death(self):
         app = self.app

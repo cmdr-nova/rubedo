@@ -175,8 +175,12 @@ class KernelLazyTests(unittest.TestCase):
         ]
         self.assertEqual(notices, [], after)
 
+    # exclusive: boots with a kernel budget of 0
+    @exclusive
     def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self):
-        app = self.start()
+        # Pressed (a budget of 0), so the idle sweep releases the kernel that
+        # holds a lock it cannot save; unpressed it would keep that kernel.
+        app = self.start(ALBEDO_KERNEL_BUDGET_MB="0")
         existing = set(kernels(app.home))
         session = app.session()
 
