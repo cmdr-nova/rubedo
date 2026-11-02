@@ -40,11 +40,14 @@ pub fn run(sweep: Sweep) -> Nil {
       actor_call.try_call(entry.1, waiting: 5000, sending: session.Idle)
       |> result.map(fn(report) { #(entry.0, entry.1, report) })
     })
-  release_idle(reports, sweep)
+  let unowned =
+    runtime.held_kernels(sweep.host)
+    |> list.filter(fn(entry) { session.live(entry.0) == None })
+  release_idle(reports, unowned, sweep)
   python.reap_orphans(sweep.ledger, sweep.idle_ms)
   case conversation.activity(sweep.ledger) {
     Ok(activity) -> {
-      release_unowned(activity, sweep)
+      release_unowned(unowned, activity, sweep)
       unload_quiet(reports, activity, sweep)
     }
     Error(_) -> Nil
@@ -70,6 +73,7 @@ fn prune_pastes(sweep: Sweep) -> Nil {
 
 fn release_idle(
   reports: List(#(String, session.Session, session.Report)),
+  unowned: List(#(String, runtime.Session)),
   sweep: Sweep,
 ) -> Nil {
   let held =
@@ -79,7 +83,10 @@ fn release_idle(
         None -> Error(Nil)
       }
     })
-  let usage = rss(list.map(held, fn(entry) { entry.0 }))
+  let unowned_pids =
+    list.filter_map(unowned, fn(entry) { runtime.kernel_pid(entry.1) })
+  let usage =
+    rss(list.append(list.map(held, fn(entry) { entry.0 }), unowned_pids))
   let candidates =
     list.map(held, fn(entry) {
       let #(pid, _, report) = entry
@@ -92,18 +99,27 @@ fn release_idle(
       )
     })
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
-  let total_kb = list.fold(candidates, 0, fn(sum, one) { sum + one.kilobytes })
+  // Kernels no actor has loaded count against the budget too: they are
+  // released in `release_unowned`, but only pressure bounds the ones kept
+  // there for names their save missed.
+  let unowned_kb =
+    list.fold(unowned_pids, 0, fn(sum, pid) {
+      sum + { list.key_find(usage, pid) |> result.unwrap(0) }
+    })
+  let total_kb =
+    list.fold(candidates, unowned_kb, fn(sum, one) { sum + one.kilobytes })
   // Near the budget, a kernel goes when its turn ends or its model wait runs
-  // long, and idle ones past the detachment grace go here; under it, only
-  // the idle limit releases one.
+  // long, and idle ones past the detachment grace go here, even when their
+  // save misses names; under it, only the idle limit releases one, and keeps
+  // a kernel whose save missed names.
   let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
   set_kernel_pressure(pressed)
-  case candidates {
-    [] -> Nil
-    _ -> set_kernel_average(total_kb / list.length(candidates))
+  case list.length(candidates) + list.length(unowned_pids) {
+    0 -> Nil
+    count -> set_kernel_average(total_kb / count)
   }
   let idle_ms = case pressed {
-    True -> sweep.detached_ms
+    True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
   }
   reaper.victims(
@@ -116,7 +132,7 @@ fn release_idle(
         let _ =
           actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
             _,
-            automatic: True,
+            automatic: !pressed,
           ))
         Nil
       }
@@ -173,16 +189,21 @@ fn unload_quiet(
 
 /// Save and stop kernels no session actor is loaded for, once their session's
 /// last turn is older than the idle limit and no job or cell runs in them,
-/// keeping one whose save missed names as an owned release would.
+/// keeping one whose save missed names unless the daemon is pressed, as the
+/// sweep does for loaded sessions.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
-fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
-  let idle_ms = case kernel_pressure() {
-    True -> sweep.detached_ms
+fn release_unowned(
+  unowned: List(#(String, runtime.Session)),
+  activity: List(#(String, Int)),
+  sweep: Sweep,
+) -> Nil {
+  let pressed = kernel_pressure()
+  let idle_ms = case pressed {
+    True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
   }
-  runtime.held_kernels(sweep.host)
-  |> list.each(fn(entry) {
+  list.each(unowned, fn(entry) {
     let #(id, kernel) = entry
     let last = list.key_find(activity, id) |> result.unwrap(0)
     case
@@ -192,7 +213,7 @@ fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
     {
       True -> {
         let saved = session_namespace.save_state(sweep.home, id, kernel)
-        case session_namespace.may_release(saved, automatic: True) {
+        case session_namespace.may_release(saved, automatic: !pressed) {
           True -> runtime.forget_session(sweep.host, id)
           False -> Nil
         }

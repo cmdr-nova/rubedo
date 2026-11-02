@@ -190,6 +190,36 @@ class IdleReapTests(unittest.TestCase):
             )
         )
 
+    def test_idle_sweep_keeps_a_loaded_kernel_holding_an_unsaved_value(self):
+        app = self.app
+        session = app.session()
+        self.turn(session, "keep a generator")
+        with sqlite3.connect(app.home / "albedo.sqlite") as database:
+            (kernel,) = database.execute(
+                "SELECT pid FROM kernel_links WHERE session=?", (session,)
+            ).fetchone()
+        saved = app.home / "kernels" / f"{session}.state"
+        # The resting release saves first; saves past the idle limit are the
+        # sweep's, which kept the kernel only if it is still alive after them.
+        deadline = time.monotonic() + IDLE_SECONDS * 5
+        while time.monotonic() < deadline and not saved.exists():
+            time.sleep(0.1)
+        self.assertTrue(saved.exists(), "the idle kernel was never saved")
+        time.sleep(IDLE_SECONDS)
+        first = saved.stat().st_mtime_ns
+        while time.monotonic() < deadline and saved.stat().st_mtime_ns == first:
+            time.sleep(0.1)
+        self.assertTrue(alive(kernel), "a kernel with an unsaved value was stopped")
+        self.assertNotEqual(saved.stat().st_mtime_ns, first, "the sweep never saved")
+        self.turn(session, "advance the generator")
+        self.assertTrue(
+            any(
+                "advanced 0 42" in item.get("output", "")
+                for item in self.provider.requests[-1]["request"]["input"]
+            ),
+            self.provider.requests[-1]["request"]["input"],
+        )
+
     @exclusive
     def test_reattached_kernel_holding_an_unsaved_value_is_kept(self):
         app = self.app

@@ -5,9 +5,10 @@ turn opens a new one, so these scenarios run through the real daemon: the
 restore path lives in the kernel and the notice in the daemon.
 """
 
+import sqlite3
 import unittest
 
-from harness import latest_user, wait_until
+from harness import alive, latest_user, wait_until
 from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
@@ -54,7 +55,11 @@ class KernelStateTests(unittest.TestCase):
         self.app = Albedo(
             self.provider,
             protocol="responses",
-            prepare=lambda app: app.env.update(ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS)),
+            # A budget of 0 keeps the daemon pressed, whose release drops the
+            # values too big to save; unpressed, the kernel would be kept.
+            prepare=lambda app: app.env.update(
+                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_KERNEL_BUDGET_MB="0"
+            ),
         )
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
@@ -66,16 +71,16 @@ class KernelStateTests(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    def saved_after(self, session, since):
-        """The idle kernel was released again: its state file is newer than `since`."""
-        wait_until(
-            lambda: (
-                self.state(session).exists()
-                and self.state(session).stat().st_mtime_ns > since
-            ),
-            15,
-            "the idle kernel was not saved",
-        )
+    def released(self, session):
+        """Wait for the pressed sweep to stop the session's kernel."""
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+            row = database.execute(
+                "SELECT pid FROM kernel_links WHERE session=?", (session,)
+            ).fetchone()
+        # No row: the release already forgot the kernel.
+        if row:
+            wait_until(lambda: not alive(row[0]), 15, "the kernel was not released")
+        self.assertTrue(self.state(session).exists())
 
     def outputs(self):
         return "".join(
@@ -87,10 +92,9 @@ class KernelStateTests(unittest.TestCase):
     def test_helpers_classes_imports_and_failed_cells_survive_a_restart(self):
         session = self.app.session()
         self.turn(session, "define")
-        self.saved_after(session, 0)
-        saved = self.state(session).stat().st_mtime_ns
+        self.released(session)
         self.turn(session, "fail")
-        self.saved_after(session, saved)
+        self.released(session)
         self.turn(session, "recall")
         output = self.outputs()
         self.assertIn("RESULT 42 3 [1] 7 5 alive b xml.dom False False False", output)

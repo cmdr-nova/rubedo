@@ -344,7 +344,9 @@ pub type Message {
   Finished(String, Result(Nil, String))
   Down(process.Down)
   Idle(Subject(Report))
-  /// Automatic releases (the sweep's) keep a kernel whose save missed names.
+  /// An automatic release keeps a kernel whose save missed names; the sweep
+  /// sends a lossy one while the kernel budget is pressed, as closing an
+  /// agent always does.
   Release(Subject(Bool), automatic: Bool)
   ReleaseResting
   Released(
