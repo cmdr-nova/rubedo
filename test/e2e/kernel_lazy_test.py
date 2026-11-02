@@ -175,6 +175,22 @@ class KernelLazyTests(unittest.TestCase):
         ]
         self.assertEqual(notices, [], after)
 
+    def test_a_kernel_whose_workspace_was_removed_is_still_released(self):
+        # A worktree deleted under an idle session: saving the namespace
+        # before the release must not need the kernel's working directory.
+        app = self.start()
+        existing = set(kernels(app.home))
+        session = app.session()
+        self.cells["drop the workspace"] = (
+            "import os, shutil\nanswer = 7\nshutil.rmtree(os.getcwd())"
+        )
+        self.turn(app, session, "drop the workspace")
+        self.assertTrue(
+            wait_until(lambda: not set(kernels(app.home)) - existing),
+            "a kernel whose workspace was removed was kept",
+        )
+        self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
+
     # exclusive: boots with a kernel budget of 0
     @exclusive
     def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self):

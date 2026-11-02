@@ -130,6 +130,11 @@ def save_state(
             saved_definitions.append({"name": name, "source": source})
             definition_bytes += size
     try:
+        cwd = os.getcwd()
+    except FileNotFoundError:
+        # The workspace was removed under the kernel; a restore keeps its own.
+        cwd = None
+    try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         handle, temporary = tempfile.mkstemp(
             dir=os.path.dirname(path) or ".", prefix=os.path.basename(path) + "."
@@ -138,7 +143,7 @@ def save_state(
             with os.fdopen(handle, "wb") as file:
                 pickle.dump(
                     {
-                        "cwd": os.getcwd(),
+                        "cwd": cwd,
                         "path": [
                             entry
                             for entry in sys.path
