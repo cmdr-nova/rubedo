@@ -371,8 +371,8 @@ export class Board {
   expanded = $derived(this.#expanded && this.expandable(this.#expanded) ? this.#expanded : null);
   /** Whether the expanded one is a window or a canvas carried off its canvas to fill the board, rather than a tile lifted out of the tiles. */
   expandedOver = $derived(!!this.expanded && !!canvasOf(this.root, this.expanded));
-  /** A window just closed, for the board view to say where it was (`at`, when it showed); a new object each time. */
-  told = $state.raw<{ text: string; at?: DOMRect } | null>(null);
+  /** A window or tile just closed, for the board view to say where it was (`at`, on `canvas` when it sat on one); a new object each time. */
+  told = $state.raw<{ text: string; at?: DOMRect; canvas?: string } | null>(null);
   #before: Tile | null = null;
   /** The canvas root left for another layout, and the layout it became, to come back to while nothing moved. */
   #left = $state.raw<Left | null>(null);
@@ -999,8 +999,7 @@ export class Board {
     const gone = [id, ...this.list.filter((other) => other.type === 'chip' && other.data.parent === id).map((chip) => chip.id)];
     if (undoable && !(window.type === 'note' && !window.data.text.trim())) {
       this.#remember(Object.fromEntries(gone.map((closing) => [closing, this.windows[closing]])));
-      const at = slotOf(id)?.getBoundingClientRect();
-      this.told = { text: window.type === 'note' ? 'deleted note' : `closed ${windowTitle(window)}`, at: at?.width ? at : undefined };
+      this.#tell(id, window.type === 'note' ? 'deleted note' : `closed ${windowTitle(window)}`);
     }
     this.#close(gone);
   }
@@ -1415,10 +1414,9 @@ export class Board {
     const inside = windowsIn(tile);
     const gone = [...inside, ...this.list.filter((other) => other.type === 'chip' && inside.includes(other.data.parent)).map((chip) => chip.id)];
     this.#remember(Object.fromEntries(gone.map((closing) => [closing, this.windows[closing]])));
-    const at = tileElement(id)?.getBoundingClientRect();
     const count = inside.length ? ` · ${inside.length} window${inside.length === 1 ? '' : 's'}` : '';
     const kind = tile.kind === 'canvas' ? 'canvas' : trail(this.root, id).at(-2)?.kind === 'canvas' ? 'group' : 'section';
-    this.told = { text: `closed ${tile.name || kind}${count}`, at: at?.width ? at : undefined };
+    this.#tell(id, `closed ${tile.name || kind}${count}`);
     this.#close(gone);
     this.root = update(this.root, id, () => null);
     if (this.selected === id) this.selected = null;
@@ -1746,6 +1744,13 @@ export class Board {
     this.floats = floats;
     const opened = Object.values(back).find((window) => window && pathTo(this.root, window.id));
     if (opened) this.focus(opened.id);
+  }
+
+  #tell(id: string, text: string) {
+    const box = tileElement(id)?.getBoundingClientRect();
+    const at = box?.width ? box : document.querySelector<HTMLElement>(`[data-dock-window="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    const canvas = this.expanded === id ? undefined : canvasOf(this.root, id)?.id;
+    this.told = { text, at: at?.width ? at : undefined, canvas };
   }
 
   #remember(windows?: Layout['windows']) {

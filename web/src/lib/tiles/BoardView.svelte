@@ -69,9 +69,10 @@
     });
   });
 
-  // What was just closed, said where it was until it times out or is taken
-  // back. Once the board changes again, ⌘Z would take that back instead.
-  let closed = $state<{ text: string; x: number; y: number; shape: string } | null>(null);
+  // What was just closed, said where its title bar was (following its canvas
+  // as the view moves) until it times out or is taken back. Once the board
+  // changes again, ⌘Z would take that back instead.
+  let closed = $state<{ text: string; x: number; y: number; canvas?: string; cx: number; cy: number; shape: string } | null>(null);
   let fading: ReturnType<typeof setTimeout> | undefined;
   let leaving = $state(false);
   const hold = () => {
@@ -92,14 +93,35 @@
     if (!told) return;
     untrack(() => {
       board.told = null;
-      const at = told.at ?? element?.getBoundingClientRect();
-      if (!at) return;
-      closed = { text: told.text, x: at.left + at.width / 2, y: at.top + at.height / 2, shape: shape(board.root) };
+      const view = element?.getBoundingClientRect();
+      if (!view) return;
+      const at = told.at;
+      const from = told.canvas ? board.shownOf(told.canvas) : null;
+      const left = at ? Math.max(at.left, view.left) : view.left;
+      const right = at ? Math.min(at.right, view.right) : view.right;
+      const top = at ? Math.max(at.top, view.top) : view.top;
+      const rawX = left < right ? (left + right) / 2 : view.left + view.width / 2;
+      const rawY = at ? top + Math.min(21 * (from?.zoom ?? 1), at.height / 2) : view.top + 32;
+      const pad = Math.min(140, view.width / 2);
+      const x = Math.max(pad, Math.min(view.width - pad, rawX - view.left));
+      const y = Math.max(28, Math.min(view.height - 28, rawY - view.top));
+      const pane = told.canvas ? element?.querySelector(`.canvas[data-canvas="${CSS.escape(told.canvas)}"]`)?.getBoundingClientRect() : null;
+      const ox = pane ? pane.left - view.left : 0;
+      const oy = pane ? pane.top - view.top : 0;
+      closed = {
+        text: told.text,
+        x: from ? ox : x,
+        y: from ? oy : y,
+        canvas: told.canvas,
+        cx: from ? (x - ox - from.x) / from.zoom : 0,
+        cy: from ? (y - oy - from.y) / from.zoom : 0,
+        shape: `${shape(board.root)}/${board.floats.length}`,
+      };
       fade(3500);
     });
   });
   $effect(() => {
-    if (closed && shape(board.root) !== closed.shape) closed = null;
+    if (closed && `${shape(board.root)}/${board.floats.length}` !== closed.shape) closed = null;
   });
   $effect(() => () => clearTimeout(fading));
 
@@ -260,13 +282,19 @@
   {/if}
   <Tethers {board} />
   <TraceTie />
+  {#if closed}
+    {@const shown = closed.canvas ? board.shownOf(closed.canvas) : null}
+    <div
+      class="close-note"
+      class:leaving
+      role="status"
+      style:left="{shown ? closed.x + shown.x + closed.cx * shown.zoom : closed.x}px"
+      style:top="{shown ? closed.y + shown.y + closed.cy * shown.zoom : closed.y}px"
+    >
+      <span class="close-text">{closed.text}</span><kbd>{shortcut('Z')}</kbd><button onpointerenter={hold} onpointermove={hold} onpointerleave={() => fade(1200)} onclick={() => (board.undo(), (closed = null))}>undo</button>
+    </div>
+  {/if}
 </div>
-
-{#if closed}
-  <div class="close-note" class:leaving role="status" style:left="{closed.x}px" style:top="{closed.y}px" onpointermove={hold} onpointerleave={() => fade(1200)}>
-    {closed.text}<kbd>{shortcut('Z')}</kbd><button onclick={() => (board.undo(), (closed = null))}>undo</button>
-  </div>
-{/if}
 
 {#if carry}
   {@const drop = carry.drop}
@@ -366,13 +394,14 @@
   .carrying :global(iframe) {
     pointer-events: none;
   }
-  /* Where the closed window was, over the gap its neighbours slide into. */
+  /* Where the closed window's title bar was, riding with its canvas and letting clicks through except on undo. */
   .close-note {
-    position: fixed;
-    z-index: var(--z-docking);
+    position: absolute;
+    z-index: var(--z-board-controls);
     display: flex;
     align-items: center;
     gap: 10px;
+    max-width: calc(100% - 24px);
     padding: 6px 6px 6px 16px;
     color: var(--text);
     font-size: calc(13px * var(--ui-scale));
@@ -384,16 +413,26 @@
       0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent),
       var(--shadow-lg);
     translate: -50% -50%;
+    pointer-events: none;
     animation: close-note-in 160ms ease-out;
     transition:
       opacity 240ms ease-in,
       scale 240ms ease-in;
+  }
+  .close-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .close-note kbd {
+    flex-shrink: 0;
   }
   .close-note.leaving {
     opacity: 0;
     scale: 0.96;
   }
   .close-note button {
+    flex-shrink: 0;
     padding: 3px 11px;
     color: var(--surface);
     font: inherit;
@@ -402,6 +441,7 @@
     border: 0;
     border-radius: 999px;
     cursor: pointer;
+    pointer-events: auto;
     transition: background-color 120ms ease;
   }
   .close-note button:hover {
