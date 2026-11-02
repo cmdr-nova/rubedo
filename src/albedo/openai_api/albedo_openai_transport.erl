@@ -31,11 +31,10 @@ open(URL, Headers, Body, Timeout) ->
 %% A GET sends no body and no content-length.
 open(Method, URL, Headers, Body, Timeout)
         when is_binary(Method), is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
-    EffectiveTimeout = albedo_clock:delay(Timeout),
     case parse_url(URL) of
         {ok, Request} ->
             Guard = get({?MODULE, request_guard}),
-            case connection(Request#{guard => Guard, method => Method}, Headers, Body, EffectiveTimeout) of
+            case connection(Request#{guard => Guard, method => Method}, Headers, Body, Timeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),

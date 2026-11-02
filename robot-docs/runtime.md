@@ -11,7 +11,9 @@ of adding local clock externals or wrappers. Timers and waits go through
 Erlang), which divide the delay by `ALBEDO_TEST_TIME_SCALE`. Only a test that
 sets it in its fixture's `prepare` gets faster time; a durable timestamp or
 deadline compared against a scaled timer must be scaled the same way (the warm
-plan and cache fade do). Erlang native time units are
+plan and cache fade do). A provider request's budgets (connect, send, headers,
+first event, keepalive) are a peer's network time and are never scaled; a test
+shortens them with `ALBEDO_PROVIDER_TIMEOUT_MS`. Erlang native time units are
 VM-dependent; request an explicit unit rather than dividing native ticks.
 
 ## Unicode scalar limits
