@@ -146,6 +146,8 @@
 
     client.onOutput((chunk, replay) => {
       if (!replay) return terminal.write(chunk);
+      // A reconnect replays everything again; on top of what is shown it would repeat.
+      terminal.reset();
       replaying = true;
       terminal.write(chunk, () => (replaying = false));
     });
