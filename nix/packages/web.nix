@@ -27,7 +27,7 @@ buildNpmPackage {
   '';
   meta = {
     description = "canvas web client for the albedo coding agent";
-    license = lib.licenses.agpl3Only;
+    license = with lib.licenses; [agpl3Only classpathException20];
     platforms = lib.platforms.unix;
   };
 }

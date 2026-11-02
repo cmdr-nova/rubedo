@@ -12,7 +12,7 @@ description: |-
   Coding agent daemon with a terminal client.
   Bundles its own Erlang/OTP, Python 3.11 and ripgrep.
 homepage: https://tangled.org/okami.mom/albedo
-license: AGPL-3.0-only
+license: AGPL-3.0-only WITH Classpath-exception-2.0
 contents:
   - src: @TREE@
     dst: /usr/lib/albedo

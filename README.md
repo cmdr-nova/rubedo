@@ -193,4 +193,4 @@ todo
 
 ## license
 
-albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other contributors in its git history, under the [GNU Affero General Public License v3.0 only](LICENSE). See [AUTHORS.md](AUTHORS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other contributors in its git history, under the [GNU Affero General Public License v3.0 only](LICENSE) with the Classpath exception, so independent modules combined with albedo may carry their own licenses. See [AUTHORS.md](AUTHORS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
