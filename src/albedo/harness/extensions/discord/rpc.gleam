@@ -86,12 +86,17 @@ fn dispatch(
   use bot <- result.try(stored(ledger.for_session(db, session)))
   case method {
     "discord.send" -> {
-      use #(channel, content, reply_to) <- result.try(
+      use #(channel, content, reply_to, files) <- result.try(
         parse(args, {
           use channel <- text("channel")
           use content <- text("text")
           use reply_to <- optional_text("reply_to")
-          decode.success(#(channel, content, reply_to))
+          use files <- decode.optional_field(
+            "files",
+            [],
+            decode.list(decode.string),
+          )
+          decode.success(#(channel, content, reply_to, files))
         }),
       )
       use channel <- result.try(visible_channel(db, bot, channel))
@@ -104,16 +109,22 @@ fn dispatch(
           #("channel_id", json.string(channel)),
           #("content", json.string(content)),
           #("reply_to", json.nullable(reply_to, json.string)),
+          #("files", json.array(files, json.string)),
         ]),
         content,
       )
     }
     "discord.dm" -> {
-      use #(user, content) <- result.try(
+      use #(user, content, files) <- result.try(
         parse(args, {
           use user <- text("user")
           use content <- text("text")
-          decode.success(#(user, content))
+          use files <- decode.optional_field(
+            "files",
+            [],
+            decode.list(decode.string),
+          )
+          decode.success(#(user, content, files))
         }),
       )
       use allowed <- result.try(stored(ledger.may_dm(db, bot, user)))
@@ -132,6 +143,7 @@ fn dispatch(
           #("op", json.string("dm")),
           #("user_id", json.string(user)),
           #("content", json.string(content)),
+          #("files", json.array(files, json.string)),
         ]),
         content,
       )

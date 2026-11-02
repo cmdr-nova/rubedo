@@ -35,6 +35,50 @@ def b64url(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
 
 
+def parse_multipart(
+    content_type: str, body: bytes
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    match = re.search(r"boundary=([^;\s]+)", content_type)
+    assert match, content_type
+    boundary = match.group(1).strip('"').encode()
+    payload: dict[str, Any] = {}
+    uploaded: dict[int, tuple[str, str, bytes]] = {}
+    for part in body.split(b"--" + boundary)[1:]:
+        if part.startswith(b"--") or b"\r\n\r\n" not in part:
+            continue
+        raw_head, rest = part.split(b"\r\n\r\n", 1)
+        content = rest[:-2] if rest.endswith(b"\r\n") else rest
+        head = raw_head.decode("latin1")
+        name_m = re.search(r'name="([^"]+)"', head)
+        if not name_m:
+            continue
+        field = name_m.group(1)
+        if field == "payload_json":
+            payload = json.loads(content)
+        elif field.startswith("files[") and field.endswith("]"):
+            idx = int(field[6:-1])
+            fn_m = re.search(r'filename="([^"]+)"', head)
+            ct_m = re.search(r"Content-Type:\s*([^\r\n]+)", head, re.I)
+            uploaded[idx] = (
+                fn_m.group(1) if fn_m else f"file-{idx}",
+                ct_m.group(1).strip() if ct_m else "application/octet-stream",
+                content,
+            )
+    attachments: list[dict[str, Any]] = []
+    for index, (filename, mime, raw) in sorted(uploaded.items()):
+        attachments.append(
+            {
+                "id": str(index),
+                "filename": filename,
+                "url": f"http://127.0.0.1/attachments/{filename}",
+                "content_type": mime,
+                "size": len(raw),
+                "data": raw.decode("utf-8", errors="replace"),
+            }
+        )
+    return payload, attachments
+
+
 def ws_frame(opcode: int, payload: bytes) -> bytes:
     """One final, unmasked server frame."""
     size = len(payload)
@@ -606,7 +650,12 @@ class FakeDiscord:
         if self._throttle > 0:
             self._throttle -= 1
             return 429, {"message": "rate limited", "retry_after": self._throttle_after}
-        data = json.loads(body) if body else {}
+        content_type = headers.get("content-type", "")
+        if content_type.startswith("multipart/form-data"):
+            data, uploaded = parse_multipart(content_type, body)
+            data["_uploaded"] = uploaded
+        else:
+            data = json.loads(body) if body else {}
         parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
         if parts == ["gateway", "bot"] and method == "GET":
             return 200, {"url": self.gateway_url, "shards": 1}
@@ -649,6 +698,7 @@ class FakeDiscord:
             return 200, channel
         if parts[2:] == ["messages"] and method == "POST":
             reference = data.get("message_reference") or {}
+            uploaded = data.get("_uploaded") or []
             sent_id = self._add_message(
                 channel_id,
                 data.get("content", ""),
@@ -656,7 +706,7 @@ class FakeDiscord:
                 None,
                 None,
                 reference.get("message_id"),
-                None,
+                uploaded,
                 None,
             )
             message = self._find(channel_id, sent_id)
@@ -667,6 +717,7 @@ class FakeDiscord:
                     "content": data.get("content", ""),
                     "message_reference": data.get("message_reference"),
                     "allowed_mentions": data.get("allowed_mentions"),
+                    "attachments": uploaded,
                 }
             )
             return 200, message

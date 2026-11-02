@@ -70,8 +70,8 @@ Reactions do not advance message cursors. Their letter IDs include the Gateway s
 
 `discord` acts only through the session's own bot; failures raise `DiscordError`.
 
-- `await discord.send(channel, text, reply_to=None)` → `Record(messages, channel)`: the numbers of the messages posted and the channel's handle. Text over 2,000 characters is split on lines; only the first part replies, and a later reaction quotes the start of the first part. Mentions never ping `@everyone` or roles.
-- `await discord.dm(user, text)` → `Record(messages, channel)`, only to the owner or an allowed person.
+- `await discord.send(channel, text="", reply_to=None, files=None)` → `Record(messages, channel)`: the numbers of the messages posted and the channel's handle. `files` is a file path or a list of up to 10 file paths (each at most 10 MiB); `text` or `files` must be given. Text over 2,000 characters is split on lines; only the first part replies, attachments go on the last part, and a later reaction quotes the start of the first part. Mentions never ping `@everyone` or roles.
+- `await discord.dm(user, text="", files=None)` → `Record(messages, channel)`, only to the owner or an allowed person.
 - `await discord.history(channel, limit=20, before=None)` → `Record(number, author, username, bot, content, timestamp, reply_to, attachments)` per message, oldest first; `author` is the name they go by there, `reply_to` a number.
 - `await discord.react(channel, message, emoji)`.
 - `await discord.channels()` → `Record(handle, name, guild, delivery, mentions_only)` per configured channel.

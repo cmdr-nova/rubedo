@@ -101,12 +101,24 @@ class DiscordTests(unittest.TestCase):
             assert found, seen
             channel, message = found.groups()
             return python(
-                f"sent = await discord.send({channel!r}, 'pong', reply_to={message!r})\n"
+                "import pathlib\n"
+                "att = pathlib.Path('attached.txt')\n"
+                "att.write_text('for ana')\n"
+                f"sent = await discord.send({channel!r}, 'pong', reply_to={message!r}, files=att)\n"
                 "state = await discord.status()\n"
                 "try:\n"
                 f"    await discord.dm({STRANGER!r}, 'unsolicited')\n"
                 "except DiscordError as refused:\n"
                 "    print('DM_REFUSED', refused)\n"
+                "for bad in (\n"
+                f"    lambda: discord.send({channel!r}),\n"
+                f"    lambda: discord.send({channel!r}, 'x', files='missing.txt'),\n"
+                f"    lambda: discord.send({channel!r}, 'x', files=['attached.txt'] * 11),\n"
+                "):\n"
+                "    try:\n"
+                "        await bad()\n"
+                "    except (ValueError, FileNotFoundError) as err:\n"
+                "        print('FILE_ERR', type(err).__name__)\n"
                 "print('SENT', sent.channel, state.state, state.user['username'])"
             )
         if NAMES in seen:
@@ -250,9 +262,15 @@ class DiscordTests(unittest.TestCase):
         sent = self.fake.wait_for_sent(1, timeout=40)
         self.assertEqual(sent[0]["content"], "pong")
         self.assertEqual(sent[0]["message_reference"]["message_id"], ping)
+        self.assertEqual(
+            [(a["filename"], a["data"]) for a in sent[0]["attachments"]],
+            [("attached.txt", "for ana")],
+        )
         self.app.idle(self.session, timeout=40)
         outputs = visible(self.requests()[-1])
         self.assertIn("DM_REFUSED", outputs)
+        self.assertIn("FILE_ERR ValueError", outputs)
+        self.assertIn("FILE_ERR FileNotFoundError", outputs)
         self.assertIn("SENT c1 online albedo-bot", outputs)
 
         stranger_dm = self.fake.dm_channel(STRANGER)

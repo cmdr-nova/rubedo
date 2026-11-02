@@ -1,36 +1,88 @@
 from __future__ import annotations
 
 import builtins
+from collections.abc import Sequence
+import os
+from pathlib import Path
 from typing import cast
 from albedo_api import Host, PythonApi, Record
 
 host: Host
+
+MAX_FILES = 10
+MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
 def written(value: str | int | None) -> str | None:
     return None if value is None else str(value)
 
 
+def attachments(
+    files: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None,
+) -> builtins.list[str]:
+    if files is None:
+        return []
+    items = [files] if isinstance(files, (str, os.PathLike)) else list(files)
+    if len(items) > MAX_FILES:
+        raise ValueError(f"Discord accepts at most {MAX_FILES} files per message")
+    resolved: builtins.list[str] = []
+    for item in items:
+        path = Path(item).expanduser().resolve()
+        if not path.exists():
+            raise FileNotFoundError(str(item))
+        if not path.is_file():
+            raise IsADirectoryError(f"{item!s} is not a file")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"{path.name} exceeds Discord's 10 MiB limit")
+        resolved.append(str(path))
+    return resolved
+
+
 class Discord:
     async def send(
-        self, channel: str, text: str, reply_to: str | int | None = None
+        self,
+        channel: str,
+        text: str = "",
+        reply_to: str | int | None = None,
+        files: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
     ) -> Record:
         """Post in a channel by handle ("c3") or name, optionally replying to a
-        message number. Text past 2000 characters is split; returns
+        message number or attaching files (a path or list of up to 10 paths,
+        each at most 10 MiB). Text past 2000 characters is split; returns
         Record(messages, channel): the numbers posted and the handle."""
+        paths = attachments(files)
+        if not text and not paths:
+            raise ValueError("send needs text or files")
         value = cast(
             dict,
             await host(
                 "discord.send",
-                {"channel": channel, "text": text, "reply_to": written(reply_to)},
+                {
+                    "channel": channel,
+                    "text": text,
+                    "reply_to": written(reply_to),
+                    "files": paths,
+                },
             ),
         )
         return Record(value)
 
-    async def dm(self, user: str, text: str) -> Record:
-        """DM the bot's owner or an allowed person; returns Record(messages, channel)."""
+    async def dm(
+        self,
+        user: str,
+        text: str = "",
+        files: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
+    ) -> Record:
+        """DM the bot's owner or an allowed person, optionally attaching files;
+        returns Record(messages, channel)."""
+        paths = attachments(files)
+        if not text and not paths:
+            raise ValueError("dm needs text or files")
         return Record(
-            cast(dict, await host("discord.dm", {"user": user, "text": text}))
+            cast(
+                dict,
+                await host("discord.dm", {"user": user, "text": text, "files": paths}),
+            )
         )
 
     async def history(

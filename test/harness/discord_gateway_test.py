@@ -14,6 +14,7 @@ from pathlib import Path
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -188,6 +189,35 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual("".join(s["content"] for s in sent[-2:]).count("y"), 2500)
         self.assertEqual(sent[0]["message_reference"]["message_id"], "42")
         self.assertTrue(all(s["message_reference"] is None for s in sent[1:]))
+        self.assertEqual(sent[-1]["attachments"], [])
+
+    def test_send_attaches_files_on_the_last_part(self):
+        bot = self.start()
+        bot.online()
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "note.txt"
+            second = Path(tmp) / "pic.png"
+            first.write_text("hello attachment")
+            second.write_bytes(b"\x89PNG")
+            text = "a" * 1800 + "\n" + "b" * 400
+            reply = bot.ask(
+                "send",
+                channel_id="300",
+                content=text,
+                reply_to="42",
+                files=[str(first), str(second)],
+            )
+        self.assertTrue(reply["ok"], reply)
+        sent = self.fake.wait_for_sent(2)
+        self.assertEqual(sent[0]["attachments"], [])
+        self.assertEqual(
+            [
+                (a["filename"], a["content_type"], a["size"])
+                for a in sent[1]["attachments"]
+            ],
+            [("note.txt", "text/plain", 16), ("pic.png", "image/png", 4)],
+        )
+        self.assertEqual(sent[1]["attachments"][0]["data"], "hello attachment")
         self.assertEqual(
             sent[0]["allowed_mentions"], {"parse": ["users"], "replied_user": True}
         )

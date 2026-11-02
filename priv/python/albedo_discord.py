@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
 import random
 import sys
@@ -88,20 +89,62 @@ def user_view(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> bytes:
+    body = dict(payload)
+    body["attachments"] = [
+        {"id": index, "filename": os.path.basename(path)}
+        for index, path in enumerate(files)
+    ]
+    sep = f"--{boundary}\r\n".encode()
+    chunks = [
+        sep,
+        b'Content-Disposition: form-data; name="payload_json"\r\n'
+        b"Content-Type: application/json\r\n\r\n",
+        json.dumps(body).encode(),
+        b"\r\n",
+    ]
+    for index, path in enumerate(files):
+        name = os.path.basename(path).replace('"', "_")
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        with open(path, "rb") as handle:
+            content = handle.read()
+        chunks.extend(
+            [
+                sep,
+                f'Content-Disposition: form-data; name="files[{index}]"; filename="{name}"\r\n'
+                f"Content-Type: {mime}\r\n\r\n".encode(),
+                content,
+                b"\r\n",
+            ]
+        )
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks)
+
+
 class Rest:
     def __init__(self, base: str, token: str) -> None:
         self.base = base.rstrip("/")
         self.token = token
 
     def _once(
-        self, method: str, path: str, body: Any
+        self,
+        method: str,
+        path: str,
+        body: Any,
+        files: list[str] | None = None,
     ) -> tuple[int, Any, dict[str, str]]:
-        data = None if body is None else json.dumps(body).encode()
+        if files:
+            boundary = f"albedo-{random.getrandbits(96):024x}"
+            content_type = f"multipart/form-data; boundary={boundary}"
+            data = multipart_body(boundary, body or {}, files)
+        else:
+            content_type = "application/json"
+            data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.base + path, data=data, method=method)
         request.add_header("Authorization", f"Bot {self.token}")
         request.add_header("User-Agent", "DiscordBot (albedo, 1)")
         if data is not None:
-            request.add_header("Content-Type", "application/json")
+            request.add_header("Content-Type", content_type)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 status, raw, headers = (
@@ -117,10 +160,16 @@ class Rest:
             parsed = {"message": raw.decode("utf-8", errors="replace")[:200]}
         return status, parsed, dict(headers.items())
 
-    async def call(self, method: str, path: str, body: Any = None) -> Any:
+    async def call(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        files: list[str] | None = None,
+    ) -> Any:
         for _ in range(6):
             status, parsed, headers = await asyncio.to_thread(
-                self._once, method, path, body
+                self._once, method, path, body, files
             )
             if status == 429:
                 wait = 1.0
@@ -524,10 +573,16 @@ class Bot:
     # -- operations -----------------------------------------------------
 
     async def post_parts(
-        self, channel_id: str, content: str, reply_to: str | None
+        self,
+        channel_id: str,
+        content: str,
+        reply_to: str | None,
+        files: list[str] | None = None,
     ) -> dict[str, Any]:
         ids = []
-        for index, part in enumerate(split_content(content)):
+        parts = split_content(content)
+        for index, part in enumerate(parts):
+            attached = files if files and index == len(parts) - 1 else None
             body: dict[str, Any] = {
                 "content": part,
                 "allowed_mentions": ALLOWED_MENTIONS,
@@ -538,14 +593,17 @@ class Bot:
                     "fail_if_not_exists": False,
                 }
             sent = await self.rest.call(
-                "POST", f"/channels/{channel_id}/messages", body
+                "POST", f"/channels/{channel_id}/messages", body, attached
             )
             ids.append(str(sent["id"]))
         return {"ids": ids, "channel_id": channel_id}
 
     async def op_send(self, req: dict[str, Any]) -> Any:
         return await self.post_parts(
-            str(req["channel_id"]), req["content"], req.get("reply_to")
+            str(req["channel_id"]),
+            req["content"],
+            req.get("reply_to"),
+            req.get("files"),
         )
 
     async def op_dm(self, req: dict[str, Any]) -> Any:
@@ -554,7 +612,7 @@ class Bot:
         )
         channel_id = str(channel["id"])
         self.dm_channels.add(channel_id)
-        return await self.post_parts(channel_id, req["content"], None)
+        return await self.post_parts(channel_id, req["content"], None, req.get("files"))
 
     async def op_history(self, req: dict[str, Any]) -> Any:
         limit = max(1, min(int(req.get("limit") or 20), 100))
