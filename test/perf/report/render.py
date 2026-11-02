@@ -1,9 +1,11 @@
-"""Render schema-v1 performance results without recomputing measurements."""
+"""Build the perf site, one static app that reads every run from okami.mom's records."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
+import http.server
 import json
 from pathlib import Path
 import re
@@ -36,28 +38,6 @@ def read_result(path):
     return result
 
 
-def esc(value):
-    return html.escape(str(value), quote=True)
-
-
-def number(value):
-    return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
-
-
-def table(headers, rows):
-    head = "".join(f"<th>{esc(h)}</th>" for h in headers)
-    body = "".join(
-        "<tr>"
-        + "".join(
-            f'<td data-label="{esc(h)}">{esc(v)}</td>'
-            for h, v in zip(headers, row, strict=True)
-        )
-        + "</tr>"
-        for row in rows
-    )
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
-
-
 ECHARTS = "https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"
 # sha384 of dist/echarts.min.js from the npm tarball, checked against the
 # registry's sha512 and against jsDelivr's copy (byte-identical).
@@ -76,26 +56,6 @@ def summary(result):
             for name, scenario in result["scenarios"].items()
         },
     }
-
-
-TILES = (
-    ("boot_tree_uss", "Memory at boot"),
-    ("idle_session_tree_uss", "Memory per idle session"),
-    ("retained_turn_beam", "Memory kept per turn"),
-    ("turn_peak_tree_uss", "Peak during a turn"),
-    ("request_bytes_per_turn", "Sent to the model per turn"),
-    ("attach_bytes", "Sent to open a long session"),
-)
-
-
-def size(value):
-    """Bytes in decimal units with three significant figures."""
-    if value is None:
-        return "-"
-    for unit, scale in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
-        if abs(value) >= scale:
-            return f"{value / scale:.3g} {unit}"
-    return f"{value:.0f} B"
 
 
 def median_observation(scenario):
@@ -166,133 +126,82 @@ def timeline(scenario):
     }
 
 
-def page_data(result):
-    """Everything the page script needs about this run, without raw samples."""
-    recordings = {
-        name: {
-            "recordedAt": scenario["recordings"]["recorded_at"],
-            "model": scenario["recordings"]["model"],
-            "stale": bool(scenario["recordings"]["stale_turns"]),
-        }
-        for name, scenario in result["scenarios"].items()
-        if scenario.get("recordings")
-    }
-    return {
-        "commit": result["commit"],
-        "baseCommit": result["base_commit"],
-        "ref": result["ref"],
-        "event": result["event"],
-        "verdict": result["verdict"],
-        "gated": {
-            name: {
-                **{
-                    k: m[k] for k in ("value", "noise", "baseline", "budget", "verdict")
-                },
-                "singleSample": bool(m.get("single_sample")),
-            }
-            for name, m in result["gated"].items()
-        },
-        "scenarios": {n: timeline(s) for n, s in result["scenarios"].items()},
-        "recordings": recordings,
-        "warmup": warmup(result),
-    }
+ASSETS = ("app.js", "routes.js", "style.css")
 
 
-def warmup(result):
-    """The long scenario's one-time warm-up, when the result carries it."""
-    measured = result["scenarios"].get("long", {}).get("warmup_retained")
-    if not measured:
-        return None
-    private = measured.get("tree_uss") or measured["tree_pss"]
-    return {"turns": measured["turns"], "memory": private["median"]}
-
-
-def fallback(result):
-    """The gate's numbers for readers without JavaScript."""
-    rows = "".join(
-        f"<tr><td>{esc(label)}</td><td>{esc(size(result['gated'][key]['value']))}</td>"
-        f"<td>{esc(result['gated'][key]['verdict'])}</td></tr>"
-        for key, label in TILES
-        if key in result["gated"]
-    )
-    return (
-        f"<noscript><p>Gate {esc(result['verdict'])}.</p>"
-        f"<table><tbody>{rows}</tbody></table></noscript>"
-    )
-
-
-def page(title, body, own=None):
-    scripts = ""
-    if own is not None:
-        payload = json.dumps(own, separators=(",", ":")).replace("<", "\\u003c")
-        scripts = (
-            f'<script type="application/json" id="run">{payload}</script>'
-            f'<script src="{ECHARTS}" integrity="{ECHARTS_SRI}" crossorigin="anonymous"></script>'
-            '<script src="app.js"></script>'
-        )
+def page(config, assets_version):
+    """The one HTML page every route is served; the app draws the route."""
+    payload = json.dumps(config, separators=(",", ":")).replace("<", "\\u003c")
+    # Absolute paths: wisp rewrites them to the site's root on sites.wisp.place.
+    v = html.escape(assets_version, quote=True)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(title)} · albedo perf</title><link rel="stylesheet" href="style.css">
-</head><body>{body}{scripts}</body></html>"""
+<title>albedo perf</title><link rel="stylesheet" href="/style.css?v={v}">
+</head><body><div id="app"></div>
+<noscript><main><p>This page draws albedo's perf runs from the
+<code>{html.escape(COLLECTION)}</code> records in okami.mom's repo and needs JavaScript.</p></main></noscript>
+<script type="application/json" id="config">{payload}</script>
+<script src="{ECHARTS}" integrity="{ECHARTS_SRI}" crossorigin="anonymous"></script>
+<script src="/routes.js?v={v}"></script><script src="/app.js?v={v}"></script>
+</body></html>"""
 
 
-SKELETON = """<header class="bar">
-  <span class="chip" id="chip"></span>
-  <p class="verdict" id="verdict">Loading.</p>
-  <div class="meta">
-    <span class="hash" id="commit"></span><span id="branch"></span><span id="when"></span>
-    <label class="compare">vs <select id="compare" disabled></select></label>
-  </div>
-</header>
-<main>
-  <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
-  <section id="moved" aria-labelledby="moved-title"><h2 id="moved-title">What moved</h2><div id="moved-body"></div></section>
-  <section aria-labelledby="scenarios-title">
-    <div class="section-head"><h2 id="scenarios-title">Scenarios</h2>
-      <div class="segmented" id="mode" role="group" aria-label="Data source"></div></div>
-    <p class="note" id="mode-note"></p>
-    <div class="scenarios" id="scenarios"></div>
-  </section>
-  <section aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">History on main</h2>
-    <div class="tabs" id="history-tabs" role="tablist"></div></div><div id="history"></div></section>
-  <footer id="footer"></footer>
-</main>"""
+def digest(named):
+    """sha256 over (name, bytes) pairs in name order, as hex."""
+    hasher = hashlib.sha256()
+    for name, content in sorted(named.items()):
+        hasher.update(f"{name}\0{len(content)}\0".encode())
+        hasher.update(content)
+    return hasher.hexdigest()
 
 
-def build_run_site(directory, result, own):
-    """Write one run's immutable site: its page, its data and its assets."""
+def build_site(directory, did=DID, pds=None):
+    """Write the site and return its version, a hash of everything it serves."""
     directory = Path(directory)
-    (directory / "data").mkdir(parents=True, exist_ok=True)
-    SCANNER.write_json(directory / "data/run.json", result)
-    own = {**own, "liveCollection": LIVE_COLLECTION, **page_data(result)}
-    body = SKELETON.replace("</main>", fallback(result) + "</main>")
-    write_file(
-        directory / "index.html",
-        page(f"{result['commit'][:7]} · {result['ref']}", body, own),
-    )
-    for asset in ("style.css", "app.js"):
-        write_file(directory / asset, Path(__file__).with_name(asset).read_bytes())
+    directory.mkdir(parents=True, exist_ok=True)
+    here = Path(__file__).parent
+    named = {name: (here / name).read_bytes() for name in ASSETS}
+    config = {
+        "did": did,
+        "pds": pds,
+        "collection": COLLECTION,
+        "liveCollection": LIVE_COLLECTION,
+    }
+    named["index.html"] = page(config, digest(named)[:12]).encode()
+    version = digest(named)
+    named["version.json"] = json.dumps({"version": version}).encode()
+    for name, content in named.items():
+        write_file(directory / name, content)
+    return version
+
+
+def serve(directory, port):
+    """Serve a built site locally, answering unknown paths with index.html as wisp does."""
+    directory = Path(directory)
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(directory), **kwargs)
+
+        def send_head(self):
+            path = self.path.split("?", 1)[0]
+            if not (directory / path.lstrip("/")).is_file():
+                self.path = "/index.html"
+            return super().send_head()
+
+    print(f"serving http://127.0.0.1:{port}/", flush=True)
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Render one run's site for a local preview."
+        description="Build the perf site for a local preview."
     )
     parser.add_argument("site", type=Path)
-    parser.add_argument("result", type=Path)
     parser.add_argument("--did", default=DID, help="repo to read runs from")
     parser.add_argument("--pds", help="PDS used when the DID does not resolve")
-    parser.add_argument("--created-at", help="when the run was published (ISO 8601)")
+    parser.add_argument("--serve", type=int, metavar="PORT", help="then serve it")
     args = parser.parse_args()
-    result = read_result(args.result)
-    build_run_site(
-        args.site,
-        result,
-        {
-            "did": args.did,
-            "collection": COLLECTION,
-            "rkey": result["commit"],
-            "pds": args.pds,
-            "createdAt": args.created_at,
-        },
-    )
+    print(build_site(args.site, args.did, args.pds))
+    if args.serve:
+        serve(args.site, args.serve)

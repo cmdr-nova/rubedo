@@ -1,6 +1,7 @@
 """Run the replay gate once as perf-agent, publish it, then exit with its status."""
 
 import contextlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 
 from isolation import IsolationError, Sandbox
 from records import Repo, is_main_push
-from render import SCANNER, build_run_site, read_result
+from render import SCANNER, build_site, read_result
 
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
@@ -74,7 +75,8 @@ def baseline(shared, sha):
     repo = Repo()
     runs = sorted(
         (run for run in repo.runs() if is_main_push(run) and run["commit"] != sha),
-        key=lambda run: (run["committedAt"], run["createdAt"]),
+        # committedAt carries the committer's offset: compare instants.
+        key=lambda run: (datetime.fromisoformat(run["committedAt"]), run["createdAt"]),
         reverse=True,
     )
     for run in runs:
@@ -84,7 +86,7 @@ def baseline(shared, sha):
             SCANNER.check(data, label="baseline")
             path.write_bytes(data)
             path.chmod(0o644)
-            print(f"baseline: {run['commit']} ({run['site']})", flush=True)
+            print(f"baseline: {run['commit']} ({run['rkey']})", flush=True)
             return path
     print("baseline: none recorded for an ancestor; budgets only", flush=True)
     return None
@@ -138,12 +140,8 @@ def main():
             )
         # Logs remain useful on fork PRs where no site can be published.
         print(json.dumps(result, indent=2), flush=True)
-        # Render here too, so a page that cannot be built fails without secrets.
-        build_run_site(
-            root / "site",
-            result,
-            {"did": "", "collection": "", "rkey": "", "pds": None},
-        )
+        # Build here too, so a site that cannot be built fails without secrets.
+        build_site(root / "site")
         publication = 0
         if os.environ.get("WISP_APP_PASSWORD"):
             publication = subprocess.run(

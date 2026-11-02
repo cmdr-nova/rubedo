@@ -58,11 +58,15 @@ The gate catches both injected regressions on scratch branches at CI size agains
 
 Live results are observations and never fail the gate. Live replies are slow enough that the 3 s model-wait release frees kernels between cells, so kernel numbers come from replay only.
 
+## Results site
+
+CI records each run in okami.mom's atproto repo (`pet.nekomimi.albedo.perf.run`, rkey = commit sha, the full result as a blob; live runs in `.perf.live`) and logs its page, `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`. `albedo-perf` is one static app (wisp SPA mode) that reads the records and the run's own blob from the PDS at view time; `/` lists runs and `/main/` is the latest main push. Nothing is deployed per run: the site is redeployed only when its own files change (its `version.json` hash differs from the served one), from a main push or a manual run, never a pull request. `test/perf/report/README.md` has the record layout, routes and caching.
+
 ## Output safety
 
 Private daemons receive an explicit environment allowlist: PATH, HOME and TMPDIR under the fixture, LANG, fixed VM flags, and the ALBEDO variables required for the private snapshot. They never inherit the caller's provider credentials. The daemon profile uses a dummy key. Only an external provider gateway may hold a real key.
 
-`SecretScanner` rejects provided credential values and recognizable API keys, AWS credentials, JWTs and private-key headers before a result or recording is written. It also scans decoded SSE and reconstructed model deltas, since a key can span chunks. Report generation must scan every generated or restored site file before publication. Errors report the affected output and match category, never a matched value. A secret scan is a second check, not a sandbox: live tools require an isolated execution boundary.
+`SecretScanner` rejects provided credential values and recognizable API keys, AWS credentials, JWTs and private-key headers before a result or recording is written. It also scans decoded SSE and reconstructed model deltas, since a key can span chunks. Report generation must scan every site file and record before publication. Errors report the affected output and match category, never a matched value. A secret scan is a second check, not a sandbox: live tools require an isolated execution boundary.
 
 MacOS supports recording orchestration only; it does not report Linux PSS/USS. Live model tools must not execute under the developer's host account. The recording launcher provides the required container boundary. CI live execution similarly requires a separate unprivileged UID from the key-holding gateway, or is skipped with a no-isolation reason.
 

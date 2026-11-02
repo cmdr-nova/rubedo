@@ -19,20 +19,30 @@ Live holds the provider token in a loopback gateway inside `live_ci.py` (the CI 
 
 ## where results live
 
-Nothing is ever redeployed. Each run writes atproto records in okami.mom's repo; records hold only strings and integers, because the atproto data model has no floats, so numbers travel as JSON text.
+Records are the store. Each run writes atproto records in okami.mom's repo; records hold only strings and integers, because the atproto data model has no floats, so numbers travel as JSON text.
 
-- A replay run is a `pet.nekomimi.albedo.perf.run` record, rkey = the commit sha (`<sha>-2` and so on when a commit runs again). `summary` holds the gated numbers and per-scenario memory and wire values; the full results.json is the `result` blob; `committedAt` orders main's history. The run also gets its own site, `albedo-perf-<sha7>` (same suffix as the rkey), at `https://sites.wisp.place/okami.mom/albedo-perf-<sha7>/`; CI logs it as `perf report: <url>`.
-- A live run is a `pet.nekomimi.albedo.perf.live` record, rkey = the commit sha. `status` says whether it ran and why not, `scenarios` holds what the run page draws, and the full live results.json is the `result` blob. It has no site: run pages load it at view time, so a live run recorded after the replay site was deployed still shows there.
+- A replay run is a `pet.nekomimi.albedo.perf.run` record, rkey = the commit sha (`<sha>-2` and so on when a commit runs again). `summary` holds the gated numbers and per-scenario memory and wire values; the full results.json is the `result` blob; `committedAt` orders main's history; `url` is the run's page. CI logs it as `perf report: https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/` (with the rkey's `-N` suffix for a rerun).
+- A live run is a `pet.nekomimi.albedo.perf.live` record, rkey = the commit sha. `status` says whether it ran and why not, `scenarios` holds what the run page draws, and the full live results.json is the `result` blob.
 
-`publish.py replay` uploads the blob, claims the record (createRecord with an explicit rkey fails if it exists, so two runs never share a record or a site), renders the site, deploys it, and reads `data/run.json` back. If the deploy fails, the record is deleted, so no record points at a missing site. `publish.py live` writes the live record. Both refuse a replay result without gated numbers.
+`publish.py replay` uploads the blob and claims the record (createRecord with an explicit rkey fails if it exists, so two runs never share a record), then updates the site. `publish.py live` writes the live record. Both refuse a replay result without gated numbers.
+
+One site, `albedo-perf`, serves every run. It is a static app deployed with `wispctl --spa`, so every path answers `index.html` and the page reads the route itself; nothing per run is deployed, so runs never race a deploy, the site's manifest does not grow and nothing needs pruning. `publish.py` builds it, hashes everything it serves into `version.json`, reads the live `version.json` back and deploys only when the hashes differ and the run is a main push or a manual run, never a pull request. After a deploy it waits until the site serves the new version. `publish.py site --event push --ref refs/heads/main` does only that step.
+
+Before this, every run deployed its own `albedo-perf-<sha7>` site with its results in `data/run.json`. Those sites still exist; their records are drawn by the new site, so the old sites can be deleted with `wispctl site delete okami.mom --site albedo-perf-<sha7> --yes`.
 
 The gate's baseline is the latest main-push run record whose commit is an ancestor of the commit under test (`git merge-base --is-ancestor`, after unshallowing the clone); `ci.py` fetches its `result` blob and passes it to `run.py --baseline`. With no such record, only budgets apply.
+
+## the site
+
+`/` lists runs newest first (main pushes tagged, failures red), each linked to its page and to its record on pdsls.dev, 40 at a time. `/<sha7>/` (or any longer prefix of the sha, plus `-N` for a rerun) is a run's page, `/main/` the latest main push by commit time. A short sha that names two commits lists both; a record without gated numbers (a replay that crashed) has no page and is left out of the index.
+
+Every route reads okami.mom's PDS at view time: `com.atproto.repo.listRecords` for the run records (100 a page; rkeys are shas, not times, so the index needs every page to sort, and stops after 20 pages), `getRecord` for the commit's live record (`<sha>`, then `<sha>-2`, ... until one is missing), and `com.atproto.sync.getBlob` for the run's own result blob only; the compared run needs only the summary in its record. The PDS (the reference PDS, 0.5.38, behind Cloudflare) sends `Access-Control-Allow-Origin: *` on all three, checked from a page on sites.wisp.place, and sends no rate-limit headers; the reference PDS's own limit, when enabled, is 3000 requests per five minutes per IP. The page keeps answers in the browser's Cache API: records for a minute, blobs (content-addressed, about 1 MB each) until twelve newer ones push them out. A cold run page makes five requests (plc.directory, one listRecords page, the blob, two getRecord), a warm one none.
 
 ## the run page
 
 Each run's page answers whether the commit made albedo heavier and where. A header bar holds the gate chip, a one-sentence verdict, the commit and a picker for the run to compare with (default: its baseline main run). Tiles show the headline numbers (six, plus kernel at rest, kernel memory per cell and the kernel pool when the result carries them; the per-turn tile is the BEAM leak gate with process memory as a secondary line) in decimal units with their change against the compared run, a budget bar, and a sparkline once main has three runs; exact bytes and noise are in tooltips. A number measured once is labelled as such and only counts as moved at 5% or more. Arrows are red only when the gate failed that metric. "What moved" lists changes larger than three times the noise. Each scenario card charts the private memory kept after each step with each turn's peak, and bytes per model request; its raw numbers are behind a disclosure. A Replay/Live toggle switches the scenario cards to this commit's newest live record. The history chart covers every main push, with metric tabs, a ±3×MAD noise band and the budget when it is near the data.
 
-The page fetches records at view time from the PDS's public `com.atproto.repo.listRecords` (CORS `*`, paged 100 at a time), so an old page compares against runs made after it. Run records whose summary has no gated numbers are ignored. Charts use Apache ECharts 6.1.0 from jsDelivr, pinned with an SRI hash of `dist/echarts.min.js` taken from the npm tarball (verified against the registry's sha512), with the canvas renderer and the built-in `default` and `dark` themes switched at runtime with `prefers-color-scheme`. Without JavaScript the page shows the gate's numbers in a table.
+The page draws the run from its result blob and compares it with the summaries in the other records, so an old run compares against runs made after it. Charts use Apache ECharts 6.1.0 from jsDelivr, pinned with an SRI hash of `dist/echarts.min.js` taken from the npm tarball (verified against the registry's sha512), with the canvas renderer and the built-in `default` and `dark` themes switched at runtime with `prefers-color-scheme`. `app.js` computes what it draws from the blob the way `render.py`'s `timeline()` does for live records; change both together. Without JavaScript the page says it needs it.
 
 ## local use
 
@@ -43,4 +53,4 @@ python3 test/perf/report/publish.py replay /path/to/replay-results.json
 python3 test/perf/report/publish.py live status.json --result live.json --commit <sha> --ref <ref> --event manual
 ```
 
-`render.py SITE_DIRECTORY results.json` renders one run's site offline. `--did` and `--pds` point its page at another repo, for example a local mock PDS serving `listRecords`.
+`python3 test/perf/report/render.py SITE_DIRECTORY --serve 8765` builds the site and serves it at http://127.0.0.1:8765/ with the same SPA fallback, reading the real records. `--did` and `--pds` point it at another repo, for example a local mock PDS.

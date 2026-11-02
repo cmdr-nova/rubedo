@@ -1,21 +1,53 @@
-"""Catch publication injection and secret writes outside the daemon's E2E path."""
+"""Catch publication injection, secret writes, routing and redeploy mistakes.
+
+The daemon's E2E path never builds the perf site; these run in the perf gate.
+Route tests run routes.js under node, the code the site itself runs.
+"""
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
-from render import page, page_data, table, write_file
+import publish
+from records import run_url
+from render import build_site, page, timeline, write_file
+
+ROUTES = Path(__file__).with_name("routes.js")
+A, B = "a" * 40, "ab" + "c" * 38
+
+
+def record(rkey, event="push", ref="refs/heads/main", committed="", created=""):
+    return {
+        "rkey": rkey,
+        "commit": rkey[:40],
+        "event": event,
+        "ref": ref,
+        "committedAt": committed or "2026-11-01T10:00:00Z",
+        "createdAt": created or "2026-11-01T10:00:00Z",
+    }
+
+
+def routes(script):
+    """Run `script` with PerfRoutes in scope and return what it prints as JSON."""
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("node is not on PATH (nix develop provides it)")
+    program = f"const PerfRoutes = require({json.dumps(str(ROUTES))}).PerfRoutes;\n"
+    output = subprocess.check_output([node, "-e", program + script], text=True)
+    return json.loads(output)
 
 
 class ReportTest(unittest.TestCase):
-    def test_chart_json_cannot_close_its_script_element(self):
+    def test_config_json_cannot_close_its_script_element(self):
         attack = "</script><script>alert(1)</script>"
-        output = page(attack, table(("name",), [(attack,)]), own={"commit": attack})
+        output = page({"did": attack}, "v")
         self.assertNotIn(attack, output)
-        payload = output.split('id="run">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(payload), {"commit": attack})
-        self.assertIn("&lt;/script&gt;", output)
+        payload = output.split('id="config">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(payload), {"did": attack})
 
     def test_secret_shaped_content_is_rejected_before_file_creation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -50,18 +82,120 @@ class ReportTest(unittest.TestCase):
                 }
             ],
         }
-        result = {
-            "commit": "a" * 40,
-            "base_commit": None,
-            "ref": "main",
-            "event": "push",
-            "verdict": "pass",
-            "gated": {},
-            "scenarios": {"long": scenario},
-        }
-        drawn = page_data(result)["scenarios"]["long"]
+        drawn = timeline(scenario)
         self.assertEqual([c["memory"] for c in drawn["checkpoints"]], [100, 130])
         self.assertEqual(drawn["peaks"], {"3": 9})
+
+    def test_paths_name_pages(self):
+        parsed = routes(
+            "console.log(JSON.stringify(['', '/', 'main/', 'abc1234/', "
+            "'abc1234-2', '"
+            + A
+            + "/', 'ABC1234/', 'abc12/', 'x/y/'].map(PerfRoutes.parse)))"
+        )
+        self.assertEqual(
+            [p["page"] for p in parsed],
+            [
+                "index",
+                "index",
+                "main",
+                "run",
+                "run",
+                "run",
+                "missing",
+                "missing",
+                "missing",
+            ],
+        )
+        self.assertEqual((parsed[4]["prefix"], parsed[4]["suffix"]), ("abc1234", "-2"))
+
+    def test_run_paths_resolve_to_one_record(self):
+        runs = [
+            record(A),
+            record(A + "-2", event="manual", ref="local"),
+            record(B),
+            record("ab" + "d" * 38),
+        ]
+        found = routes(
+            f"const runs = {json.dumps(runs)};\n"
+            "const key = (path) => {\n"
+            "  const r = PerfRoutes.resolve(PerfRoutes.parse(path), runs);\n"
+            "  return r.run ? r.run.rkey : r.ambiguous ? r.ambiguous.map((x) => x.rkey) : null;\n"
+            "};\n"
+            "console.log(JSON.stringify([key('aaaaaaa/'), key('aaaaaaa-2/'), "
+            "key('aaaaaaa-3/'), key('abccccc/'), key('ab' + 'c'.repeat(38) + '/'), "
+            "key('0000000/'), key('abc1234/')]))"
+        )
+        self.assertEqual(found[:2], [A, A + "-2"])
+        self.assertIsNone(found[2])
+        self.assertEqual(found[3:5], [B, B])
+        self.assertEqual(found[5:], [None, None])
+        # Two commits sharing their first seven characters are ambiguous.
+        both = routes(
+            f"const runs = {json.dumps([record(B), record('abccccc' + 'd' * 33)])};\n"
+            "console.log(JSON.stringify(PerfRoutes.resolve(PerfRoutes.parse('abccccc'), runs)"
+            ".ambiguous.length))"
+        )
+        self.assertEqual(both, 2)
+
+    def test_run_url_matches_the_page_path(self):
+        keys = routes(
+            "console.log(JSON.stringify([PerfRoutes.pathKey('"
+            + A
+            + "'), PerfRoutes.pathKey('"
+            + A
+            + "-2')]))"
+        )
+        self.assertEqual(
+            [run_url(A), run_url(A + "-2")],
+            [publish.SITE_URL + key + "/" for key in keys],
+        )
+
+    def test_main_is_the_latest_main_push_by_commit_instant(self):
+        runs = [
+            # 06:00-05:00 is 11:00Z, later than 08:30+03:00 (05:30Z).
+            record(A, committed="2026-11-02T06:00:35-05:00"),
+            record(B, committed="2026-11-02T08:30:16+03:00"),
+            record("e" * 40, event="pull_request", committed="2026-11-03T00:00:00Z"),
+        ]
+        latest = routes(
+            f"const runs = {json.dumps(runs)};\n"
+            "console.log(JSON.stringify(PerfRoutes.resolve({ page: 'main' }, runs).run.rkey))"
+        )
+        self.assertEqual(latest, A)
+
+    def test_site_deploys_only_a_changed_app_from_trusted_events(self):
+        deploy = publish.should_deploy
+        self.assertTrue(deploy("push", "refs/heads/main", "old", "new"))
+        self.assertTrue(deploy("push", "main", None, "new"))
+        self.assertTrue(deploy("manual", "refs/heads/perf-one-site", "old", "new"))
+        self.assertFalse(deploy("push", "refs/heads/main", "new", "new"))
+        self.assertFalse(deploy("pull_request", "refs/heads/main", "old", "new"))
+        self.assertFalse(deploy("push", "refs/heads/feature", "old", "new"))
+
+    def test_site_version_changes_with_its_files_only(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            first, again = build_site(one), build_site(two)
+            self.assertEqual(first, again)
+            served = json.loads((Path(one) / "version.json").read_text())
+            self.assertEqual(served, {"version": first})
+            self.assertNotEqual(build_site(one, pds="https://pds.invalid"), first)
+
+    def test_update_site_skips_an_unchanged_site(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            built = build_site(temporary)
+        with (
+            mock.patch.object(publish, "live_version", return_value=built),
+            mock.patch.object(publish, "deploy") as deploy,
+        ):
+            publish.update_site("push", "refs/heads/main", "password")
+        deploy.assert_not_called()
+        with (
+            mock.patch.object(publish, "live_version", side_effect=["old", built]),
+            mock.patch.object(publish, "deploy") as deploy,
+        ):
+            publish.update_site("push", "refs/heads/main", "password")
+        deploy.assert_called_once()
 
 
 if __name__ == "__main__":

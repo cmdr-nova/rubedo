@@ -4,8 +4,8 @@ Each run is one `pet.nekomimi.albedo.perf.run` record with rkey = commit sha
 (`<sha>-2`, ... when a commit runs again). Records hold strings and integers
 only, since the atproto data model has no floats: `summary` is the JSON text
 of the numbers pages compare, and the full results.json files are blobs.
-Reads are public (listRecords and getBlob send CORS headers); writes use an
-app password session.
+Reads are public (getRecord, listRecords and getBlob send CORS headers);
+writes use an app password session. The `albedo-perf` site draws them.
 """
 
 from __future__ import annotations
@@ -19,12 +19,15 @@ DID = "did:plc:3rwz3xfw2crswgifqgc3g7zh"
 HANDLE = "okami.mom"
 COLLECTION = "pet.nekomimi.albedo.perf.run"
 LIVE_COLLECTION = "pet.nekomimi.albedo.perf.live"
-SITES = f"https://sites.wisp.place/{HANDLE}"
+SITE = "albedo-perf"
+SITE_URL = f"https://sites.wisp.place/{HANDLE}/{SITE}/"
 USER_AGENT = "albedo-perf (+https://tangled.org/okami.mom/albedo)"
 
 
-def site_url(site):
-    return f"{SITES}/{site}/"
+def run_url(rkey):
+    """The run's page: the short commit plus the rkey's rerun suffix, if any."""
+    commit, _, rerun = rkey.partition("-")
+    return f"{SITE_URL}{commit[:7]}{'-' + rerun if rerun else ''}/"
 
 
 def http(url, body=None, headers=None, method=None):
@@ -120,25 +123,20 @@ class Repo:
         return json.loads(response)["blob"]
 
     def claim(self, commit, make_value, collection=COLLECTION):
-        """Create a record under the first free rkey; return (rkey, site).
+        """Create a record under the first free rkey and return the rkey.
 
         createRecord with an explicit rkey fails when the record exists, so two
-        runs of one commit never share a record or a site. Live records have
-        no site of their own; their site name is only the matching suffix.
+        runs of one commit never share a record.
         """
         for attempt in range(1, 100):
-            suffix = "" if attempt == 1 else f"-{attempt}"
-            rkey, site = commit + suffix, f"albedo-perf-{commit[:7]}{suffix}"
-            taken = self.exists(collection, rkey) or (
-                collection == COLLECTION and self.exists("place.wisp.fs", site)
-            )
-            if taken:
+            rkey = commit if attempt == 1 else f"{commit}-{attempt}"
+            if self.exists(collection, rkey):
                 continue
             payload = {
                 "repo": DID,
                 "collection": collection,
                 "rkey": rkey,
-                "record": {"$type": collection, **make_value(rkey, site)},
+                "record": {"$type": collection, **make_value(rkey)},
             }
             try:
                 self.call("com.atproto.repo.createRecord", payload)
@@ -146,11 +144,5 @@ class Repo:
                 if self.exists(collection, rkey):
                     continue
                 raise
-            return rkey, site
+            return rkey
         raise RuntimeError(f"no free record key for {commit}")
-
-    def delete(self, rkey):
-        self.call(
-            "com.atproto.repo.deleteRecord",
-            {"repo": DID, "collection": COLLECTION, "rkey": rkey},
-        )

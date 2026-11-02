@@ -1,8 +1,20 @@
 "use strict";
-// Renders one run's page from its embedded data, then loads every recorded run
-// from okami.mom's PDS at view time to compare against and to draw main's history.
+// One app serves every route: `/` lists recent runs, `/<sha7>/` and `/main/`
+// draw one run. Runs are okami.mom's records, read at view time. A run page
+// fetches only its own result blob, and PDS answers are cached in the browser.
 (() => {
-  const run = JSON.parse(document.getElementById("run").textContent);
+  const config = JSON.parse(document.getElementById("config").textContent);
+  const { parse, resolve, pathKey, isMain, newestFirst, byCommitTime } =
+    window.PerfRoutes;
+  // The root has as many path segments as the directory app.js is served from:
+  // "/" locally, "/okami.mom/albedo-perf/" on sites.wisp.place.
+  const depth =
+    new URL(document.currentScript.src).pathname.split("/").length - 2;
+  const rootPath =
+    location.pathname.split("/").slice(0, depth + 1).join("/") + "/";
+  const href = (key) => `${rootPath}${key}/`;
+  const recordUrl = (collection, rkey) =>
+    `https://pdsls.dev/at://${config.did}/${collection}/${rkey}`;
   const $ = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -10,6 +22,7 @@
     if (text != null) node.textContent = text;
     return node;
   };
+  let run = null;
 
   const TILES = [
     ["boot_tree_uss", "Memory at boot", "the empty daemon's private memory"],
@@ -112,8 +125,6 @@
   const exact = (value) => `${Math.round(value).toLocaleString("en")} bytes`;
   const short = (sha) => sha.slice(0, 7);
   const branch = (ref) => ref.replace(/^refs\/heads\//, "");
-  const isMain = (r) =>
-    r.event === "push" && ["main", "refs/heads/main"].includes(r.ref);
   const runName = (r) =>
     isMain(r)
       ? `main@${short(r.commit)}`
@@ -790,14 +801,14 @@
     const root = $("footer");
     root.replaceChildren();
     const links = el("p");
-    const add = (href, text) => {
+    const add = (url, text) => {
       const a = el("a", null, text);
-      a.href = href;
-      a.download = "";
+      a.href = url;
       links.append(a, " ");
     };
-    add("data/run.json", "Download replay results (JSON)");
-    if (state.liveBlob) add(state.liveBlob, "Download live results (JSON)");
+    add(run.blob, "Replay results (JSON)");
+    if (state.liveBlob) add(state.liveBlob, "Live results (JSON)");
+    add(recordUrl(config.collection, run.rkey), "Run record");
     root.append(
       links,
       el(
@@ -840,96 +851,370 @@
     history();
   }
 
+  // Run records answer for a minute; result blobs are content-addressed and
+  // kept until BLOBS_KEPT newer ones push them out.
+  const RECORDS = "albedo-perf-records";
+  const BLOBS = "albedo-perf-blobs";
+  const RECORD_TTL = 60_000;
+  const BLOBS_KEPT = 12;
+  // listRecords pages by rkey (the commit sha), not by time, so the index
+  // needs every page to sort; past this many it shows what it has.
+  const MAX_PAGES = 20;
+  const INDEX_ROWS = 40;
+
+  async function cachedJson(url, cacheName, ttl) {
+    const store = await globalThis.caches?.open(cacheName).catch(() => null);
+    const hit = await store?.match(url);
+    if (hit && Date.now() - Number(hit.headers.get("x-fetched-at")) < ttl)
+      return hit.json();
+    const response = await fetch(url);
+    let body = await response.text();
+    // getRecord answers a missing record with 400 RecordNotFound; keep it as null.
+    if (response.status === 400 && body.includes("RecordNotFound")) body = "null";
+    else if (!response.ok) {
+      const method = new URL(url).pathname.split("/").pop();
+      throw new Error(`${method} answered ${response.status}`);
+    }
+    if (store) {
+      await store.put(
+        url,
+        new Response(body, {
+          headers: {
+            "content-type": "application/json",
+            "x-fetched-at": String(Date.now()),
+          },
+        }),
+      );
+      if (cacheName === BLOBS)
+        for (const key of (await store.keys()).slice(0, -BLOBS_KEPT))
+          await store.delete(key);
+    }
+    return JSON.parse(body);
+  }
+
+  const xrpc = (base, method, params) => {
+    const url = new URL(`/xrpc/${method}`, base);
+    url.search = new URLSearchParams(params);
+    return url.href;
+  };
+
   async function endpoint() {
-    const response = await fetch(`https://plc.directory/${run.did}`);
-    if (!response.ok)
-      throw new Error(`plc.directory answered ${response.status}`);
-    const doc = await response.json();
+    if (config.pds) return config.pds;
+    const doc = await cachedJson(
+      `https://plc.directory/${config.did}`,
+      RECORDS,
+      86_400_000,
+    );
     return doc.service.find((s) => s.id === "#atproto_pds").serviceEndpoint;
   }
 
-  async function list(base, collection) {
-    const items = [];
+  async function listRuns(base) {
+    const runs = [];
     let cursor;
+    let pages = 0;
     do {
-      const url = new URL("/xrpc/com.atproto.repo.listRecords", base);
-      url.search = new URLSearchParams({
-        repo: run.did,
-        collection,
-        limit: "100",
-        ...(cursor ? { cursor } : {}),
-      });
-      const response = await fetch(url);
-      if (!response.ok)
-        throw new Error(`listRecords answered ${response.status}`);
-      const page = await response.json();
+      const page = await cachedJson(
+        xrpc(base, "com.atproto.repo.listRecords", {
+          repo: config.did,
+          collection: config.collection,
+          limit: "100",
+          ...(cursor ? { cursor } : {}),
+        }),
+        RECORDS,
+        RECORD_TTL,
+      );
       for (const item of page.records)
-        items.push({ ...item.value, rkey: item.uri.split("/").pop() });
-      cursor = page.records.length ? page.cursor : undefined;
-    } while (cursor);
-    return items;
+        runs.push({
+          ...item.value,
+          rkey: item.uri.split("/").pop(),
+          summary: JSON.parse(item.value.summary),
+        });
+      // A short page is the last; the PDS still sends a cursor with it.
+      cursor = page.records.length === 100 ? page.cursor : undefined;
+    } while (cursor && ++pages < MAX_PAGES);
+    return { runs, truncated: Boolean(cursor) };
   }
 
-  async function records(base) {
-    const runs = (await list(base, run.collection)).map((r) => ({
-      ...r,
-      summary: JSON.parse(r.summary),
-    }));
-    // A replay that crashed left records without gated numbers; they are not runs.
-    return runs.filter((r) => Object.keys(r.summary.gated ?? {}).length);
-  }
+  // A replay that crashed left records without gated numbers; they are not runs.
+  const complete = (r) => Object.keys(r.summary.gated ?? {}).length > 0;
 
-  // The newest live record for this commit; live runs after the site deploys.
-  async function liveRecord(base) {
-    const mine = (await list(base, run.liveCollection))
-      .filter((r) => r.commit === run.commit)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    if (!mine.length) return;
-    const latest = mine[0];
+  // The newest live record for this commit: rkey = sha, then sha-2, sha-3, ...
+  async function liveRecord(base, commit) {
+    let latest = null;
+    for (let n = 1; n < 100; n++) {
+      const rkey = n === 1 ? commit : `${commit}-${n}`;
+      const found = await cachedJson(
+        xrpc(base, "com.atproto.repo.getRecord", {
+          repo: config.did,
+          collection: config.liveCollection,
+          rkey,
+        }),
+        RECORDS,
+        RECORD_TTL,
+      );
+      if (!found) break;
+      latest = found.value;
+    }
+    if (!latest) return;
     state.liveStatus = JSON.parse(latest.status);
     const scenarios = JSON.parse(latest.scenarios);
     state.live = Object.keys(scenarios).length ? scenarios : null;
-    if (latest.result) {
-      const blob = new URL("/xrpc/com.atproto.sync.getBlob", base);
-      blob.search = new URLSearchParams({
-        did: run.did,
+    if (latest.result)
+      state.liveBlob = xrpc(base, "com.atproto.sync.getBlob", {
+        did: config.did,
         cid: latest.result.ref.$link,
       });
-      state.liveBlob = blob.href;
-    }
   }
 
-  async function load() {
-    const base = run.pds ?? (await endpoint());
-    state.runs = (await records(base)).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
+  // What the page draws from a results.json blob; render.py's timeline()
+  // computes the same for live records.
+  const privateMemory = (s) => s.tree_uss ?? s.tree_pss;
+  const medianOf = (v) => (v && typeof v === "object" ? v.median : v);
+  function medianObservation(scenario) {
+    const runs = (scenario.observations ?? []).filter(
+      (o) => o.checkpoints?.length,
     );
-    state.main = state.runs
-      .filter(isMain)
-      .sort(
-        (a, b) =>
-          a.committedAt.localeCompare(b.committedAt) ||
-          a.createdAt.localeCompare(b.createdAt),
-      );
+    if (!runs.length) return { checkpoints: [], turns: [] };
+    const final = (i) => privateMemory(runs[i].checkpoints.at(-1)) || 0;
+    const order = runs.map((_, i) => i).sort((a, b) => final(a) - final(b));
+    return runs[order[Math.floor(order.length / 2)]];
+  }
+  function poolReport(pool) {
+    if (!pool) return null;
+    const report = { warmPss: medianOf(pool.warm_pss) };
+    for (const name of ["first_kernel", "adopted_kernel"])
+      if (name in pool)
+        report[name] = {
+          kinds: [...new Set(pool[name].kinds ?? [])].sort(),
+          uss: medianOf(pool[name].uss),
+          pss: medianOf(pool[name].pss),
+        };
+    return report;
+  }
+  const medians = (memory) =>
+    Object.fromEntries(
+      Object.entries(memory ?? {}).map(([k, v]) => [k, v.median]),
+    );
+  function timeline(scenario) {
+    const observation = medianObservation(scenario);
+    const peaks = {};
+    for (const t of observation.turns ?? []) {
+      const peak = t.peak_tree_uss ?? t.peak_tree_pss;
+      if (peak !== undefined) peaks[String(t.turn)] = peak;
+    }
+    return {
+      checkpoints: observation.checkpoints.map((c) => ({
+        label: c.label,
+        count: c.count,
+        memory: privateMemory(c),
+      })),
+      peaks,
+      requests: (scenario.requests ?? []).map((r) => ({
+        sent: r.sent,
+        received: r.received,
+      })),
+      wire: scenario.wire ?? {},
+      memory: medians(scenario.memory),
+      wallMs: scenario.wall_ms?.median,
+      pool: poolReport(scenario.pool),
+      runs: scenario.runs,
+    };
+  }
+  function fromResult(result) {
+    const recordings = {};
+    for (const [name, s] of Object.entries(result.scenarios))
+      if (s.recordings)
+        recordings[name] = {
+          recordedAt: s.recordings.recorded_at,
+          model: s.recordings.model,
+          stale: Boolean(s.recordings.stale_turns?.length),
+        };
+    const warm = result.scenarios.long?.warmup_retained;
+    const warmMemory = warm && (warm.tree_uss || warm.tree_pss);
+    return {
+      commit: result.commit,
+      baseCommit: result.base_commit,
+      ref: result.ref,
+      event: result.event,
+      verdict: result.verdict,
+      gated: Object.fromEntries(
+        Object.entries(result.gated).map(([name, m]) => [
+          name,
+          {
+            value: m.value,
+            noise: m.noise,
+            baseline: m.baseline,
+            budget: m.budget,
+            verdict: m.verdict,
+            singleSample: Boolean(m.single_sample),
+          },
+        ]),
+      ),
+      scenarios: Object.fromEntries(
+        Object.entries(result.scenarios).map(([n, s]) => [n, timeline(s)]),
+      ),
+      recordings,
+      warmup: warmMemory
+        ? { turns: warm.turns, memory: warmMemory.median }
+        : null,
+    };
+  }
+
+  const RUN_PAGE = `<header class="bar">
+  <a class="back" href="${rootPath}">All runs</a>
+  <span class="chip" id="chip"></span>
+  <p class="verdict" id="verdict">Loading.</p>
+  <div class="meta">
+    <span class="hash" id="commit"></span><span id="branch"></span><span id="when"></span>
+    <label class="compare">vs <select id="compare" disabled></select></label>
+  </div>
+</header>
+<main>
+  <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
+  <section id="moved" aria-labelledby="moved-title"><h2 id="moved-title">What moved</h2><div id="moved-body"></div></section>
+  <section aria-labelledby="scenarios-title">
+    <div class="section-head"><h2 id="scenarios-title">Scenarios</h2>
+      <div class="segmented" id="mode" role="group" aria-label="Data source"></div></div>
+    <p class="note" id="mode-note"></p>
+    <div class="scenarios" id="scenarios"></div>
+  </section>
+  <section aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">History on main</h2>
+    <div class="tabs" id="history-tabs" role="tablist"></div></div><div id="history"></div></section>
+  <footer id="footer"></footer>
+</main>`;
+
+  const app = $("app");
+
+  function message(title, text, runs = []) {
+    document.title = `${title} · albedo perf`;
+    app.innerHTML = `<header class="bar"><a class="back" href="${rootPath}">All runs</a></header><main class="message"><section><h2 id="title"></h2><p class="calm" id="text"></p><ul class="runs" id="runs"></ul></section></main>`;
+    $("title").textContent = title;
+    $("text").textContent = text;
+    for (const r of runs) $("runs").append(indexRow(r));
+  }
+
+  async function showRun(record, runs, base, latestMain) {
+    const blob = xrpc(base, "com.atproto.sync.getBlob", {
+      did: config.did,
+      cid: record.result.ref.$link,
+    });
+    run = {
+      ...fromResult(await cachedJson(blob, BLOBS, Infinity)),
+      rkey: record.rkey,
+      createdAt: record.createdAt,
+      blob,
+    };
+    document.title = `${short(run.commit)} · ${branch(run.ref)} · albedo perf`;
+    app.innerHTML = RUN_PAGE;
+    state.runs = newestFirst(runs);
+    state.main = runs.filter(isMain).sort(byCommitTime);
     state.other =
       state.runs.find(
         (r) => r.rkey !== run.rkey && isMain(r) && r.commit === run.baseCommit,
       ) ?? null;
-    await liveRecord(base).catch(() => {});
+    await liveRecord(base, run.commit).catch(() => {});
+    header();
+    if (latestMain) $("branch").textContent = "latest main";
     picker();
     modeToggle();
     footer();
     refresh();
   }
 
-  header();
-  modeToggle();
-  footer();
-  refresh();
-  load().catch((error) => {
-    $("compare").replaceChildren(new Option("runs unavailable", ""));
-    $("moved-body").replaceChildren(
-      el("p", "calm", `Could not load other runs: ${error.message}`),
+  const day = (iso) =>
+    new Date(iso).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+
+  function indexRow(r) {
+    const row = el("li", "run-row");
+    const link = el("a", "run-link");
+    link.href = href(pathKey(r.rkey));
+    const chip = el("span", "chip", r.verdict === "pass" ? "Pass" : "Fail");
+    chip.dataset.state = r.verdict;
+    link.append(chip, el("span", "hash", pathKey(r.rkey)));
+    if (isMain(r)) link.append(el("span", "tag", "main"));
+    else link.append(el("span", "run-ref", `${branch(r.ref)} · ${r.event}`));
+    const gated = r.summary.gated ?? {};
+    const facts = [
+      ["boot_tree_uss", "at boot"],
+      ["idle_session_tree_uss", "per session"],
+      ["request_bytes_per_turn", "sent per turn"],
+    ]
+      .filter(([key]) => gated[key])
+      .map(([key, label]) => `${size(gated[key].value)} ${label}`);
+    const when = el("time", "run-when", day(r.createdAt));
+    when.dateTime = r.createdAt;
+    const record = el("a", "run-record", "record");
+    record.href = recordUrl(config.collection, r.rkey);
+    record.title = `at://${config.did}/${config.collection}/${r.rkey}`;
+    row.append(link, el("span", "run-facts", facts.join(" · ")), when, record);
+    return row;
+  }
+
+  function showIndex(runs, truncated) {
+    document.title = "albedo perf";
+    app.innerHTML = `<header class="bar"><h1 class="title">albedo perf</h1>
+  <p class="verdict" id="count"></p><a href="${href("main")}">Latest main run</a></header>
+<main><section aria-labelledby="runs-title"><h2 id="runs-title">Recent runs</h2>
+  <ul class="runs" id="runs"></ul><button type="button" id="more" hidden></button>
+  <p class="note" id="index-note"></p></section></main>`;
+    const sorted = newestFirst(runs);
+    $("count").textContent = `${sorted.length} runs, ${sorted.filter(isMain).length} on main. Memory and wire bytes of every gated commit.`;
+    if (truncated)
+      $("index-note").textContent =
+        `Showing the first ${MAX_PAGES * 100} records the PDS lists; older runs are still reachable by their address.`;
+    let shown = 0;
+    const more = $("more");
+    const reveal = () => {
+      for (const r of sorted.slice(shown, shown + INDEX_ROWS))
+        $("runs").append(indexRow(r));
+      shown = Math.min(sorted.length, shown + INDEX_ROWS);
+      more.hidden = shown >= sorted.length;
+      more.textContent = `Show ${Math.min(INDEX_ROWS, sorted.length - shown)} more`;
+    };
+    more.addEventListener("click", reveal);
+    if (!sorted.length)
+      $("runs").replaceWith(el("p", "calm", "No runs recorded yet."));
+    else reveal();
+  }
+
+  async function route() {
+    const path = parse(location.pathname.slice(rootPath.length));
+    if (path.page === "missing")
+      return message(
+        "No such page",
+        `"${path.key}" is not a run. Runs live at /<short commit>/, and the latest main run at /main/.`,
+      );
+    const base = await endpoint();
+    const { runs, truncated } = await listRuns(base);
+    if (path.page === "index") return showIndex(runs.filter(complete), truncated);
+    const found = resolve(
+      path,
+      path.page === "main" ? runs.filter(complete) : runs,
     );
-  });
+    if (found.ambiguous)
+      return message(
+        `Several runs match ${path.key}`,
+        "Add more of the commit to the address, or pick one:",
+        found.ambiguous,
+      );
+    if (!found.run)
+      return message(
+        path.page === "main" ? "No main run yet" : `No run ${path.key}`,
+        "No recorded run matches this address yet. A run appears here once its record is written.",
+      );
+    if (!complete(found.run))
+      return message(
+        `Run ${path.key} has no gated numbers`,
+        "Its replay stopped before every scenario finished, so the gate never ran.",
+      );
+    await showRun(found.run, runs.filter(complete), base, path.page === "main");
+  }
+
+  app.innerHTML = `<main><p class="calm">Loading runs.</p></main>`;
+  route().catch((error) =>
+    message("Could not load runs", `The record store did not answer: ${error.message}`),
+  );
 })();

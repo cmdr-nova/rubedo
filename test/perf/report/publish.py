@@ -1,8 +1,9 @@
-"""Publish runs to okami.mom's repo: a replay run with its own site, or a live run.
+"""Publish runs to okami.mom's repo and keep the one perf site current.
 
-No site is ever redeployed. Records (rkey = commit sha) are the store; every
-run's page reads them at view time, so nothing is lost when runs race and a
-live run recorded after the site was deployed still shows on it.
+Records (rkey = commit sha) are the store: a run is its record and its result
+blob, and nothing per run is deployed. The `albedo-perf` site is a static app
+that reads the records at view time; it is deployed only when its own files
+change, from a main push or a manual run, never from a pull request.
 """
 
 from __future__ import annotations
@@ -17,8 +18,17 @@ import tempfile
 import time
 import urllib.error
 
-from records import COLLECTION, DID, LIVE_COLLECTION, Repo, http, site_url
-from render import SCANNER, build_run_site, read_result, summary, timeline
+from records import (
+    DID,
+    LIVE_COLLECTION,
+    SITE,
+    SITE_URL,
+    Repo,
+    http,
+    is_main_push,
+    run_url,
+)
+from render import SCANNER, build_site, read_result, summary, timeline
 
 
 def committed_at(commit):
@@ -27,7 +37,30 @@ def committed_at(commit):
     ).strip()
 
 
-def deploy(directory, site, password):
+def now():
+    return (
+        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+
+
+def live_version():
+    """The version the site serves now, or None when it serves none."""
+    try:
+        # The query keeps any cache between here and the site out of the answer.
+        served = json.loads(http(f"{SITE_URL}version.json?t={time.time_ns()}"))
+    except (urllib.error.HTTPError, ValueError):
+        # An undeployed path answers index.html under SPA fallback: not JSON.
+        return None
+    return served.get("version") if isinstance(served, dict) else None
+
+
+def should_deploy(event, ref, served, built):
+    """Deploy only a changed app, and only from a main push or a manual run."""
+    trusted = is_main_push({"event": event, "ref": ref}) or event == "manual"
+    return trusted and served != built
+
+
+def deploy(directory, password):
     try:
         deployment = subprocess.run(
             [
@@ -37,7 +70,8 @@ def deploy(directory, site, password):
                 "--path",
                 str(directory),
                 "--site",
-                site,
+                SITE,
+                "--spa",
                 "--password",
                 password,
                 "--yes",
@@ -51,15 +85,27 @@ def deploy(directory, site, password):
         raise RuntimeError(f"wisp deploy exited {deployment.returncode}")
 
 
-def now():
-    return (
-        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    )
+def update_site(event, ref, password):
+    """Deploy the site if this checkout's app differs from the served one."""
+    with tempfile.TemporaryDirectory(prefix="albedo-perf-site-") as scratch:
+        built = build_site(scratch)
+        served = live_version()
+        if not should_deploy(event, ref, served, built):
+            reason = "unchanged" if served == built else f"not deployed from {event}"
+            print(f"perf site: {reason} ({(served or 'none')[:12]})", flush=True)
+            return
+        deploy(scratch, password)
+    # A deploy is served within seconds; this reads, never redeploys.
+    for _ in range(24):
+        if live_version() == built:
+            print(f"perf site: deployed {built[:12]} at {SITE_URL}", flush=True)
+            return
+        time.sleep(5)
+    raise RuntimeError(f"{SITE_URL} did not serve version {built[:12]} in two minutes")
 
 
-def publish(result_path):
-    """Record and deploy one replay run; return its site URL."""
-    password = os.environ["WISP_APP_PASSWORD"]
+def publish(result_path, password):
+    """Record one replay run and return its page URL."""
     result = read_result(result_path)
     if result["mode"] != "replay":
         raise ValueError("a run is published from its replay result")
@@ -69,14 +115,14 @@ def publish(result_path):
     blobs = {"result": repo.upload(Path(result_path).read_bytes())}
     created = now()
 
-    def value(_rkey, site):
+    def value(rkey):
         record = {
             "commit": result["commit"],
             "baseCommit": result["base_commit"] or "",
             "event": result["event"],
             "ref": result["ref"],
             "verdict": result["verdict"],
-            "site": site,
+            "url": run_url(rkey),
             "committedAt": committed_at(result["commit"]),
             "createdAt": created,
             # atproto records have no floats: numbers travel as JSON text.
@@ -86,47 +132,13 @@ def publish(result_path):
         SCANNER.check(record, label="run record")
         return record
 
-    rkey, site = repo.claim(result["commit"], value)
-    with tempfile.TemporaryDirectory(prefix="albedo-perf-site-") as scratch:
-        own = {
-            "did": DID,
-            "collection": COLLECTION,
-            "rkey": rkey,
-            "pds": repo.endpoint,
-            "createdAt": created,
-        }
-        build_run_site(scratch, result, own)
-        try:
-            deploy(scratch, site, password)
-        except RuntimeError:
-            # An unreachable site must not stay listed as a published run.
-            repo.delete(rkey)
-            raise
-        expected = json.loads((Path(scratch) / "data/run.json").read_text())
-    url = site_url(site)
-    published = None
-    # A new site can take a few seconds to be served; this reads, never redeploys.
-    for _ in range(24):
-        try:
-            published = json.loads(http(url + "data/run.json"))
-            break
-        except urllib.error.HTTPError as error:
-            # 404 and 5xx both mean the new site is not served yet.
-            if error.code != 404 and error.code < 500:
-                raise RuntimeError(
-                    f"{url} answered HTTP {error.code} after deploy"
-                ) from None
-            time.sleep(5)
-    if published is None:
-        raise RuntimeError(f"{url} was not served within two minutes of the deploy")
-    if published != expected:
-        raise RuntimeError(f"{url} does not serve this run")
+    url = run_url(repo.claim(result["commit"], value))
     print(f"perf report: {url}", flush=True)
     return url
 
 
 def publish_live(status_path, live_path, commit, ref, event):
-    """Record one live run, or why it did not run; it never gets a site."""
+    """Record one live run, or why it did not run."""
     status = json.loads(Path(status_path).read_text())
     SCANNER.check(status, label="live status")
     live = read_result(live_path) if live_path else None
@@ -135,7 +147,7 @@ def publish_live(status_path, live_path, commit, ref, event):
     repo = Repo(os.environ["WISP_APP_PASSWORD"])
     blobs = {"result": repo.upload(Path(live_path).read_bytes())} if live else {}
 
-    def value(_rkey, _site):
+    def value(_rkey):
         record = {
             "commit": commit,
             "ref": ref,
@@ -152,15 +164,20 @@ def publish_live(status_path, live_path, commit, ref, event):
         SCANNER.check(record, label="live record")
         return record
 
-    rkey, _ = repo.claim(commit, value, collection=LIVE_COLLECTION)
+    rkey = repo.claim(commit, value, collection=LIVE_COLLECTION)
     print(f"live record: at://{DID}/{LIVE_COLLECTION}/{rkey}", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    replay = modes.add_parser("replay", help="record a replay run and deploy its site")
+    replay = modes.add_parser(
+        "replay", help="record a replay run, then deploy the site if it changed"
+    )
     replay.add_argument("result", type=Path)
+    site = modes.add_parser("site", help="deploy the site if it changed")
+    site.add_argument("--event", required=True)
+    site.add_argument("--ref", required=True)
     live = modes.add_parser("live", help="record a live run or why it was skipped")
     live.add_argument("status", type=Path)
     live.add_argument("--result", type=Path)
@@ -168,7 +185,12 @@ if __name__ == "__main__":
     live.add_argument("--ref", required=True)
     live.add_argument("--event", required=True)
     args = parser.parse_args()
+    password = os.environ["WISP_APP_PASSWORD"]
     if args.mode == "replay":
-        publish(args.result)
+        publish(args.result, password)
+        result = read_result(args.result)
+        update_site(result["event"], result["ref"], password)
+    elif args.mode == "site":
+        update_site(args.event, args.ref, password)
     else:
         publish_live(args.status, args.result, args.commit, args.ref, args.event)
