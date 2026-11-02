@@ -93,28 +93,31 @@ floor = 1_000_000
 
 # Empty home to the first checkpoint: schema creation and the fixture's
 # provider profile. 1,589,248 B in nine of ten batches with MAD 0, but
-# 1,683,456 in one (N), so the floor only catches a step past that.
+# 1,683,456 in one (N), so the floor only catches a step past that. On main
+# with session_prompts (402a7545): 1,605,632 B (P).
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 1_900_000
+ceiling = 1_780_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
 # I/J/K/L/M/N: 487 / 500 / 500 / 492 / 494 / 498 KB, MAD <= 6 KB. WAL frames
 # (4,120 B) straddle pages, so a few bytes more content per turn moves this
-# by pages; disk_appended_per_turn is the precise number.
+# by pages; disk_appended_per_turn is the precise number. session_prompts
+# (402a7545) took it to 319,488 B in every run of P.
 [metrics.disk_written_per_turn]
 kind = "disk"
-ceiling = 550_000
+ceiling = 352_000
 floor = 20_000
 
 # Bytes write calls give every file but albedo.sqlite per long turn after
 # warm-up: WAL frames, logs, state files (writes_shim.c). Checkpoint copies
 # into the database are left out because their timing varies. 275,866 to
-# 275,869 B in every run of three batches (L, M, N).
+# 275,869 B in every run of three batches (L, M, N); 181,312 to 181,314
+# after session_prompts (P).
 [metrics.disk_appended_per_turn]
 kind = "disk"
-ceiling = 300_000
+ceiling = 200_000
 floor = 2_000
 
 # One scaled hour of idle: 0 / 0 / 0 / 147 KB medians, single runs 0 to 180 KB,
