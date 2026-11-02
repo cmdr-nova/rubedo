@@ -50,9 +50,11 @@ pub fn a_call_an_earlier_daemon_never_answered_is_unknown_test() -> Nil {
 
 pub fn a_restarted_daemon_resends_and_keeps_counting_test() -> Nil {
   let #(ledger, record) = recorded()
-  let assert Ok(_) = link.persist(ledger, record, 1, "{\"a\":1}", 0)
+  let assert Ok(_) =
+    link.persist(ledger, record, 1, "{\"a\":1}", 0, option.None)
   // The kernel's ack of frame 1 is applied with the next saved frame.
-  let assert Ok(_) = link.persist(ledger, record, 2, "{\"a\":2}", 1)
+  let assert Ok(_) =
+    link.persist(ledger, record, 2, "{\"a\":2}", 1, option.None)
   let assert Ok(found) = link.find(ledger, "s") |> option.to_result(Nil)
   found.out_seq |> should.equal(2)
   link.pending(ledger, found) |> should.equal([#(2, "{\"a\":2}")])

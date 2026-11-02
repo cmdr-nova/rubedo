@@ -67,8 +67,10 @@ pub type CallState {
 pub type Link {
   Link(
     /// Saves a frame before it is sent, and drops what the kernel has
-    /// acknowledged up to the given seq (0 for nothing) in the same commit.
-    persist: fn(Int, String, Int) -> Nil,
+    /// acknowledged up to the given seq (0 for nothing) in the same commit;
+    /// an execute frame for a model's cell also saves the cell (id, source)
+    /// there, so a cell is never saved without the frame that runs it.
+    persist: fn(Int, String, Int, Option(#(String, String))) -> Nil,
     ack: fn(Int) -> Nil,
     pending: fn() -> List(#(Int, String)),
     call: fn(String) -> CallState,
@@ -681,8 +683,8 @@ pub fn forget_orphan(
 /// The callbacks for one recorded kernel.
 pub fn bind(storage: store.Store, record: Record) -> Link {
   Link(
-    persist: fn(seq, frame, acked) {
-      log(persist(storage, record, seq, frame, acked))
+    persist: fn(seq, frame, acked, cell) {
+      log(persist(storage, record, seq, frame, acked, cell))
     },
     ack: fn(upto) { log(ack(storage, record, upto)) },
     pending: fn() { pending(storage, record) },
@@ -757,10 +759,24 @@ pub fn persist(
   seq: Int,
   frame: String,
   acked: Int,
+  cell: Option(#(String, String)),
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(forget_acked(db, record, acked))
+      use _ <- result.try(case cell {
+        Some(#(id, source)) ->
+          store.run(
+            db,
+            "INSERT INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
+            [
+              sqlight.text(id),
+              sqlight.text(record.session),
+              sqlight.text(source),
+            ],
+          )
+        None -> Ok(Nil)
+      })
       insert(db, record, seq, frame)
     })
   })

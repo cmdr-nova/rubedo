@@ -18,7 +18,7 @@
 %% and it returns a structured verdict instead of kill(1) exit statuses the
 %% supervisor would have to guess at.
 -module(albedo_python).
--export([start/1, execute/4, interrupt/1, stop/1, detach/1, events/1, alive/1, os_pid/1, job_count/1, stop_job/2, local_paths/0, paths/0, fallback_paths/0, grace/0, rebind/2, clean_environment/0]).
+-export([start/1, execute/5, interrupt/1, stop/1, detach/1, events/1, alive/1, os_pid/1, job_count/1, stop_job/2, local_paths/0, paths/0, fallback_paths/0, grace/0, rebind/2, clean_environment/0]).
 -export([stale/1, mark_stale/2]).
 -export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
 -export([watch/2, unwatch/1]).
@@ -717,7 +717,8 @@ log_tail(Log) ->
         _ -> <<"(kernel.log is not text)">>
     end.
 
-execute(Pid, Id, Data, Timeout) -> call(Pid, {execute, Id, Data, Timeout}).
+%% Save is {some, Source} to save the cell with the frame that executes it.
+execute(Pid, Id, Data, Timeout, Save) -> call(Pid, {execute, Id, Data, Timeout, Save}).
 
 %% Background jobs whose groups are still owned: local job groups plus the
 %% remote jobs the remote plugin reported through "jobs" frames, plus running
@@ -871,11 +872,12 @@ rebind(Pid, Host) when is_function(Host, 2) -> call(Pid, {rebind, Host}).
 
 loop(S = #{port := Port, active := Active}) ->
     receive
-        {call, From, Ref, {execute, Id, Data, Timeout}} when Active =:= none ->
+        {call, From, Ref, {execute, Id, Data, Timeout, Save}} when Active =:= none ->
             Timer = albedo_clock:send_after(Timeout, self(), {deadline, Ref}),
             Caller = monitor(process, From),
-            loop((send_encoded(Data, S))#{active => {From, Ref, Timer, Caller, Id}});
-        {call, From, Ref, {execute, _, _, _}} ->
+            Cell = case Save of {some, Source} -> {some, {Id, Source}}; none -> none end,
+            loop((send_encoded(Data, S, Cell))#{active => {From, Ref, Timer, Caller, Id}});
+        {call, From, Ref, {execute, _, _, _, _}} ->
             From ! {Ref, {error, busy}}, loop(S);
         {call, From, Ref, os_pid} ->
             %% A remote kernel's pid means nothing to this machine's ps.
@@ -1209,8 +1211,12 @@ flush_ack(S) -> S#{flush => none}.
 %% A (re)attach answered: drop what the kernel already has, resend the rest,
 %% and take its word for its identity and the jobs it still owns.
 hello(Hello, S0) ->
-    S = skew(Hello, acknowledged(Hello, S0#{retries => 0, give_up => none, greeted => true, busy => false,
+    Acked = skew(Hello, acknowledged(Hello, S0#{retries => 0, give_up => none, greeted => true, busy => false,
         kernel_bundle => maps:get(<<"bundle">>, Hello, none)})),
+    %% Replies to replayable calls are never saved, so the stored last seq can
+    %% lag what the kernel has seen; numbering on from it would make the
+    %% kernel drop the next frames as repeats.
+    S = Acked#{out => max(maps:get(out, Acked), maps:get(kack, Acked))},
     case S of
         %% Frames written for another protocol mean nothing to this kernel:
         %% they are dropped, not replayed, and the kernel is swapped out.
@@ -1296,24 +1302,23 @@ handle_frame(#{<<"type">> := Kind, <<"id">> := Rid} = Message, S)
             From ! {Ref, {ok, iolist_to_binary(json:encode(Reply))}},
             S#{asking => Rest}
     end;
-handle_frame(#{<<"type">> := <<"call">>, <<"id">> := Id} = Message, S = #{host := Host, calls := Calls}) ->
-    case maps:is_key(Id, Calls) orelse link_call(S, Id) of
+handle_frame(#{<<"type">> := <<"call">>, <<"id">> := Id} = Message, S = #{calls := Calls}) ->
+    Replayable = replayable(Message),
+    case maps:is_key(Id, Calls) of
         %% Already running here: its reply reaches the kernel through the outbox.
         true -> S;
-        answered -> S;
-        unknown ->
-            host_reply(Id, host_error(<<"unknown">>,
-                                      <<"albedo restarted while this call ran; its outcome is unknown">>), S);
-        fresh ->
-            case Message of
-                #{<<"method">> := Method, <<"args">> := Args} when is_binary(Method) ->
-                    Parent = self(),
-                    %% Work requests never block interrupt/timeout handling of the kernel.
-                    spawn(fun() -> Parent ! {host_reply, Id, host_call(Host, Method, Args)} end),
-                    S#{calls => Calls#{Id => true}};
-                _ -> host_reply(Id, host_error(<<"invalid">>, <<"invalid host request">>), S)
+        %% It answers a resend the way it answered the first: run it again.
+        false when Replayable -> handle_call(Id, Message, true, S);
+        false ->
+            case link_call(S, Id) of
+                answered -> S;
+                unknown ->
+                    host_reply(Id, host_error(<<"unknown">>,
+                                              <<"albedo restarted while this call ran; its outcome is unknown">>), S);
+                fresh -> handle_call(Id, Message, false, S)
             end
     end;
+
 handle_frame(#{<<"type">> := <<"job">>} = Message, S) ->
     journal(Message, track(Message, S));
 handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live} = Message, S)
@@ -1360,11 +1365,36 @@ facts(S) ->
      maps:get(target, S, none),
      maps:get(busy, S, false)}.
 
+%% Runs one fresh host call. A replayable one carries its call id to the
+%% host, which answers a resent call the way it answered the first.
+handle_call(Id, Message, Replayable, S = #{host := Host, calls := Calls}) ->
+    case Message of
+        #{<<"method">> := Method, <<"args">> := Args} when is_binary(Method) ->
+            Parent = self(),
+            Sent = case Replayable andalso is_map(Args) of
+                true -> Args#{<<"call">> => Id};
+                false -> Args
+            end,
+            %% Work requests never block interrupt/timeout handling of the kernel.
+            spawn(fun() -> Parent ! {host_reply, Id, host_call(Host, Method, Sent)} end),
+            S#{calls => Calls#{Id => Replayable}};
+        _ -> host_reply(Id, host_error(<<"invalid">>, <<"invalid host request">>), S)
+    end.
+
+%% Host calls whose own commit answers a resend of the same call id the same
+%% way: they need neither a claim nor a saved reply, so they cost one commit.
+replayable(#{<<"method">> := <<"cells.started">>}) -> true;
+replayable(_) -> false.
+
 host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
     Seq = Out + 1,
     Frame = iolist_to_binary([<<"{\"type\":\"reply\",\"id\":">>, json:encode(Id),
                               <<",\"value\":">>, Reply, <<"}">>]),
-    link_reply(S, Id, Seq, Frame),
+    case maps:get(Id, Calls, false) of
+        %% Lost with the daemon, it is answered again when the kernel resends.
+        true -> ok;
+        false -> link_reply(S, Id, Seq, Frame)
+    end,
     write_envelope(S, Seq, Frame),
     S#{calls => maps:remove(Id, Calls), out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}.
 
@@ -1421,9 +1451,11 @@ journal(Message, S = #{events := Events}) ->
 %% Sequence, persist, and (when attached) write one frame to the kernel.
 send(Message, S) -> send_encoded(iolist_to_binary(json:encode(Message)), S).
 
-send_encoded(Frame, S = #{out := Out}) ->
+send_encoded(Frame, S) -> send_encoded(Frame, S, none).
+
+send_encoded(Frame, S = #{out := Out}, Cell) ->
     Seq = Out + 1,
-    link_persist(S, Seq, Frame),
+    link_persist(S, Seq, Frame, Cell),
     write_envelope(S, Seq, Frame),
     S#{out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}.
 
@@ -1469,7 +1501,7 @@ remove_stop_caller(Caller, S) ->
 %% The Gleam link: the durable outbox and host-call ledger. A storage failure
 %% is logged and never stops the kernel; the frame still goes out. Once the
 %% store is gone (its owner died) there is nothing left to record.
-link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame) -> guarded(S, fun() -> Persist(Seq, Frame, undropped(S)) end).
+link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame, Cell) -> guarded(S, fun() -> Persist(Seq, Frame, undropped(S), Cell) end).
 link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
 link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _}}) ->
     case guarded(S, Pending) of Frames when is_list(Frames) -> Frames; _ -> [] end.

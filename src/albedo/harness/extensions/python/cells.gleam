@@ -29,7 +29,7 @@ pub type Cell {
 /// started is committed before evaluation. An unfinished started cell has unknown effects.
 pub fn initialise(storage: store.Store) -> Result(Nil, String) {
   store.query(storage, fn(db) {
-    store.exec(
+    use _ <- result.try(store.exec(
       db,
       "CREATE TABLE IF NOT EXISTS cells (
       id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,
@@ -40,7 +40,8 @@ pub fn initialise(storage: store.Store) -> Result(Nil, String) {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))
     ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
-    )
+    ))
+    store.add_columns(db, "cells", [#("start_call", "TEXT")])
   })
 }
 
@@ -52,18 +53,20 @@ pub fn begin(
   begin_named(storage, new_id(), session, code)
 }
 
-pub fn begin_call(
+/// The id a tool call's cell is saved under, without saving it: the cell is
+/// written with the frame that executes it, or by `settle` when it never ran.
+pub fn name_call(
   storage: store.Store,
   session: String,
   call_id: String,
   code: String,
 ) -> Result(String, String) {
+  use _ <- result.try(within_limit(code))
   let primary = session <> "/" <> call_id
-  let id = case exists(storage, primary) {
-    True -> primary <> "-" <> new_id()
-    False -> primary
+  case exists(storage, primary) {
+    True -> Ok(primary <> "-" <> new_id())
+    False -> Ok(primary)
   }
-  begin_named(storage, id, session, code)
 }
 
 /// Whether a cell with this id already exists in storage.
@@ -153,21 +156,32 @@ fn finish_in(
 /// Record how an execution ended, unless it has not: a cell that outlived
 /// its deadline while out of reach, or returns early as backgrounded, stays
 /// started until the kernel records its final result. `traces` (cell id and
-/// trace) are saved in the same commit.
+/// trace) are saved in the same commit, and so is the cell itself (session,
+/// source) when `unsaved` names one that may not have reached the kernel.
 pub fn settle(
   storage: store.Store,
   id: String,
   outcome: Result(python.Outcome, python.Error),
   traces: List(#(String, Dynamic)),
+  unsaved: Option(#(String, String)),
 ) -> Result(Nil, String) {
   let finished = case outcome {
     Error(python.Detached) -> False
     Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
     _ -> True
   }
-  use <- bool.guard(!finished && traces == [], Ok(Nil))
+  use <- bool.guard(!finished && traces == [] && unsaved == None, Ok(Nil))
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
+      use _ <- result.try(case unsaved {
+        Some(#(session, source)) ->
+          store.run(
+            db,
+            "INSERT OR IGNORE INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
+            [sqlight.text(id), sqlight.text(session), sqlight.text(source)],
+          )
+        None -> Ok(Nil)
+      })
       use _ <- result.try(case finished {
         True -> finish_in(db, id, outcome)
         False -> Ok(Nil)
@@ -292,11 +306,19 @@ fn unpack(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(Result(python.Outcome, python.Error), Nil)
 
-pub fn mark_started(storage: store.Store, id: String) -> Result(Nil, String) {
+/// Marks a saved cell started for the kernel's host call `call`. The same
+/// call asking again (a kernel resending it after a reattach or a daemon
+/// restart) is answered again; any other start of a started cell is refused,
+/// so a cell's code never runs twice.
+pub fn mark_started(
+  storage: store.Store,
+  id: String,
+  call: Option(String),
+) -> Result(Nil, String) {
   claim(
     storage,
-    "UPDATE cells SET started=1 WHERE id=? AND status='saved' AND started=0 RETURNING id",
-    [sqlight.text(id)],
+    "UPDATE cells SET started=1,start_call=?2 WHERE id=?1 AND status='saved' AND (started=0 OR (?2 IS NOT NULL AND start_call=?2)) RETURNING id",
+    [sqlight.text(id), sqlight.nullable(sqlight.text, call)],
     "cell already started or unavailable",
   )
 }

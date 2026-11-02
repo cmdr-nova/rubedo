@@ -164,7 +164,7 @@ pub fn execute(
   code: String,
   timeout_ms: Int,
 ) -> Result(Outcome, Error) {
-  run(kernel, id, code, timeout_ms, False, types.any_images, False)
+  run(kernel, id, code, timeout_ms, False, types.any_images, False, None)
   |> result.map(fn(ran) { ran.0 })
 }
 
@@ -172,7 +172,8 @@ pub fn execute(
 /// over them, or any image for a model that reads text only, at the call, so
 /// the cell fails where the model can see why.
 /// A failed cell also names the saved cell the error came from, which is a
-/// `cells.run` copy when the failure was nested.
+/// `cells.run` copy when the failure was nested. With `save`, the cell row is
+/// written in the commit that saves the frame executing it instead of before.
 pub fn execute_saved(
   kernel: Kernel,
   id: String,
@@ -180,8 +181,13 @@ pub fn execute_saved(
   timeout_ms: Int,
   images: types.ImageLimits,
   snapshots: Bool,
+  save: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
-  run(kernel, id, code, timeout_ms, True, images, snapshots)
+  let save = case save {
+    True -> Some(code)
+    False -> None
+  }
+  run(kernel, id, code, timeout_ms, True, images, snapshots, save)
 }
 
 fn run(
@@ -192,6 +198,7 @@ fn run(
   durable: Bool,
   images: types.ImageLimits,
   snapshots: Bool,
+  save: Option(String),
 ) -> Result(#(Outcome, Option(String)), Error) {
   let size = string.byte_size(code)
   case timeout_ms < 1 || timeout_ms > 3_600_000 || size > 1_048_576 {
@@ -210,7 +217,13 @@ fn run(
           #("timeout_ms", json.int(timeout_ms)),
         ])
         |> json.to_string
-      use response <- result.try(execute_native(kernel, id, command, timeout_ms))
+      use response <- result.try(execute_native(
+        kernel,
+        id,
+        command,
+        timeout_ms,
+        save,
+      ))
       let decoder = {
         use outcome <- decode.then(outcome_decoder())
         use failed <- decode.optional_field(
@@ -232,6 +245,7 @@ fn execute_native(
   id: String,
   command: String,
   timeout_ms: Int,
+  save: Option(String),
 ) -> Result(String, Error)
 
 /// Names carried across a kernel's life: saved or restored, and those that could not be.
@@ -279,7 +293,13 @@ fn state(
       #("path", json.string(path)),
     ])
     |> json.to_string
-  use response <- result.try(execute_native(kernel, kind, command, timeout_ms))
+  use response <- result.try(execute_native(
+    kernel,
+    kind,
+    command,
+    timeout_ms,
+    None,
+  ))
   json.parse(response, decode.field("state", saved_decoder(), decode.success))
   |> result.replace_error(Unavailable("invalid kernel response"))
   |> result.flatten

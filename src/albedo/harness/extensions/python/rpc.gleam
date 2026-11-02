@@ -148,8 +148,18 @@ fn cells(
       |> option.to_result(
         "no trace for that cell; a trace is recorded when the cell finishes",
       )
-    "cells.started" ->
-      journal.mark_started(store, id) |> result.replace(json.null())
+    "cells.started" -> {
+      use call <- result.try(parse(
+        args,
+        decode.optional_field(
+          "call",
+          None,
+          decode.optional(decode.string),
+          decode.success,
+        ),
+      ))
+      journal.mark_started(store, id, call) |> result.replace(json.null())
+    }
     "cells.finish" -> {
       use outcome <- result.try(parse(
         args,
@@ -157,7 +167,7 @@ fn cells(
       ))
       case outcome.id == id {
         True ->
-          journal.settle(store, id, Ok(outcome), [])
+          journal.settle(store, id, Ok(outcome), [], None)
           |> result.replace(json.null())
         False -> Error("cell result id differs")
       }

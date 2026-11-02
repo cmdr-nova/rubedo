@@ -624,9 +624,10 @@ pub fn execute(
       timeout_ms,
       types.any_images,
       False,
+      False,
     )
     |> result.map(fn(ran) { ran.0 })
-  use _ <- result.try(journal.settle(runtime.ledger, id, outcome, []))
+  use _ <- result.try(journal.settle(runtime.ledger, id, outcome, [], None))
   Ok(Execution(id, outcome))
 }
 

@@ -112,12 +112,7 @@ fn invoke(
   case json.parse(arguments, decoder) {
     Ok(#(code, timeout)) -> {
       use id <- result.try(
-        journal.begin_call(
-          context.store,
-          context.session,
-          context.call_id,
-          code,
-        )
+        journal.name_call(context.store, context.session, context.call_id, code)
         |> result.map_error(extension.Fatal),
       )
       let ran = case timeout {
@@ -132,6 +127,7 @@ fn invoke(
               Ok(Some(_)) -> True
               _ -> False
             },
+            True,
           )
         Error(Nil) ->
           Error(python.Invalid(
@@ -157,7 +153,13 @@ fn invoke(
           }
         })
       use _ <- result.try(
-        journal.settle(context.store, id, outcome, traces)
+        journal.settle(
+          context.store,
+          id,
+          outcome,
+          traces,
+          Some(#(context.session, code)),
+        )
         |> result.map_error(extension.Fatal),
       )
       Ok(outcome_output(context, id, outcome, failed))

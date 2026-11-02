@@ -4,6 +4,7 @@
 import albedo/harness/extensions/python/cells
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/runtime
+import gleam/option.{Some}
 import gleam/string
 import gleeunit/should
 import harness/session_fixture
@@ -81,12 +82,22 @@ pub fn reused_call_id_does_not_fail_unique_constraint_test() -> Nil {
   let assert Ok(host) = runtime.start(":memory:")
   let storage = runtime.ledger(host)
   let session = "test-session"
-  let assert Ok(first_id) =
-    cells.begin_call(storage, session, "call_0", "x = 1")
+  let save = fn(code) {
+    let assert Ok(id) = cells.name_call(storage, session, "call_0", code)
+    let assert Ok(Nil) =
+      cells.settle(
+        storage,
+        id,
+        Error(python.Invalid("not run")),
+        [],
+        Some(#(session, code)),
+      )
+    id
+  }
+  let first_id = save("x = 1")
   first_id |> should.equal(session <> "/call_0")
 
-  let assert Ok(second_id) =
-    cells.begin_call(storage, session, "call_0", "x = 2")
+  let second_id = save("x = 2")
   string.starts_with(second_id, session <> "/call_0-") |> should.be_true
   { first_id != second_id } |> should.be_true
 
