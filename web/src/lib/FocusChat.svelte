@@ -270,7 +270,8 @@
     transition: opacity 260ms ease;
   }
   .focus > header:hover,
-  .focus > header:focus-within {
+  .focus > header:focus-within,
+  .focus > header:has(:global([aria-haspopup][aria-expanded='true'])) {
     opacity: 1;
     transition-duration: 120ms;
   }

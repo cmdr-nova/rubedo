@@ -822,7 +822,8 @@
     transition: opacity 260ms ease;
   }
   .composer:hover .tools,
-  .composer:focus-within .tools {
+  .composer:focus-within .tools,
+  .tools:has(:global([aria-haspopup][aria-expanded='true'])) {
     opacity: 1;
     transition-duration: 120ms;
   }
