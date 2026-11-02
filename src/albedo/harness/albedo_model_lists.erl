@@ -43,7 +43,7 @@ refetch(Owner, Key, Fetch) ->
     albedo_registry:forget(?TABLE, Entry),
     Monitor = monitor(process, fetcher(Entry, Owner, Fetch)),
     receive {'DOWN', Monitor, process, _, _} -> ok
-    after albedo_clock:delay(?FETCH_LIMIT_MS + 1000) -> demonitor(Monitor, [flush])
+    after ?FETCH_LIMIT_MS + 1000 -> demonitor(Monitor, [flush])
     end,
     case fresh(Entry) of
         {ok, Result} -> Result;
@@ -157,9 +157,8 @@ start_fetcher(Claim, Entry, Owner, Fetch) ->
         try
             Started = erlang:monotonic_time(millisecond),
             Result = bounded(Fetch),
-            Fast = albedo_clock:delay(?FAST_FAILURE_MS),
             Ttl = case erlang:monotonic_time(millisecond) - Started of
-                Took when Took < Fast -> ?FAST_FAILED_TTL_MS;
+                Took when Took < ?FAST_FAILURE_MS -> ?FAST_FAILED_TTL_MS;
                 _ -> ?FAILED_TTL_MS
             end,
             case Result of
@@ -185,7 +184,7 @@ bounded(Fetch) ->
     receive
         {'DOWN', Monitor, process, Worker, {fetched, Result}} -> Result;
         {'DOWN', Monitor, process, Worker, _} -> crashed
-    after albedo_clock:delay(?FETCH_LIMIT_MS) ->
+    after ?FETCH_LIMIT_MS ->
         exit(Worker, kill),
         {error, <<"the model list fetch timed out">>}
     end.

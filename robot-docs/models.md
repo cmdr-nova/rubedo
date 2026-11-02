@@ -120,7 +120,7 @@ A catalog's `list` answers `Unlisted` (not its provider), `Local(ids)` (ids it a
 - A failed fetch keeps the saved list; `fetch` returns an error rather than a fallback, so a transient failure never replaces what was saved.
 - `/reload models` refetches the list of every saved profile, each list once, plus the files a catalog's `reload` keeps (the models.dev download), and reports one outcome per catalog. A catalog no profile uses is not reported.
 
-Claude, Codex and Antigravity also keep model facts (limits, efforts, labels) in their own files for lookups; their `fetch` rewrites that file, and Antigravity still refreshes its file on the request path, since requests need its labels. Every period here is divided by `ALBEDO_TEST_TIME_SCALE`.
+Claude, Codex and Antigravity also keep model facts (limits, efforts, labels) in their own files for lookups; their `fetch` rewrites that file, and Antigravity still refreshes its file on the request path, since requests need its labels. Every period here except the fetch's 55s limit and its one-second fast-failure threshold, which measure the endpoint's network time, is divided by `ALBEDO_TEST_TIME_SCALE`.
 
 ## codex models
 
