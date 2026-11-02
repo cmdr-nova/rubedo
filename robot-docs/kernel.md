@@ -608,8 +608,10 @@ a bare `{"ack": m}`. `ack` is cumulative: everything up to it arrived.
   sent, the job groups it owns, rewritten as they change, and the `$ALBEDO_HOME`
   of the daemon that booted it), `kernel_outbox` keyed (session, kernel, seq), bounded at 2048 frames /
   64 MiB per kernel, and `kernel_calls`. the port owner persists each frame
-  before writing it, deletes what the kernel acknowledges, and acknowledges
-  kernel frames within 100 ms. its own last-seen seq lives in memory: after a
+  before writing it, and acknowledges kernel frames within 100 ms. what the
+  kernel acknowledges is deleted in the commit that saves the next frame (or
+  reply), not in a commit of its own: a frame kept past its ack is only
+  resent on the next attach, and the kernel drops frames it has seen. its own last-seen seq lives in memory: after a
   daemon restart it accepts everything the kernel resends, and the dedupe
   rules below make that safe.
 
