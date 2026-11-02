@@ -242,7 +242,7 @@ client watches its stream, a background job is live, or one of its children
 works — runs a turn, or sits between turns on a job of its own, or has a child
 that works: that child's report will wake it, and its prompt cache may be kept
 warm meanwhile (robot-docs/cache-warming.md). Unloading saves the kernel's
-variables like a release. The next request loads it again.
+variables like a release, and refuses when that save fails or misses names. The next request loads it again.
 
 Listing sessions reads loaded sessions' summaries but does not count as
 attention, so an open session list never keeps a kernel alive.

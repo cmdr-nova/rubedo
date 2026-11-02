@@ -62,6 +62,10 @@ class IdleReapTests(unittest.TestCase):
                         "print('handles', reap_helper.VALUE, codec.dumps([1]), "
                         "done.exit_code, done.command, type(done).__name__)"
                     )
+                if prompt.startswith("keep a generator"):
+                    return python("pending = (i for i in range(3))\nplain = 42")
+                if prompt.startswith("advance the generator"):
+                    return python("print('advanced', next(pending), plain)")
                 if prompt.startswith("remember"):
                     return python("answer = 7\nrows = [1, 2, 3]")
                 if prompt.startswith("recall"):
@@ -184,6 +188,49 @@ class IdleReapTests(unittest.TestCase):
                 "recalled 7 [1, 2, 3]" in item.get("output", "")
                 for item in self.provider.requests[-1]["request"]["input"]
             )
+        )
+
+    @exclusive
+    def test_reattached_kernel_holding_an_unsaved_value_is_kept(self):
+        app = self.app
+        app.restart(
+            prepare=lambda a: a.env.update(
+                ALBEDO_IDLE_SECONDS="600", ALBEDO_TEST_TIME_SCALE="1"
+            )
+        )
+        session = app.session()
+        self.turn(session, "keep a generator")
+        with sqlite3.connect(app.home / "albedo.sqlite") as database:
+            (kernel,) = database.execute(
+                "SELECT pid FROM kernel_links WHERE session=?", (session,)
+            ).fetchone()
+        saved = app.home / "kernels" / f"{session}.state"
+        app.restart(
+            crash=True,
+            prepare=lambda a: a.env.update(
+                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS), ALBEDO_TEST_TIME_SCALE="100"
+            ),
+        )
+        # The sweep saves what it can; the generator cannot be pickled, so
+        # stopping the kernel would lose it.
+        deadline = time.monotonic() + IDLE_SECONDS * 5
+        while time.monotonic() < deadline and not saved.exists():
+            time.sleep(0.1)
+        self.assertTrue(saved.exists(), "the idle sweep never saved the kernel")
+        # A later sweep saving again shows the kernel was kept for it.
+        first = saved.stat().st_mtime_ns
+        deadline = time.monotonic() + IDLE_SECONDS * 5
+        while time.monotonic() < deadline and saved.stat().st_mtime_ns == first:
+            time.sleep(0.1)
+        self.assertTrue(alive(kernel), "a kernel with an unsaved value was stopped")
+        self.assertNotEqual(saved.stat().st_mtime_ns, first, "no later sweep saved")
+        self.turn(session, "advance the generator")
+        self.assertTrue(
+            any(
+                "advanced 0 42" in item.get("output", "")
+                for item in self.provider.requests[-1]["request"]["input"]
+            ),
+            self.provider.requests[-1]["request"]["input"],
         )
 
     def test_blocked_sweep_admits_one_worker_and_continues_after_owner_death(self):

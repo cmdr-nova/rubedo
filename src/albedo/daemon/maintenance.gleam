@@ -114,7 +114,10 @@ fn release_idle(
     case list.key_find(workers, victim.pid) {
       Ok(worker) -> {
         let _ =
-          actor_call.try_call(worker, waiting: 40_000, sending: session.Release)
+          actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
+            _,
+            automatic: True,
+          ))
         Nil
       }
       Error(_) -> Nil
@@ -169,7 +172,8 @@ fn unload_quiet(
 }
 
 /// Save and stop kernels no session actor is loaded for, once their session's
-/// last turn is older than the idle limit and no job or cell runs in them.
+/// last turn is older than the idle limit and no job or cell runs in them,
+/// keeping one whose save missed names as an owned release would.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
@@ -187,9 +191,10 @@ fn release_unowned(activity: List(#(String, Int)), sweep: Sweep) -> Nil {
       && sweep.now_seconds * 1000 - last >= idle_ms
     {
       True -> {
-        case session_namespace.save_state(sweep.home, id, kernel) {
-          Ok(_) -> runtime.forget_session(sweep.host, id)
-          Error(_) -> Nil
+        let saved = session_namespace.save_state(sweep.home, id, kernel)
+        case session_namespace.may_release(saved, automatic: True) {
+          True -> runtime.forget_session(sweep.host, id)
+          False -> Nil
         }
       }
       False -> Nil

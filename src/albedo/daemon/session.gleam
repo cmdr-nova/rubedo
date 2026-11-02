@@ -344,9 +344,15 @@ pub type Message {
   Finished(String, Result(Nil, String))
   Down(process.Down)
   Idle(Subject(Report))
-  Release(Subject(Bool))
+  /// Automatic releases (the sweep's) keep a kernel whose save missed names.
+  Release(Subject(Bool), automatic: Bool)
   ReleaseResting
-  Released(runtime.Session, Result(python.Saved, String), Option(Subject(Bool)))
+  Released(
+    runtime.Session,
+    Result(python.Saved, String),
+    Option(Subject(Bool)),
+    automatic: Bool,
+  )
   Deleted(Result(Nil, String), Subject(Result(Nil, String)))
   ExpireState(Subject(Bool))
   EvictHistory(Subject(Bool))
@@ -921,7 +927,7 @@ pub fn report(session: Session) -> Report {
 
 /// Release the kernel if nothing is attached or running. True when one was released.
 pub fn release(session: Session) -> Bool {
-  actor.call(session, 40_000, Release)
+  actor.call(session, 40_000, Release(_, automatic: False))
 }
 
 /// Delete the saved variables unless a kernel, turn or boot uses them now.
@@ -1598,7 +1604,7 @@ fn handle(
         True ->
           case restable(state, id, token), state.kernel {
             True, Some(kernel) ->
-              actor.continue(release_kernel(state, kernel, None))
+              actor.continue(release_kernel(state, kernel, None, True))
             // Work still running, a watcher, or a transition: look again.
             _, _ -> {
               rest_later(state.self, id, token)
@@ -1610,7 +1616,7 @@ fn handle(
       case token == state.rest_token {
         // A turn, a cell or a job ending since armed a newer timer.
         False -> actor.continue(state)
-        True -> begin_release(state, None)
+        True -> begin_release(state, None, True)
       }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
@@ -2474,45 +2480,42 @@ fn handle(
         }
         _, _ -> answer(state, reply, False)
       }
-    Release(reply) -> begin_release(state, Some(reply))
-    ReleaseResting -> begin_release(state, None)
-    Released(_, Error(_), reply) -> {
+    Release(reply, automatic) -> begin_release(state, Some(reply), automatic)
+    ReleaseResting -> begin_release(state, None, True)
+    Released(kernel, saved, reply, automatic) -> {
       let parked = option.unwrap(state.releasing, [])
-      list.each(parked, process.send(state.self, _))
-      release_answer(
-        session_state.State(..state, releasing: None),
-        reply,
-        False,
-      )
-    }
-    // Automatic release keeps a kernel whose namespace did not fully save.
-    Released(_, Ok(python.Saved(missed: [_, ..], ..)), None) -> {
-      let parked = option.unwrap(state.releasing, [])
-      list.each(parked, process.send(state.self, _))
-      actor.continue(session_state.State(..state, releasing: None))
-    }
-    Released(kernel, Ok(_) as saved, reply) -> {
-      let parked = option.unwrap(state.releasing, [])
-      session_namespace.forget(kernel)
-      // Reset and any subsequent Open are sent by this actor, in that order.
-      runtime.reset_session_async(state.host, state.info.id)
-      process.send(state.self, Collect)
-      list.each(parked, process.send(state.self, _))
-      release_answer(
-        session_state.State(
-          ..state,
-          kernel: None,
-          released: Some(kernel),
-          releasing: None,
-          context: session_state.unprepared(),
-        )
-          |> session_state.emit(view.note(
-            "daemon",
-            session_namespace.released_text(saved, "nothing was attached"),
-          )),
-        reply,
-        True,
-      )
+      case session_namespace.may_release(saved, automatic:) {
+        False -> {
+          list.each(parked, process.send(state.self, _))
+          release_answer(
+            session_state.State(..state, releasing: None),
+            reply,
+            False,
+          )
+        }
+        True -> {
+          session_namespace.forget(kernel)
+          // Reset and any subsequent Open are sent by this actor, in that order.
+          runtime.reset_session_async(state.host, state.info.id)
+          process.send(state.self, Collect)
+          list.each(parked, process.send(state.self, _))
+          release_answer(
+            session_state.State(
+              ..state,
+              kernel: None,
+              released: Some(kernel),
+              releasing: None,
+              context: session_state.unprepared(),
+            )
+              |> session_state.emit(view.note(
+                "daemon",
+                session_namespace.released_text(saved, "nothing was attached"),
+              )),
+            reply,
+            True,
+          )
+        }
+      }
     }
     EvictHistory(reply) ->
       case turn.running(state.activity) {
@@ -2869,11 +2872,19 @@ fn finish_idle_work(
     Unload(reply) ->
       case children_busy || occupied(state) || state.watchers != [] {
         True -> answer(state, reply, False)
-        False -> {
-          close_idle(state)
-          process.send(reply, True)
-          actor.stop()
-        }
+        // Unloading is automatic: it keeps a kernel an idle release would.
+        False ->
+          case
+            save_on_close(state)
+            |> option.map(session_namespace.may_release(_, automatic: True))
+          {
+            Some(False) -> answer(state, reply, False)
+            _ -> {
+              forget(state)
+              process.send(reply, True)
+              actor.stop()
+            }
+          }
       }
     StartSummary(checkpoint, instructions, out, ack) ->
       case children_busy || occupied(state) {
@@ -2944,20 +2955,18 @@ fn occupied(state: State) -> Bool {
 /// Stop an idle session, keeping its kernel's variables first: a clean stop is
 /// the other moment they are worth saving.
 fn close_idle(state: State) -> Nil {
-  case state.kernel {
-    Some(kernel) -> {
-      let _ =
-        session_namespace.save_state_within(
-          state.home,
-          state.info.id,
-          kernel,
-          session_namespace.close_state_timeout,
-        )
-      Nil
-    }
-    None -> Nil
-  }
+  let _ = save_on_close(state)
   forget(state)
+}
+
+/// The save of the kernel's variables before the session stops, if it has one.
+fn save_on_close(state: State) -> Option(Result(python.Saved, String)) {
+  option.map(state.kernel, session_namespace.save_state_within(
+    state.home,
+    state.info.id,
+    _,
+    session_namespace.close_state_timeout,
+  ))
 }
 
 /// Wake every stream watching this stopping session, so each ends now rather
@@ -5145,7 +5154,7 @@ fn read_only(message: Message) -> Bool {
     | FlushShell
     | ReadCapture(_)
     | CaptureIn(_, _)
-    | Released(_, _, _)
+    | Released(..)
     | Deleted(_, _)
     | ChildrenObserved(_, _)
     | WorkspaceReset(_, _)
@@ -5398,13 +5407,14 @@ fn release_answer(
 fn begin_release(
   state: State,
   reply: Option(Subject(Bool)),
+  automatic: Bool,
 ) -> actor.Next(State, Message) {
   let settled = !uses_kernel_transition(state) && state.booting == None
   case state.kernel, turn.running(state.activity) {
     // Only published facts: unknown work retains the kernel without calling its owner.
     Some(kernel), None ->
       case settled && runtime.live_work(kernel) == Ok(0) {
-        True -> actor.continue(release_kernel(state, kernel, reply))
+        True -> actor.continue(release_kernel(state, kernel, reply, automatic))
         False -> release_answer(state, reply, False)
       }
     // A resting session that never opened a kernel still drops the request
@@ -5422,6 +5432,7 @@ fn release_kernel(
   state: State,
   kernel: runtime.Session,
   reply: Option(Subject(Bool)),
+  automatic: Bool,
 ) -> State {
   let #(home, id, self) = #(state.home, state.info.id, state.self)
   let _ =
@@ -5434,6 +5445,7 @@ fn release_kernel(
             session_namespace.save_state(home, id, kernel)
           }),
           reply,
+          automatic,
         ),
       )
     })

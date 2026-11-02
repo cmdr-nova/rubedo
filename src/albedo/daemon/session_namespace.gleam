@@ -245,6 +245,19 @@ pub fn save_state_within(
   }
 }
 
+/// Whether the kernel may stop after this save. A failed save keeps it; one
+/// that missed names keeps it unless a person asked for the release.
+pub fn may_release(
+  saved: Result(python.Saved, String),
+  automatic automatic: Bool,
+) -> Bool {
+  case saved, automatic {
+    Error(_), _ -> False
+    Ok(python.Saved(missed: [_, ..], ..)), True -> False
+    Ok(_), _ -> True
+  }
+}
+
 fn names(values: List(String)) -> String {
   string.join(list.take(values, 40), ", ")
 }
