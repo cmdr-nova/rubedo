@@ -207,7 +207,7 @@ pub fn start_with_config(
       startup.measure("open connections", fn() {
         store.start(
           database,
-          "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
+          "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
         )
       })
       |> result.map_error(fn(error) {

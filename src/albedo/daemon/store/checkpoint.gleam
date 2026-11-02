@@ -31,9 +31,7 @@ type State {
   State(
     db: sqlight.Connection,
     self: Subject(Message),
-    wal: String,
     shm: String,
-    synced: Int,
     seen: Int,
     changed_at: Int,
   )
@@ -48,23 +46,20 @@ type Progress {
 @external(erlang, "albedo_wal", "progress")
 fn read_progress(shm: String) -> Result(#(Int, Int, Int, Int), Nil)
 
-@external(erlang, "albedo_wal", "sync")
-fn sync(wal: String) -> Result(Nil, String)
-
 fn progress(shm: String) -> Result(Progress, Nil) {
   use #(change, frames, backfilled, page) <- result.map(read_progress(shm))
   Progress(change, frames, backfilled, page)
 }
 
 /// `uri` opens the database; `path` is its file, beside which SQLite keeps
-/// the `-wal` and `-shm` files.
+/// the `-shm` wal-index.
 pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
     use db <- result.try(sqlight.open(uri) |> result.map_error(string.inspect))
     case
       sqlight.exec(
-        "PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0; PRAGMA cache_size=-128",
+        "PRAGMA synchronous=FULL; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=0; PRAGMA cache_size=-128",
         db,
       )
     {
@@ -74,7 +69,7 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
       }
       Ok(_) -> {
         let _ = clock.send_after(self, tick_ms, Tick)
-        let state = State(db, self, path <> "-wal", path <> "-shm", -1, -1, 0)
+        let state = State(db, self, path <> "-shm", -1, 0)
         Ok(
           actor.initialised(state)
           |> actor.selecting(
@@ -114,10 +109,9 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   |> result.map_error(string.inspect)
 }
 
-/// Every tick syncs the WAL if a commit landed since the last sync, so a
-/// commit is as durable as when every tick backfilled; it backfills only
-/// once enough WAL waits or the writer has gone quiet. An unreadable
-/// wal-index falls back to backfilling every tick.
+/// Backfills once enough WAL waits or the writer has gone quiet. Every
+/// commit already synced the WAL, so waiting costs no durability. An
+/// unreadable wal-index falls back to backfilling every tick.
 fn tick(state: State) -> State {
   case progress(state.shm) {
     Error(Nil) -> {
@@ -136,17 +130,11 @@ fn tick(state: State) -> State {
         && {
           waiting * now.page >= backfill_bytes || at - changed_at >= quiet_ms
         }
-      case due, now.change == state.synced {
-        // The checkpoint syncs the WAL before it backfills.
-        True, _ -> backfill(state.db)
-        False, True -> Nil
-        False, False ->
-          case sync(state.wal) {
-            Ok(Nil) -> Nil
-            Error(error) -> io.println_error("store: wal sync: " <> error)
-          }
+      case due {
+        True -> backfill(state.db)
+        False -> Nil
       }
-      State(..state, synced: now.change, seen: now.change, changed_at:)
+      State(..state, seen: now.change, changed_at:)
     }
   }
 }

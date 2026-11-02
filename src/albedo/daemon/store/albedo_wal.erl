@@ -1,6 +1,6 @@
-%% WAL progress from SQLite's wal-index header, and a sync of the WAL file.
+%% WAL progress from SQLite's wal-index header.
 -module(albedo_wal).
--export([progress/1, sync/1]).
+-export([progress/1]).
 
 %% {Change, MxFrame, Backfilled, PageSize} from the first wal-index header
 %% copy (iChange at 8, szPage at 14, mxFrame at 16) and the checkpoint info
@@ -23,16 +23,3 @@ progress(Shm) ->
 %% szPage stores 65536 as 1.
 page_bytes(1) -> 65536;
 page_bytes(Page) -> Page.
-
-sync(Wal) ->
-    case file:open(Wal, [read, raw]) of
-        {ok, Fd} ->
-            Result = file:sync(Fd),
-            _ = file:close(Fd),
-            case Result of
-                ok -> {ok, nil};
-                {error, Reason} -> {error, iolist_to_binary(io_lib:format("~p", [Reason]))}
-            end;
-        {error, enoent} -> {ok, nil};
-        {error, Reason} -> {error, iolist_to_binary(io_lib:format("~p", [Reason]))}
-    end.
