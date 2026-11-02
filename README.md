@@ -98,6 +98,10 @@ The web client is a canvas of chat windows on a desktop and one chat at a
 time on a phone. It lives in `web/` (Svelte). The Nix package includes it, so
 `albedo web` works straight away:
 
+![the web client's canvas: chats, a review with notes tied to its lines, a terminal and an artifact](docs/web-canvas.png)
+
+![the web client tiled: three windows side by side](docs/web-tiling.png)
+
 ```sh
 nix run . -- web           # serves on 127.0.0.1:4317 and opens the browser
 albedo web --port 0 --no-open
