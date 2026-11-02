@@ -69,5 +69,5 @@ stop_json() ->
 
 execute(Kernel, Id, Code) ->
     Data = iolist_to_binary(json:encode(#{type => <<"execute">>, id => Id, code => Code})),
-    {ok, Reply} = albedo_python:execute(Kernel, Id, Data, 5000),
+    {ok, Reply} = albedo_python:execute(Kernel, Id, Data, 5000, none),
     json:decode(Reply).
