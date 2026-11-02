@@ -3,6 +3,7 @@ package webui
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
@@ -556,5 +557,53 @@ func TestAPublishedOriginIsAnsweredAndAccepted(t *testing.T) {
 	server.ServeHTTP(response, unpublishedHost)
 	if response.Code != http.StatusMisdirectedRequest {
 		t.Errorf("an unpublished name answered %d, want 421", response.Code)
+	}
+}
+
+// TestTheSignInCookieIsSecureWhenTheBrowserIsOnHTTPS pins that the cookie,
+// the persistent launch key, is marked Secure on every way an https page
+// reaches this plain-http listener, so a later http request to that name
+// cannot carry it, and that plain-http links still get a cookie they keep.
+func TestTheSignInCookieIsSecureWhenTheBrowserIsOnHTTPS(t *testing.T) {
+	for _, test := range []struct {
+		name, public, host, forwardedProto string
+		servedTLS, secure                  bool
+	}{
+		{name: "loopback http", host: "127.0.0.1:4317"},
+		{name: "public https url", public: "https://albedo.example", host: "albedo.example", secure: true},
+		{name: "tailnet https", public: "https://caladon.tail1234.ts.net", host: "caladon.tail1234.ts.net", secure: true},
+		{name: "tls terminator forwarding its own address", public: "https://albedo.example", host: "127.0.0.1:4317", forwardedProto: "https", secure: true},
+		{name: "direct http link beside a public https url", public: "https://albedo.example", host: "10.0.0.5:4317"},
+		{name: "public http url", public: "http://albedo.example:8080", host: "albedo.example:8080", forwardedProto: "https"},
+		{name: "tls served directly", host: "127.0.0.1:4317", servedTLS: true, secure: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, _ := newServer(t, func(http.ResponseWriter, *http.Request) {})
+			server.Answer("10.0.0.5")
+			if test.public != "" {
+				public, err := ParseOrigin(test.public)
+				if err != nil {
+					t.Fatal(err)
+				}
+				server.Publish(public)
+			}
+			signIn := request(http.MethodGet, "/?key="+server.key, "")
+			signIn.Host = test.host
+			if test.forwardedProto != "" {
+				signIn.Header.Set("X-Forwarded-Proto", test.forwardedProto)
+			}
+			if test.servedTLS {
+				signIn.TLS = &tls.ConnectionState{}
+			}
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, signIn)
+			cookies := response.Result().Cookies()
+			if response.Code != http.StatusSeeOther || len(cookies) != 1 {
+				t.Fatalf("sign-in answered %d with %v", response.Code, response.Header().Values("Set-Cookie"))
+			}
+			if cookies[0].Secure != test.secure {
+				t.Errorf("Set-Cookie: %s, want Secure %t", response.Header().Get("Set-Cookie"), test.secure)
+			}
+		})
 	}
 }

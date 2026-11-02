@@ -149,7 +149,9 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 	}
 	// The key outlives restarts, so the cookie outlives the browser session:
 	// 400 days is the longest a browser keeps one. --new-link revokes it.
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// Secure over https, so a plain-http request to the same name never
+	// carries it; a browser refuses a Secure cookie from a plain-http page.
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

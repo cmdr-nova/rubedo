@@ -65,6 +65,24 @@ func (s *Access) ownOrigin(origin, host string) bool {
 	return SameOrigin(parsed, request) || SameOrigin(parsed, s.public)
 }
 
+// secure reports whether the browser reached r over https: TLS served here, or
+// the published https origin through a proxy that terminates TLS, which
+// forwards that origin's name as Host or says so in X-Forwarded-Proto. A
+// direct plain-http link keeps a cookie it can store.
+func (s *Access) secure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if s.public == nil || s.public.Scheme != "https" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	return strings.EqualFold(strings.Trim(host, "[]"), s.public.Hostname()) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 // allowed refuses other names that resolve here (DNS rebinding).
 func (s *Access) allowed(hostport string) bool {
 	host, _, err := net.SplitHostPort(hostport)
