@@ -10,12 +10,14 @@ import albedo/clock
 import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/session_provider
+import albedo/harness/model_lists
 import albedo/harness/runtime
 import albedo/text_scalars
 import gleam/dict
 import gleam/erlang/process
 import gleam/int
 import gleam/list
+import gleam/option.{type Option}
 import gleam/result
 import gleam/string
 
@@ -23,12 +25,41 @@ import gleam/string
 pub type Choice =
   Result(#(configuration.Provider, String), String)
 
+/// One lookup's view: every profile's endpoint, read once, and the time by
+/// which every list it asks for must have answered.
+type Lookup {
+  Lookup(
+    host: runtime.Runtime,
+    endpoints: dict.Dict(String, Option(String)),
+    deadline: Int,
+  )
+}
+
+/// A lookup waits for lists at most one first fetch from its start, however
+/// many profiles it asks and however late each ask begins.
+fn lookup(host: runtime.Runtime, home: String) -> Lookup {
+  Lookup(
+    host,
+    session_provider.profile_endpoints(home),
+    clock.monotonic_ms() + model_lists.first_wait_ms(),
+  )
+}
+
 /// `requested` is "provider/model", a bare model, or "" for the parent's. A
 /// bare model stays on the parent's provider when it lists it, and otherwise
 /// moves to the one other provider that does. Other profiles are listed only
 /// when the parent's provider may not list it (see `moved`).
 pub fn resolve(
   host: runtime.Runtime,
+  home: String,
+  parent: conversation.Info,
+  requested: String,
+) -> Choice {
+  resolve_with(lookup(host, home), home, parent, requested)
+}
+
+fn resolve_with(
+  lookup: Lookup,
   home: String,
   parent: conversation.Info,
   requested: String,
@@ -51,7 +82,7 @@ pub fn resolve(
       case
         profile.name == parent.provider
         && model == parent.model
-        || offers(host, home, profile, model)
+        || offers(lookup, profile, model)
       {
         True -> Ok(#(profile, model))
         False -> Error("model is not available from provider " <> profile.name)
@@ -64,7 +95,7 @@ pub fn resolve(
       }
       let others =
         list.filter(profiles, fn(profile) { profile.name != current.name })
-      case moved(host, home, current, others, model) {
+      case moved(lookup, current, others, model) {
         Ok([profile]) -> Ok(#(profile, model))
         Error(Nil) | Ok([]) -> Ok(#(current, model))
         Ok(_) ->
@@ -83,8 +114,14 @@ pub fn resolve_switch(
   info: conversation.Info,
   requested: String,
 ) -> Choice {
-  use #(provider, model) <- result.try(resolve(host, home, info, requested))
-  case offers(host, home, provider, model) {
+  let lookup = lookup(host, home)
+  use #(provider, model) <- result.try(resolve_with(
+    lookup,
+    home,
+    info,
+    requested,
+  ))
+  case offers(lookup, provider, model) {
     True -> Ok(#(provider, model))
     False -> Error("model is not available from any provider")
   }
@@ -98,10 +135,12 @@ pub fn available(
   info: conversation.Info,
 ) -> List(String) {
   let profiles = configuration.providers(home) |> result.unwrap([])
+  let lookup = lookup(host, home)
   let listings =
     concurrently(
+      lookup,
       profiles,
-      fn(profile) { listed(host, home, profile) },
+      fn(profile) { listed(lookup, profile) },
       [],
       fn(_) { False },
     )
@@ -123,21 +162,23 @@ pub fn available(
 /// stalled ones cost one wait, not two. Its answer is still awaited before
 /// the others count.
 fn moved(
-  host: runtime.Runtime,
-  home: String,
+  lookup: Lookup,
   current: configuration.Provider,
   others: List(configuration.Provider),
   model: String,
 ) -> Result(List(configuration.Provider), Nil) {
-  let ask = fn(profile) { offers(host, home, profile, model) }
-  let asked = case current.model == model || ready(host, home, current) {
+  let ask = fn(profile) { offers(lookup, profile, model) }
+  let asked = case current.model == model || ready(lookup, current) {
     True ->
       case ask(current) {
         True -> [True]
-        False -> [False, ..concurrently(others, ask, False, fn(_) { False })]
+        False -> [
+          False,
+          ..concurrently(lookup, others, ask, False, fn(_) { False })
+        ]
       }
     False ->
-      concurrently([current, ..others], ask, False, fn(received) {
+      concurrently(lookup, [current, ..others], ask, False, fn(received) {
         dict.get(received, 0) == Ok(True)
       })
   }
@@ -156,15 +197,12 @@ fn moved(
   }
 }
 
-/// How long one profile's endpoint may take before it counts as offering
-/// nothing: its own fetch gives up sooner, this bounds a fetch that never does.
-const listing_timeout_ms = 15_000
-
 /// `work` on every item at once, in item order; `fallback` for one that has not
-/// answered by the deadline, or by the time the answers so far are `enough`.
-/// The answers are collected in a process of their own, so ones that land
-/// after the caller stops listening never reach its mailbox.
+/// answered by the lookup's deadline, or by the time the answers so far are
+/// `enough`. The answers are collected in a process of their own, so ones that
+/// land after the caller stops listening never reach its mailbox.
 fn concurrently(
+  lookup: Lookup,
   items: List(a),
   work: fn(a) -> b,
   fallback: b,
@@ -178,13 +216,15 @@ fn concurrently(
         process.send(answers, #(index, work(item)))
       })
     })
-    let deadline = clock.monotonic_ms() + listing_timeout_ms
     let received =
-      collect(answers, list.length(items), deadline, enough, dict.new())
+      collect(answers, list.length(items), lookup.deadline, enough, dict.new())
     process.send(reply, received)
   })
   let received =
-    process.receive(reply, listing_timeout_ms + 1000)
+    process.receive(
+      reply,
+      int.max(0, lookup.deadline - clock.monotonic_ms()) + 1000,
+    )
     |> result.unwrap(dict.new())
   list.index_map(items, fn(_, index) {
     dict.get(received, index) |> result.unwrap(fallback)
@@ -218,34 +258,40 @@ fn collect(
 }
 
 fn offers(
-  host: runtime.Runtime,
-  home: String,
+  lookup: Lookup,
   provider: configuration.Provider,
   model: String,
 ) -> Bool {
-  provider.model == model || list.contains(listed(host, home, provider), model)
+  provider.model == model || list.contains(listed(lookup, provider), model)
 }
 
 /// Whether listing `provider`'s models answers without waiting on a fetch.
-fn ready(
-  host: runtime.Runtime,
-  home: String,
-  provider: configuration.Provider,
-) -> Bool {
-  let endpoint = session_provider.profile_endpoint(home, provider.name)
-  runtime.model_names_ready(host, provider.extension, endpoint)
+fn ready(lookup: Lookup, provider: configuration.Provider) -> Bool {
+  runtime.model_names_ready(
+    lookup.host,
+    provider.extension,
+    endpoint(lookup, provider),
+  )
 }
 
-fn listed(
-  host: runtime.Runtime,
-  home: String,
-  provider: configuration.Provider,
-) -> List(String) {
-  // A generic extension (openai) serves many gateways; the profile's endpoint
-  // names which catalog provider's models it lists.
-  let endpoint = session_provider.profile_endpoint(home, provider.name)
+fn listed(lookup: Lookup, provider: configuration.Provider) -> List(String) {
   list.unique([
     provider.model,
-    ..runtime.model_names(host, provider.extension, endpoint)
+    ..runtime.model_names(
+      lookup.host,
+      provider.extension,
+      endpoint(lookup, provider),
+    )
   ])
+}
+
+/// A generic extension (openai) serves many gateways; the profile's endpoint
+/// names which catalog provider's models it lists.
+fn endpoint(
+  lookup: Lookup,
+  provider: configuration.Provider,
+) -> Option(String) {
+  dict.get(lookup.endpoints, provider.name)
+  |> option.from_result
+  |> option.flatten
 }

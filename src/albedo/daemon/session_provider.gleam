@@ -10,6 +10,7 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
 import albedo/openai_api/types as albedo_types
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -64,13 +65,24 @@ pub fn profile_endpoint(
   home: String,
   provider: String,
 ) -> option.Option(String) {
-  configuration.settings(
-    home,
-    provider,
-    decode.optional_field("baseUrl", "", decode.string, decode.success),
-  )
+  configuration.settings(home, provider, base_url())
   |> result.unwrap("")
   |> extension.clean_endpoint
+}
+
+/// `profile_endpoint` for every saved profile, by name, from one read.
+pub fn profile_endpoints(
+  home: String,
+) -> dict.Dict(String, option.Option(String)) {
+  configuration.every_settings(home, base_url())
+  |> result.unwrap(dict.new())
+  |> dict.map_values(fn(_, url) {
+    result.unwrap(url, "") |> extension.clean_endpoint
+  })
+}
+
+fn base_url() -> decode.Decoder(String) {
+  decode.optional_field("baseUrl", "", decode.string, decode.success)
 }
 
 /// The reasoning efforts a session on `provider` accepts for `model`.

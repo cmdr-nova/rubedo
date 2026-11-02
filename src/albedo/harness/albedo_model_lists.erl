@@ -7,7 +7,7 @@
 %% a failed one keeps the saved list. Every period here is divided by
 %% ALBEDO_TEST_TIME_SCALE (albedo_clock).
 
--export([ids/4, refetch/3, saved/2, ready/2]).
+-export([ids/4, refetch/3, saved/2, ready/2, first_wait/0]).
 
 -define(TABLE, albedo_model_lists).
 -define(DIR, "model-lists").
@@ -63,6 +63,9 @@ ready(Owner, Key) ->
     Entry = entry(Owner, Key),
     fresh(Entry) =/= none orelse saved_entry(Entry) =/= none.
 
+%% How long ids/4 waits on a list never fetched, in scaled milliseconds.
+first_wait() -> albedo_clock:delay(?FIRST_WAIT_MS).
+
 first(Entry, Fetcher, Fallback) ->
     Monitor = monitor(process, Fetcher),
     receive
@@ -71,7 +74,7 @@ first(Entry, Fetcher, Fallback) ->
                 {ok, {ok, Ids}} -> Ids;
                 _ -> Fallback
             end
-    after albedo_clock:delay(?FIRST_WAIT_MS) ->
+    after first_wait() ->
         demonitor(Monitor, [flush]),
         % Later callers answer from Fallback too instead of each waiting.
         remember(Entry, ?FAILED_TTL_MS, {error, <<"still fetching">>}),

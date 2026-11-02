@@ -24,6 +24,11 @@ pub fn refetch(
 @external(erlang, "albedo_model_lists", "saved")
 pub fn saved(owner: String, key: String) -> Result(List(String), Nil)
 
+/// How long `ids` waits on a first fetch, in milliseconds (8 s, scaled by
+/// ALBEDO_TEST_TIME_SCALE).
+@external(erlang, "albedo_model_lists", "first_wait")
+pub fn first_wait_ms() -> Int
+
 /// Whether `ids` answers without waiting on a first fetch: a list was saved,
 /// or a recent answer is known.
 @external(erlang, "albedo_model_lists", "ready")
