@@ -36,6 +36,14 @@
     pieced.set(text, split);
     return split;
   }
+
+  /** A system note longer than a line folds behind its first sentence. */
+  const folds = (text: string) => text.length > 160 || text.includes('\n');
+
+  function firstSentence(text: string): string {
+    const line = text.split('\n', 1)[0];
+    return line.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? line;
+  }
 </script>
 
 <script lang="ts">
@@ -611,7 +619,15 @@
             {/if}
           </p>
         {:else if group.kind === 'note'}
-          <p class="note" data-block={group.key}>{group.text}</p>
+          {@const text = group.text.trim()}
+          {#if folds(text)}
+            <details class="note" data-block={group.key}>
+              <summary>{firstSentence(text)}</summary>
+              <p>{text}</p>
+            </details>
+          {:else}
+            <p class="note" data-block={group.key}>{text}</p>
+          {/if}
         {:else if group.kind === 'failure'}
           {@const open = unfolded === group.key}
           <button class="failure" class:open data-block={group.key} aria-expanded={open} title={open ? undefined : group.detail} onclick={() => (unfolded = open ? null : group.key)}>
@@ -1174,6 +1190,22 @@
     font-size: calc(12px * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  details.note {
+    white-space: normal;
+  }
+  details.note summary {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  details.note p {
+    max-height: 40vh;
+    margin: 4px 0 0;
+    overflow: auto;
+    color: var(--faint);
+    white-space: pre-wrap;
   }
   .failure {
     display: flex;
