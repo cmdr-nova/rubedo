@@ -1248,6 +1248,7 @@ fn posted(
       fail(state, id, "the MCP server answered without a response")
     http.Refused(status), Some(id) | http.Challenged(status, _), Some(id) ->
       fail(state, id, "the MCP server answered HTTP " <> int.to_string(status))
+    http.TimedOut, Some(id) -> expire(state, id)
     http.Failed(reason), Some(id) -> fail(state, id, reason)
   }
 }
@@ -1259,6 +1260,8 @@ fn announced(state: State, outcome: http.Outcome) -> Result(State, String) {
       let assert Some(Legacy(version)) = state.era
       ready(state, Legacy(version), capabilities)
     }
+    Some(Opening(announcing: Some(_), ..)), http.TimedOut ->
+      Error("the MCP server timed out")
     Some(Opening(announcing: Some(_), ..)), http.Failed(reason) -> Error(reason)
     Some(Opening(announcing: Some(_), ..)), http.Refused(status) ->
       Error(

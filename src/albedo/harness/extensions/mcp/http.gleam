@@ -54,6 +54,7 @@ pub type Outcome {
   /// The server wants authorization: a 401, or a 403 whose
   /// `WWW-Authenticate` says `insufficient_scope`, with that header's value.
   Challenged(status: Int, challenge: String)
+  TimedOut
   Failed(reason: String)
 }
 
@@ -116,6 +117,7 @@ pub fn post(
   let deadline = clock.monotonic_ms() + clock.delay_ms(timeout)
   let exchange = Exchange(url, headers, in_session, Some(deadline), sink)
   case transport.open(url, headers, frame, timeout) {
+    Error(transport.TimedOut) -> TimedOut
     Error(error) -> Failed(describe(error))
     Ok(connection) -> {
       let read = respond(exchange, connection, id)
@@ -313,7 +315,8 @@ fn headers(
   next: fn(Int, String, Bool, String) -> Read,
 ) -> Read {
   case receive(exchange, connection) {
-    Error(reason) -> Stopped(Failed(reason))
+    Error(transport.TimedOut) -> Stopped(TimedOut)
+    Error(error) -> Stopped(Failed(describe(error)))
     Ok(transport.Data(..)) ->
       Stopped(Failed("the MCP server sent data before headers"))
     Ok(transport.Headers(status, headers, final)) -> {
@@ -389,10 +392,10 @@ fn drain(exchange: Exchange, connection: transport.Connection) -> Nil {
   }
 }
 
-fn result_read(outcome: Result(Nil, String), next: fn(Nil) -> Read) -> Read {
+fn result_read(outcome: Result(Nil, Outcome), next: fn(Nil) -> Read) -> Read {
   case outcome {
     Ok(Nil) -> next(Nil)
-    Error(reason) -> Stopped(Failed(reason))
+    Error(failure) -> Stopped(failure)
   }
 }
 
@@ -400,7 +403,7 @@ fn result_read(outcome: Result(Nil, String), next: fn(Nil) -> Read) -> Read {
 fn body(
   exchange: Exchange,
   connection: transport.Connection,
-) -> Result(Nil, String) {
+) -> Result(Nil, Outcome) {
   collect(exchange, connection, bytes_tree.new(), 0)
 }
 
@@ -409,15 +412,19 @@ fn collect(
   connection: transport.Connection,
   collected: BytesTree,
   size: Int,
-) -> Result(Nil, String) {
-  use message <- result.try(receive(exchange, connection))
+) -> Result(Nil, Outcome) {
+  use message <- result.try(case receive(exchange, connection) {
+    Ok(message) -> Ok(message)
+    Error(transport.TimedOut) -> Error(TimedOut)
+    Error(error) -> Error(Failed(describe(error)))
+  })
   case message {
-    transport.Headers(..) -> Error("the MCP server sent headers twice")
+    transport.Headers(..) -> Error(Failed("the MCP server sent headers twice"))
     transport.Data(bytes, final) -> {
       let size = size + bit_array.byte_size(bytes)
       let collected = bytes_tree.append(collected, bytes)
       case size > max_message_bytes, final {
-        True, _ -> Error("the MCP response is too large")
+        True, _ -> Error(Failed("the MCP response is too large"))
         False, False -> collect(exchange, connection, collected, size)
         False, True ->
           case bit_array.to_string(bytes_tree.to_bit_array(collected)) {
@@ -426,7 +433,7 @@ fn collect(
               let _ = deliver(exchange.sink, text, None)
               Ok(Nil)
             }
-            Error(Nil) -> Error("the MCP response is not UTF-8")
+            Error(Nil) -> Error(Failed("the MCP response is not UTF-8"))
           }
       }
     }
@@ -442,10 +449,11 @@ fn events(
   count: Int,
 ) -> Read {
   case receive(exchange, connection) {
-    Error(reason) -> {
+    Error(transport.TimedOut) -> Stopped(TimedOut)
+    Error(error) -> {
       let now = clock.monotonic_ms()
       case exchange.deadline {
-        Some(deadline) if deadline <= now -> Stopped(Failed(reason))
+        Some(deadline) if deadline <= now -> Stopped(Failed(describe(error)))
         _ -> Ended(progress(parser, count))
       }
     }
@@ -506,12 +514,11 @@ fn deliver(sink: Sink, text: String, id: Option(Int)) -> Bool {
 fn receive(
   exchange: Exchange,
   connection: transport.Connection,
-) -> Result(transport.Message, String) {
+) -> Result(transport.Message, transport.Error) {
   case exchange.deadline {
     Some(deadline) -> transport.receive_until(connection, deadline)
     None -> transport.receive(connection)
   }
-  |> result.map_error(describe)
 }
 
 /// The headers a GET for a stream carries: those of the connection's POSTs
