@@ -1087,16 +1087,30 @@ class Albedo:
 
     def cleanup(self):
         failures = []
-        for session in self._sessions:
-            try:
-                outcome = self.delete_tree(session)
-                if outcome and outcome["state"] != "complete":
-                    raise AssertionError(f"fixture deletion incomplete: {outcome}")
-            except Exception as failure:
-                failures.append(failure)
+
+        def delete(roots):
+            for session in roots:
+                try:
+                    outcome = self.delete_tree(session)
+                    if outcome and outcome["state"] != "complete":
+                        raise AssertionError(f"fixture deletion incomplete: {outcome}")
+                except Exception as failure:
+                    failures.append(failure)
+
+        delete(self._sessions)
+        # Peers its sessions started are roots of their own in its workspace.
+        try:
+            delete(self._workspace_roots())
+        except Exception as failure:
+            failures.append(failure)
         if failures:
             raise ExceptionGroup("session teardown failed", failures)
         shutil.rmtree(self.workspace, ignore_errors=True)
+
+    def _workspace_roots(self):
+        query = urllib.parse.urlencode({"workspace": str(self.workspace), "limit": 100})
+        with self.api(f"/sessions?{query}") as response:
+            return [item["id"] for item in json.load(response)["items"]]
 
     def __exit__(self, *_exc):
         if self._owns_provider:
