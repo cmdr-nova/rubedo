@@ -621,7 +621,17 @@ dedupe:
   goes out through the outbox); one answered already is ignored the same way;
   one an earlier daemon started without answering is answered
   `{ok: false, code: "unknown"}`, never run again. a call's row goes once the
-  kernel acknowledges its reply.
+  kernel acknowledges its reply. `cells.started` is the exception: it gets
+  no row and its reply is not saved, because the host is passed the call id
+  and answers a resend of the same id the way it answered the first (the
+  cell row keeps the id that started it) while refusing any other start, so
+  the call costs one commit instead of three. since those replies are not
+  saved, the port owner numbers on from the larger of its saved last seq and
+  the kernel's acknowledged seq after a hello.
+- a model's cell is saved in the commit that saves the execute frame that
+  runs it, never before; one that never reached the kernel (an invalid
+  timeout, a busy or lost kernel) is saved with its error when the tool call
+  settles.
 - execute, by cell id: a finished cell (the newest 16) resends its `done`; a
   queued or running one is ignored. callers must not reuse cell ids.
 - interrupt, reply, release are idempotent already. an interrupt for a cell
