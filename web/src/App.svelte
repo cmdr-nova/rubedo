@@ -9,7 +9,7 @@
   import { frameOf, paneTrail } from './lib/tiles/tree';
   import { ago, place, rank } from './lib/format';
   import { command, option, redo, shortcut, typing } from './lib/keys';
-  import Palette, { type Item } from './lib/Palette.svelte';
+  import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
   import About from './lib/About.svelte';
@@ -142,55 +142,55 @@
 
   /** `canvas`: only offered on a board with a canvas, which it works on. */
   const commands: (Omit<Item, 'kind' | 'key'> & { canvas?: boolean })[] = [
-    { label: 'new session', hint: 'S', run: () => (newOpen = true) },
-    { label: 'new terminal', hint: 'T', run: () => openTerminal() },
-    { label: 'new board', hint: 'B', run: () => boards.create() },
-    { label: 'rename board', hint: 'F2', run: () => (boards.renaming = boards.active) },
-    { label: 'next board', hint: '⇧]', run: () => boards.step(1) },
-    { label: 'previous board', hint: '⇧[', run: () => boards.step(-1) },
-    { label: 'close board tab', hint: '⇧W', run: () => boards.active && boards.close(boards.active) },
-    { label: 'delete board', run: () => boards.active && boards.delete(boards.active) },
-    { label: 'new note', hint: 'N', run: () => boards.board?.noteAt() },
-    { label: 'send all notes', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
-    { label: 'keyboard shortcuts', hint: '?', run: () => (help = 'keys') },
-    { label: 'about albedo', run: () => (help = 'about') },
-    { label: 'fit all windows', hint: '⇧1', canvas: true, run: () => boards.board?.fit() },
-    { label: 'zoom to 100%', hint: '⇧0', canvas: true, run: () => boards.board?.zoomTo(1) },
-    { label: 'zoom window in', hint: option('+'), run: () => zoomSelectedWindow(1) },
-    { label: 'zoom window out', hint: option('−'), run: () => zoomSelectedWindow(-1) },
-    { label: 'window zoom to 100%', hint: option('0'), run: () => zoomSelectedWindow(0) },
+    { category: 'session', label: 'new', hint: 'S', run: () => (newOpen = true) },
+    { category: 'terminal', label: 'new', hint: 'T', run: () => openTerminal() },
+    { category: 'board', label: 'new', hint: 'B', run: () => boards.create() },
+    { category: 'board', label: 'rename', hint: 'F2', run: () => (boards.renaming = boards.active) },
+    { category: 'board', label: 'next', hint: '⇧]', run: () => boards.step(1) },
+    { category: 'board', label: 'previous', hint: '⇧[', run: () => boards.step(-1) },
+    { category: 'board', label: 'close tab', hint: '⇧W', run: () => boards.active && boards.close(boards.active) },
+    { category: 'board', label: 'delete', run: () => boards.active && boards.delete(boards.active) },
+    { category: 'note', label: 'new', hint: 'N', run: () => boards.board?.noteAt() },
+    { category: 'note', label: 'send all', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
+    { category: 'help', label: 'keyboard shortcuts', hint: '?', run: () => (help = 'keys') },
+    { category: 'help', label: 'about albedo', run: () => (help = 'about') },
+    { category: 'canvas', label: 'fit all windows', hint: '⇧1', canvas: true, run: () => boards.board?.fit() },
+    { category: 'canvas', label: 'zoom to 100%', hint: '⇧0', canvas: true, run: () => boards.board?.zoomTo(1) },
+    { category: 'window', label: 'zoom in', hint: option('+'), run: () => zoomSelectedWindow(1) },
+    { category: 'window', label: 'zoom out', hint: option('−'), run: () => zoomSelectedWindow(-1) },
+    { category: 'window', label: 'zoom to 100%', hint: option('0'), run: () => zoomSelectedWindow(0) },
     ...(Object.entries(ARROWS) as [Direction, string][]).flatMap(([toward, arrow]) => [
-      { label: `move pane ${toward}`, hint: option(`⇧${arrow}`), detail: 'past its neighbour, into tabs or a split, out at an edge', run: () => moveSelected(toward) },
-      { label: `swap window ${toward}`, hint: option(`⌃${arrow}`), detail: 'with the window that way', run: () => swapWindow(toward) },
+      { category: 'pane', label: `move ${toward}`, hint: option(`⇧${arrow}`), detail: 'past its neighbour, into tabs or a split, out at an edge', run: () => moveSelected(toward) },
+      { category: 'window', label: `swap ${toward}`, hint: option(`⌃${arrow}`), detail: 'with the window that way', run: () => swapWindow(toward) },
     ]),
-    { label: 'pick a window by letter', hint: option('/'), detail: 'a letter swaps it with this one, ⇧ letter joins it as a tab', run: () => startPick() },
-    { label: 'preselect where the next window goes', hint: option('P'), detail: 'then an arrow: that side of this pane', run: () => arm() },
-    { label: 'clear the preselection', hint: 'Esc', run: () => boards.board && (boards.board.presel = null) },
-    { label: 'focus pane', hint: option('F'), detail: 'it fills the board for now; the rest waits behind it', run: () => toggleExpanded() },
-    { label: 'unfocus', hint: 'Esc', detail: 'back to the whole board', run: () => boards.board?.collapse() },
-    { label: 'make section', hint: option('G'), detail: `of what is ${command}-clicked: title bars, section headers, a canvas`, run: () => makeSection() },
-    { label: 'undo layout change', hint: shortcut('Z'), run: () => boards.board?.undo() },
-    { label: 'redo layout change', hint: redo, run: () => boards.board?.redo() },
-    { label: 'next window', run: () => boards.board?.step(1) },
-    { label: 'previous window', run: () => boards.board?.step(-1) },
-    { label: 'layout: canvas', detail: 'windows anywhere on a plane', run: () => boards.board?.setRoot('canvas') },
-    { label: 'layout: tiles', detail: 'windows side by side, filling the board', run: () => boards.board?.setRoot('split') },
-    { label: 'layout: tabs', detail: 'one window at a time', run: () => boards.board?.setRoot('tabs') },
-    { label: 'new canvas beside this window', run: () => canvasBeside() },
-    { label: 'new canvas on this canvas', detail: 'panned and zoomed on its own; windows drag in and out', canvas: true, run: () => boards.board?.addCanvasOn() },
-    { label: 'close pane', hint: 'W', detail: 'the selected window, section or canvas, with everything in it', run: () => closeSelected() },
-    { label: 'move to a new board', detail: 'what is picked, else the selected pane, with everything in it', run: () => toNewBoard() },
-    { label: 'pop out pane', detail: 'the selected window, section or canvas, into a browser window of its own; closing that puts it back', run: () => popOutSelected() },
-    { label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
-    { label: 'toggle sessions', hint: '[', run: () => (railOpen = !railOpen) },
-    { label: 'filter sessions', hint: '/', run: () => focusFilter() },
-    { label: 'refresh sessions', hint: 'R', run: () => sessions.refresh() },
-    { label: 'settings', hint: shortcut(','), run: () => (settingsOpen = true) },
-    { label: 'theme: follow the system', run: () => (prefs.theme = 'system') },
-    { label: 'theme: light', run: () => (prefs.theme = 'light') },
-    { label: 'theme: dark', run: () => (prefs.theme = 'dark') },
-    { label: 'open an artifact…', hint: 'A', run: () => (gallery = 'open') },
-    { label: 'delete an artifact…', run: () => (gallery = 'delete') },
+    { category: 'window', label: 'pick by letter', hint: option('/'), detail: 'a letter swaps it with this one, ⇧ letter joins it as a tab', run: () => startPick() },
+    { category: 'layout', label: 'preselect where the next window goes', hint: option('P'), detail: 'then an arrow: that side of this pane', run: () => arm() },
+    { category: 'layout', label: 'clear the preselection', hint: 'Esc', run: () => boards.board && (boards.board.presel = null) },
+    { category: 'pane', label: 'focus', hint: option('F'), detail: 'it fills the board for now; the rest waits behind it', run: () => toggleExpanded() },
+    { category: 'pane', label: 'unfocus', hint: 'Esc', detail: 'back to the whole board', run: () => boards.board?.collapse() },
+    { category: 'layout', label: 'make section', hint: option('G'), detail: `of what is ${command}-clicked: title bars, section headers, a canvas`, run: () => makeSection() },
+    { category: 'layout', label: 'undo', hint: shortcut('Z'), run: () => boards.board?.undo() },
+    { category: 'layout', label: 'redo', hint: redo, run: () => boards.board?.redo() },
+    { category: 'window', label: 'next', run: () => boards.board?.step(1) },
+    { category: 'window', label: 'previous', run: () => boards.board?.step(-1) },
+    { category: 'layout', label: 'canvas', detail: 'windows anywhere on a plane', run: () => boards.board?.setRoot('canvas') },
+    { category: 'layout', label: 'tiles', detail: 'windows side by side, filling the board', run: () => boards.board?.setRoot('split') },
+    { category: 'layout', label: 'tabs', detail: 'one window at a time', run: () => boards.board?.setRoot('tabs') },
+    { category: 'canvas', label: 'new beside this window', run: () => canvasBeside() },
+    { category: 'canvas', label: 'new on this canvas', detail: 'panned and zoomed on its own; windows drag in and out', canvas: true, run: () => boards.board?.addCanvasOn() },
+    { category: 'pane', label: 'close', hint: 'W', detail: 'the selected window, section or canvas, with everything in it', run: () => closeSelected() },
+    { category: 'pane', label: 'move to a new board', detail: 'what is picked, else the selected pane, with everything in it', run: () => toNewBoard() },
+    { category: 'pane', label: 'pop out', detail: 'the selected window, section or canvas, into a browser window of its own; closing that puts it back', run: () => popOutSelected() },
+    { category: 'canvas', label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
+    { category: 'session', label: 'toggle sidebar', hint: '[', run: () => (railOpen = !railOpen) },
+    { category: 'session', label: 'filter', hint: '/', run: () => focusFilter() },
+    { category: 'session', label: 'refresh', hint: 'R', run: () => sessions.refresh() },
+    { category: 'settings', label: 'open', hint: shortcut(','), run: () => (settingsOpen = true) },
+    { category: 'theme', label: 'follow the system', run: () => (prefs.theme = 'system') },
+    { category: 'theme', label: 'light', run: () => (prefs.theme = 'light') },
+    { category: 'theme', label: 'dark', run: () => (prefs.theme = 'dark') },
+    { category: 'artifact', label: 'open…', hint: 'A', run: () => (gallery = 'open') },
+    { category: 'artifact', label: 'delete…', run: () => (gallery = 'delete') },
   ];
 
   /** Opens an artifact beside the chat it came from, when that chat is on the board. */
@@ -208,9 +208,10 @@
   }
 
   function artifactItems(query: string, deleting = false): Item[] {
-    return rank(shelf, query, (artifact) => [artifact.title, artifact.session_name ?? '']).map<Item>((artifact) => ({
+    return rank(shelf, query, (artifact) => [artifact.title, artifact.session_name ?? '', `artifact: ${artifact.title}`], true).map<Item>((artifact) => ({
       key: `artifact:${artifact.id}`,
       kind: 'artifact',
+      category: 'artifact',
       label: deleting ? `delete “${artifact.title}”` : artifact.title,
       detail: [
         artifact.versions > 1 ? `v${artifact.version}` : '',
@@ -227,19 +228,21 @@
     const found = rank(
       sessions.list.filter((session) => !session.preferences.archived),
       query,
-      (session) => [session.name, place(session.workspace)],
+      (session) => [session.name, place(session.workspace), `session: ${session.name}`],
+      true,
     )
       .slice(0, 60)
       .map<Item>((session) => ({
         key: session.id,
         kind: 'session',
+        category: 'session',
         label: session.name || 'untitled session',
         detail: `${place(session.workspace)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
-    const reopen = boards.closed.map((entry) => ({ label: `open board: ${entry.name}`, run: () => boards.show(entry.id) }));
+    const reopen = boards.closed.map((entry) => ({ category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
-    const actions = rank([...offered, ...reopen], query, (command) => command.label).map<Item>((command) => ({ key: `command:${command.label}`, kind: 'command', ...command }));
+    const actions = rank([...offered, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
     return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
   }
 

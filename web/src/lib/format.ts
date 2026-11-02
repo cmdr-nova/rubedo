@@ -85,7 +85,26 @@ function prefixLength(text: string[], query: string[], at = 0): number {
   return n;
 }
 
-function matchWord(word: string, rawField: string): Match | null {
+function typoPrefixDistance(query: string[], text: string[], limit: number): number {
+  if (query.length - text.length > limit) return limit + 1;
+  text = text.slice(0, query.length + limit);
+  let previous = Array.from({ length: text.length + 1 }, (_, i) => i);
+  let before = previous;
+  for (let i = 1; i <= query.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= text.length; j++) {
+      row[j] = Math.min(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + Number(query[i - 1] !== text[j - 1]));
+      if (i > 1 && j > 1 && query[i - 1] === text[j - 2] && query[i - 2] === text[j - 1]) {
+        row[j] = Math.min(row[j], before[j - 2] + 1);
+      }
+    }
+    before = previous;
+    previous = row;
+  }
+  return Math.min(...previous.slice(Math.max(0, query.length - limit)));
+}
+
+function matchWord(word: string, rawField: string, typos: boolean): Match | null {
   const query = Array.from(word);
   const field = lowerScalars(rawField);
   const tokens: Token[] = [];
@@ -164,6 +183,13 @@ function matchWord(word: string, rawField: string): Match | null {
       }
     }
   }
+  if (!best && typos && query.length >= 4 && query.length <= 64 && /^[\p{L}\p{N}\p{M}]+$/u.test(word)) {
+    const limit = query.length >= 6 ? 2 : 1;
+    for (const [wi, { start, text }] of tokens.entries()) {
+      const distance = typoPrefixDistance(query, text, limit);
+      if (distance <= limit) best = betterScore(best, candidate(0, 0, -distance * 10 - wi, range(start, text.length)));
+    }
+  }
   return best;
 }
 
@@ -172,22 +198,27 @@ function matchWord(word: string, rawField: string): Match | null {
  * every word must match at least one field; hits are original UTF-16 offsets in fields[0].
  */
 export function matchFields(words: string[], ...fields: string[]): Match | null {
+  return matchFieldWords(words, fields);
+}
+
+function matchFieldWords(words: string[], fields: string[], typos = false): Match | null {
   if (!words.length) return { rank: [0, 0, 0], hits: [] };
   const whole = words.join('');
-  const exactWhole = whole && fields.some((f) => whole === searchKey(f)) ? 1 : 0;
+  let wholeRank = whole && fields.some((f) => whole === searchKey(f)) ? 1 : 0;
   let tierSum = 0;
   let scoreSum = 0;
   const hitSet = new Set<number>();
   for (const word of words) {
     let best: Match | null = null;
     for (const [i, field] of fields.entries()) {
-      const m = matchWord(word, field);
+      const m = matchWord(word, field, typos);
       if (!m) continue;
       m.rank[2] -= i * 2;
       if (i !== 0) m.hits = [];
       if (!best || compareRank(m.rank, best.rank) < 0) best = m;
     }
     if (!best) return null;
+    if (best.rank[0] === 0) wholeRank = -1;
     tierSum += best.rank[0] * 4 + best.rank[1];
     scoreSum += best.rank[2];
     for (const h of best.hits) hitSet.add(h);
@@ -198,7 +229,7 @@ export function matchFields(words: string[], ...fields: string[]): Match | null 
     if (hitSet.has(i)) hits.push(offset);
     offset += ch.length;
   }
-  return { rank: [exactWhole, tierSum, scoreSum], hits };
+  return { rank: [wholeRank, tierSum, scoreSum], hits };
 }
 
 /** Splits `text` into plain and highlighted segments from matched character indices. */
@@ -227,15 +258,15 @@ export function matches(query: string, ...fields: string[]): boolean {
   return matchFields(searchWords(query), ...fields) !== null;
 }
 
-/** The entries that fit the query, best first; ties keep their order. */
-export function rank<T>(entries: T[], query: string, fields: (entry: T) => string | string[]): T[] {
+/** Best matches first; ties keep their order. Optional typo matches follow clean matches. */
+export function rank<T>(entries: T[], query: string, fields: (entry: T) => string | string[], typos = false): T[] {
   const words = searchWords(query);
   if (!words.length) return [...entries];
   return entries
     .map((entry) => {
       const f = fields(entry);
       const list = Array.isArray(f) ? f : [f];
-      return { entry, matched: matchFields(words, ...list) };
+      return { entry, matched: matchFieldWords(words, list, typos) };
     })
     .filter((item): item is { entry: T; matched: Match } => item.matched !== null)
     .sort((a, b) => compareRank(a.matched.rank, b.matched.rank))

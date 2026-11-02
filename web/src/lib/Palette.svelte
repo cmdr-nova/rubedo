@@ -2,10 +2,15 @@
   export interface Item {
     key: string;
     kind: 'command' | 'session' | 'artifact';
+    category: string;
     label: string;
     detail?: string;
     hint?: string;
     run: () => void;
+  }
+
+  export function itemLabel(item: Pick<Item, 'category' | 'label'>): string {
+    return `${item.category}: ${item.label}`;
   }
 </script>
 
@@ -78,7 +83,7 @@
           onpointermove={() => (active = index)}
           onclick={() => choose(item)}
         >
-          <span class="label">{item.label}</span>
+          <span class="label"><span class="category">{item.category}:</span> {item.label}</span>
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
           {#if item.hint}<kbd>{item.hint}</kbd>{/if}
         </button>
@@ -127,6 +132,9 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .category {
+    color: var(--accent);
   }
   .detail {
     flex: none;
