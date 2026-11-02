@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import select
 import struct
 import subprocess
@@ -21,6 +22,10 @@ import threading
 import albedo_proc
 
 CAP = 16 * 1024 * 1024
+# Each frame waits for the daemon to store it, so a frame takes everything
+# the pipe holds, up to this much: in 16 KiB reads a 16 MiB capture was a
+# thousand round trips, most of its time under load.
+FRAME = 256 * 1024
 
 
 def read_exact(size: int) -> bytes:
@@ -49,38 +54,60 @@ def packet() -> bytes | None:
 
 
 class Sanitizer:
-    """Incremental UTF-8 and ECMA-48 stripping, with constant parser state."""
+    """Incremental UTF-8 and ECMA-48 stripping, with constant parser state.
+
+    Text between control characters is copied in one slice, and a sequence
+    is skipped to its terminator by one search: a per-character loop cost
+    about 2 s of CPU for a 16 MiB capture.
+    """
+
+    PLAIN = re.compile(r"[^\x00-\x08\x0b-\x1f\x7f-\x9f]+")
+    CSI_END = re.compile(r"[\x40-\x7e]")
+    STRING_END = re.compile(r"[\x07\x9c\x1b]")
 
     def __init__(self) -> None:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.state = "text"
 
     def feed(self, data: bytes, final: bool = False) -> str:
+        text = self.decoder.decode(data, final)
         kept = []
-        for char in self.decoder.decode(data, final):
-            n = ord(char)
-            if self.state == "esc":
+        at, end = 0, len(text)
+        while at < end:
+            if self.state == "text":
+                plain = self.PLAIN.match(text, at)
+                if plain:
+                    kept.append(plain.group())
+                    at = plain.end()
+                    continue
+                char = text[at]
+                n = ord(char)
+                if char == "\x1b":
+                    self.state = "esc"
+                elif n == 0x9B:
+                    self.state = "csi"
+                elif n in (0x90, 0x98, 0x9D, 0x9E, 0x9F):
+                    self.state = "string"
+            elif self.state == "esc":
+                char = text[at]
                 self.state = (
                     "csi" if char == "[" else "string" if char in "]PX^_" else "text"
                 )
             elif self.state == "csi":
-                if 0x40 <= n <= 0x7E:
-                    self.state = "text"
+                found = self.CSI_END.search(text, at)
+                if not found:
+                    break
+                at = found.start()
+                self.state = "text"
             elif self.state == "string":
-                if char == "\x07" or n == 0x9C:
-                    self.state = "text"
-                elif char == "\x1b":
-                    self.state = "string_esc"
-            elif self.state == "string_esc":
-                self.state = "text" if char == "\\" else "string"
-            elif char == "\x1b":
-                self.state = "esc"
-            elif n == 0x9B:
-                self.state = "csi"
-            elif n in (0x90, 0x98, 0x9D, 0x9E, 0x9F):
-                self.state = "string"
-            elif char in "\n\t" or n >= 0x20 and not 0x7F <= n <= 0x9F:
-                kept.append(char)
+                found = self.STRING_END.search(text, at)
+                if not found:
+                    break
+                at = found.start()
+                self.state = "string_esc" if text[at] == "\x1b" else "text"
+            else:
+                self.state = "text" if text[at] == "\\" else "string"
+            at += 1
         return "".join(kept)
 
 
@@ -171,6 +198,19 @@ def main() -> None:
         captured = 0
         truncated = False
 
+        def drain() -> tuple[bytes, bool]:
+            """What the pipe holds now, up to FRAME, and whether output ended."""
+            data = bytearray()
+            while len(data) < FRAME:
+                try:
+                    chunk = os.read(fd, FRAME - len(data))
+                except BlockingIOError:
+                    return bytes(data), False
+                if not chunk:
+                    return bytes(data), True
+                data.extend(chunk)
+            return bytes(data), False
+
         def capture(data: bytes, final: bool = False) -> None:
             nonlocal captured, truncated
             text = sanitizer.feed(data, final)
@@ -198,26 +238,23 @@ def main() -> None:
                 if cleanup_error is not None:
                     raise RuntimeError(cleanup_error)
                 while True:
-                    try:
-                        data = os.read(fd, 16384)
-                    except BlockingIOError:
+                    data, ended = drain()
+                    if data:
+                        capture(data)
+                    if ended or len(data) < FRAME:
                         break
-                    if not data:
-                        break
-                    capture(data)
                 break
             if output_eof:
                 select.select([], [], [], 0.1)
                 continue
             ready, _, _ = select.select([fd], [], [], 0.1)
             if ready:
-                data = os.read(fd, 16384)
+                data, ended = drain()
                 if data:
                     capture(data)
-                else:
-                    # EOF does not mean the process stopped: it can close both
-                    # output descriptors and keep running. Keep control alive.
-                    output_eof = True
+                # EOF does not mean the process stopped: it can close both
+                # output descriptors and keep running. Keep control alive.
+                output_eof = ended
         capture(b"", final=True)
         end_group()
         if cleanup_error is not None:
