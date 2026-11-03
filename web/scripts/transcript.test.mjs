@@ -84,6 +84,18 @@ test('collapsed traces follow the daemon labels over position', () => {
   assert.deepEqual(transcript.groups[2].steps.map((s) => s.text), ['hmm', 'one more look']);
 });
 
+test('a turn signs off below its answer once the live text commits', () => {
+  const transcript = new Transcript('session');
+  const ran = { ...entry('tool_result', 2, 3), tool: { tool_call_id: 'call', name: 'python' } };
+  transcript.entries = [message('user', 1, 1, 'hello'), ran];
+  transcript.live = [{ id: 'm', kind: 'text', text: 'the answer' }];
+  assert.deepEqual(transcript.blocks.map((b) => b.kind), ['user', 'tool', 'assistant']);
+  transcript.entries = [...transcript.entries, message('assistant', 3, 5, 'the answer')];
+  transcript.live = [];
+  assert.deepEqual(transcript.blocks.map((b) => b.kind), ['user', 'tool', 'assistant', 'end']);
+  assert.equal(transcript.blocks.at(-1).elapsedMs, 4000);
+});
+
 test('a concurrent transient shell does not sign off an active model turn', () => {
   const transcript = new Transcript('session');
   transcript.entries = conversation();

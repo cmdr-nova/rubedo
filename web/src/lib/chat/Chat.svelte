@@ -166,6 +166,9 @@
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
   const view = $derived(session && transcript.phase ? { ...session, status: { ...session.status!, phase: transcript.phase } } : session);
   const running = $derived(busy(view));
+  // Between the session going idle and its last text committing, the footer
+  // keeps its place so the sign-off can take it without the thread jumping.
+  const answering = $derived(transcript.live.some((item) => item.text.trim()));
   $effect(() => {
     transcript.running = running;
   });
@@ -661,8 +664,8 @@
         {/if}
       {/each}
 
-      {#if running && !(prefs.collapseTraces && last?.kind === 'work')}
-        <p class="live"><LiveFace session={view} label />{#if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
+      {#if (running || answering) && !(prefs.collapseTraces && last?.kind === 'work')}
+        <p class="live" class:settling={!running}><LiveFace session={view} label />{#if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
       {/if}
     </div>
   </div>
@@ -1286,6 +1289,9 @@
     min-width: 0;
     margin: 0;
     font-size: calc(12.5px * var(--canvas-scale));
+  }
+  .live.settling {
+    visibility: hidden;
   }
   .activity {
     min-width: 0;

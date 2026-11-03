@@ -648,7 +648,9 @@ export class Transcript {
       }
       if (at(entry)) previous = at(entry);
     }
-    if (!this.running && !this.pending.length) signOff();
+    // Text still live has not committed yet: signing off now would put the
+    // sign-off above the answer, timed without it.
+    if (!this.running && !this.pending.length && !this.live.some((item) => item.text.trim())) signOff();
     for (const item of this.live) {
       if (!item.text.trim()) continue;
       if (item.kind === 'thinking') blocks.push({ kind: 'thinking', key: `live:${item.id}`, text: item.text, ms: null });
