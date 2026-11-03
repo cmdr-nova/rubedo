@@ -8,6 +8,7 @@ import albedo/daemon/message_content
 import albedo/daemon/store
 import albedo/daemon/transcript
 import albedo/harness/compaction
+import albedo/harness/concurrent
 import albedo/harness/extension as harness_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/settings
@@ -1038,9 +1039,11 @@ pub fn summary_with(
     [] | [_] -> whole_summary(context, previous, inputs, instructions, render)
     parts -> {
       let total = int.to_string(list.length(parts))
+      // Each part reads only what came before the whole source, so they are
+      // summarized side by side.
       use partials <- result.try(
         list.index_map(parts, fn(part, index) { #(part, index + 1) })
-        |> list.try_map(fn(entry) {
+        |> concurrent.map(summaries_at_once, fn(entry) {
           let label = "part " <> int.to_string(entry.1) <> " of " <> total
           whole_summary(
             context,
@@ -1053,7 +1056,8 @@ pub fn summary_with(
             render,
           )
           |> result.map(fn(text) { types.User("[" <> label <> "]\n" <> text) })
-        }),
+        })
+        |> result.all,
       )
       use <- bool.guard(
         summary_cost(partials) >= summary_cost(inputs),
@@ -1066,6 +1070,11 @@ pub fn summary_with(
 
 /// What one summarizer request reads at most.
 const summary_input_tokens = 200_000
+
+/// Summarizer requests one compaction sends at once: enough that its
+/// independent summaries finish together, few enough that the account's
+/// rate limit keeps room for the session's own turns.
+pub const summaries_at_once = 4
 
 const parts_instructions =
   "These are memories of consecutive parts of one stretch of history, oldest first. Combine them into one memory of the whole stretch. "

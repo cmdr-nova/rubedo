@@ -17,6 +17,7 @@ import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/daemon/transcript
 import albedo/harness/compaction
+import albedo/harness/concurrent
 import albedo/harness/extension
 import albedo/harness/extensions/lcm/extension as lcm
 import albedo/harness/extensions/lcm/graph
@@ -712,7 +713,10 @@ fn oldest(
 
 /// A forced fold rewrites, in the agent's own voice from their source rows,
 /// the spec leaves of the last `reformDays` days and any that came back
-/// broken, keeping each node's place and range.
+/// broken, keeping each node's place and range. Each rewrite reads only the
+/// frontier as it was before the fold, so they run side by side; every one
+/// that finishes is kept even when another fails, and the fold then fails
+/// with the first failure, so a retry rewrites only what is left.
 fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
   use frontier <- result.try(graph.frontier(context.store, context.session))
   use voices <- result.try(graph.frontier_voices(context.store, context.session))
@@ -725,39 +729,42 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     context.store,
     context.session,
   ))
-  list.index_fold(frontier, Ok(False), fn(changed, node, index) {
-    use changed <- result.try(changed)
-    case reformable(node, voices, spans, since) {
-      False -> Ok(changed)
-      True -> {
-        use rows <- result.try(
-          conversation.fold_sources(
-            context.store,
-            snapshot,
-            node.first_seq,
-            node.last_seq,
-            [],
-            fn(rows, item) { conversation.Continue([item, ..rows]) },
-          )
-          |> result.map(list.reverse),
-        )
-        // Old rows are no longer in the request, so this one goes out alone.
-        use memory <- result.try(remember(
-          context,
-          list.take(frontier, index),
-          rows,
-          Error(Nil),
-        ))
-        use _ <- result.try(graph.reform(
-          context.store,
-          context.session,
-          node.id,
-          memory,
-        ))
-        Ok(True)
+  use chosen <- result.try(
+    frontier
+    |> list.index_map(fn(node, index) { #(node, index) })
+    |> list.filter(fn(entry) { reformable(entry.0, voices, spans, since) })
+    |> list.try_map(fn(entry) {
+      conversation.fold_sources(
+        context.store,
+        snapshot,
+        entry.0.first_seq,
+        entry.0.last_seq,
+        [],
+        fn(rows, item) { conversation.Continue([item, ..rows]) },
+      )
+      |> result.map(fn(rows) { #(entry.0, entry.1, list.reverse(rows)) })
+    }),
+  )
+  // Old rows are no longer in the request, so each goes out alone.
+  let memories =
+    concurrent.map(chosen, lcm.summaries_at_once, fn(entry) {
+      remember(context, list.take(frontier, entry.1), entry.2, Error(Nil))
+    })
+  use failures <- result.try(
+    list.zip(chosen, memories)
+    |> list.try_fold([], fn(failures, pair) {
+      case pair {
+        #(#(node, _, _), Ok(memory)) ->
+          graph.reform(context.store, context.session, node.id, memory)
+          |> result.replace(failures)
+        #(_, Error(reason)) -> Ok([reason, ..failures])
       }
-    }
-  })
+    }),
+  )
+  case list.last(failures) {
+    Ok(first) -> Error(first)
+    Error(Nil) -> Ok(chosen != [])
+  }
 }
 
 /// A spec leaf with source rows that ended after `since` or whose summary
