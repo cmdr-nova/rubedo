@@ -305,21 +305,35 @@ def derived(runs, mode):
                 for run in runs["long"]
             ],
         )
+        gated = [
+            (
+                next(
+                    p
+                    for p in run["checkpoints"]
+                    if (p["label"], p["count"]) == ("turn", WARMUP_TURNS)
+                ),
+                [p for p in run["checkpoints"] if p["label"] == "turn"][-1],
+            )
+            for run in runs["long"]
+        ]
         add(
             "disk_appended_per_turn",
             [
                 (appended(last) - appended(first)) / (last["count"] - first["count"])
-                for first, last in (
-                    (
-                        next(
-                            p
-                            for p in run["checkpoints"]
-                            if (p["label"], p["count"]) == ("turn", WARMUP_TURNS)
-                        ),
-                        [p for p in run["checkpoints"] if p["label"] == "turn"][-1],
-                    )
-                    for run in runs["long"]
+                for first, last in gated
+            ],
+        )
+        # Both ends of the window waited for the WAL's backfill, so this is
+        # every page the gated turns' checkpoints copied into the database.
+        add(
+            "disk_backfilled_per_turn",
+            [
+                (
+                    last["written_files"].get(DATABASE, 0)
+                    - first["written_files"].get(DATABASE, 0)
                 )
+                / (last["count"] - first["count"])
+                for first, last in gated
             ],
         )
         add(

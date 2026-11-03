@@ -84,6 +84,7 @@
     ["request_bytes_slope", "Request growth per turn"],
     ["disk_written_boot", "Written at boot"],
     ["disk_appended_per_turn", "Appended per turn, without checkpoints"],
+    ["disk_backfilled_per_turn", "Copied into the database per turn"],
   ]);
 
   const SCENARIOS = {
@@ -326,6 +327,16 @@
           `${size(appended.value)} by write calls, without checkpoints`,
         );
         line.title = `${exact(appended.value)} per turn to every file but the database, which checkpoints copy into on a timer`;
+        tile.append(line);
+      }
+      const backfilled = run.gated.disk_backfilled_per_turn;
+      if (key === "disk_written_per_turn" && backfilled) {
+        const line = el(
+          "p",
+          "secondary",
+          `+${size(backfilled.value)} copied in by checkpoints`,
+        );
+        line.title = `${exact(backfilled.value)} per turn that WAL checkpoints copy into the database, up to 30 s after the turn`;
         tile.append(line);
       }
       if (metric.budget) {

@@ -227,6 +227,26 @@ class Writes:
             result[name] = result.get(name, 0) + size
         return result
 
+    def backfilled(self, timeout=60):
+        """Wait until the store's checkpoint worker has copied every WAL frame
+        into the database, read from the wal-index in -shm: the backfilled
+        frame count (nBackfill) equals the last committed frame (mxFrame).
+        Closing a descriptor of -shm drops every POSIX lock the closing
+        process holds there, so this is safe only because the harness never
+        opens the database itself; the daemon's locks are its own."""
+        shm = self.app.home / "albedo.sqlite-shm"
+        deadline = time.monotonic() + timeout
+        while True:
+            data = shm.read_bytes()[:100]
+            # Two copies of the header; a writer between them is mid-update.
+            if len(data) == 100 and data[:48] == data[48:96]:
+                frames = struct.unpack_from("=I", data, 16)[0]
+                if struct.unpack_from("=I", data, 96)[0] == frames:
+                    return
+            if time.monotonic() > deadline:
+                raise AssertionError(f"WAL not backfilled after {timeout} s")
+            time.sleep(0.1)
+
     def flush(self):
         """Write back the home filesystem's dirty pages (syncfs)."""
         handle = os.open(self.app.home, os.O_RDONLY)
@@ -382,6 +402,9 @@ class Measurement:
 
     def flush(self):
         self.writes.flush()
+
+    def backfilled(self):
+        self.writes.backfilled()
 
     def kernels(self):
         """Held session kernels by session id, and the tree's processes."""

@@ -276,6 +276,12 @@ def run_scenario(
                 )
             api = TCPProxy("127.0.0.1", app.connection["port"])
             cleanup.callback(api.close)
+            # The store backfills its WAL up to 30 s after a commit, so boot,
+            # long's gated turns and the idle hour each wait for the backfill
+            # of what came before their checkpoint: it belongs to them, not to
+            # whatever is measured next.
+            if name == "boot" and meter:
+                meter.backfilled()
             checkpoint("empty", 0)
             if name == "boot":
                 app.session()
@@ -307,6 +313,8 @@ def run_scenario(
                     turn(session, prompt, i, measured)
                     if not measured:
                         continue
+                    if name == "long" and meter and i in (WARMUP_TURNS, LONG_TURNS):
+                        meter.backfilled()
                     checkpoint("turn", i)
                     if (
                         name == "kernel"
@@ -424,6 +432,8 @@ def run_scenario(
                 # starts; a model wait over 50 ms (3 s scaled) releases it
                 # sooner, so whether it was is reported, not required.
                 turn(kept, cell("print('cold')"), 2)
+                if meter:
+                    meter.backfilled()
                 checkpoint("idle", 0)
                 idle["kernel_held"] = kept in checkpoints[-1]["kernels"]
                 if meter:
