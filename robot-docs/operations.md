@@ -19,6 +19,14 @@ and pending removal. Transactions run on the store owner's connection.
 A failed admission leaves neither its mutation nor an accepted receipt. A
 failed consumption leaves the input pending and writes no transcript input.
 
+The session actor decides an input (duplicate, refusal, queue room) and answers
+its caller at once; the receipt commits off the actor (`admit_pending_then`,
+`reject_then`). The HTTP caller then waits for the receipt for as long as the
+session and the store live, never on a deadline, and the input joins the queue
+only once its receipt has committed, unless a cancellation that ran after that
+commit already removed it. Inputs still committing count against the queue
+limit.
+
 Display metadata retains text, source, echo identity, input identity, and
 original image dimensions without duplicating image content. Transcript and
 image storage own payloads. A continuation commits its prompt as a transcript

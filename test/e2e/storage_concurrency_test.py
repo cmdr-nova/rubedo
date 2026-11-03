@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import threading
 import unittest
 import urllib.error
 
@@ -86,6 +87,46 @@ class StorageConcurrencyTest(unittest.TestCase):
             finally:
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
+
+    def test_session_answers_while_its_admission_waits_for_the_writer(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            probe = Inspection(
+                app, ROOT / "test/e2e/albedo_storage_concurrency_probe.erl"
+            )
+            session = app.session()
+            ready = app.home / "writer-ready"
+            admitted = []
+
+            def admit():
+                with app.prompt(session, "admitted behind a slow commit") as response:
+                    admitted.append(response.status)
+
+            prompt = threading.Thread(target=admit)
+            try:
+                probe.call("hold_writer", f"[<<{json.dumps(str(ready))}>>]")
+                wait_until(ready.exists, 10, "writer gate never opened")
+                prompt.start()
+                self.assertEqual(probe.call("admission_queued"), "queued")
+                # A slow commit delays the receipt, not the session: on a slow
+                # disk a session waiting here refused everything for 15 s.
+                with app.api(f"/sessions/{session}?view=status") as response:
+                    self.assertEqual(response.status, 200)
+                self.assertTrue(prompt.is_alive())
+            finally:
+                probe.call("release")
+                wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
+                prompt.join(30)
+            self.assertEqual(admitted, [202])
+            app.idle(session)
+            self.assertTrue(
+                any(
+                    part.get("text") == "committed while storage is reading"
+                    for part in app.history(session)["items"][-1]["content"]
+                )
+            )
 
     def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(self):
         def prepare(app):

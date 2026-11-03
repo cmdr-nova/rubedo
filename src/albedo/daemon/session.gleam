@@ -414,16 +414,25 @@ pub type Message {
   WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
   /// Start a turn for what waits in the queue, now that the kernel is here.
   StartQueued
+  /// The receipt goes to the first subject once the store commits it.
   AdmitOperation(
     operations.Request,
     Submission,
     Subject(Result(operations.Receipt, String)),
+    Subject(Admission),
   )
   /// Recheck the ACP lease at admission, inside its ordering authority.
   AdmitACP(
     operations.Request,
     Submission,
     acp.Digest,
+    Subject(Result(operations.Receipt, String)),
+    Subject(Admission),
+  )
+  /// The store committed an admission; its receipt goes to the subject.
+  AdmissionCommitted(
+    Submission,
+    Result(operations.Receipt, String),
     Subject(Result(operations.Receipt, String)),
   )
   PublishACPOverlay(
@@ -521,6 +530,7 @@ pub fn start(
         activity: activity,
         pending_switch: None,
         steering: steering,
+        admitting: 0,
         active_submissions: [],
         sequence: 0,
         events: event_buffer.new(),
@@ -1634,14 +1644,17 @@ fn handle(
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
     StartQueued -> actor.continue(start_queued(state))
-    AdmitOperation(operation, submission, reply) ->
-      admit_operation(state, operation, submission, reply)
-    AdmitACP(operation, submission, digest, reply) ->
+    AdmitOperation(operation, submission, committed, reply) ->
+      admit_operation(state, operation, submission, committed, reply)
+    AdmitACP(operation, submission, digest, committed, reply) ->
       case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
-        False, _ -> answer(state, reply, Error("attachment_lost"))
-        True, Error(reason) -> answer(state, reply, Error(reason))
-        True, Ok(_) -> admit_operation(state, operation, submission, reply)
+        False, _ -> answer(state, reply, Decided(Error("attachment_lost")))
+        True, Error(reason) -> answer(state, reply, Decided(Error(reason)))
+        True, Ok(_) ->
+          admit_operation(state, operation, submission, committed, reply)
       }
+    AdmissionCommitted(submission, result, committed) ->
+      admission_committed(state, submission, result, committed)
     PublishACPOverlay(digest, generation, candidate, reply) -> {
       let pending =
         acp_attachments.read(state.info.id).0.readiness != acp_attachments.Ready
@@ -5241,13 +5254,17 @@ fn follow_up(state: State) -> State {
   }
 }
 
-/// Admission commits before kernel or provider preparation begins.
+/// Admission commits before kernel or provider preparation begins. The
+/// session decides at once and the store commits the receipt off the actor:
+/// the caller waits for that commit while the session and its store live.
 pub fn admit_durable(
   worker: Session,
   operation: operations.Request,
   submission: Submission,
 ) -> Result(operations.Receipt, String) {
-  actor.call(worker, 15_000, AdmitOperation(operation, submission, _))
+  let committed = process.new_subject()
+  actor.call(worker, 15_000, AdmitOperation(operation, submission, committed, _))
+  |> admitted(worker, committed)
 }
 
 pub fn admit_acp(
@@ -5256,7 +5273,50 @@ pub fn admit_acp(
   submission: Submission,
   digest: acp.Digest,
 ) -> Result(operations.Receipt, String) {
-  actor.call(worker, 15_000, AdmitACP(operation, submission, digest, _))
+  let committed = process.new_subject()
+  actor.call(worker, 15_000, AdmitACP(
+    operation,
+    submission,
+    digest,
+    committed,
+    _,
+  ))
+  |> admitted(worker, committed)
+}
+
+/// What the session decided about an input before any write.
+pub opaque type Admission {
+  Decided(Result(operations.Receipt, String))
+  /// The receipt arrives on the caller's subject once this store commits it.
+  Committing(store.Store)
+}
+
+fn admitted(
+  admission: Admission,
+  worker: Session,
+  committed: Subject(Result(operations.Receipt, String)),
+) -> Result(operations.Receipt, String) {
+  case admission {
+    Decided(result) -> result
+    Committing(ledger) -> {
+      let assert Ok(owner) = process.subject_owner(worker)
+      let session = process.monitor(owner)
+      let writer = process.monitor(store.owner(ledger))
+      let receipt =
+        process.new_selector()
+        |> process.select(committed)
+        |> process.select_specific_monitor(session, fn(_) {
+          Error("admission_interrupted")
+        })
+        |> process.select_specific_monitor(writer, fn(_) {
+          Error("admission_interrupted")
+        })
+        |> process.selector_receive_forever
+      process.demonitor_process(session)
+      process.demonitor_process(writer)
+      receipt
+    }
+  }
 }
 
 pub fn publish_acp_overlay(
@@ -5291,24 +5351,24 @@ fn admit_operation(
   state: State,
   operation: operations.Request,
   submission: Submission,
-  reply: Subject(Result(operations.Receipt, String)),
+  committed: Subject(Result(operations.Receipt, String)),
+  reply: Subject(Admission),
 ) -> actor.Next(State, Message) {
   let db = runtime.ledger(state.host)
   case operations.check(db, operation) {
-    Error(error) -> answer(state, reply, Error(error))
-    Ok(Some(receipt)) -> answer(state, reply, Ok(receipt))
+    Error(error) -> answer(state, reply, Decided(Error(error)))
+    Ok(Some(receipt)) -> answer(state, reply, Decided(Ok(receipt)))
     Ok(None) -> {
       let #(state, image_error) = refused_image(state, submission)
+      let queued = list.length(state.steering) + state.admitting
       let refusal = case
         image_error,
-        turn.admit(state.activity, submission, list.length(state.steering))
+        turn.admit(state.activity, submission, queued)
       {
         Some(reason), _ ->
           Some(operations.Rejection(409, "image_rejected", reason))
         _, turn.Reject(turn.Busy) -> {
-          case
-            turn.admit(turn.Resting, submission, list.length(state.steering))
-          {
+          case turn.admit(turn.Resting, submission, queued) {
             turn.Reject(turn.Busy) ->
               Some(operations.Rejection(
                 429,
@@ -5332,38 +5392,75 @@ fn admit_operation(
         _, _ -> None
       }
       case refusal {
-        Some(reason) ->
-          answer(state, reply, operations.reject(db, operation, reason))
+        Some(reason) -> {
+          operations.reject_then(db, operation, reason, process.send(
+            committed,
+            _,
+          ))
+          answer(state, reply, Committing(db))
+        }
         None -> {
-          case
-            operations.admit_pending(
-              db,
-              operation,
-              session_submission.encode(submission),
-              202,
-              "",
-            )
-          {
-            Error(error) -> answer(state, reply, Error(error))
-            Ok(receipt) -> {
-              let state =
-                session_state.State(
-                  ..state,
-                  steering: list.append(state.steering, [submission]),
-                )
-              process.send(state.self, StartQueued)
-              answer(
-                session_submission.observed(state, submission)
-                  |> session_state.announce,
-                reply,
-                Ok(receipt),
+          let self = state.self
+          operations.admit_pending_then(
+            db,
+            operation,
+            session_submission.encode(submission),
+            202,
+            "",
+            fn(result) {
+              process.send(
+                self,
+                AdmissionCommitted(submission, result, committed),
               )
-            }
-          }
+            },
+          )
+          answer(
+            session_state.State(..state, admitting: state.admitting + 1),
+            reply,
+            Committing(db),
+          )
         }
       }
     }
   }
+}
+
+/// A committed admission joins the queue unless a cancellation that ran after
+/// its commit (an interrupt, a close) already took it off the store's.
+fn admission_committed(
+  state: State,
+  submission: Submission,
+  result: Result(operations.Receipt, String),
+  committed: Subject(Result(operations.Receipt, String)),
+) -> actor.Next(State, Message) {
+  let state = session_state.State(..state, admitting: state.admitting - 1)
+  let state = case result {
+    Error(_) -> state
+    Ok(receipt) -> {
+      let id = receipt.operation.id
+      let held =
+        list.any(state.steering, fn(queued) { queued.operation_id == Some(id) })
+      case operations.input_outcome(runtime.ledger(state.host), id), held {
+        Ok(Some(outcome)), False
+          if outcome.receipt.delivery == Some("pending")
+        -> {
+          process.send(state.self, StartQueued)
+          session_state.State(
+            ..state,
+            steering: list.append(state.steering, [submission]),
+          )
+          |> session_state.emit(view.Input(
+            outcome,
+            Some(session_submission.display(submission)),
+          ))
+          |> session_state.announce
+        }
+        _, _ -> state
+      }
+    }
+  }
+  process.send(committed, result)
+  actor.continue(state)
 }
 
 fn interrupt_waiting(

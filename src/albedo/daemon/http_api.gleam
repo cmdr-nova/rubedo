@@ -1015,6 +1015,12 @@ pub fn failure(code: String) -> Failure {
       Failure(412, code, "observed configuration or family changed")
     "daemon is shutting down" ->
       Failure(503, "daemon_unavailable", "daemon is unavailable")
+    "admission_interrupted" ->
+      Failure(
+        503,
+        "daemon_unavailable",
+        "the session stopped before its input was admitted; retry the same input id",
+      )
     "session_has_children" ->
       Failure(409, code, "leaf deletion requires a session without children")
     "context_changed" ->

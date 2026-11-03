@@ -66,6 +66,9 @@ pub type State(message) {
     activity: turn.Activity,
     pending_switch: Option(PendingSwitch),
     steering: List(Submission),
+    /// Admitted inputs whose receipts the store has not committed yet; each
+    /// joins `steering` once it has.
+    admitting: Int,
     active_submissions: List(Submission),
     sequence: Int,
     events: event_buffer.Buffer,

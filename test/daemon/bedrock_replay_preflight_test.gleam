@@ -166,6 +166,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     activity: turn.Resting,
     pending_switch: None,
     steering: [],
+    admitting: 0,
     active_submissions: [],
     sequence: 0,
     events: event_buffer.new(),

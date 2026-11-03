@@ -186,7 +186,10 @@ fn group(
               let assert Ok(_) = exec(db, "RELEASE albedo_group")
               result
             })
-          case exec(db, "COMMIT") {
+          let committing = clock.monotonic_ms()
+          let committed = exec(db, "COMMIT")
+          log_commit(list.length(batch), committing)
+          case committed {
             Ok(_) -> results
             // Nothing was acknowledged: each run again on its own, so each
             // caller hears its own outcome.
@@ -306,6 +309,23 @@ fn open_connections(
   }
 }
 
+/// A group's commit syncs the WAL for every run in it; a slow disk shows here
+/// rather than in any one callback.
+fn log_commit(runs: Int, began: Int) -> Nil {
+  let held = clock.monotonic_ms() - began
+  case held >= slow_ms {
+    True ->
+      io.println_error(
+        "store: committing "
+        <> int.to_string(runs)
+        <> " grouped runs took "
+        <> int.to_string(held)
+        <> " ms",
+      )
+    False -> Nil
+  }
+}
+
 fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
   let held = clock.monotonic_ms() - began
   case held >= slow_ms {
@@ -349,6 +369,18 @@ pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
   submit(store, False, run)
 }
 
+/// Queues `run` on the writer and returns at once. `delivered` gets the result
+/// in the writer's process after the commit, or never if the store stops
+/// first: for an actor that must not wait for a commit before its next message.
+pub fn query_then(
+  store: Store,
+  run: fn(sqlight.Connection) -> a,
+  delivered: fn(a) -> Nil,
+) -> Nil {
+  let Store(writer, _, _) = store
+  process.send(writer, run_message(False, run, delivered))
+}
+
 /// `query` for a run that opens or closes a transaction it leaves to a later
 /// run, which a shared batch transaction would break.
 fn query_alone(store: Store, run: fn(sqlight.Connection) -> a) -> a {
@@ -368,10 +400,18 @@ fn try_submit(
 ) -> Result(a, Nil) {
   let Store(writer, _, _) = store
   call_subject(writer, fn(reply) {
-    Run(process.self(), callback_name(run), alone, fn(db) {
-      let value = run(db)
-      fn() { process.send(reply, value) }
-    })
+    run_message(alone, run, process.send(reply, _))
+  })
+}
+
+fn run_message(
+  alone: Bool,
+  run: fn(sqlight.Connection) -> a,
+  delivered: fn(a) -> Nil,
+) -> Message {
+  Run(process.self(), callback_name(run), alone, fn(db) {
+    let value = run(db)
+    fn() { delivered(value) }
   })
 }
 

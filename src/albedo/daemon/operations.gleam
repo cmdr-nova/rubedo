@@ -194,7 +194,7 @@ pub fn input_outcome(
   ledger: store.Store,
   id: String,
 ) -> Result(Option(InputOutcome), String) {
-  store.query(ledger, fn(db) {
+  store.snapshot(ledger, fn(db) {
     use receipt <- result.try(lookup_in(db, id))
     case receipt {
       None -> Ok(None)
@@ -381,18 +381,25 @@ pub fn admit_in(
   }
 }
 
-pub fn admit_pending(
+/// Queues the admission and returns at once; `delivered` gets the receipt in
+/// the store's writer once it is committed.
+pub fn admit_pending_then(
   ledger: store.Store,
   request: Request,
   payload: BitArray,
   http_status: Int,
   response: String,
-) -> Result(Receipt, String) {
-  store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      admit_pending_in(db, request, payload, http_status, response)
-    })
-  })
+  delivered: fn(Result(Receipt, String)) -> Nil,
+) -> Nil {
+  store.query_then(
+    ledger,
+    fn(db) {
+      store.transaction(db, fn() {
+        admit_pending_in(db, request, payload, http_status, response)
+      })
+    },
+    delivered,
+  )
 }
 
 pub fn admit_pending_in(
@@ -444,47 +451,64 @@ pub fn reject(
   request: Request,
   rejection: Rejection,
 ) -> Result(Receipt, String) {
-  store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use previous <- result.try(check_in(db, request))
-      case previous {
-        Some(receipt) -> Ok(receipt)
-        None -> {
-          let now = usage.now()
-          use _ <- result.try(insert(
+  store.query(ledger, reject_in(_, request, rejection))
+}
+
+/// `reject` without waiting; `delivered` gets the receipt in the store's
+/// writer once it is committed.
+pub fn reject_then(
+  ledger: store.Store,
+  request: Request,
+  rejection: Rejection,
+  delivered: fn(Result(Receipt, String)) -> Nil,
+) -> Nil {
+  store.query_then(ledger, reject_in(_, request, rejection), delivered)
+}
+
+fn reject_in(
+  db: sqlight.Connection,
+  request: Request,
+  rejection: Rejection,
+) -> Result(Receipt, String) {
+  store.transaction(db, fn() {
+    use previous <- result.try(check_in(db, request))
+    case previous {
+      Some(receipt) -> Ok(receipt)
+      None -> {
+        let now = usage.now()
+        use _ <- result.try(insert(
+          db,
+          request,
+          "rejected",
+          rejection.status,
+          "",
+          now,
+          None,
+        ))
+        use _ <- result.try(
+          store.run(
             db,
-            request,
-            "rejected",
-            rejection.status,
-            "",
-            now,
-            None,
-          ))
-          use _ <- result.try(
-            store.run(
-              db,
-              "UPDATE operations SET rejection_code=?,rejection_detail=? WHERE id=?",
-              [
-                sqlight.text(rejection.code),
-                sqlight.text(rejection.detail),
-                sqlight.text(request.id),
-              ],
-            ),
-          )
-          Ok(Receipt(
-            request,
-            "rejected",
-            rejection.status,
-            "",
-            now,
-            None,
-            None,
-            None,
-            Some(rejection),
-          ))
-        }
+            "UPDATE operations SET rejection_code=?,rejection_detail=? WHERE id=?",
+            [
+              sqlight.text(rejection.code),
+              sqlight.text(rejection.detail),
+              sqlight.text(request.id),
+            ],
+          ),
+        )
+        Ok(Receipt(
+          request,
+          "rejected",
+          rejection.status,
+          "",
+          now,
+          None,
+          None,
+          None,
+          Some(rejection),
+        ))
       }
-    })
+    }
   })
 }
 
