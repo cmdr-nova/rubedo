@@ -11,6 +11,8 @@ fan-out of reviewer agents. Opt-in; nothing here runs in the gate.
 - `replies.py` is the fake model's script (`test/e2e/fake_provider.py`): a
   message with slow, hang, fail, tool, start jobs (three background jobs), start agents (three child agents), edit, think, code, table or long gets
   that kind of reply; anything else a short markdown one.
+- `extensions_check.py` checks the global-only extension list, confirmation cancellation, global saves, stale writes and dependency refusal without selecting or creating a session. Run after `settings_check.py` on a disposable review.
+- `settings_check.py` checks settings window deduplication/focus, category jumps and scroll tracking, cross-board drafts, saves, resets, stale edits, browser persistence and phone fallback through the real page (`await settings_check.check(ui)`). It changes settings, so use a disposable review run.
 - `kit.py` starts a run on a copy of the seed home and drives the page.
   `kit.scenarios()` lists the boards `load()` builds through the UI.
 
