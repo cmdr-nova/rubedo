@@ -2423,6 +2423,8 @@ export interface components {
             model: components["schemas"]["ID"] | null;
             effort: string | null;
             fast: boolean;
+            /** @enum {string|null} */
+            cyber_access?: "daybreak_blue" | null;
             status: components["schemas"]["SessionStatus"];
             preview: components["schemas"]["Preview"];
             preferences: components["schemas"]["SessionPreferences"];
@@ -2590,6 +2592,11 @@ export interface components {
             effort: string | null;
             /** @description Provider fast-mode setting; defaults off and may affect billing. */
             fast: boolean;
+            /**
+             * @description Explicit session-scoped Codex Blue intent; null sends ordinary requests.
+             * @enum {string|null}
+             */
+            cyber_access?: "daybreak_blue" | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
             preferences: {
@@ -2626,6 +2633,11 @@ export interface components {
             effort?: string | null;
             /** @description Enable provider fast mode; enabling requires a supported capability and may affect billing. */
             fast?: boolean;
+            /**
+             * @description Select Blue for this session; null explicitly clears it.
+             * @enum {string|null}
+             */
+            cyber_access?: "daybreak_blue" | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
             preferences?: components["schemas"]["PreferencePatch"];
@@ -2659,6 +2671,11 @@ export interface components {
             effort?: string | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
+            /**
+             * @description Explicit Blue at creation; null or omission selects standard.
+             * @enum {string|null}
+             */
+            cyber_access?: "daybreak_blue" | null;
         };
         NewSessionIntent: {
             /** @constant */
@@ -2670,6 +2687,11 @@ export interface components {
             effort: string | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
+            /**
+             * @description Explicit Blue at creation; null or omission selects standard.
+             * @enum {string|null}
+             */
+            cyber_access?: "daybreak_blue" | null;
         };
         ForkSessionRequest: {
             /** @constant */
@@ -3935,6 +3957,11 @@ export interface components {
             failure: components["schemas"]["SafeReason"] | null;
         };
         Model: {
+            cyber_access?: {
+                /** @enum {string} */
+                status: "supported" | "unsupported" | "unknown";
+                detail?: string;
+            };
             id: components["schemas"]["ID"];
             label: string;
             efforts: {
@@ -7212,6 +7239,10 @@ export interface operations {
                 host?: string;
                 model?: components["schemas"]["ID"];
                 provider_profile?: components["schemas"]["ID"];
+                /** @description Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account. */
+                session?: components["schemas"]["ID"];
+                /** @description true permits preview with a new future session ID; requires provider_profile and session. Existing session IDs are rejected. */
+                initial?: "true";
                 provider?: components["schemas"]["ID"];
                 endpoint?: string;
                 limit?: components["parameters"]["Limit"];

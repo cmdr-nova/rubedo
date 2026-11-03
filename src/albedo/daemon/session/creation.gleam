@@ -20,6 +20,7 @@ pub type Intent {
     effort: Option(String),
     /// The window this session compacts against, instead of the model's.
     context_window: Option(Int),
+    cyber_access: Option(String),
   )
   ForkSession(
     source_session_id: String,
@@ -49,7 +50,7 @@ pub type Intent {
 /// this representation affects retries of previously recorded decisions.
 pub fn encode(intent: Intent) -> json.Json {
   json.object(case intent {
-    NewSession(workspace, name, provider, model, effort, window) ->
+    NewSession(workspace, name, provider, model, effort, window, cyber_access) ->
       list.flatten([
         [
           #("kind", json.string("new")),
@@ -59,6 +60,10 @@ pub fn encode(intent: Intent) -> json.Json {
           #("model", json.nullable(model, json.string)),
           #("effort", json.nullable(effort, json.string)),
         ],
+        case cyber_access {
+          Some(access) -> [#("cyber_access", json.string(access))]
+          None -> []
+        },
         // Absent unless set, so earlier requests keep their fingerprints.
         case window {
           Some(tokens) -> [#("context_window", json.int(tokens))]

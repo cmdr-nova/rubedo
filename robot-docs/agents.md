@@ -41,6 +41,7 @@ found = await resources.query("cargo", cwd="~/proj/albedo")   # across sessions
   lists](models.md#model-lists)) is read alone; one that must be fetched is
   asked together with every other profile's, so a lookup waits at most one
   first fetch (8 s), and the caller's answer still decides before any other's. A legacy session with no provider recorded resolves as the flat config's profile.
+- `switch(model)` is the legacy Standard choice: even when selecting the same model, it clears a saved Daybreak Blue intent at the switch boundary before the next provider request. It never installs a Standard upstream while the saved configuration still says Blue.
 - `switch(model)` accepts a bare model id or `provider/model`, like spawn, but
   refuses any id no profile lists. It returns `{model: "provider/model", pending:
   bool}`: idle sessions change now; a running request and its tools finish on the
@@ -175,3 +176,7 @@ Direct parent deletion requires a successful child lookup. Tree deletion collect
 `await mail.request(to, body)` creates a request; the recipient owes the sender until it sends any letter. Peer messages do not create obligations; a child still owes its parent after a task or ordinary message. `await mail.open()` returns bounded `owed` and `awaiting` entries. `await agents.set_role(text, id=None)` stores optional trimmed metadata for workspace views; it is not prompt context.
 
 Peers are root sessions started with `await agents.start(task, name, model, cwd=None, role=None)`. They have no family parent and do not count against child limits. The starter alone may cancel or close its peers. Session snapshots expose role, provenance, pinned state, and open request counts.
+
+## Blue child opt-in
+
+`agents.models()` still returns canonical `provider/model` strings. `agents.models(cyber_access="daybreak_blue")` filters the selected account of each profile by its authenticated Blue advertisement and reports metadata/credential errors, rather than treating unknown as unsupported. `agents.self.spawn(..., cyber_access="daybreak_blue")` explicitly opts the new child in; ordinary children and root peers remain standard. A human fork preserves the source session intent. An underlying model/provider change clears Blue; effort-only changes do not. A child’s fresh session ID may resolve a different unpinned account from its parent: discovery describes the parent-resolved account, not a guarantee that the child can run. Its first request validates its own actual account and fails closed before any Standard stream; pin the profile to a Blue-eligible account for reliable child opt-in.

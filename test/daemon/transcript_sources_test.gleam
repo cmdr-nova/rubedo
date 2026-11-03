@@ -66,6 +66,7 @@ fn session() -> conversation.Info {
     None,
     None,
     False,
+    None,
   )
 }
 

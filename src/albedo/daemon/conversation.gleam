@@ -45,6 +45,7 @@ pub type Info {
     last_assistant_at: Option(Int),
     effort: Option(String),
     fast: Bool,
+    cyber_access: Option(String),
   )
 }
 
@@ -1115,7 +1116,7 @@ pub fn assign_session_provider(
 /// What `info_decoder` reads. A name someone gave the session outranks the
 /// title its latest message suggests.
 pub const info_columns =
-  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast"
+  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast,cyber_access"
 
 /// Decodes `info_columns`.
 pub fn info_decoder() -> decode.Decoder(Info) {
@@ -1129,6 +1130,7 @@ pub fn info_decoder() -> decode.Decoder(Info) {
   use last_assistant_at <- decode.field(7, decode.optional(decode.int))
   use effort <- decode.field(8, decode.optional(decode.string))
   use fast <- decode.field(9, sqlight.decode_bool())
+  use cyber_access <- decode.field(10, decode.optional(decode.string))
   decode.success(Info(
     id,
     title,
@@ -1143,6 +1145,7 @@ pub fn info_decoder() -> decode.Decoder(Info) {
     last_assistant_at,
     effort,
     fast,
+    cyber_access,
   ))
 }
 
@@ -1321,7 +1324,7 @@ pub fn create(store: store.Store, info: Info) -> Result(Nil, String) {
 fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
   store.run(
     db,
-    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,fast,activity_seq,last_assistant_at,effort,created_at,activity_at) SELECT ?,?,?,?,?,?,?,COALESCE(MAX(activity_seq),0)+1,?,?,?,? FROM sessions",
+    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,fast,cyber_access,activity_seq,last_assistant_at,effort,created_at,activity_at) SELECT ?,?,?,?,?,?,?,?,COALESCE(MAX(activity_seq),0)+1,?,?,?,? FROM sessions",
     [
       sqlight.text(info.id),
       sqlight.text(info.title),
@@ -1333,6 +1336,7 @@ fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
         True -> 1
         False -> 0
       }),
+      sqlight.nullable(sqlight.text, info.cyber_access),
       sqlight.nullable(sqlight.int, info.last_assistant_at),
       sqlight.nullable(sqlight.text, info.effort),
       sqlight.int(usage.now()),

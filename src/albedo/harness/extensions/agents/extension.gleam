@@ -29,7 +29,7 @@ import gleam/string
 import sqlight
 
 const instructions =
-  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before spawning; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, deliverable=None, evidence_bar=None, falsifier=None, verifier=None): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0) lists every session, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. await h.resources() on any handle returns the CPU and memory its session's kernel, jobs and their children use on this machine, with each process; await resources.query(query=\"\", process=None, cwd=None, session=None) totals the matching processes across sessions, filtered by name or command text, directory, or one session. await agents.start(task, name, model, cwd=None, role=None) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads."
+  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before spawning; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Call await agents.models(cyber_access=\"daybreak_blue\") for only models that the currently resolved Codex account of each profile advertises as Blue; unknown account/catalog state raises an error, and the provider can still refuse at request time. Blue children require agents.self.spawn(..., model=\"provider/model\", cyber_access=\"daybreak_blue\"); children without that opt-in are standard. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, deliverable=None, evidence_bar=None, falsifier=None, verifier=None, cyber_access=None): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0) lists every session, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. await h.resources() on any handle returns the CPU and memory its session's kernel, jobs and their children use on this machine, with each process; await resources.query(query=\"\", process=None, cwd=None, session=None) totals the matching processes across sessions, filtered by name or command text, directory, or one session. await agents.start(task, name, model, cwd=None, role=None) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads."
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -180,6 +180,23 @@ fn handle(
   )
 }
 
+fn cyber_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
+  use intent <- result.try(rpc.args(
+    args,
+    decode.optional_field(
+      "cyber_access",
+      None,
+      decode.optional(decode.string),
+      decode.success,
+    ),
+    "cyber_access must be daybreak_blue or null",
+  ))
+  case intent {
+    None | Some("daybreak_blue") -> Ok(intent)
+    Some(_) -> Error("cyber_access must be daybreak_blue or null")
+  }
+}
+
 fn text(args: dynamic.Dynamic, name: String) -> Result(String, String) {
   rpc.args(
     args,
@@ -215,13 +232,15 @@ fn dispatch(
         ),
       )
     }
-    "agents.models" ->
-      case agents.call(agents.Models(session)) {
+    "agents.models" -> {
+      use cyber_access <- result.try(cyber_arg(args))
+      case agents.call(agents.Models(session, cyber_access)) {
         Ok(agents.AvailableModels(models)) ->
           Ok(json.array(models, json.string))
         Ok(_) -> Ok(json.array([], json.string))
         Error(error) -> Error(error)
       }
+    }
     "agents.start" -> {
       use task <- result.try(text(args, "task"))
       use name <- result.try(text(args, "name"))
@@ -270,8 +289,9 @@ fn dispatch(
           _, _, True -> Ok(Nil)
         },
       )
+      use cyber_access <- result.try(cyber_arg(args))
       use spawned <- result.try(
-        agents.call(agents.Spawn(session, name, task, model)),
+        agents.call(agents.Spawn(session, name, task, model, cyber_access)),
       )
       case spawned {
         agents.Spawned(member) -> {

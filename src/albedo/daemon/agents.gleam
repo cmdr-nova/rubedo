@@ -5,11 +5,18 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/family
+import gleam/option
 
 pub type Op {
   /// `parent` starts a child named `name` on `model` ("" for its own) with
   /// `task` as its first letter.
-  Spawn(parent: String, name: String, task: String, model: String)
+  Spawn(
+    parent: String,
+    name: String,
+    task: String,
+    model: String,
+    cyber_access: option.Option(String),
+  )
   /// Start a root peer owned by the caller.
   Start(
     caller: String,
@@ -28,7 +35,7 @@ pub type Op {
   /// Whether a session is running a turn right now.
   Running(session: String)
   /// The models a child of `session` may run on.
-  Models(session: String)
+  Models(session: String, cyber_access: option.Option(String))
 }
 
 pub type Reply {

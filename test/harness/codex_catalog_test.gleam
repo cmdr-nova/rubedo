@@ -4,6 +4,9 @@
 import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
+import albedo/harness/extensions/codex/extension as codex
+import albedo/openai_api
+import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -352,5 +355,215 @@ pub fn not_modified_retains_models_and_updates_metadata_before_replacement_test(
       read(home),
       decode.at(["accounts", "account", "clientVersion"], decode.string),
     )
+  cleanup(home)
+}
+
+/// A Blue intent cannot reuse another account's catalog, an old bearer, or stale metadata.
+pub fn blue_capability_tracks_exact_account_and_bearer_test() -> Nil {
+  let home = temporary_home()
+  let blue =
+    "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}}]}"
+  let standard =
+    "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[]}}]}"
+  script([response(200, "{\"version\":\"1.2.3\"}"), response(200, blue)])
+  let assert Ok(["reasoner"]) =
+    catalog.blue_models_at(home, "bearer-one", "account-one", 10_000, get)
+  script([])
+  let assert Ok(["reasoner"]) =
+    catalog.blue_models_at(home, "bearer-one", "account-one", 10_001, get)
+  let assert [] = calls()
+  script([response(200, standard)])
+  let assert Ok([]) =
+    catalog.blue_models_at(home, "bearer-one", "account-two", 10_002, get)
+  let assert [#(_, headers)] = calls()
+  let assert False =
+    list.any(headers, fn(header) { header.0 == "if-none-match" })
+  script([response(200, standard)])
+  let assert Ok([]) =
+    catalog.blue_models_at(home, "bearer-two", "account-one", 10_003, get)
+  let assert [#(_, changed_headers)] = calls()
+  let assert False =
+    list.any(changed_headers, fn(header) { header.0 == "if-none-match" })
+  script([response(200, blue)])
+  let assert Ok(["reasoner"]) =
+    catalog.blue_models_at(home, "bearer-one", "account-one", 10_004, get)
+  let assert [#(_, restored_headers)] = calls()
+  let assert False =
+    list.any(restored_headers, fn(header) { header.0 == "if-none-match" })
+  script([Error(Nil)])
+  let assert Error("Codex model list request failed") =
+    catalog.blue_models_at(home, "bearer-one", "account-one", 3_700_005, get)
+  cleanup(home)
+}
+
+/// A rotated attempt must recheck its own account/bearer before any Blue wire request.
+pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_test() -> Nil {
+  let home = temporary_home()
+  let blue =
+    "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}}]}"
+  let standard =
+    "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[]}}]}"
+  let request = openai_api.request("reasoner", [types.User("hello")])
+  let verify = fn(home, bearer, account, model) {
+    catalog.blue_model_at(home, bearer, account, model, 10_000, get)
+  }
+  let first =
+    types.Client(
+      types.Responses,
+      "",
+      "bearer-one",
+      1000,
+      1_000_000,
+      types.Codex("account-one", "s"),
+    )
+  let rotated =
+    types.Client(
+      ..first,
+      api_key: "bearer-two",
+      policy: types.Codex("account-two", "s"),
+    )
+  let replaced = types.Client(..first, api_key: "replaced-bearer")
+  script([response(200, "{\"version\":\"1.2.3\"}"), response(200, blue)])
+  let assert Ok(allowed) =
+    codex.request_for_cyber_with(
+      home,
+      first,
+      request,
+      Some("daybreak_blue"),
+      verify,
+    )
+  let assert Some("daybreak_blue") = allowed.options.cyber_access
+  // Auto-summary is another session-model request. Its Blue-only input must
+  // pass the same account-scoped gate, never a Standard fallback stream.
+  let summary =
+    openai_api.request("reasoner", [types.User("Blue-only summary context")])
+  let assert Ok(summary_blue) =
+    codex.request_for_cyber_with(
+      home,
+      first,
+      summary,
+      Some("daybreak_blue"),
+      verify,
+    )
+  let assert Some("daybreak_blue") = summary_blue.options.cyber_access
+  script([response(200, standard)])
+  let assert Error(types.InvalidRequest(_)) =
+    codex.request_for_cyber_with(
+      home,
+      rotated,
+      summary,
+      Some("daybreak_blue"),
+      verify,
+    )
+  script([response(200, standard)])
+  let assert Error(types.InvalidRequest(_)) =
+    codex.request_for_cyber_with(
+      home,
+      replaced,
+      request,
+      Some("daybreak_blue"),
+      verify,
+    )
+  script([Error(Nil)])
+  let failure_verify = fn(home, bearer, account, model) {
+    catalog.blue_model_at(home, bearer, account, model, 3_700_001, get)
+  }
+  let assert Error(types.InvalidRequest(reason)) =
+    codex.request_for_cyber_with(
+      home,
+      first,
+      request,
+      Some("daybreak_blue"),
+      failure_verify,
+    )
+  let assert True = string.starts_with(reason, "cannot verify Daybreak Blue")
+  let assert Ok(ordinary) =
+    codex.request_for_cyber_with(home, rotated, request, None, verify)
+  let assert None = ordinary.options.cyber_access
+  cleanup(home)
+}
+
+pub fn blue_known_model_survives_unrelated_legacy_row_test() -> Nil {
+  let home = temporary_home()
+  let mixed =
+    "{\"models\":[{\"slug\":\"eligible\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}},{\"slug\":\"legacy\"}]}"
+  script([
+    response(200, "{\"version\":\"1.2.3\"}"),
+    response(200, mixed),
+    response(200, mixed),
+  ])
+  let assert Ok(["eligible"]) =
+    catalog.blue_models_at(home, "bearer", "account", 10_000, get)
+  let assert [_, _, #(_, headers)] = calls()
+  let assert False =
+    list.any(headers, fn(header) { header.0 == "if-none-match" })
+  cleanup(home)
+}
+
+pub fn blue_catalog_legacy_rows_are_one_batch_refresh_not_n_calls_test() -> Nil {
+  let home = temporary_home()
+  let legacy =
+    "{\"models\":[{\"slug\":\"legacy-0\"},{\"slug\":\"legacy-1\"},{\"slug\":\"legacy-2\"},{\"slug\":\"legacy-3\"},{\"slug\":\"legacy-4\"},{\"slug\":\"legacy-5\"},{\"slug\":\"legacy-6\"},{\"slug\":\"legacy-7\"},{\"slug\":\"legacy-8\"},{\"slug\":\"legacy-9\"},{\"slug\":\"legacy-10\"},{\"slug\":\"legacy-11\"},{\"slug\":\"legacy-12\"},{\"slug\":\"legacy-13\"},{\"slug\":\"legacy-14\"},{\"slug\":\"legacy-15\"},{\"slug\":\"legacy-16\"},{\"slug\":\"legacy-17\"},{\"slug\":\"legacy-18\"},{\"slug\":\"legacy-19\"},{\"slug\":\"legacy-20\"},{\"slug\":\"legacy-21\"},{\"slug\":\"legacy-22\"},{\"slug\":\"legacy-23\"}]}"
+  script([
+    response(200, "{\"version\":\"1.2.3\"}"),
+    response(200, legacy),
+    response(200, legacy),
+  ])
+  let assert Ok(statuses) =
+    catalog.blue_statuses_at(home, "bearer", "account", 10_000, get)
+  let assert 24 = list.length(statuses)
+  let assert True = list.all(statuses, fn(row) { row.1 == None })
+  let assert [_, _, #(_, headers)] = calls()
+  let assert False =
+    list.any(headers, fn(header) { header.0 == "if-none-match" })
+  cleanup(home)
+}
+
+pub fn blue_catalog_mixed_rows_preserve_known_and_unknown_test() -> Nil {
+  let home = temporary_home()
+  let mixed =
+    "{\"models\":[{\"slug\":\"eligible\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}},{\"slug\":\"unsupported\",\"available_access_programs\":{\"cyber\":[]}},{\"slug\":\"legacy\"}]}"
+  script([
+    response(200, "{\"version\":\"1.2.3\"}"),
+    response(200, mixed),
+    response(200, mixed),
+  ])
+  let assert Ok([
+    #("eligible", Some(True)),
+    #("unsupported", Some(False)),
+    #("legacy", None),
+  ]) = catalog.blue_statuses_at(home, "bearer", "account", 10_000, get)
+  let assert [_, _, _] = calls()
+  cleanup(home)
+}
+
+pub fn blue_catalog_failed_legacy_refresh_keeps_known_rows_test() -> Nil {
+  let home = temporary_home()
+  let mixed =
+    "{\"models\":[{\"slug\":\"eligible\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}},{\"slug\":\"legacy\"}]}"
+  script([
+    response(200, "{\"version\":\"1.2.3\"}"),
+    response(200, mixed),
+    Error(Nil),
+  ])
+  let assert Ok([#("eligible", Some(True)), #("legacy", None)]) =
+    catalog.blue_statuses_at(home, "bearer", "account", 10_000, get)
+  let assert [_, _, _] = calls()
+  cleanup(home)
+}
+
+pub fn blue_metadata_absence_is_unknown_not_confirmed_unsupported_test() -> Nil {
+  let home = temporary_home()
+  script([
+    response(200, "{\"version\":\"1.2.3\"}"),
+    response(200, upstream),
+    response(200, upstream),
+  ])
+  let assert Error(
+    "ChatGPT account catalog does not advertise cyber-access metadata",
+  ) = catalog.blue_models_at(home, "bearer", "account", 10_000, get)
+  let assert [_, _, #(_, headers)] = calls()
+  let assert False =
+    list.any(headers, fn(header) { header.0 == "if-none-match" })
   cleanup(home)
 }

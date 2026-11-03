@@ -372,6 +372,7 @@ pub fn antigravity_claude_declares_anthropic_image_limits_test() -> Nil {
         types.ChatCompletions,
         None,
         False,
+        None,
       ))
     upstream.images
   }

@@ -92,6 +92,7 @@ fn apply(
       provider.protocol,
       candidate.effort,
       False,
+      None,
     ))
     use inputs <- result.try(session_history.projected_for(
       loaded.history,

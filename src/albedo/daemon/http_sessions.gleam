@@ -5,6 +5,7 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/bus
 import albedo/daemon/child_models
+import albedo/daemon/configuration
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/family
@@ -102,6 +103,68 @@ fn creation_failure(
   )
 }
 
+/// Network catalog verification happens in the HTTP caller, never the registry actor.
+/// Existing IDs still reach the registry's normal retry/conflict decision.
+fn blue_creation_preflight(
+  config: Config,
+  host: runtime.Runtime,
+  ledger: store.Store,
+  id: String,
+  intent: session_creation.Intent,
+) -> Result(Nil, http_api.Failure) {
+  case intent {
+    session_creation.NewSession(
+      provider_profile: profile,
+      model: model,
+      cyber_access: Some("daybreak_blue"),
+      ..,
+    ) -> {
+      use prior <- result.try(
+        conversation.creation(ledger, id) |> result.map_error(http_api.failure),
+      )
+      case prior {
+        Some(_) -> Ok(Nil)
+        None ->
+          case conversation.get(ledger, id) {
+            Ok(_) -> Ok(Nil)
+            Error("session not found") -> {
+              use provider <- result.try(
+                case profile {
+                  Some(name) -> configuration.named(config.home, name)
+                  None -> configuration.active(config.home)
+                }
+                |> result.map_error(http_api.failure),
+              )
+              case
+                runtime.cyber_access(
+                  host,
+                  id,
+                  config.home,
+                  provider.name,
+                  provider.extension,
+                  option.unwrap(model, provider.model),
+                  provider.protocol,
+                )
+              {
+                Ok(True) -> Ok(Nil)
+                Ok(False) ->
+                  Error(http_api.failure(
+                    "Daybreak Blue unavailable for selected account/model",
+                  ))
+                Error(reason) ->
+                  Error(http_api.failure(
+                    "cannot verify Daybreak Blue: " <> reason,
+                  ))
+              }
+            }
+            Error(reason) -> Error(http_api.failure(reason))
+          }
+      }
+    }
+    _ -> Ok(Nil)
+  }
+}
+
 pub fn create(
   config: Config,
   registry: Subject(Message),
@@ -137,6 +200,13 @@ pub fn create(
         |> option.from_result
       _ -> None
     }
+    use _ <- result.try(blue_creation_preflight(
+      config,
+      host,
+      ledger,
+      id,
+      submitted,
+    ))
     case registry.create_session_identified(registry, id, submitted, choice) {
       Error("session_exists") ->
         creation_failure(ledger, id, http_api.failure("session_exists"), None)
@@ -1225,6 +1295,7 @@ fn changes_execution(change: http_configuration.Change) -> Bool {
       patch.provider_profile != None
       || patch.model != None
       || patch.effort != None
+      || patch.cyber_access != None
       || patch.context_window != None
       || patch.selection
       != session_configuration.SelectionPatch(None, None, None, None)
@@ -1256,6 +1327,7 @@ pub fn patch(
         model: Some(_),
         effort: None,
         fast: None,
+        cyber_access: None,
         context_window: None,
         pinned: None,
         archived: None,
@@ -1456,6 +1528,7 @@ pub fn fast_mode(
               model: None,
               effort: None,
               fast: Some(enabled),
+              cyber_access: None,
               context_window: None,
               pinned: None,
               archived: None,

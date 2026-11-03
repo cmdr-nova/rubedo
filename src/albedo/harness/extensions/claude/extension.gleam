@@ -198,6 +198,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       types.ChatCompletions,
       None,
       False,
+      None,
     )),
   )
   use model <- result.try(case web_search.configured_model(search_settings()) {

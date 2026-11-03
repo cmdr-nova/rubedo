@@ -27,6 +27,7 @@
   let profile = $state<string | null>(null);
   let model = $state<string | null>(null);
   let effort = $state<string | null>(null);
+  let cyberAccess = $state<string | null>(null);
   // Docked and undocked pickers share one session-bound save lane.
   let binding = $state.raw<ModelChoiceBinding | null>(null);
   let popupScope: object = {};
@@ -42,13 +43,14 @@
   const shownProfile = $derived(queued ? queued.provider_profile : session.provider_profile);
   const shownModel = $derived(queued ? queued.model : session.model);
   const shownEffort = $derived(queued ? queued.effort : session.effort);
+  const shownCyber = $derived(queued ? queued.cyber_access ?? null : session.cyber_access ?? null);
 
   $effect(() => {
     const sessionId = pickerSessionId;
     const next = untrack(() => acquireModelChoice(sessionId, busy(session)));
     binding = next;
     untrack(() => {
-      [profile, model, effort] = [session.provider_profile, session.model, session.effort];
+      [profile, model, effort, cyberAccess] = [session.provider_profile, session.model, session.effort, session.cyber_access ?? null];
       popupScope = {};
       open = false;
     });
@@ -105,6 +107,7 @@
     [
       shownModel ?? 'model',
       session.fast ? 'Fast mode on' : null,
+      shownCyber === 'daybreak_blue' ? 'Daybreak Blue selected' : null,
       shownEffort ? `effort: ${shownEffort}` : null,
       queued ? (problem ? 'model choice not saved' : 'queued for next turn') : null,
       problem || null,
@@ -114,7 +117,7 @@
   );
 
   function show() {
-    [profile, model, effort] = [shownProfile, shownModel, shownEffort];
+    [profile, model, effort, cyberAccess] = [shownProfile, shownModel, shownEffort, shownCyber];
     popupScope = {};
     open = !open;
   }
@@ -134,12 +137,12 @@
     return dismissal((target) => !!pane?.contains(target) || !!target.closest('.model-chip'), () => (open = false));
   });
 
-  function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, closeAfter: boolean) {
+  function save(nextProfile: string | null, nextModel: string | null, nextEffort: string | null, nextCyber: string | null, closeAfter: boolean) {
     const current = binding;
     if (!current || current.sessionId !== session.id) return;
     const scope = popupScope;
     current.observe(busy(session));
-    current.choose({ provider_profile: nextProfile, model: nextModel, effort: nextEffort }, closeAfter, () => {
+    current.choose({ provider_profile: nextProfile, model: nextModel, effort: nextEffort, cyber_access: nextCyber as 'daybreak_blue' | null }, closeAfter, () => {
       if (binding === current && popupScope === scope) open = false;
     });
     if (closeAfter && busy(session)) open = false;
@@ -177,11 +180,14 @@
         bind:profile
         bind:model
         bind:effort
+        bind:cyberAccess
+        sessionId={session.id}
+        currentCyberAccess={shownCyber}
         currentProfile={shownProfile}
         currentModel={shownModel}
         autofocus
-        onpick={(p, m, e) => save(p, m, e, true)}
-        oneffort={(e) => save(profile, model, e, false)}
+        onpick={(p, m, e, c) => save(p, m, e, c, true)}
+        oneffort={(e) => save(profile, model, e, cyberAccess, false)}
       />
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       {#if queued && !queue?.inflight}
@@ -199,6 +205,7 @@
           <span class="mp-left">
             <span class="mp-name">{shownModel ?? 'model'}</span>
             {@render fastIndicator()}
+            {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator">Blue</span>{/if}
             {#if shownProfile}
               <span class="mp-prof">{shownProfile}</span>
             {/if}
@@ -208,7 +215,7 @@
         {@render choicePane()}
       </div>
       {#if knownEfforts.length > 0}
-        <EffortBar efforts={knownEfforts} value={shownEffort} onpick={(opt) => save(shownProfile, shownModel, opt, false)} />
+        <EffortBar efforts={knownEfforts} value={shownEffort} onpick={(opt) => save(shownProfile, shownModel, opt, shownCyber, false)} />
       {/if}
       {#if problem && !open}<p class="problem">{problem}</p>{/if}
     </div>
@@ -234,6 +241,7 @@
     >
       <span class="name">{shownModel ?? 'model'}</span>
       {@render fastIndicator()}
+      {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator">Blue</span>{/if}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
       {#if tier && tier.total > 0}
         <span class="effort-capsules" style:--steps={tier.total} aria-hidden="true">
@@ -243,7 +251,7 @@
         </span>
       {/if}
     </button>
-    {#if !open && (problem || session.fast)}
+    {#if !open && (problem || session.fast || shownCyber === 'daybreak_blue')}
       <div
         class="tip"
         class:down
@@ -251,6 +259,7 @@
         role="tooltip"
       >
         {#if session.fast}<div>Fast mode on</div>{/if}
+        {#if shownCyber === 'daybreak_blue'}<div>Daybreak Blue selected</div>{/if}
         {#if problem}<div class="tip-problem">{problem}</div>{/if}
       </div>
     {/if}
@@ -291,6 +300,7 @@
     cursor: pointer;
     transition: background-color 120ms ease, color 120ms ease;
   }
+  .blue-indicator { color: var(--accent); font-size: calc(10px * var(--ui-scale)); font-weight: 650; }
   .fast-indicator {
     display: inline-flex;
     flex: none;

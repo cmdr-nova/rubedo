@@ -566,6 +566,8 @@ pub fn summaries(
             extension.FoldPlugin(_) -> "folds"
             extension.ModelsPlugin(_) -> "models"
             extension.ModelProviderPlugin(_) -> "model_provider"
+            extension.CyberAccessPlugin(_) -> "cyber_access"
+            extension.CyberCatalogPlugin(_) -> "cyber_access"
             extension.LoginPlugin(_) -> "login"
             extension.LoginResolverPlugin(_) -> "login"
             extension.ServicePlugin(_) -> "service"

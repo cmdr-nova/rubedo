@@ -14,6 +14,9 @@
     profile = $bindable(),
     model = $bindable(),
     effort = $bindable(),
+    cyberAccess = $bindable<string | null>(null),
+    sessionId,
+    currentCyberAccess = null,
     currentProfile = null,
     currentModel = null,
     autofocus = false,
@@ -23,13 +26,16 @@
     profile: string | null;
     model: string | null;
     effort: string | null;
+    cyberAccess?: string | null;
+    sessionId?: string;
+    currentCyberAccess?: string | null;
     /** The session's current provider, sorted first and tagged `current`. */
     currentProfile?: string | null;
     /** The session's current model id, tagged `current` on `currentProfile`. */
     currentModel?: string | null;
     autofocus?: boolean;
     /** Called when a model row is picked (clicked or Enter on the first/highlighted match). */
-    onpick?: (profile: string, model: string, effort: string | null) => void;
+    onpick?: (profile: string, model: string, effort: string | null, cyberAccess: string | null) => void;
     /** Called when an effort pill in the footer is clicked. */
     oneffort?: (effort: string) => void;
   } = $props();
@@ -59,13 +65,14 @@
         }
         await Promise.all(
           found.profiles.map((p) =>
-            models(p.id)
+            models(p.id, sessionId)
               .then((items) => {
                 byProfile = { ...byProfile, [p.id]: items };
                 if (profile === p.id && !model && items[0]) model = items[0].id;
               })
-              .catch(() => {
+              .catch((error) => {
                 byProfile = { ...byProfile, [p.id]: [] };
+                problem = `Could not verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
               }),
           ),
         );
@@ -111,14 +118,14 @@
     }),
   );
 
-  function matchModel(words: string[], pId: string, mId: string): { rank: MatchRank; hits: number[] } | null {
-    const res = matchFields(words, mId, pId);
+  function matchModel(words: string[], pId: string, mId: string, blue: boolean): { rank: MatchRank; hits: number[] } | null {
+    const res = matchFields(words, blue ? `${mId} Daybreak Blue` : mId, pId);
     if (!res) return null;
     const whole = words.join('');
     if (whole && whole === searchKey(pId + mId)) {
       res.rank[0] = 1;
     }
-    return res;
+    return { ...res, hits: res.hits.filter((index) => index < mId.length) };
   }
 
   const groups = $derived.by(() => {
@@ -127,14 +134,16 @@
     const rawGroups: {
       profile: Profile;
       best: MatchRank;
-      scored: { profile: string; model: Model; hits: number[]; rank: MatchRank }[];
+      scored: { profile: string; model: Model; hits: number[]; rank: MatchRank; blue: boolean }[];
     }[] = [];
 
     for (const p of orderedProfiles) {
-      const scored: { profile: string; model: Model; hits: number[]; rank: MatchRank }[] = [];
+      const scored: { profile: string; model: Model; hits: number[]; rank: MatchRank; blue: boolean }[] = [];
       for (const m of rowsOf(p)) {
-        const matched = matchModel(words, p.id, m.id);
-        if (matched) scored.push({ profile: p.id, model: m, hits: matched.hits, rank: matched.rank });
+        for (const blue of [false, ...(m.cyber_access?.status === 'supported' ? [true] : [])]) {
+          const matched = matchModel(words, p.id, m.id, blue || m.cyber_access?.status === 'unsupported' || m.cyber_access?.status === 'unknown');
+          if (matched) scored.push({ profile: p.id, model: m, hits: matched.hits, rank: matched.rank, blue });
+        }
       }
       if (!scored.length) continue;
       if (words.length) scored.sort((a, b) => compareRank(a.rank, b.rank));
@@ -152,6 +161,7 @@
         profile: s.profile,
         model: s.model,
         hits: s.hits,
+        blue: s.blue,
         flatIndex: idx++,
       })),
     }));
@@ -181,12 +191,13 @@
     );
   }
 
-  function selectRow(pId: string, m: Model) {
+  function selectRow(pId: string, m: Model, blue: boolean) {
     const nextEff = nextEffortFor(pId, m);
     profile = pId;
     model = m.id;
     effort = nextEff;
-    onpick?.(pId, m.id, nextEff);
+    cyberAccess = blue ? 'daybreak_blue' : null;
+    onpick?.(pId, m.id, nextEff, cyberAccess);
   }
 
   function selectEffort(nextEff: string) {
@@ -214,7 +225,7 @@
       if (!target) return;
       event.preventDefault();
       event.stopPropagation();
-      selectRow(target.profile, target.model);
+      selectRow(target.profile, target.model, target.blue);
     }
   }
 </script>
@@ -232,11 +243,11 @@
       <span>{group.profile.id}</span>
       <span class="count">{group.items.length}</span>
     </div>
-    {#each group.items as item (`${item.profile}:${item.model.id}`)}
+    {#each group.items as item (`${item.profile}:${item.model.id}:${item.blue}`)}
       {@const isCurrent = currentProfile !== null
-        ? item.profile === currentProfile && item.model.id === currentModel
-        : item.profile === profile && item.model.id === model}
-      {@const isSelected = item.profile === profile && item.model.id === model}
+        ? item.profile === currentProfile && item.model.id === currentModel && item.blue === (currentCyberAccess === 'daybreak_blue')
+        : item.profile === profile && item.model.id === model && item.blue === (cyberAccess === 'daybreak_blue')}
+      {@const isSelected = item.profile === profile && item.model.id === model && item.blue === (cyberAccess === 'daybreak_blue')}
       {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
       <button
         type="button"
@@ -246,7 +257,7 @@
         class:highlighted={item.flatIndex === highlighted && (keyed || query.trim().length > 0)}
         aria-selected={isSelected}
         onpointerenter={() => (highlighted = item.flatIndex)}
-        onclick={() => selectRow(item.profile, item.model)}
+        onclick={() => selectRow(item.profile, item.model, item.blue)}
       >
         <span class="name">
           <span class="id">
@@ -254,12 +265,21 @@
               {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
             {/each}
           </span>
+          <span class="tag" class:blue={item.blue}>{item.blue ? 'Daybreak Blue' : 'Standard'}</span>
+          {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
+            <span class="tag unknown">Blue unknown</span>
+          {:else if !item.blue && item.model.cyber_access?.status === 'unsupported'}
+            <span class="tag unknown">Blue unavailable</span>
+          {/if}
           {#if isCurrent}
             <span class="tag current">current</span>
           {/if}
         </span>
         {#if ctx}
           <span class="ctx">{shortCount(ctx)}</span>
+        {/if}
+        {#if !item.blue && item.model.cyber_access && item.model.cyber_access.status !== 'supported'}
+          <span class="availability">Blue {item.model.cyber_access.status === 'unknown' ? 'unverified' : 'unavailable'}: {item.model.cyber_access.detail ?? 'This account/model does not advertise Daybreak Blue'}. Standard remains available.</span>
         {/if}
       </button>
     {/each}
@@ -362,6 +382,12 @@
     font-size: calc(10px * var(--ui-scale));
     font-weight: 600;
     border-radius: 4px;
+  }
+  .tag.unknown { color: var(--muted); background: var(--field); }
+  .availability { grid-column: 1 / -1; color: var(--muted); font: calc(11px * var(--ui-scale))/1.4 var(--sans); white-space: normal; }
+  .tag.blue {
+    color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   .tag.current {
     color: var(--added);

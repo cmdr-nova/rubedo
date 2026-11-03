@@ -71,6 +71,15 @@ pub fn change(
       True -> config.Configuration(..candidate, fast: False)
       False -> candidate
     }
+    let candidate = case
+      patch.cyber_access,
+      candidate.provider_profile != current.provider_profile
+      || candidate.model != current.model
+    {
+      None, True -> config.Configuration(..candidate, cyber_access: None)
+      _, _ -> candidate
+    }
+    let cyber_changed = candidate.cyber_access != current.cyber_access
     let fast_changed = candidate.fast != current.fast
     let model_changed =
       candidate.provider_profile != current.provider_profile
@@ -82,7 +91,10 @@ pub fn change(
       case
         {
           selection_changed
-          || { { model_changed || fast_changed } && !is_switch(request) }
+          || {
+            { model_changed || fast_changed || cyber_changed }
+            && !is_switch(request)
+          }
         }
         && { turn.running(state.activity) != None || state.booting != None }
       {
@@ -133,6 +145,41 @@ pub fn change(
         }
       },
     )
+    use observed_provider <- result.try(case candidate.cyber_access {
+      None -> Ok(observed_provider)
+      Some("daybreak_blue")
+        if patch.cyber_access == None
+        && candidate.cyber_access == current.cyber_access
+        && candidate.model == current.model
+        && candidate.provider_profile == current.provider_profile
+      -> Ok(observed_provider)
+      Some("daybreak_blue") -> {
+        use provider <- result.try(configuration.named(
+          state.home,
+          candidate.provider_profile,
+        ))
+        use _ <- result.try(
+          case
+            runtime.cyber_access(
+              state.host,
+              state.info.id,
+              state.home,
+              candidate.provider_profile,
+              provider.extension,
+              candidate.model,
+              provider.protocol,
+            )
+          {
+            Ok(True) -> Ok(Nil)
+            Ok(False) ->
+              Error("Daybreak Blue unavailable for selected account/model")
+            Error(reason) -> Error("cannot verify Daybreak Blue: " <> reason)
+          },
+        )
+        Ok(Some(provider))
+      }
+      Some(_) -> Error("unsupported cyber_access")
+    })
     let protocol = case observed_provider {
       Some(provider) -> provider.protocol
       None -> state.info.protocol
@@ -202,7 +249,7 @@ pub fn change(
       saved,
       renumbered,
       model_changed,
-      window_changed || fast_changed,
+      window_changed || fast_changed || cyber_changed,
     ))
   }
   case prepared {
@@ -227,6 +274,7 @@ pub fn change(
             protocol: protocol,
             effort: saved.effort,
             fast: saved.fast,
+            cyber_access: saved.cyber_access,
           ),
           history: history,
           context: case model_changed || context_changed {
@@ -275,7 +323,12 @@ pub fn validate_switch(
   )
   validate_model(
     state,
-    config.Configuration(..current, model: model, provider_profile: provider),
+    config.Configuration(
+      ..current,
+      model: model,
+      provider_profile: provider,
+      cyber_access: None,
+    ),
     True,
     SwitchModel(model, provider, "", 0),
   )
@@ -293,6 +346,7 @@ fn request_patch(
       model: None,
       effort: None,
       fast: None,
+      cyber_access: None,
       context_window: None,
       pinned: None,
       archived: None,
@@ -311,6 +365,7 @@ fn request_patch(
           ..empty,
           model: Some(model),
           provider_profile: Some(provider),
+          cyber_access: Some(None),
         ),
       ))
     SelectModel(model, provider, effort, _) -> {

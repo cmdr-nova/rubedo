@@ -17,6 +17,7 @@ import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/ssh
+import albedo/openai_api/types
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -535,6 +536,8 @@ pub fn models(
         "host",
         "model",
         "provider_profile",
+        "session",
+        "initial",
         "provider",
         "endpoint",
         "limit",
@@ -692,7 +695,67 @@ pub fn models(
               None -> model
             }
           })
-        let encoded = json.array(models, model_json(_, provider.0, provider.1))
+        let session = list.key_find(parameters, "session") |> result.unwrap("")
+        let initial = list.key_find(parameters, "initial") |> result.unwrap("")
+        use _ <- result.try(case initial, session {
+          "", "" -> Ok(Nil)
+          "", id ->
+            conversation.get(runtime.ledger(host), id)
+            |> result.map(fn(_) { Nil })
+            |> result.map_error(http_api.failure)
+          "true", id if id != "" && profile != None ->
+            case conversation.get(runtime.ledger(host), id) {
+              Ok(_) ->
+                Error(http_api.invalid(
+                  "initial preview requires a new session ID",
+                ))
+              Error("session not found") -> Ok(Nil)
+              Error(reason) -> Error(http_api.failure(reason))
+            }
+          _, _ ->
+            Error(http_api.invalid(
+              "initial=true requires session and provider_profile",
+            ))
+        })
+        // Resolve the selected account/bearer once: legacy rows trigger at
+        // most one unconditional refresh for this page, not one per model.
+        let catalog = case profile, provider.0 {
+          Some(profile_name), "codex" ->
+            Some(runtime.cyber_catalog(
+              host,
+              session,
+              config.home,
+              profile_name,
+              provider.0,
+              types.Responses,
+            ))
+          _, _ -> None
+        }
+        let catalog =
+          option.map(catalog, fn(snapshot) {
+            result.map(snapshot, dict.from_list)
+          })
+        let blue =
+          list.map(models, fn(model) {
+            let access = case catalog {
+              None -> None
+              Some(Error(reason)) -> Some(Error(reason))
+              Some(Ok(rows)) ->
+                Some(case dict.get(rows, model.id) {
+                  Error(_) -> Ok(False)
+                  Ok(Some(available)) -> Ok(available)
+                  Ok(None) ->
+                    Error(
+                      "ChatGPT account catalog does not advertise cyber-access metadata",
+                    )
+                })
+            }
+            #(model, access)
+          })
+        let encoded =
+          json.array(blue, fn(pair) {
+            model_json(pair.0, provider.0, provider.1, pair.1)
+          })
         let revision = http_api.etag(json.to_string(encoded))
         use offset <- result.try(http_api.page_offset(
           config.token,
@@ -701,7 +764,7 @@ pub fn models(
           revision,
           0,
         ))
-        let shown = list.drop(models, offset) |> list.take(limit)
+        let shown = list.drop(blue, offset) |> list.take(limit)
         let next = case offset + list.length(shown) < list.length(models) {
           True ->
             http_api.continuation(
@@ -716,7 +779,12 @@ pub fn models(
         Ok(http_api.reply(
           200,
           json.object([
-            #("items", json.array(shown, model_json(_, provider.0, provider.1))),
+            #(
+              "items",
+              json.array(shown, fn(pair) {
+                model_json(pair.0, provider.0, provider.1, pair.1)
+              }),
+            ),
             #("next", next),
           ]),
         ))
@@ -731,6 +799,7 @@ fn model_json(
   model: runtime.ListedModel,
   provider: String,
   endpoint: Option(String),
+  access: Option(Result(Bool, String)),
 ) -> json.Json {
   let fact = fn(read) { option.then(model.info, read) }
   let host =
@@ -744,7 +813,34 @@ fn model_json(
   let ttl =
     option.then(policy, cache_ttl.clock_tier)
     |> option.map(fn(tier) { tier.seconds })
+  let cyber = case access {
+    Some(Ok(True)) -> json.object([#("status", json.string("supported"))])
+    Some(Ok(False)) ->
+      json.object([
+        #("status", json.string("unsupported")),
+        #(
+          "detail",
+          json.string("this account/model does not advertise Daybreak Blue"),
+        ),
+      ])
+    Some(Error(reason)) ->
+      json.object([
+        #("status", json.string("unknown")),
+        #("detail", json.string(reason)),
+      ])
+    None ->
+      json.object([
+        #("status", json.string("unsupported")),
+        #(
+          "detail",
+          json.string(
+            "select a Codex profile to inspect account-specific access",
+          ),
+        ),
+      ])
+  }
   json.object([
+    #("cyber_access", cyber),
     #("id", json.string(model.id)),
     #("label", json.string(model.id)),
     #(

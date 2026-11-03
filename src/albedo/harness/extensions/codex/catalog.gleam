@@ -4,6 +4,8 @@
 //// soon as the backend lists it.
 
 import albedo/clock
+import gleam/bit_array
+import gleam/crypto
 
 import albedo/harness/extension
 import albedo/openai_api/types
@@ -30,6 +32,7 @@ pub type Model {
     input: List(String),
     efforts: List(String),
     service_tiers: Option(List(#(String, String))),
+    cyber_programs: Option(List(String)),
     visible: Bool,
     priority: Int,
   )
@@ -215,6 +218,198 @@ fn account_fast_mode(
   }
 }
 
+/// A successful refresh identifies the bearer that supplied the account's
+/// metadata. Another refresh between validation and reading fails closed.
+pub fn blue_models(
+  home: String,
+  access: String,
+  account: String,
+) -> Result(List(String), String) {
+  blue_models_at(home, access, account, clock.os_system_ms(), native_get)
+}
+
+/// Scripted transport seam for account/bearer capability regressions.
+pub fn blue_models_at(
+  home: String,
+  access: String,
+  account: String,
+  now: Int,
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+) -> Result(List(String), String) {
+  use _ <- result.try(refresh_at(home, access, account, max_age_ms, now, get))
+  blue_models_from_cache(home, access, account, now, get, None, False)
+}
+
+pub fn blue_model(
+  home: String,
+  access: String,
+  account: String,
+  model: String,
+) -> Result(Bool, String) {
+  blue_model_at(home, access, account, model, clock.os_system_ms(), native_get)
+}
+
+/// The same per-attempt capability path with an injected clock and transport.
+pub fn blue_model_at(
+  home: String,
+  access: String,
+  account: String,
+  model: String,
+  now: Int,
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+) -> Result(Bool, String) {
+  use _ <- result.try(refresh_at(home, access, account, max_age_ms, now, get))
+  blue_models_from_cache(home, access, account, now, get, Some(model), False)
+  |> result.map(fn(models) { list.contains(models, model) })
+}
+
+/// A single account/bearer snapshot for model lists. Missing legacy metadata
+/// stays unknown after one forced authenticated refresh, not unsupported.
+pub fn blue_statuses_at(
+  home: String,
+  access: String,
+  account: String,
+  now: Int,
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+) -> Result(List(#(String, Option(Bool))), String) {
+  use _ <- result.try(refresh_at(home, access, account, max_age_ms, now, get))
+  use rows <- result.try(verified_models(home, access, account))
+  let checked = rows
+  let rows = case
+    list.any(checked, fn(model) { model.cyber_programs == None })
+  {
+    False -> Ok(checked)
+    True ->
+      case refresh_with(home, access, account, max_age_ms, now, get, True) {
+        Ok(_) -> verified_models(home, access, account)
+        // A stale/missing legacy row does not invalidate known metadata from
+        // this verified bearer. Its own status remains unknown (None).
+        Error(_) -> Ok(checked)
+      }
+  }
+  use rows <- result.try(rows)
+  Ok(
+    list.map(rows, fn(model) {
+      #(
+        model.slug,
+        option.map(model.cyber_programs, fn(programs) {
+          list.contains(programs, "daybreak_blue")
+        }),
+      )
+    }),
+  )
+}
+
+pub fn blue_statuses(
+  home: String,
+  access: String,
+  account: String,
+) -> Result(List(#(String, Option(Bool))), String) {
+  blue_statuses_at(home, access, account, clock.os_system_ms(), native_get)
+}
+
+fn verified_models(
+  home: String,
+  access: String,
+  account: String,
+) -> Result(List(Model), String) {
+  use bytes <- result.try(
+    native_read(home)
+    |> result.replace_error("Codex model metadata is unavailable"),
+  )
+  use fields <- result.try(
+    json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error("Codex model metadata is invalid"),
+  )
+  use accounts <- result.try(
+    dict.get(fields, "accounts")
+    |> result.replace_error("ChatGPT account metadata is unavailable")
+    |> result.try(fn(raw) {
+      decode.run(raw, decode.dict(decode.string, decode.dynamic))
+      |> result.replace_error("ChatGPT account metadata is invalid")
+    }),
+  )
+  use raw <- result.try(
+    dict.get(accounts, account)
+    |> result.replace_error(
+      "this ChatGPT account has no verified model metadata",
+    ),
+  )
+  use entry <- result.try(
+    decode.run(raw, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error("ChatGPT account metadata is invalid"),
+  )
+  use _ <- result.try(
+    case value(entry, "accessHash", decode.string, "") == access_hash(access) {
+      True -> Ok(Nil)
+      False ->
+        Error("ChatGPT account bearer changed during capability verification")
+    },
+  )
+  use rows <- result.try(
+    dict.get(entry, "models")
+    |> result.replace_error("ChatGPT account model metadata is unavailable")
+    |> result.try(fn(raw) {
+      decode.run(raw, decode.list(model_decoder()))
+      |> result.replace_error("ChatGPT account model metadata is invalid")
+    }),
+  )
+  Ok(rows)
+}
+
+fn blue_models_from_cache(
+  home: String,
+  access: String,
+  account: String,
+  now: Int,
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+  selected: Option(String),
+  retried: Bool,
+) -> Result(List(String), String) {
+  use rows <- result.try(verified_models(home, access, account))
+  let checked = case selected {
+    Some(slug) -> list.filter(rows, fn(model) { model.slug == slug })
+    None -> list.filter(rows, fn(model) { model.visible })
+  }
+  let missing = list.any(checked, fn(model) { model.cyber_programs == None })
+  let unverified =
+    selected != None
+    || list.all(checked, fn(model) { model.cyber_programs == None })
+  case missing, retried {
+    True, False -> {
+      use _ <- result.try(refresh_with(
+        home,
+        access,
+        account,
+        max_age_ms,
+        now,
+        get,
+        True,
+      ))
+      blue_models_from_cache(home, access, account, now, get, selected, True)
+    }
+    True, True if unverified ->
+      Error("ChatGPT account catalog does not advertise cyber-access metadata")
+    _, _ ->
+      Ok(
+        checked
+        |> list.filter(fn(model) {
+          { selected != None || model.visible }
+          && list.contains(
+            option.unwrap(model.cyber_programs, []),
+            "daybreak_blue",
+          )
+        })
+        |> list.map(fn(model) { model.slug }),
+      )
+  }
+}
+
+fn access_hash(access: String) -> String {
+  crypto.hash(crypto.Sha256, bit_array.from_string(access))
+  |> bit_array.base16_encode
+}
+
 /// Every account's models, the first account's first, each slug once.
 fn models(home: String) -> List(Model) {
   case cache(home) {
@@ -298,6 +493,11 @@ fn model_decoder() -> decode.Decoder(Model) {
       decode.success(None),
     ]),
   )
+  use cyber_programs <- decode.optional_field(
+    "cyber_programs",
+    None,
+    decode.optional(decode.list(decode.string)),
+  )
   use visible <- decode.optional_field("visible", True, decode.bool)
   use priority <- decode.optional_field("priority", 1_000_000, decode.int)
   decode.success(Model(
@@ -308,6 +508,7 @@ fn model_decoder() -> decode.Decoder(Model) {
     input,
     usable_efforts(efforts),
     service_tiers,
+    cyber_programs,
     visible,
     priority,
   ))
@@ -336,6 +537,18 @@ pub fn refresh_at(
   now: Int,
   get: fn(String, List(#(String, String))) -> Result(Response, Nil),
 ) -> Result(Nil, String) {
+  refresh_with(home, access, account, max_age_ms, now, get, False)
+}
+
+fn refresh_with(
+  home: String,
+  access: String,
+  account: String,
+  max_age_ms: Int,
+  now: Int,
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+  force: Bool,
+) -> Result(Nil, String) {
   let cached = case native_read(home) {
     Ok(bytes) ->
       json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
@@ -359,11 +572,17 @@ pub fn refresh_at(
   let fresh =
     now - value(entry, "fetchedAt", decode.int, 0) < max_age_ms
     && value(entry, "clientVersion", decode.string, "") == version
-  case fresh {
+    && value(entry, "accessHash", decode.string, "") == access_hash(access)
+  case fresh && !force {
     True -> Ok(Nil)
     False -> {
       use etag <- result.try(
-        case value(entry, "clientVersion", decode.string, "") == version {
+        case
+          !force
+          && value(entry, "clientVersion", decode.string, "") == version
+          && value(entry, "accessHash", decode.string, "")
+          == access_hash(access)
+        {
           True ->
             case dict.get(entry, "etag") {
               Error(_) -> Ok("")
@@ -398,6 +617,7 @@ pub fn refresh_at(
             selected
             |> dict.insert("fetchedAt", json.int(now))
             |> dict.insert("clientVersion", json.string(version))
+            |> dict.insert("accessHash", json.string(access_hash(access)))
           let accounts =
             encode_fields(accounts)
             |> dict.insert(account, encode_object(selected))
@@ -573,6 +793,17 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
             decode.run(raw_tiers, decode.list(service_tier_decoder()))
             |> option.from_result
         }
+        let cyber_programs = case
+          dict.get(fields, "available_access_programs")
+        {
+          Error(_) -> None
+          Ok(raw) ->
+            decode.run(raw, {
+              use cyber <- decode.field("cyber", decode.list(decode.string))
+              decode.success(cyber)
+            })
+            |> option.from_result
+        }
         Ok(Model(
           slug,
           case name {
@@ -584,6 +815,7 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
           input,
           usable_efforts(efforts),
           service_tiers,
+          cyber_programs,
           case dict.get(fields, "visibility") {
             Error(_) -> True
             Ok(raw) -> decode.run(raw, decode.string) == Ok("list")
@@ -613,6 +845,13 @@ fn encode_model(model: Model) -> json.Json {
     #("visible", json.bool(model.visible)),
     #("priority", json.int(model.priority)),
   ]
+  let fields = case model.cyber_programs {
+    None -> fields
+    Some(programs) -> [
+      #("cyber_programs", json.array(programs, json.string)),
+      ..fields
+    ]
+  }
   let fields = case model.service_tiers {
     None -> fields
     Some(tiers) -> [
@@ -639,6 +878,7 @@ fn validate_metadata(
     #(cached, "clientVersion", decode.string |> decode.map(fn(_) { Nil })),
     #(cached, "versionCheckedAt", decode.int |> decode.map(fn(_) { Nil })),
     #(entry, "clientVersion", decode.string |> decode.map(fn(_) { Nil })),
+    #(entry, "accessHash", decode.string |> decode.map(fn(_) { Nil })),
     #(entry, "fetchedAt", decode.int |> decode.map(fn(_) { Nil })),
   ]
   list.try_each(checks, fn(check) {

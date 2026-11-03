@@ -89,7 +89,8 @@ fn listed(
     [sqlight.text(cwd), sqlight.text(cwd)],
     {
       use info <- decode.then(conversation.info_decoder())
-      use name <- decode.field(10, decode.string)
+      // info_columns has 11 fields; the appended family name follows cyber_access.
+      use name <- decode.field(11, decode.string)
       decode.success(#(info, name))
     },
   )

@@ -254,6 +254,8 @@ pub type Options {
     effort: Option(String),
     /// Explicit provider processing tier; absent keeps its normal default.
     service_tier: Option(String),
+    /// Explicit Codex-only cyber program. Never interpreted as a model ID.
+    cyber_access: Option(String),
     format: Option(Format),
     /// Whether the request asks the provider to write a prompt cache. A
     /// one-off request, such as a summary nobody sends again, should not
@@ -266,7 +268,7 @@ pub type Options {
 }
 
 pub const defaults =
-  Options(None, None, [], None, None, None, None, None, True, True)
+  Options(None, None, [], None, None, None, None, None, None, True, True)
 
 pub type ToolChoice {
   AnyTool
