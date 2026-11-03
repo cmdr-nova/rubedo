@@ -99,7 +99,8 @@ pub type Failure {
 }
 
 pub opaque type Client {
-  Client(subject: Subject(Message), pid: Pid, capabilities: Dynamic)
+  /// `opened` is the `server/discover` or `initialize` result.
+  Client(subject: Subject(Message), pid: Pid, opened: Dynamic)
 }
 
 type Port
@@ -170,7 +171,7 @@ type Opening {
     /// The `server/discover` probe, while it waits.
     probe: Option(Int),
     handshake: Handshake,
-    /// Over HTTP, the capabilities `initialize` returned while
+    /// Over HTTP, the result `initialize` returned while
     /// `notifications/initialized` waits to be accepted, so no request can
     /// overtake it.
     announcing: Option(Dynamic),
@@ -227,9 +228,9 @@ pub fn start(
     })
     |> process.selector_receive(clock.delay_ms(startup_ms) + 250)
   case outcome {
-    Ok(Ok(#(subject, capabilities))) -> {
+    Ok(Ok(#(subject, opened))) -> {
       process.demonitor_process(monitor)
-      Ok(Client(subject, pid, capabilities))
+      Ok(Client(subject, pid, opened))
     }
     Ok(Error(reason)) -> {
       stop(pid, monitor, started)
@@ -267,7 +268,25 @@ pub fn pid(client: Client) -> Pid {
 /// The capabilities the server declared in `server/discover` or
 /// `initialize`.
 pub fn capabilities(client: Client) -> Dynamic {
-  client.capabilities
+  declared(client.opened)
+}
+
+fn declared(opened: Dynamic) -> Dynamic {
+  decode.run(opened, decode.at(["capabilities"], decode.dynamic))
+  |> result.unwrap(dynamic.properties([]))
+}
+
+/// What the server says about itself when it opens: its `instructions`, else
+/// its `serverInfo` description or title, else "". Untrusted and unbounded.
+pub fn description(client: Client) -> String {
+  [["instructions"], ["serverInfo", "description"], ["serverInfo", "title"]]
+  |> list.find_map(fn(path) {
+    case decode.run(client.opened, decode.at(path, decode.string)) {
+      Ok(text) if text != "" -> Ok(text)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.unwrap("")
 }
 
 /// Has the client call `changed` whenever the server says its tools,
@@ -924,12 +943,7 @@ fn discovered(
           "supportedVersions",
           decode.list(decode.string),
         )
-        use capabilities <- decode.optional_field(
-          "capabilities",
-          dynamic.properties([]),
-          decode.dynamic,
-        )
-        decode.success(#(versions, capabilities))
+        decode.success(#(versions, value))
       }
       decode.run(value, decoder) |> option.from_result
     }
@@ -942,9 +956,9 @@ fn discovered(
     Error(_) -> None
   }
   case versions, outcome {
-    Some(#(versions, capabilities)), Ok(_) ->
+    Some(#(versions, opened)), Ok(_) ->
       case first_shared(modern, versions) {
-        Ok(version) -> ready(state, Modern(version), capabilities)
+        Ok(version) -> ready(state, Modern(version), opened)
         Error(Nil) -> handshake_for(state, versions)
       }
     // A modern server that does not speak albedo's modern version.
@@ -1024,12 +1038,7 @@ fn initialized(
   let assert Some(opening) = state.opening
   let decoder = {
     use version <- decode.field("protocolVersion", decode.string)
-    use capabilities <- decode.optional_field(
-      "capabilities",
-      dynamic.properties([]),
-      decode.dynamic,
-    )
-    decode.success(#(version, capabilities))
+    decode.success(version)
   }
   let accepted = case outcome {
     Error(rejection) ->
@@ -1038,9 +1047,9 @@ fn initialized(
       case decode.run(value, decoder) {
         Error(_) ->
           Error("the MCP server answered initialize without a protocol version")
-        Ok(#(version, capabilities)) ->
+        Ok(version) ->
           case list.contains(legacy, version) {
-            True -> Ok(#(version, capabilities))
+            True -> Ok(#(version, value))
             False ->
               Error("the MCP server speaks unsupported protocol " <> version)
           }
@@ -1055,7 +1064,7 @@ fn initialized(
         }),
       )
     Error(reason), None -> Error(reason)
-    Ok(#(version, capabilities)), probe -> {
+    Ok(#(version, opened)), probe -> {
       let state = case probe {
         Some(probe) -> forget(state, probe)
         None -> state
@@ -1069,12 +1078,12 @@ fn initialized(
           let state =
             State(..state, era: Some(Legacy(version)))
             |> update_opening(fn(opening) {
-              Opening(..opening, announcing: Some(capabilities))
+              Opening(..opening, announcing: Some(opened))
             })
           notify(state, "notifications/initialized", json.object([]))
         }
         Pipe(..) -> {
-          use state <- result.try(ready(state, Legacy(version), capabilities))
+          use state <- result.try(ready(state, Legacy(version), opened))
           notify(state, "notifications/initialized", json.object([]))
         }
       }
@@ -1084,13 +1093,10 @@ fn initialized(
 
 /// Reports the client started, drops the opening request still waiting, and
 /// opens the server's own stream.
-fn ready(
-  state: State,
-  era: Era,
-  capabilities: Dynamic,
-) -> Result(State, String) {
+fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   let assert Some(opening) = state.opening
-  process.send(opening.started, Ok(#(state.subject, capabilities)))
+  process.send(opening.started, Ok(#(state.subject, opened)))
+  let capabilities = declared(opened)
   let state = case opening.probe {
     Some(id) -> forget(state, id)
     None -> state
@@ -1256,9 +1262,9 @@ fn posted(
 /// Reports the client ready once the server took `notifications/initialized`.
 fn announced(state: State, outcome: http.Outcome) -> Result(State, String) {
   case state.opening, outcome {
-    Some(Opening(announcing: Some(capabilities), ..)), http.Finished -> {
+    Some(Opening(announcing: Some(opened), ..)), http.Finished -> {
       let assert Some(Legacy(version)) = state.era
-      ready(state, Legacy(version), capabilities)
+      ready(state, Legacy(version), opened)
     }
     Some(Opening(announcing: Some(_), ..)), http.TimedOut ->
       Error("the MCP server timed out")

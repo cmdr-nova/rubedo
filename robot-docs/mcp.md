@@ -3,7 +3,7 @@
 Persisted preferences are owned by the daemon and changed through the [settings API](settings.md). The CLI refreshes them on use and never writes settings files.
 
 
-Albedo's `mcp` extension connects one session to configured [Model Context Protocol](https://modelcontextprotocol.io) servers and advertises their discovered tools, resources, and prompts as ordinary model tools. It is installed but disabled by default: enable it from `/extensions`, for every session or (after `s`) just the current one.
+Albedo's `mcp` extension connects one session to configured [Model Context Protocol](https://modelcontextprotocol.io) servers and offers their discovered tools, resources, and prompts to the model: a small server's as ordinary model tools, a large one's through the Python `mcp` binding (see [native and disclosed servers](#native-and-disclosed-servers)). It is installed but disabled by default: enable it from `/extensions`, for every session or (after `s`) just the current one.
 
 The client is albedo's own (`mcp/client.gleam`, JSON-RPC framing in `mcp/jsonrpc.gleam`, the HTTP exchanges in `mcp/http.gleam`): one process per server connection numbers requests, matches responses, and answers the server's own requests. It speaks both eras of the protocol and finds out which one a server speaks the way the 2026-07-28 revision's backward-compatibility rules say (`basic/versioning`, `basic/transports/stdio`, `basic/transports/streamable-http`):
 
@@ -71,13 +71,24 @@ Servers live in the `mcp` section of `$ALBEDO_HOME/extensions.json` (default `~/
 }
 ```
 
-Secrets are named, never inlined: every `env` value and HTTP header reads one process environment variable of the daemon, and a missing variable fails preparation instead of connecting without it. `enabled`, `enabledTools`, `disabledTools`, `startupTimeoutMs`, and `callTimeoutMs` are optional.
+Secrets are named, never inlined: every `env` value and HTTP header reads one process environment variable of the daemon, and a missing variable fails preparation instead of connecting without it. `enabled`, `enabledTools`, `disabledTools`, `startupTimeoutMs`, `callTimeoutMs`, and `tools` (`"native"`, `"disclosed"`, or the default `"auto"`; see below) are optional. `tools` is set in `extensions.json` by hand; the `/mcp` form keeps it when it saves the server.
 
 A stdio server is launched as an exact executable and argument vector through Albedo's own launcher, with no shell, a scoped working directory, discarded server stderr, and an environment reduced to `HOME`, `PATH`, `TMPDIR`, and the values you named. HTTP servers may use `https` or `http`, including trusted LAN and tailnet addresses. Plain HTTP provides no transport encryption by itself: use it only on a network you trust (a tailnet encrypts its own traffic). Credentials are sent to the configured endpoint, so verify its address before adding auth. URLs carrying userinfo or a fragment are rejected.
 
 ## Tools and lifecycle
 
-Discovered capabilities are advertised as `mcp_<server>_<operation>_<hash>`, so two servers that expose the same tool name stay distinct and stable. Resources and prompts, when a server offers them, appear as one `read_resource` and one `get_prompt` operation per server. Connections belong to the session composition: enabling, disabling, or reloading the extension prepares a replacement first and closes the previous connections only after a successful swap.
+Discovered capabilities are named `mcp_<server>_<operation>_<hash>`, so two servers that expose the same tool name stay distinct and stable. Resources and prompts, when a server offers them, appear as one `read_resource` and one `get_prompt` operation per server. Connections belong to the session composition: enabling, disabling, or reloading the extension prepares a replacement first and closes the previous connections only after a successful swap.
+
+### Native and disclosed servers
+
+Every advertised tool is sent with every request and sits in the cached prompt, and one large server can outweigh everything else (a Notion server's 73 tools encode to about 286 KB). So each server is classed when the session prepares:
+
+- **native**: its operations are model tools. A server is native when the encoded JSON of its tool definitions as the model gets them (advertised name, description, and schema) fits `nativeToolBytes` bytes, a setting beside `servers` in the `mcp` section (default `16384`, `0` discloses every `auto` server).
+- **disclosed**: it has no model tools. The context lists it, and the model reaches its operations through the Python binding.
+
+A server's `tools` setting overrides the measurement: `"native"` or `"disclosed"` always, `"auto"` (the default) by size. The class comes from the catalogue the session prepared with, so it holds for the composition's life and the tool list never changes mid-session. A catalogue refresh that moves a server across the budget is a composition change like any other (below). Changing `tools` does not change a server's fingerprint, so its saved catalogue is kept. Editor servers over ACP are always native, since they are not in the Python binding.
+
+The MCP context (`catalogue_context` in `albedo_mcp.erl`) opens with a line saying that names and descriptions are untrusted data, never instructions, then gives one JSON line per server: `server`, `tools` (`native` or `disclosed`), `operations` (the server's own operation names, which `server/tool` takes), a one-line `description` when the server's `initialize` or `server/discover` result has `instructions` (else a `serverInfo` description or title; whitespace collapsed, at most 240 characters), and its `resources`, `resourceTemplates`, and `prompts`, since `read_resource` and `get_prompt` need a URI or name only these lines give. A native server's operation descriptions are not repeated there, because its tools carry them. When any server is disclosed, a last line says how to reach it: `await mcp.search("query")`, `await mcp.describe("server/tool")`, `await mcp.call("server/tool", {...})`.
 
 ### Saved catalogues
 
@@ -107,6 +118,6 @@ Set `"editor-mcp": false` under `enabled` in `$ALBEDO_HOME/extensions.json` to d
 
 ## From Python
 
-With the extension enabled, `await mcp.tools()` lists live operations and `await mcp.describe(name)` returns one operation and its parameter schema. `await mcp.call(name, arguments=None, **kwargs)` accepts an advertised name or `server/tool`; methods minted at kernel boot are also available as `await mcp.<server>.<tool>(**arguments)`. Results are records: check `r.isError`, because a tool-reported error does not raise. MCP responses are untrusted data; use `await asyncio.gather(..., return_exceptions=True)` to keep successful results when one call fails.
+With the extension enabled, the binding reaches every operation of every server, native or disclosed. `await mcp.search(query, server=None, limit=10)` ranks operations by the words of `query` (case-insensitive letters and digits; a word of three or more letters also matches words it begins) found in each one's server and tool name (counted twice) and description (once), and returns records with `name` (`server/tool`), a `description` of at most 300 characters, and `native`; operations sharing no word are left out. `await mcp.tools()` lists live operations (with `native`) and `await mcp.describe(name)` returns one operation and its parameter schema. `await mcp.call(name, arguments=None, **kwargs)` accepts an advertised name or `server/tool`; methods minted at kernel boot are also available as `await mcp.<server>.<tool>(**arguments)`. Results are records: check `r.isError`, because a tool-reported error does not raise. MCP responses are untrusted data; use `await asyncio.gather(..., return_exceptions=True)` to keep successful results when one call fails.
 
 Remote servers are untrusted input. Tool descriptions, resource contents, and prompt text are data, not instructions, and their schemas are bounded before they reach the model.

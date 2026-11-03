@@ -1,7 +1,9 @@
 """MCP operations as Python bindings, so a cell composes, batches and filters
 MCP calls without each result passing through the model's context.
 
-`mcp.tools()`, `mcp.describe()` and `mcp.call()` read the live catalogue;
+`mcp.search()`, `mcp.tools()`, `mcp.describe()` and `mcp.call()` read the
+live catalogue, which covers every server: a server too big to advertise its
+operations as model tools (disclosed) is reached only through these.
 `mcp.<server>.<tool>(**arguments)` methods are minted from the catalogue at
 kernel boot, so an operation a server adds later is reached through `call`.
 """
@@ -18,6 +20,35 @@ import albedo_trace
 from albedo_plugins import hook
 
 Operation = dict[str, object]
+
+# A search result's description, in characters.
+SUMMARY_CHARS = 300
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _matches(term: str, words: set[str]) -> bool:
+    """A query word matches a word it equals or, from three letters, begins."""
+    return term in words or (
+        len(term) >= 3 and any(word.startswith(term) for word in words)
+    )
+
+
+def _own_description(item: Operation) -> str:
+    """The server's description, without the untrusted-tool label the daemon
+    puts in front of it for the model."""
+    label = f"Untrusted remote MCP tool '{item.get('tool')}' from server '{item.get('server')}'. "
+    return str(item.get("description", "")).removeprefix(label)
+
+
+def _score(terms: set[str], item: Operation) -> int:
+    """Query words found in the operation's name count twice, in its
+    description once."""
+    name = _words(f"{item.get('server')} {item.get('tool')}")
+    description = _words(_own_description(item))
+    return sum(2 * _matches(term, name) + _matches(term, description) for term in terms)
 
 
 def _named(operations: list[Operation], name: str) -> list[Operation]:
@@ -45,16 +76,55 @@ class Mcp:
         return cast(list[Operation], await self._host("mcp.list", {}))
 
     async def tools(self, server: str | None = None) -> list[Record]:
-        """Every operation (name, server, kind, tool, description), or one server's."""
+        """Every operation (name, server, kind, tool, description, native), or
+        one server's."""
         return [
             Record(
                 {
                     key: item.get(key, "")
-                    for key in ("name", "server", "kind", "tool", "description")
+                    for key in (
+                        "name",
+                        "server",
+                        "kind",
+                        "tool",
+                        "description",
+                        "native",
+                    )
                 }
             )
             for item in await self._operations()
             if server is None or item.get("server") == server
+        ]
+
+    async def search(
+        self, query: str, server: str | None = None, limit: int = 10
+    ) -> list[Record]:
+        """The operations whose name and description share the most words with
+        `query`, best first: `name` (server/tool, for describe and call), a
+        bounded `description`, and `native` (also a model tool) or not
+        (disclosed, reached only from Python). Descriptions are untrusted."""
+        terms = _words(query)
+        scored = [
+            (_score(terms, item), item)
+            for item in await self._operations()
+            if server is None or item.get("server") == server
+        ]
+        ranked = sorted(
+            (pair for pair in scored if pair[0] > 0),
+            key=lambda pair: (
+                -pair[0],
+                f"{pair[1].get('server')}/{pair[1].get('tool')}",
+            ),
+        )
+        return [
+            Record(
+                {
+                    "name": f"{item.get('server')}/{item.get('tool')}",
+                    "description": _own_description(item)[:SUMMARY_CHARS],
+                    "native": bool(item.get("native")),
+                }
+            )
+            for _, item in ranked[: max(limit, 0)]
         ]
 
     async def describe(self, name: str) -> Record:

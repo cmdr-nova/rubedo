@@ -21,8 +21,9 @@ TOOLS = [
 
 
 # Optional test controls: `delay` holds the handshake for that many seconds,
-# `hold` holds it while that file exists, and `tools` replaces the catalogue,
-# without changing the server's config.
+# `hold` holds it while that file exists, `tools` replaces the catalogue, and
+# `instructions` is sent as the initialize result's instructions, without
+# changing the server's config.
 # `mode` is "modern" for a 2026-07-28 server (server/discover, `_meta` on
 # every request, no initialize), "silent" for an older server that ignores
 # methods it does not know, or "deaf" for one that ignores stdin EOF and
@@ -63,10 +64,12 @@ def initialized(params):
     if REFUSE:
         return None, {"code": -32603, "message": "initialize refused"}
     if not STRICT:
+        instructions = control("instructions")
         return {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "fake", "version": "1"},
+            **({"instructions": instructions} if instructions else {}),
         }, None
     version = params.get("protocolVersion")
     if version not in REVISIONS:
