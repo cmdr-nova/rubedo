@@ -1,0 +1,12 @@
+# Regressions accepted as the new baseline. A gate that regressed stays red on
+# later pushes until its measurement is accepted here; budgets.toml ceilings
+# still apply on top. One line per accepted measurement, as the CI log and the
+# run page print it for a regressed gate:
+#
+#   <metric>.<commit measured on> = { value = <the value it measured>, reason = "..." }
+#
+# The value must equal the record's, so a rerun of that commit is not accepted
+# by accident. The commit that adds a line is the one that accepted it.
+
+disk_written_boot.b3459abb4f0e838f9a0744d0a77da4fe45a80703 = { value = 1662976, reason = "honest boot measurement again: the scaled-age fix (61c93279, 393c723e) put boot's WAL backfill back in its window; 929,792 had left it out" }
+request_bytes_per_turn.b3459abb4f0e838f9a0744d0a77da4fe45a80703 = { value = 49956.1, reason = "prompt text: agents resources docs (09f5f5e4, +1,006 B) and softened tool and compaction phrasing (a49b933b, be373e31, +246 B)" }

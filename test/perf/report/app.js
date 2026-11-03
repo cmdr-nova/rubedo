@@ -909,6 +909,9 @@
     charts.forEach((c) => c.dispose());
     charts.clear();
     $("verdict").textContent = verdict();
+    const accepts = Object.values(run.gated).flatMap((m) => m.accept ?? []);
+    $("accept").hidden = !accepts.length;
+    $("accept-lines").textContent = accepts.join("\n");
     tiles();
     movedSection();
     scenarios();
@@ -1112,6 +1115,7 @@
             baseline: m.baseline,
             budget: m.budget,
             verdict: m.verdict,
+            accept: m.accept,
             singleSample: Boolean(m.single_sample),
           },
         ]),
@@ -1136,6 +1140,7 @@
   </div>
 </header>
 <main>
+  <section class="accept" id="accept" hidden><p class="note">To accept a regression as the new baseline, add its line to <code>test/perf/accepted.toml</code> with the reason:</p><pre id="accept-lines"></pre></section>
   <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
   <section id="moved" aria-labelledby="moved-title"><h2 id="moved-title">What moved</h2><div id="moved-body"></div></section>
   <section aria-labelledby="scenarios-title">

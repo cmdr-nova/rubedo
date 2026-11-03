@@ -11,6 +11,8 @@ writes use an app password session. The `albedo-perf` site draws them.
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -53,6 +55,37 @@ def pds():
 
 def is_main_push(record):
     return record["event"] == "push" and record["ref"] in ("main", "refs/heads/main")
+
+
+ACCEPTED = Path(__file__).parents[1] / "accepted.toml"
+
+
+def accepted(path=ACCEPTED):
+    """accepted.toml as {metric: {commit: {value, reason}}}."""
+    return tomllib.loads(Path(path).read_text())
+
+
+def baseline(records, accepted):
+    """Each gated metric's baseline: the metric from the newest of `records`
+    (main ancestors, newest first) that passed it, or that accepted.toml names
+    for it with the value it measured. A regressed metric never becomes a
+    baseline by itself. None when no record has a usable metric."""
+    gated, base, wanted = {}, None, None
+    for record in records:
+        metrics = json.loads(record["summary"])["gated"]
+        wanted = wanted or set(metrics)
+        for name, metric in metrics.items():
+            entry = accepted.get(name, {}).get(record["commit"])
+            if name in gated or not (
+                metric.get("verdict") in ("pass", "improved")
+                or (entry and entry["value"] == metric["value"])
+            ):
+                continue
+            gated[name] = {**metric, "commit": record["commit"]}
+            base = base or record["commit"]
+        if wanted <= set(gated):
+            break
+    return {"commit": base, "gated": gated} if gated else None
 
 
 class Repo:

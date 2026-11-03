@@ -30,7 +30,7 @@ One site, `albedo-perf`, serves every run. It is a static app deployed with `wis
 
 Before this, every run deployed its own `albedo-perf-<sha7>` site with its results in `data/run.json`. Those sites still exist; their records are drawn by the new site, so the old sites can be deleted with `wispctl site delete okami.mom --site albedo-perf-<sha7> --yes`.
 
-The gate's baseline is the latest main-push run record whose commit is an ancestor of the commit under test (`git merge-base --is-ancestor`, after unshallowing the clone); `ci.py` fetches its `result` blob and passes it to `run.py --baseline`. With no such record, only budgets apply.
+The gate's baseline is chosen per gated number among main-push run records whose commit is an ancestor of the commit under test (`git merge-base --is-ancestor`, after unshallowing the clone): the newest record that passed that number (`pass` or `improved`), or that `test/perf/accepted.toml` names for it with the value it measured. A regressed number therefore stays red on later pushes until someone accepts it in the repo. `ci.py` composes the chosen numbers from the records' summaries, logs where each came from, and passes them to `run.py --baseline`; each compared number carries its `base_commit`. With no such record, only budgets apply. For each regressed number the result carries `accept`, the accepted.toml line that would accept it; the CI log prints those lines at the end and the run page shows them under its header.
 
 ## the site
 

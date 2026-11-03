@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 from isolation import IsolationError, Sandbox
-from records import Repo, is_main_push
+from records import Repo, accepted, baseline as compose, is_main_push
 from render import SCANNER, build_site, read_result
 
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
@@ -69,7 +69,7 @@ def measuring():
 
 
 def baseline(shared, sha):
-    """The latest main-push record whose commit is an ancestor of this one."""
+    """Each gated metric's baseline among main-push records of ancestors."""
     if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
         git("fetch", "--unshallow", "origin")
     repo = Repo()
@@ -79,17 +79,23 @@ def baseline(shared, sha):
         key=lambda run: (datetime.fromisoformat(run["committedAt"]), run["createdAt"]),
         reverse=True,
     )
-    for run in runs:
-        if git("merge-base", "--is-ancestor", run["commit"], sha).returncode == 0:
-            path = shared / "baseline.json"
-            data = repo.blob(run["result"])
-            SCANNER.check(data, label="baseline")
-            path.write_bytes(data)
-            path.chmod(0o644)
-            print(f"baseline: {run['commit']} ({run['rkey']})", flush=True)
-            return path
-    print("baseline: none recorded for an ancestor; budgets only", flush=True)
-    return None
+    ancestors = (
+        run
+        for run in runs
+        if git("merge-base", "--is-ancestor", run["commit"], sha).returncode == 0
+    )
+    composed = compose(ancestors, accepted())
+    if composed is None:
+        print("baseline: none recorded for an ancestor; budgets only", flush=True)
+        return None
+    for name, metric in composed["gated"].items():
+        print(f"baseline: {name} from {metric['commit']}", flush=True)
+    path = shared / "baseline.json"
+    data = json.dumps(composed).encode()
+    SCANNER.check(data, label="baseline")
+    path.write_bytes(data)
+    path.chmod(0o644)
+    return path
 
 
 def replay(root, shared, sandbox, runner_env):
@@ -158,6 +164,13 @@ def main():
             ).returncode
         else:
             print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
+        lines = [m["accept"] for m in result["gated"].values() if "accept" in m]
+        if lines:
+            print(
+                "to accept a regression as the new baseline, add its line to "
+                "test/perf/accepted.toml with the reason:\n" + "\n".join(lines),
+                flush=True,
+            )
         # Neither a successful deploy nor an unavailable publisher can hide red.
         raise SystemExit(measurement or (result["verdict"] != "pass") or publication)
 

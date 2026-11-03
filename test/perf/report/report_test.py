@@ -9,12 +9,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
 import publish
-from records import run_url
+from records import baseline, run_url
 from render import build_site, page, timeline, write_file
+from compare import accept_line, compare  # render put test/perf on the path
 
 ROUTES = Path(__file__).with_name("routes.js")
 A, B = "a" * 40, "ab" + "c" * 38
@@ -39,6 +41,71 @@ def routes(script):
     program = f"const PerfRoutes = require({json.dumps(str(ROUTES))}).PerfRoutes;\n"
     output = subprocess.check_output([node, "-e", program + script], text=True)
     return json.loads(output)
+
+
+def run_record(commit, **gated):
+    """A main record whose summary gates `name=(value, verdict)`."""
+    metrics = {
+        name: {"value": value, "noise": 0, "verdict": verdict}
+        for name, (value, verdict) in gated.items()
+    }
+    return {"commit": commit, "summary": json.dumps({"gated": metrics})}
+
+
+class BaselineTest(unittest.TestCase):
+    def test_a_regressed_metric_is_not_the_next_baseline(self):
+        records = [
+            run_record(B, boot=(200, "regressed"), turn=(5, "pass")),
+            run_record(A, boot=(100, "pass"), turn=(4, "pass")),
+        ]
+        chosen = baseline(records, {})["gated"]
+        self.assertEqual((chosen["boot"]["value"], chosen["boot"]["commit"]), (100, A))
+        self.assertEqual((chosen["turn"]["value"], chosen["turn"]["commit"]), (5, B))
+
+    def test_an_accepted_metric_is_the_baseline_for_that_metric_only(self):
+        records = [
+            run_record(B, boot=(200, "regressed"), turn=(9, "regressed")),
+            run_record(A, boot=(100, "pass"), turn=(4, "pass")),
+        ]
+        accepted = {"boot": {B: {"value": 200, "reason": "measured honestly"}}}
+        chosen = baseline(records, accepted)
+        self.assertEqual(chosen["gated"]["boot"]["value"], 200)
+        self.assertEqual(chosen["gated"]["turn"]["value"], 4)
+        self.assertEqual(chosen["commit"], B)
+
+    def test_an_acceptance_names_the_value_it_accepted(self):
+        records = [
+            run_record(B, boot=(201, "regressed")),
+            run_record(A, boot=(100, "pass")),
+        ]
+        accepted = {"boot": {B: {"value": 200, "reason": "a rerun measured 201"}}}
+        self.assertEqual(baseline(records, accepted)["gated"]["boot"]["value"], 100)
+
+    def test_the_printed_accept_line_accepts_that_measurement(self):
+        result = {
+            "commit": B,
+            "mode": "replay",
+            "gated": {"request_bytes_per_turn": {"value": 49956.1, "noise": 0}},
+        }
+        old = baseline([run_record(A, request_bytes_per_turn=(48704.1, "pass"))], {})
+        compare(result, old)
+        metric = result["gated"]["request_bytes_per_turn"]
+        self.assertEqual((metric["verdict"], metric["base_commit"]), ("regressed", A))
+        line = accept_line("request_bytes_per_turn", B, 49956.1)
+        self.assertEqual(metric["accept"], line)
+        accepted = tomllib.loads(line)
+        record = run_record(B, request_bytes_per_turn=(49956.1, "regressed"))
+        chosen = baseline([record], accepted)["gated"]["request_bytes_per_turn"]
+        self.assertEqual(chosen["commit"], B)
+
+    def test_the_committed_acceptances_parse(self):
+        for metric, entries in tomllib.loads(
+            (Path(__file__).parents[1] / "accepted.toml").read_text()
+        ).items():
+            for commit, entry in entries.items():
+                self.assertRegex(commit, "^[0-9a-f]{40}$")
+                self.assertTrue(entry["reason"], metric)
+                self.assertIn("value", entry)
 
 
 class ReportTest(unittest.TestCase):

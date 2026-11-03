@@ -23,6 +23,11 @@ def load(source):
     return json.loads(Path(source).read_text())
 
 
+def accept_line(name, commit, value):
+    """The test/perf/accepted.toml line that makes this measurement the baseline."""
+    return f'{name}.{commit} = {{ value = {value!r}, reason = "why this is expected" }}'
+
+
 def compare(result, baseline=None, budgets=None):
     limits = budgets or tomllib.loads(
         Path(__file__).with_name("budgets.toml").read_text()
@@ -35,6 +40,8 @@ def compare(result, baseline=None, budgets=None):
         old = old_metrics.get(name)
         previous = old["value"] if old else None
         metric.update(baseline=previous, budget=rule["ceiling"], verdict="pass")
+        if old and "commit" in old:
+            metric["base_commit"] = old["commit"]
         if value > rule["ceiling"]:
             metric["verdict"] = "over_budget"
         elif old is not None and previous is not None:
@@ -51,6 +58,7 @@ def compare(result, baseline=None, budgets=None):
                 tolerance = max(old["noise"] * 3, abs(previous) * 0.05, rule["floor"])
             if value > previous + tolerance:
                 metric["verdict"] = "regressed"
+                metric["accept"] = accept_line(name, result["commit"], value)
             elif value < previous - tolerance:
                 metric["verdict"] = "improved"
         failed |= metric["verdict"] in ("regressed", "over_budget")
