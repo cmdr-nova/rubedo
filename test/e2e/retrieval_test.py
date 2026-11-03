@@ -6,15 +6,13 @@ import json
 import re
 import unittest
 
-from harness import Albedo, Provider, Reply, operation_id, python, text
+from harness import Albedo, Provider, operation_id, python, text
 from image_limits_test import png
 
 
 class RetrievalTests(unittest.TestCase):
     def setUp(self):
         self.code = None
-        self.tool = None
-        self.arguments = None
 
         def script(request):
             last = request["input"][-1]
@@ -24,10 +22,6 @@ class RetrievalTests(unittest.TestCase):
                 return text("fold-only Café")
             if self.code is not None:
                 return python(self.code)
-            if self.tool is not None:
-                return Reply(
-                    "python", tool_name=self.tool, tool_arguments=self.arguments
-                )
             return text("done")
 
         self.provider = Provider(script)
@@ -43,15 +37,17 @@ class RetrievalTests(unittest.TestCase):
         self.app.idle(session)
         return [entry["request"] for entry in self.provider.requests[before:]]
 
-    def retrieve(self, name, arguments):
-        self.tool, self.arguments = name, arguments
+    def retrieve(self, call, arguments):
+        """What `await <call>(**arguments)` returns in a cell, e.g. lcm.list."""
+        self.code = f"import json\nprint(json.dumps(await {call}(**{arguments!r})))"
         requests = self.turn(self.session, "retrieve fixture")
+        self.code = None
         output = next(
             item["output"]
             for item in reversed(requests[-1]["input"])
             if item.get("type") == "function_call_output"
         )
-        return json.loads(output)
+        return json.loads(json.loads(output)["output"])
 
     def test_transcript_pages_count_matches_and_preserve_grapheme_offsets(self):
         target = self.app.session()
@@ -132,7 +128,7 @@ print('RETRIEVAL_PAGES_OK')
         self.turn(self.session, "run the marker")
         self.code = None
         pattern = 'print("ROWMARK")'
-        found = self.retrieve("transcript_grep", {"pattern": pattern})
+        found = self.retrieve("transcript.grep", {"pattern": pattern})
         # The search's own call row also holds the pattern; it is not counted.
         self.assertEqual(found["count"], 1, found)
         called = [row for row in found["rows"] if "[call python]" in row["preview"]]
@@ -142,7 +138,7 @@ print('RETRIEVAL_PAGES_OK')
         self.assertNotIn("\\", called[0]["preview"])
         # through stops after the row; the text is the call, not provider JSON.
         row = self.retrieve(
-            "transcript_read", {"seq": seq, "through": seq, "limit": 8000}
+            "transcript.read", {"seq": seq, "through": seq, "limit": 8000}
         )
         self.assertEqual(
             row["content"],
@@ -151,19 +147,19 @@ print('RETRIEVAL_PAGES_OK')
         )
         self.assertIsNone(row["next_offset"])
         # Without through the page runs on into the rows after it.
-        onward = self.retrieve("transcript_read", {"seq": seq, "limit": 8000})
+        onward = self.retrieve("transcript.read", {"seq": seq, "limit": 8000})
         self.assertGreater(onward["content"].count("[row #"), 1, onward)
         after = self.retrieve(
-            "transcript_grep", {"pattern": "ROWMARK", "after_seq": seq}
+            "transcript.grep", {"pattern": "ROWMARK", "after_seq": seq}
         )
         self.assertTrue(after["rows"])
         self.assertTrue(all(item["seq"] > seq for item in after["rows"]), after)
         before = self.retrieve(
-            "transcript_grep", {"pattern": "ROWMARK", "before_seq": seq}
+            "transcript.grep", {"pattern": "ROWMARK", "before_seq": seq}
         )
         self.assertTrue(all(item["seq"] < seq for item in before["rows"]), before)
         within = self.retrieve(
-            "transcript_grep",
+            "transcript.grep",
             {"pattern": "ROWMARK", "after_seq": seq - 1, "before_seq": seq + 1},
         )
         self.assertEqual([item["seq"] for item in within["rows"]], [seq], within)
@@ -214,13 +210,13 @@ print('RETRIEVAL_BOUNDS_OK')
             result = json.load(response)
         self.assertEqual(result["state"], "compacted")
         self.app.idle(self.session)
-        listed = self.retrieve("lcm_list", {"limit": 1})
+        listed = self.retrieve("lcm.list", {"limit": 1})
         self.assertGreater(listed["total"], 0)
         self.assertEqual(len(listed["folds"]), 1)
         node = listed["folds"][0]
         self.assertTrue(node["frontier"])
         scoped = self.retrieve(
-            "lcm_grep", {"pattern": "CAFÉ", "summary_id": node["id"], "limit": 1}
+            "lcm.grep", {"pattern": "CAFÉ", "summary_id": node["id"], "limit": 1}
         )
         self.assertGreater(scoped["source_count"], 1)
         self.assertEqual(scoped["node_count"], 1)
@@ -232,7 +228,7 @@ print('RETRIEVAL_BOUNDS_OK')
         self.assertGreaterEqual(source["seq"], node["first_seq"])
         self.assertLessEqual(source["seq"], node["last_seq"])
         second = self.retrieve(
-            "lcm_grep",
+            "lcm.grep",
             {"pattern": "CAFÉ", "summary_id": node["id"], "limit": 1, "offset": 1},
         )
         self.assertEqual(second["source_count"], scoped["source_count"])
@@ -241,23 +237,40 @@ print('RETRIEVAL_BOUNDS_OK')
         self.assertEqual(second["nodes"], [])
         self.assertEqual(second["next_offset"], 2)
         summary_only = self.retrieve(
-            "lcm_grep", {"pattern": "fold-only", "summary_id": node["id"], "limit": 1}
+            "lcm.grep", {"pattern": "fold-only", "summary_id": node["id"], "limit": 1}
         )
         self.assertEqual(summary_only["source_count"], 0)
         self.assertEqual(summary_only["node_count"], 1)
         self.assertEqual(summary_only["sources"], [])
         self.assertEqual(len(summary_only["nodes"]), 1)
         self.assertIsNone(summary_only["next_offset"])
-        page = self.retrieve("lcm_expand", {"id": node["id"], "limit": 1})
+        page = self.retrieve("lcm.expand", {"id": node["id"], "limit": 1})
         self.assertEqual(page["content"], "[")
         self.assertEqual(page["next_offset"], 1)
         continued = self.retrieve(
-            "lcm_expand", {"id": node["id"], "limit": 1, "offset": 1}
+            "lcm.expand", {"id": node["id"], "limit": 1, "offset": 1}
         )
         self.assertEqual(continued["content"], "s")
         outside = self.retrieve(
-            "lcm_grep", {"pattern": "CAFÉ", "summary_id": node["id"], "offset": 1000}
+            "lcm.grep", {"pattern": "CAFÉ", "summary_id": node["id"], "offset": 1000}
         )
         self.assertEqual(outside["source_count"], scoped["source_count"])
         self.assertEqual(outside["sources"], [])
         self.assertIsNone(outside["next_offset"])
+        # A transcript row seq handed to a node call raises in the cell, naming
+        # where row seqs belong, and the turn goes on.
+        self.code = """
+try:
+    await lcm.describe(35049)
+except Exception as error:
+    assert 'LCM node 35049 not found' in str(error), error
+    assert 'transcript.read' in str(error), error
+    print('MISSING_NODE_OK')
+"""
+        requests = self.turn(self.session, "describe a row seq")
+        output = next(
+            item["output"]
+            for item in reversed(requests[-1]["input"])
+            if item.get("type") == "function_call_output"
+        )
+        self.assertIn("MISSING_NODE_OK", output)

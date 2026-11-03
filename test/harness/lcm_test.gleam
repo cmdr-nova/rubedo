@@ -194,7 +194,9 @@ pub fn pressure_merges_the_oldest_nodes_and_keeps_the_newest_test() -> Nil {
 pub fn a_lone_node_is_recompressed_at_most_once_and_only_when_it_shrinks_test() -> Nil {
   let #(host, session) = host(4000)
   let ledger = runtime.ledger(host)
-  let history = leaves(host, 1, 6000)
+  // Big enough that the leaf alone puts the request over the trigger, now
+  // that lcm-memory adds no tool schemas to it.
+  let history = leaves(host, 1, 7500)
   let assert Ok([only]) = graph.frontier(ledger, "lcm-test")
   // A rewrite of about the same length is no reduction: nothing is saved.
   let assert Ok(_) =

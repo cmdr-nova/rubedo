@@ -3,8 +3,9 @@
 import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extensions/lcm/graph
+import albedo/harness/host
+import albedo/harness/rpc
 import albedo/harness/search
 import albedo/harness/tool
 import gleam/dict
@@ -16,96 +17,77 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub fn definitions() -> List(extension.Tool) {
+/// The kernel's `lcm` binding: lcm.list, lcm.grep, lcm.describe and
+/// lcm.expand over this session's stored folds.
+pub fn routes() -> List(host.Route) {
   [
-    tool.text(
-      "lcm_list",
-      "List every stored LCM fold in this session, including folds absent from the current request, each with when its rows were written. Results are paged.",
-      False,
-      [],
-      [
-        #("limit", "integer"),
-        #("offset", "integer"),
-      ],
-      {
-        use limit <- decode.optional_field("limit", 20, decode.int)
-        use offset <- decode.optional_field("offset", 0, decode.int)
-        decode.success(#(limit, offset))
-      },
-      "expected optional limit and offset",
-      fn(context, arguments) {
-        let #(limit, offset) = arguments
-        list_folds(context.store, context.session, limit, offset)
-      },
-    ),
-    tool.text(
-      "lcm_grep",
-      "Find a case-insensitive literal term in this session's durable conversation and LCM summaries. The call that runs the search is not counted. Results are paged; source matches name their covering summary node.",
-      False,
-      ["pattern"],
-      [
-        #("pattern", "string"),
-        #("limit", "integer"),
-        #("offset", "integer"),
-        #("summary_id", "integer"),
-      ],
-      {
-        use pattern <- decode.field("pattern", decode.string)
-        use limit <- decode.optional_field("limit", 10, decode.int)
-        use offset <- decode.optional_field("offset", 0, decode.int)
-        use summary_id <- decode.optional_field(
-          "summary_id",
-          None,
-          decode.optional(decode.int),
-        )
-        decode.success(#(pattern, limit, offset, summary_id))
-      },
-      "expected pattern and optional limit, offset, summary_id",
-      fn(context, arguments) {
-        let #(pattern, limit, offset, summary_id) = arguments
-        grep_page(
-          context.store,
-          context.session,
-          pattern,
-          limit,
-          offset,
-          summary_id,
-        )
-      },
-    ),
-    tool.text(
-      "lcm_describe",
-      "Inspect one LCM summary node, its durable source range, and child nodes.",
-      True,
-      ["id"],
-      [#("id", "integer")],
-      decode.field("id", decode.int, decode.success),
-      "expected integer node id",
-      fn(context, id) { describe(context.store, context.session, id) },
-    ),
-    tool.text(
-      "lcm_expand",
-      "Read the original transcript rows covered by one LCM node as text, each starting with a `[source #N]` header. limit and offset count characters, not rows (limit default 4000, at most 8000); next_offset continues the page. Image payloads remain in the durable transcript.",
-      False,
-      ["id"],
-      [
-        #("id", "integer"),
-        #("offset", "integer"),
-        #("limit", "integer"),
-      ],
-      {
-        use id <- decode.field("id", decode.int)
-        use offset <- decode.optional_field("offset", 0, decode.int)
-        use limit <- decode.optional_field("limit", 4000, decode.int)
-        decode.success(#(id, offset, limit))
-      },
-      "expected id, optional offset and limit",
-      fn(context, arguments) {
-        let #(id, offset, limit) = arguments
-        expand(context.store, context.session, id, offset, limit)
-      },
-    ),
+    #("lcm", fn(context: host.Context, method, args) {
+      respond(context.store, context.session, method, args)
+      |> result.map_error(fn(message) { #("lcm", message) })
+    }),
   ]
+}
+
+fn respond(
+  ledger: store.Store,
+  session: String,
+  method: String,
+  args: decode.Dynamic,
+) -> Result(json.Json, String) {
+  case method {
+    "lcm.list" -> {
+      use #(limit, offset) <- result.try(rpc.args(
+        args,
+        {
+          use limit <- decode.optional_field("limit", 20, decode.int)
+          use offset <- decode.optional_field("offset", 0, decode.int)
+          decode.success(#(limit, offset))
+        },
+        "lcm.list takes integer limit and offset",
+      ))
+      list_folds(ledger, session, limit, offset)
+    }
+    "lcm.grep" -> {
+      use #(pattern, limit, offset, summary_id) <- result.try(rpc.args(
+        args,
+        {
+          use pattern <- decode.field("pattern", decode.string)
+          use limit <- decode.optional_field("limit", 10, decode.int)
+          use offset <- decode.optional_field("offset", 0, decode.int)
+          use summary_id <- decode.optional_field(
+            "summary_id",
+            None,
+            decode.optional(decode.int),
+          )
+          decode.success(#(pattern, limit, offset, summary_id))
+        },
+        "lcm.grep takes a pattern string, integer limit and offset, and an integer or None summary_id",
+      ))
+      grep_page(ledger, session, pattern, limit, offset, summary_id)
+    }
+    "lcm.describe" -> {
+      use id <- result.try(rpc.args(
+        args,
+        decode.field("id", decode.int, decode.success),
+        "lcm.describe takes an integer node id",
+      ))
+      describe(ledger, session, id)
+    }
+    "lcm.expand" -> {
+      use #(id, offset, limit) <- result.try(rpc.args(
+        args,
+        {
+          use id <- decode.field("id", decode.int)
+          use offset <- decode.optional_field("offset", 0, decode.int)
+          use limit <- decode.optional_field("limit", 4000, decode.int)
+          decode.success(#(id, offset, limit))
+        },
+        "lcm.expand takes an integer node id, offset and limit",
+      ))
+      expand(ledger, session, id, offset, limit)
+    }
+    _ -> Error("unknown lcm operation")
+  }
 }
 
 fn list_folds(
@@ -113,7 +95,7 @@ fn list_folds(
   session: String,
   limit: Int,
   offset: Int,
-) -> Result(String, String) {
+) -> Result(json.Json, String) {
   use _ <- result.try(compaction.require(
     offset >= 0,
     "LCM list offset must be nonnegative",
@@ -150,7 +132,6 @@ fn list_folds(
       }),
     ),
   ])
-  |> json.to_string
   |> Ok
 }
 
@@ -161,7 +142,7 @@ fn grep_page(
   limit: Int,
   offset: Int,
   summary_id: Option(Int),
-) -> Result(String, String) {
+) -> Result(json.Json, String) {
   use needle <- result.try(search.needle(pattern))
   use _ <- result.try(compaction.require(
     offset >= 0,
@@ -234,7 +215,6 @@ fn grep_page(
       }),
     ),
   ])
-  |> json.to_string
   |> Ok
 }
 
@@ -242,7 +222,7 @@ fn describe(
   ledger: store.Store,
   session: String,
   id: Int,
-) -> Result(String, String) {
+) -> Result(json.Json, String) {
   use node <- result.try(required_node(ledger, session, id))
   use children <- result.try(graph.children(ledger, node.id))
   use child_nodes <- result.try(graph.child_nodes(ledger, node.id))
@@ -266,7 +246,6 @@ fn describe(
     ),
     #("summary", json.string(node.summary)),
   ])
-  |> json.to_string
   |> Ok
 }
 
@@ -276,7 +255,7 @@ fn expand(
   id: Int,
   offset: Int,
   limit: Int,
-) -> Result(String, String) {
+) -> Result(json.Json, String) {
   use _ <- result.try(compaction.require(
     offset >= 0,
     "LCM expansion offset must be nonnegative",
@@ -302,7 +281,6 @@ fn expand(
       json.string("retained in transcript; text page shows metadata only"),
     ),
   ])
-  |> json.to_string
   |> Ok
 }
 
@@ -316,7 +294,7 @@ fn required_node(
     found,
     "LCM node "
       <> int.to_string(id)
-      <> " not found in this session; node ids come from lcm_list or lcm_grep"
-      <> " nodes, and transcript row seqs belong to transcript_read",
+      <> " not found in this session; node ids come from lcm.list or lcm.grep"
+      <> " nodes, and transcript row seqs belong to transcript.read",
   )
 }

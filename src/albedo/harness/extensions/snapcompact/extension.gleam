@@ -270,7 +270,7 @@ fn clean_plugin() -> extension.Plugin {
   })
 }
 
-/// The saved archive and the transcript tools stay available after a switch
+/// The saved archive and the transcript binding stay available after a switch
 /// to another strategy, which reads the archive as text folds.
 pub fn memory() -> extension.Extension {
   extension.Extension(
@@ -279,10 +279,10 @@ pub fn memory() -> extension.Extension {
     [],
     [
       extension.ToolPlugin(
-        "Earlier conversation may be archived as rendered frames or serialized text. transcript_grep finds a literal term in this session's full durable transcript; transcript_read reads bounded pages of its original rows.",
-        transcript.definitions(),
+        "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages, reasoning and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
         [],
-        [],
+        ["transcript"],
+        transcript.routes(),
       ),
       extension.FoldPlugin(compaction.Folds(
         "snapcompact",
@@ -323,7 +323,7 @@ fn stored_prior(
             <> int.to_string(index + 1)
             <> " of "
             <> total
-            <> "; earlier conversation, serialized; transcript_grep and transcript_read reach the original rows]\n"
+            <> "; earlier conversation, serialized; transcript.grep and transcript.read reach the original rows]\n"
             <> string.replace(page, newline_cell, "\n"),
           )
         })
@@ -987,7 +987,7 @@ fn archive_prompt(dropped: Int) -> String {
     _ ->
       " About "
       <> int.to_string(dropped)
-      <> " characters of older history between the first image and the second were dropped to fit the archive budget; transcript_grep and transcript_read reach the original rows."
+      <> " characters of older history between the first image and the second were dropped to fit the archive budget; transcript.grep and transcript.read reach the original rows."
   }
   "The images below archive this session's earlier conversation verbatim, as dense fixed-width text a vision model reads directly. Read them like a transcript: each event starts after a solid black block cell, marked ¶user:, ¶ai:, ¶out, or ¶turn:; `[image h w]` notes where a picture was shown. Text wraps at the frame edge."
   <> omitted

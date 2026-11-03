@@ -24,6 +24,7 @@ def model_text() -> str:
     """Every string literal the harness can show the model, joined."""
     sources = [
         *ROOT.glob("src/albedo/harness/extensions/*/extension.gleam"),
+        ROOT / "src/albedo/harness/extensions/lcm/memory.gleam",
         ROOT / "src/albedo/harness/command.gleam",
     ]
     literals = []
@@ -66,6 +67,8 @@ def namespace() -> dict[str, object]:
         "skills",
         "commands",
         "mcp",
+        "lcm",
+        "transcript",
         "remote",
         "view",
         "browser",

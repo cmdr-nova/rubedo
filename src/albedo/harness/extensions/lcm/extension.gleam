@@ -677,7 +677,7 @@ pub fn seed(
 }
 
 pub const archived_pointer =
-  "Earlier history, archived by the compaction strategy this session used before LCM and not summarized here. lcm_grep and lcm_expand on this node, or transcript_grep and transcript_read, reach the original rows."
+  "Earlier history, archived by the compaction strategy this session used before LCM and not summarized here. lcm.grep and lcm.expand on this node, or transcript.grep and transcript.read, reach the original rows."
 
 /// The session's saved graph against its transcript: the append boundary,
 /// the last row the graph covers, its frontier, and the rows after it.
@@ -850,7 +850,7 @@ fn node_input(node: graph.Node) -> types.Input {
     <> int.to_string(node.first_seq)
     <> ".."
     <> int.to_string(node.last_seq)
-    <> "; use lcm_grep/lcm_describe/lcm_expand to recover details]\n"
+    <> "; use lcm.grep/lcm.describe/lcm.expand to recover details]\n"
     <> node.summary
     <> "\n[end LCM node #"
     <> int.to_string(node.id)

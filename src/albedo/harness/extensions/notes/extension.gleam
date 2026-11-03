@@ -292,7 +292,7 @@ fn keep_and_drop(budget_tokens: Int) -> String {
 fn handoff(text: String) -> types.Input {
   types.User(note.wrap(
     "compaction notes",
-    "Your own notes from before earlier history was archived, rewritten at each compaction. They can be out of date; transcript_grep and transcript_read reach the original rows.\n\n"
+    "Your own notes from before earlier history was archived, rewritten at each compaction. They can be out of date; transcript.grep and transcript.read reach the original rows.\n\n"
       <> text,
   ))
 }

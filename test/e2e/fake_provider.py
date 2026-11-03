@@ -195,8 +195,6 @@ class Provider:
             arguments = json.dumps(
                 reply.tool_arguments
                 if reply.tool_arguments is not None
-                else {"pattern": reply.value}
-                if reply.tool_name == "lcm_grep"
                 else {
                     "code": reply.value,
                     "timeout_ms": reply.timeout_ms or 60000,
