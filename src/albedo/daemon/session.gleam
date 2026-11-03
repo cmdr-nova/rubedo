@@ -3871,14 +3871,17 @@ fn failed_queued(state: State, error: String) -> State {
 
 /// A session that ends still owing replies sends each requester its last words,
 /// marked unreviewed. Letters already queued here mean it is not done yet.
-fn answer_parent(state: State, outcome: Result(Nil, String)) -> State {
+fn answer_parent(
+  state: State,
+  outcome: Result(Nil, String),
+) -> #(State, Option(fn() -> List(Result(mail.Letter, String)))) {
   let db = runtime.ledger(state.host)
   let owed = case turn.starts_turn(state.steering) {
     True -> []
     False -> mail.owed_requesters(db, state.info.id) |> result.unwrap([])
   }
   case owed {
-    [] -> state
+    [] -> #(state, None)
     requesters -> {
       let #(state, words) = last_words(state)
       let body = case outcome, words {
@@ -3887,38 +3890,41 @@ fn answer_parent(state: State, outcome: Result(Nil, String)) -> State {
         Error(error), _ -> child_failure.format(error, words)
       }
       let #(session, name) = #(state.info.id, family.name_of(db, state.info.id))
-      list.fold(requesters, state, fn(state, requester) {
-        let id = mail.new_id()
-        session_state.write_then(
-          state,
-          fn() {
+      #(
+        state,
+        Some(fn() {
+          list.map(requesters, fn(requester) {
             mail.post(
               db,
-              id,
+              mail.new_id(),
               requester,
               Some(session),
               name,
               mail.Answer(unreviewed: True),
               body,
             )
-          },
-          fn(state, posted) {
-            case posted {
-              Ok(letter) -> {
-                let _ = process.spawn_unlinked(fn() { mail.deliver(letter) })
-                state
-              }
-              Error(error) ->
-                session_state.emit(
-                  state,
-                  view.error("could not answer requester: " <> error),
-                )
-            }
-          },
-        )
-      })
+          })
+        }),
+      )
     }
   }
+}
+
+/// Hands each posted answer to its requester, or says why it was not posted.
+fn answered(state: State, posted: List(Result(mail.Letter, String))) -> State {
+  list.fold(posted, state, fn(state, posted) {
+    case posted {
+      Ok(letter) -> {
+        let _ = process.spawn_unlinked(fn() { mail.deliver(letter) })
+        state
+      }
+      Error(error) ->
+        session_state.emit(
+          state,
+          view.error("could not answer requester: " <> error),
+        )
+    }
+  })
 }
 
 /// The newest assistant text in this session's transcript.
@@ -4558,12 +4564,19 @@ fn finish_turn(
   |> session_state.write_then(
     fn() { conversation.finish_turn(ledger, completion) },
     fn(state, persisted) {
-      finished_turn(
-        session_state.State(..state, finishing: False),
-        run,
-        outcome,
-        persisted,
-      )
+      // Its requesters' answers are posted before the session reads idle, so
+      // whoever waits on it sees them once it does.
+      let #(state, answers) = case run.work, run.cancelled, persisted {
+        turn.Turn(..), False, Ok(_) -> answer_parent(state, outcome)
+        _, _, _ -> #(state, None)
+      }
+      case answers {
+        None -> finished_turn(state, run, outcome, persisted)
+        Some(post) ->
+          session_state.write_then(state, post, fn(state, posted) {
+            answered(state, posted) |> finished_turn(run, outcome, persisted)
+          })
+      }
     },
   )
   |> actor.continue
@@ -4575,6 +4588,7 @@ fn finished_turn(
   outcome: Result(Nil, String),
   persisted: Result(Int, String),
 ) -> State {
+  let state = session_state.State(..state, finishing: False)
   let state = clear_tool_progress(session_state.flush_output(state))
   let state =
     session_state.State(
@@ -4648,10 +4662,6 @@ fn finished_turn(
       )
     }
     _ -> Nil
-  }
-  let state = case run.work, run.cancelled, persisted {
-    turn.Turn(..), False, Ok(_) -> answer_parent(state, outcome)
-    _, _, _ -> state
   }
   let state = case run.work, persisted {
     turn.Turn(..), Ok(_) -> {
