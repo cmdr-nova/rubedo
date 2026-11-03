@@ -74,6 +74,12 @@ pub fn reply_text(
 /// The shortest reply cut at its output limit that is still kept.
 const kept_cut_off_chars = 2000
 
+/// What a background call answered: its usage, and its reply's text as
+/// `reply_text` keeps it, or why it has none.
+pub type Answer {
+  Answer(usage: Option(types.Usage), text: Result(String, String))
+}
+
 /// A context window a catalog or configuration actually reported, with the
 /// provenance a strategy must show rather than an assumed model limit.
 pub type Capacity {

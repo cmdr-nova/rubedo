@@ -168,10 +168,10 @@ pub type Session {
     /// Sends `request` on the session's upstream as exclusive work that
     /// never reaches the transcript or the stream; its provider request row
     /// carries `prefix` and the kind `background`. Blocks until the call
-    /// ends and answers its usage; fails at once while another run holds
-    /// the session or its kernel is released.
+    /// ends and answers its usage and reply text; fails at once while
+    /// another run holds the session or its kernel is released.
     call: fn(types.Request, requests.Prefix) ->
-      Result(Option(types.Usage), String),
+      Result(compaction.Answer, String),
     /// Asks the session to prepare its extensions again, noting `reason` in
     /// the transcript. Answers at once; the session declines while a turn is
     /// running, so call it again when the next one ends.

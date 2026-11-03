@@ -538,12 +538,12 @@ pub fn summarize_branch(
 /// One background call: `request` sent exactly as given — never rebuilt
 /// through `prepare`, which could compact or call the summarizer — and
 /// recorded under `prefix`. It commits nothing and publishes nothing; it
-/// answers the call's usage.
+/// answers the call's usage and its reply's text.
 pub fn background(
   state: CallContext,
   request: types.Request,
   prefix: requests.Prefix,
-) -> Result(Option(types.Usage), String) {
+) -> Result(compaction.Answer, String) {
   call(
     state,
     requests.Background,
@@ -558,7 +558,13 @@ pub fn background(
     1,
   )
   |> result.try(whole)
-  |> result.map(fn(attempt) { attempt.1.usage })
+  |> result.map(fn(attempt) {
+    let turn = attempt.1
+    compaction.Answer(
+      turn.usage,
+      compaction.reply_text(visible_text(turn), turn.finish),
+    )
+  })
   |> result.map_error(describe(state.upstream, request.model, _))
 }
 

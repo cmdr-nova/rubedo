@@ -18,13 +18,44 @@ pub type Leaf {
   Leaf(first_seq: Int, last_seq: Int, summary: String)
 }
 
+/// A memory `persistent-agent` formed ahead of need: written, but not shown
+/// yet. Publishing it makes it a depth-0 node and moves the cursor past it.
+pub type Pending {
+  Pending(id: Int, first_seq: Int, last_seq: Int, summary: String)
+}
+
+/// How a node's text is written: as a spec for coding work (`coding-lcm`),
+/// or as the agent's own first-person memory (`persistent-agent`).
+pub const spec_voice = "spec"
+
+pub const memory_voice = "memory"
+
 pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
-    store.exec(
+    use _ <- result.try(store.exec(
       db,
-      "CREATE TABLE IF NOT EXISTS lcm_compaction_state(session TEXT PRIMARY KEY REFERENCES sessions(id),last_seq INTEGER NOT NULL CHECK(last_seq >= 0)); CREATE TABLE IF NOT EXISTS lcm_compaction_node(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),depth INTEGER NOT NULL CHECK(depth >= 0),first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL,summary TEXT NOT NULL); CREATE INDEX IF NOT EXISTS lcm_compaction_node_session ON lcm_compaction_node(session,first_seq); CREATE TABLE IF NOT EXISTS lcm_compaction_edge(child INTEGER PRIMARY KEY REFERENCES lcm_compaction_node(id),parent INTEGER NOT NULL REFERENCES lcm_compaction_node(id),position INTEGER NOT NULL CHECK(position >= 0)); CREATE INDEX IF NOT EXISTS lcm_compaction_edge_parent ON lcm_compaction_edge(parent,position);",
-    )
+      "CREATE TABLE IF NOT EXISTS lcm_compaction_state(session TEXT PRIMARY KEY REFERENCES sessions(id),last_seq INTEGER NOT NULL CHECK(last_seq >= 0)); CREATE TABLE IF NOT EXISTS lcm_compaction_node(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),depth INTEGER NOT NULL CHECK(depth >= 0),first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL,summary TEXT NOT NULL); CREATE INDEX IF NOT EXISTS lcm_compaction_node_session ON lcm_compaction_node(session,first_seq); CREATE TABLE IF NOT EXISTS lcm_compaction_edge(child INTEGER PRIMARY KEY REFERENCES lcm_compaction_node(id),parent INTEGER NOT NULL REFERENCES lcm_compaction_node(id),position INTEGER NOT NULL CHECK(position >= 0)); CREATE INDEX IF NOT EXISTS lcm_compaction_edge_parent ON lcm_compaction_edge(parent,position); CREATE TABLE IF NOT EXISTS lcm_pending_memory(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL CHECK(last_seq >= first_seq),summary TEXT NOT NULL); CREATE INDEX IF NOT EXISTS lcm_pending_memory_session ON lcm_pending_memory(session,first_seq);",
+    ))
+    add_voice(db)
   })
+}
+
+/// Nodes written before `persistent-agent` shared the graph are specs.
+fn add_voice(db: sqlight.Connection) -> Result(Nil, String) {
+  use columns <- result.try(store.rows(
+    db,
+    "SELECT name FROM pragma_table_info('lcm_compaction_node')",
+    [],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case list.contains(columns, "voice") {
+    True -> Ok(Nil)
+    False ->
+      store.exec(
+        db,
+        "ALTER TABLE lcm_compaction_node ADD COLUMN voice TEXT NOT NULL DEFAULT 'spec'",
+      )
+  }
 }
 
 /// Deletes a session's summary graph, edges first: they reference its nodes.
@@ -41,7 +72,7 @@ pub fn forget_session(
   )
   store.forget_session(
     db,
-    ["lcm_compaction_state", "lcm_compaction_node"],
+    ["lcm_compaction_state", "lcm_compaction_node", "lcm_pending_memory"],
     session,
   )
 }
@@ -156,9 +187,32 @@ pub fn inherit_fork_prefix(
       )
     _ -> Error("could not inspect installed LCM storage")
   })
+  use voices <- result.try(case nodes {
+    [] -> Ok([])
+    _ ->
+      store.rows(
+        db,
+        "SELECT id,voice FROM lcm_compaction_node WHERE session=? AND last_seq<=?",
+        [sqlight.text(source), sqlight.int(checkpoint)],
+        {
+          use id <- decode.field(0, decode.int)
+          use voice <- decode.field(1, decode.string)
+          decode.success(#(id, voice))
+        },
+      )
+  })
   case nodes {
     [] -> Ok(Nil)
-    _ -> inherit_nodes(db, source, branch, checkpoint, source_seqs, nodes)
+    _ ->
+      inherit_nodes(
+        db,
+        source,
+        branch,
+        checkpoint,
+        source_seqs,
+        nodes,
+        dict.from_list(voices),
+      )
   }
 }
 
@@ -169,6 +223,7 @@ fn inherit_nodes(
   checkpoint: Int,
   source_seqs: List(Int),
   nodes: List(Node),
+  voices: Dict(Int, String),
 ) -> Result(Nil, String) {
   use branch_seqs <- result.try(store.rows(
     db,
@@ -192,6 +247,7 @@ fn inherit_nodes(
         first,
         last,
         node.summary,
+        dict.get(voices, node.id) |> result.unwrap(spec_voice),
       ))
       Ok(dict.insert(node_map, node.id, id))
     }),
@@ -274,6 +330,11 @@ pub fn truncate(
         "DELETE FROM lcm_compaction_node WHERE session=? AND last_seq>?",
         arguments,
       ))
+      use _ <- result.try(store.run(
+        db,
+        "DELETE FROM lcm_pending_memory WHERE session=? AND last_seq>?",
+        arguments,
+      ))
       use _ <- result.try(
         store.run(
           db,
@@ -298,6 +359,16 @@ pub fn save_leaves(
   session: String,
   leaves: List(Leaf),
 ) -> Result(Nil, String) {
+  save_leaves_as(ledger, session, leaves, spec_voice)
+}
+
+/// `save_leaves`, written in `voice`.
+pub fn save_leaves_as(
+  ledger: store.Store,
+  session: String,
+  leaves: List(Leaf),
+  voice: String,
+) -> Result(Nil, String) {
   case list.last(leaves) {
     Error(_) -> Ok(Nil)
     Ok(last) ->
@@ -312,6 +383,7 @@ pub fn save_leaves(
                 leaf.first_seq,
                 leaf.last_seq,
                 leaf.summary,
+                voice,
               )
               |> result.replace(Nil)
             }),
@@ -334,6 +406,17 @@ pub fn save_parent(
   children: List(Node),
   summary: String,
 ) -> Result(Int, String) {
+  save_parent_as(ledger, session, children, summary, spec_voice)
+}
+
+/// `save_parent`, written in `voice`.
+pub fn save_parent_as(
+  ledger: store.Store,
+  session: String,
+  children: List(Node),
+  summary: String,
+  voice: String,
+) -> Result(Int, String) {
   case children, list.last(children) {
     [first, ..], Ok(last) ->
       store.query(ledger, fn(db) {
@@ -350,6 +433,7 @@ pub fn save_parent(
             first.first_seq,
             last.last_seq,
             summary,
+            voice,
           ))
           use _ <- result.try(
             children
@@ -389,16 +473,18 @@ fn insert_node(
   first: Int,
   last: Int,
   summary: String,
+  voice: String,
 ) -> Result(Int, String) {
   use rows <- result.try(store.rows(
     db,
-    "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES(?,?,?,?,?) RETURNING id",
+    "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary,voice) VALUES(?,?,?,?,?,?) RETURNING id",
     [
       sqlight.text(session),
       sqlight.int(depth),
       sqlight.int(first),
       sqlight.int(last),
       sqlight.text(summary),
+      sqlight.text(voice),
     ],
     decode.field(0, decode.int, decode.success),
   ))
@@ -563,3 +649,188 @@ pub fn covering_nodes(
     })
   })
 }
+
+/// The memories formed ahead of need and not yet published, oldest first.
+pub fn pending(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(Pending), String) {
+  store.read(
+    ledger,
+    "SELECT id,first_seq,last_seq,summary FROM lcm_pending_memory WHERE session=? ORDER BY first_seq,id",
+    [sqlight.text(session)],
+    {
+      use id <- decode.field(0, decode.int)
+      use first <- decode.field(1, decode.int)
+      use last <- decode.field(2, decode.int)
+      use summary <- decode.field(3, decode.string)
+      decode.success(Pending(id, first, last, summary))
+    },
+  )
+}
+
+/// Keeps a memory formed ahead of need. It changes nothing a request shows.
+pub fn save_pending(
+  ledger: store.Store,
+  session: String,
+  first_seq: Int,
+  last_seq: Int,
+  summary: String,
+) -> Result(Nil, String) {
+  store.write(
+    ledger,
+    "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES(?,?,?,?)",
+    [
+      sqlight.text(session),
+      sqlight.int(first_seq),
+      sqlight.int(last_seq),
+      sqlight.text(summary),
+    ],
+  )
+}
+
+/// Pending memories become depth-0 memory nodes in one transaction, and the
+/// cursor moves past the last; `stale` pending memories are dropped with
+/// them, so none ever overlaps what is published.
+pub fn publish(
+  ledger: store.Store,
+  session: String,
+  ready: List(Pending),
+  stale: List(Pending),
+) -> Result(Nil, String) {
+  case list.last(ready) {
+    Error(_) -> drop_pending(ledger, session, stale)
+    Ok(last) ->
+      store.query(ledger, fn(db) {
+        store.transaction(db, fn() {
+          use _ <- result.try(
+            list.try_each(ready, fn(memory) {
+              insert_node(
+                db,
+                session,
+                0,
+                memory.first_seq,
+                memory.last_seq,
+                memory.summary,
+                memory_voice,
+              )
+              |> result.replace(Nil)
+            }),
+          )
+          use _ <- result.try(delete_pending(
+            db,
+            session,
+            list.append(ready, stale),
+          ))
+          store.run(
+            db,
+            "INSERT INTO lcm_compaction_state(session,last_seq) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET last_seq=excluded.last_seq",
+            [sqlight.text(session), sqlight.int(last.last_seq)],
+          )
+        })
+      })
+  }
+}
+
+/// Drops pending memories that no longer fit what is published.
+pub fn drop_pending(
+  ledger: store.Store,
+  session: String,
+  memories: List(Pending),
+) -> Result(Nil, String) {
+  case memories {
+    [] -> Ok(Nil)
+    _ -> store.query(ledger, fn(db) { delete_pending(db, session, memories) })
+  }
+}
+
+fn delete_pending(
+  db: sqlight.Connection,
+  session: String,
+  memories: List(Pending),
+) -> Result(Nil, String) {
+  list.try_each(memories, fn(memory) {
+    store.run(db, "DELETE FROM lcm_pending_memory WHERE session=? AND id=?", [
+      sqlight.text(session),
+      sqlight.int(memory.id),
+    ])
+  })
+}
+
+/// Rewrites one node's text in the agent's own voice, keeping its place,
+/// its source range and its children.
+pub fn reform(
+  ledger: store.Store,
+  session: String,
+  id: Int,
+  summary: String,
+) -> Result(Nil, String) {
+  store.write(
+    ledger,
+    "UPDATE lcm_compaction_node SET summary=?,voice=? WHERE session=? AND id=?",
+    [
+      sqlight.text(summary),
+      sqlight.text(memory_voice),
+      sqlight.text(session),
+      sqlight.int(id),
+    ],
+  )
+}
+
+/// Each frontier node's voice.
+pub fn frontier_voices(
+  ledger: store.Store,
+  session: String,
+) -> Result(Dict(Int, String), String) {
+  store.read(
+    ledger,
+    "SELECT n.id,n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL",
+    [sqlight.text(session)],
+    {
+      use id <- decode.field(0, decode.int)
+      use voice <- decode.field(1, decode.string)
+      decode.success(#(id, voice))
+    },
+  )
+  |> result.map(dict.from_list)
+}
+
+/// When the first and the last source row of each node were written, in
+/// milliseconds; a node whose rows are gone is left out.
+pub fn spans(
+  ledger: store.Store,
+  session: String,
+  nodes: List(Node),
+) -> Result(Dict(Int, #(Int, Int)), String) {
+  store.snapshot(ledger, fn(db) {
+    list.try_fold(nodes, dict.new(), fn(found, node) {
+      use rows <- result.try(
+        store.rows(
+          db,
+          "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
+          [
+            sqlight.text(session),
+            sqlight.int(node.first_seq),
+            sqlight.int(node.last_seq),
+          ],
+          {
+            use first <- decode.field(0, decode.optional(decode.int))
+            use last <- decode.field(1, decode.optional(decode.int))
+            decode.success(#(first, last))
+          },
+        ),
+      )
+      Ok(case rows {
+        [#(Some(first), Some(last))] ->
+          dict.insert(found, node.id, #(first, last))
+        _ -> found
+      })
+    })
+  })
+}
+
+/// A moment in the daemon machine's local time with its offset and weekday
+/// ("Sun Nov 1 2026, 8:53am UTC-5"). It never says "today", so a memory's
+/// header reads the same on every later request.
+@external(erlang, "albedo_lcm_stamp", "stamp")
+pub fn stamp(ms: Int) -> String

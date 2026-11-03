@@ -10,6 +10,7 @@ import albedo/daemon/session_submission
 import albedo/daemon/transcript
 import albedo/daemon/turn
 import albedo/daemon/usage
+import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/loop
 import albedo/harness/repetition
@@ -584,8 +585,8 @@ pub fn start_background(
   client: extension.Upstream,
   request: types.Request,
   prefix: requests.Prefix,
-  reply: Subject(Result(Option(types.Usage), String)),
-  finished: fn(String, Int, Result(Option(types.Usage), String)) -> message,
+  reply: Subject(Result(compaction.Answer, String)),
+  finished: fn(String, Int, Result(compaction.Answer, String)) -> message,
 ) -> session_state.State(message) {
   let run_id = new_id()
   let owner = state.self

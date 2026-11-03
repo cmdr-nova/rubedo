@@ -20,7 +20,7 @@ pub fn definitions() -> List(extension.Tool) {
   [
     tool.text(
       "lcm_list",
-      "List every stored LCM fold in this session, including folds absent from the current request. Results are paged.",
+      "List every stored LCM fold in this session, including folds absent from the current request, each with when its rows were written. Results are paged.",
       False,
       [],
       [
@@ -120,6 +120,11 @@ fn list_folds(
   ))
   let limit = int.clamp(limit, 1, 20)
   use page <- result.try(graph.list_page(ledger, session, limit, offset))
+  use spans <- result.try(graph.spans(
+    ledger,
+    session,
+    list.map(page.nodes, fn(item) { item.0 }),
+  ))
   let next = offset + limit
   json.object([
     #("total", json.int(page.total)),
@@ -135,6 +140,11 @@ fn list_folds(
           #("first_seq", json.int(node.first_seq)),
           #("last_seq", json.int(node.last_seq)),
           #("frontier", json.bool(frontier)),
+          #("when", case dict.get(spans, node.id) {
+            Ok(#(first, last)) ->
+              json.string(graph.stamp(first) <> " to " <> graph.stamp(last))
+            Error(_) -> json.null()
+          }),
           #("preview", json.string(tool.excerpt(node.summary, 200))),
         ])
       }),

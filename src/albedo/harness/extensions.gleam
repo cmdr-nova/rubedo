@@ -28,6 +28,7 @@ import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_zen/extension as opencode_zen
 import albedo/harness/extensions/paperclips/extension as paperclips
 import albedo/harness/extensions/perplexity/extension as perplexity
+import albedo/harness/extensions/persistent_agent/extension as persistent_agent
 import albedo/harness/extensions/proxy/extension as proxy
 import albedo/harness/extensions/python/extension as python
 import albedo/harness/extensions/remote/extension as remote
@@ -105,6 +106,7 @@ pub fn declared() -> Config {
       // After lcm-memory: the archive covers history past LCM's folds.
       snapcompact.memory(),
       lcm.extension(),
+      persistent_agent.extension(),
       notes.extension(),
       mcp.configured_extension(),
       mcp.editor_extension(),

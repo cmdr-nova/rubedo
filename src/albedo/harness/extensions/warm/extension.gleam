@@ -16,6 +16,7 @@ import albedo/clock
 import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/harness/cache_ttl
+import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/settings
 import albedo/openai_api/types
@@ -179,7 +180,7 @@ fn ping(inbox: Subject(Message), warmer: Warmer) -> Warmer {
       let outcome = handle.call(request, call.prefix)
       let warmer = Warmer(..warmer, pings: warmer.pings + 1)
       case outcome {
-        Ok(usage) ->
+        Ok(compaction.Answer(usage:, ..)) ->
           case cache_lost(call, usage), warmer.pings < plan.cap {
             False, True ->
               schedule(inbox, warmer, plan, started, requests.now())

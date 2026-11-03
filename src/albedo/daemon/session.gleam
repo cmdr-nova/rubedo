@@ -45,6 +45,7 @@ import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
 import albedo/harness/cache_fade
 import albedo/harness/command
+import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
@@ -331,10 +332,10 @@ pub type Message {
   CallInBackground(
     types.Request,
     requests.Prefix,
-    Subject(Result(Option(types.Usage), String)),
+    Subject(Result(compaction.Answer, String)),
   )
   /// A background call's worker finished.
-  BackgroundFinished(String, Int, Result(Option(types.Usage), String))
+  BackgroundFinished(String, Int, Result(compaction.Answer, String))
   Compact(Option(String), Subject(Result(turn.CompactionReport, String)))
   ReloadData(Subject(Result(session_extensions.Reloaded, String)))
   /// An extension asks for a refresh and gives its reason; see
@@ -4306,7 +4307,15 @@ fn finish_run(
     // A background call holds the session like a compaction run does, but
     // commits nothing and never reaches the transcript.
     turn.Background(reply) ->
-      background_finish(state, run, reply, result.replace(outcome, None))
+      background_finish(
+        state,
+        run,
+        reply,
+        result.replace(
+          outcome,
+          compaction.Answer(None, Error(compaction.empty_summary)),
+        ),
+      )
     turn.Summary(_, _, reply) -> summary_finish(state, run, reply, outcome)
     _ -> finish_turn(state, run, outcome)
   }
@@ -4509,7 +4518,7 @@ fn start_background(
   state: State,
   request: types.Request,
   prefix: requests.Prefix,
-  reply: Subject(Result(Option(types.Usage), String)),
+  reply: Subject(Result(compaction.Answer, String)),
 ) -> State {
   let refused = fn(state, reason) {
     process.send(reply, Error(reason))
@@ -4540,8 +4549,8 @@ fn start_background(
 fn background_finish(
   state: State,
   run: turn.Run,
-  reply: Subject(Result(Option(types.Usage), String)),
-  outcome: Result(Option(types.Usage), String),
+  reply: Subject(Result(compaction.Answer, String)),
+  outcome: Result(compaction.Answer, String),
 ) -> actor.Next(State, Message) {
   process.demonitor_process(run.monitor)
   process.send(reply, case run.cancelled {
