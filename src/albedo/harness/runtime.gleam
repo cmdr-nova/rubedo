@@ -1413,6 +1413,7 @@ pub fn prepare_history_with(
     None,
     fn() { Nil },
     compaction.unprojected,
+    fn() { False },
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -1725,6 +1726,7 @@ pub fn compact_history_scoped(
     None,
     fn() { Nil },
     compaction.unprojected,
+    fn() { False },
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -1744,6 +1746,7 @@ pub fn prepare_view_scoped(
   reported: Option(Int),
   compacting: fn() -> Nil,
   project: compaction.Project,
+  replayable: fn() -> Bool,
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
@@ -1759,6 +1762,7 @@ pub fn prepare_view_scoped(
     reported,
     compacting,
     project,
+    replayable,
     compaction.prepare,
   )
 }
@@ -1790,6 +1794,7 @@ pub fn project_view_scoped(
     None,
     fn() { Nil },
     compaction.unprojected,
+    fn() { False },
     compaction.project,
   )
 }
@@ -1808,8 +1813,13 @@ fn view_scoped(
   reported: Option(Int),
   compacting: fn() -> Nil,
   project: compaction.Project,
-  view: fn(compaction.Strategy, compaction.Context, List(types.Input)) ->
-    Result(compaction.Prepared, String),
+  replayable: fn() -> Bool,
+  view: fn(
+    compaction.Strategy,
+    List(compaction.Notes),
+    compaction.Context,
+    List(types.Input),
+  ) -> Result(compaction.Prepared, String),
 ) -> Result(compaction.Prepared, String) {
   use _ <- result.try(owned_by(runtime, prepared.owner))
   let pinned_tokens = compaction.estimate_pinned(instructions, tools(prepared))
@@ -1847,22 +1857,16 @@ fn view_scoped(
           reported,
           compacting,
           project,
+          replayable,
+          None,
         )
+      let layers = case strategy.notes {
+        True -> extension.notes(enabled)
+        False -> []
+      }
       // A strategy that raises fails the turn the way one returning an error
       // does, naming itself, rather than killing the turn's process.
-      protect.guarded(fn() {
-        use prepared <- result.try(view(strategy, context, history))
-        let layers = case strategy.notes {
-          True -> extension.notes(enabled)
-          False -> []
-        }
-        list.try_fold(layers, prepared, fn(prepared, layer) {
-          case prepared.compacted {
-            True -> layer.compact(context, history, prepared)
-            False -> layer.project(context, history, prepared)
-          }
-        })
-      })
+      protect.guarded(fn() { view(strategy, layers, context, history) })
       |> result.map_error(fn(error) {
         "compaction " <> strategy.name <> ": " <> error
       })

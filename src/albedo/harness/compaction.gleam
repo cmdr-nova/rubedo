@@ -19,6 +19,13 @@ pub type SummaryRequest {
     evicted: List(types.Input),
     max_output_tokens: Int,
     instructions: String,
+    /// The request the session would send now (`Context.current`). Given,
+    /// the summary is asked for in a note at its end, under the session's
+    /// own prompt, tools and cache marks, so the provider reads that whole
+    /// prefix from the cache the previous request wrote; `instructions` say
+    /// which stretch of it to summarize, and `previous` and `evicted` are
+    /// not sent.
+    replay: Option(List(types.Input)),
   )
 }
 
@@ -113,6 +120,16 @@ pub type Context {
     compacting: fn() -> Nil,
     /// How this request's provider reads durable rows; see `Project`.
     project: Project,
+    /// Whether the provider still caches the session's last request, asked
+    /// only when a compaction runs.
+    replayable: fn() -> Bool,
+    /// While a compaction runs and `replayable` holds, the request the
+    /// session would send now, notes included: what its last request sent
+    /// plus what arrived since. A summary that replays it
+    /// (`SummaryRequest.replay`) reads all but its end from the provider's
+    /// cache instead of paying full price for the history it summarizes.
+    /// `None` otherwise.
+    current: Option(List(types.Input)),
   )
 }
 
@@ -422,6 +439,45 @@ fn call_decoder() -> decode.Decoder(types.ToolCall) {
   decode.success(types.ToolCall(id, name, args))
 }
 
+/// Where a stretch of the conversation begins or ends, as a reader finds it
+/// in the request: what kind of item it is, `when` (" at …", or ""), and its
+/// opening words.
+pub fn landmark(input: types.Input, when: String) -> String {
+  case input {
+    types.User(text) | types.UserImage(text, _) ->
+      "the message" <> when <> " that begins " <> quoted(text)
+    types.ToolOutput(_, output, _) ->
+      "the tool result" <> when <> " that begins " <> quoted(output)
+    types.Assistant(text) ->
+      "your reply" <> when <> " that begins " <> quoted(text)
+    types.Replay(item) ->
+      case assistant_parts(item) {
+        Ok(#(text, _)) if text != "" ->
+          "your reply" <> when <> " that begins " <> quoted(text)
+        Ok(#(_, [call, ..])) ->
+          "your call to "
+          <> call.name
+          <> when
+          <> " that begins "
+          <> quoted(call.arguments)
+        _ -> "your reply" <> when
+      }
+  }
+}
+
+fn quoted(text: String) -> String {
+  let flat =
+    text
+    |> string.split("\n")
+    |> list.map(string.trim)
+    |> list.filter(fn(line) { line != "" })
+    |> string.join(" ")
+  case text_scalars.length(flat) > 160 {
+    True -> "\"" <> text_scalars.take(flat, 160) <> "…\""
+    False -> "\"" <> flat <> "\""
+  }
+}
+
 /// Whether `input` is a capabilities-changed note. A compaction rebuilds the
 /// system prompt, so an evicted one describes a prompt that no longer applies.
 pub fn superseded_note(input: types.Input) -> Bool {
@@ -575,50 +631,105 @@ pub type Strategy {
   )
 }
 
-/// The request `strategy` sends for `history`: its projection, compacted
-/// first when forced or due. A request compacts at most once, so the
-/// projection after a compaction is sent even if it is still due.
+/// The request `strategy` sends for `history`, with each notes layer over
+/// it: its projection, compacted first when forced or due. A request
+/// compacts at most once, so the projection after a compaction is sent even
+/// if it is still due.
 pub fn prepare(
   strategy: Strategy,
+  layers: List(Notes),
   context: Context,
   history: List(types.Input),
 ) -> Result(Prepared, String) {
   let viewing = Context(..context, force: False)
-  let compacted = fn() {
-    context.compacting()
-    use changed <- result.try(strategy.compact(context, history))
-    // The provider has not seen the compacted request yet.
-    use view <- result.try(strategy.project(
-      Context(..viewing, reported: None),
-      history,
-    ))
-    Ok(Prepared(view.inputs, view.observation, changed, view.folds))
-  }
   case context.force {
-    True -> compacted()
+    // A forced compaction projects first only for a summary to replay, and
+    // goes ahead without one when that projection fails.
+    True -> {
+      let current = case context.replayable() {
+        True ->
+          strategy.project(viewing, history)
+          |> result.try(fn(view) {
+            layered(layers, viewing, history, prepared(view, False))
+          })
+          |> option.from_result
+          |> option.map(fn(shown) { shown.inputs })
+        False -> None
+      }
+      compact(strategy, layers, Context(..context, current:), history)
+    }
     False -> {
       use view <- result.try(strategy.project(viewing, history))
+      use shown <- result.try(layered(
+        layers,
+        viewing,
+        history,
+        prepared(view, False),
+      ))
       case view.due {
-        True -> compacted()
-        False -> Ok(Prepared(view.inputs, view.observation, False, view.folds))
+        False -> Ok(shown)
+        True -> compact(strategy, layers, offered(context, shown), history)
       }
     }
   }
 }
 
-/// The request `strategy` sends for `history` under its saved state, never
-/// compacting even when due: building it changes nothing, so it can stand in
-/// for a request sent earlier.
-pub fn project(
+/// `context` offering the request it would have sent to a summary that
+/// replays it, while the provider still caches it.
+fn offered(context: Context, shown: Prepared) -> Context {
+  case context.replayable() {
+    True -> Context(..context, current: Some(shown.inputs))
+    False -> context
+  }
+}
+
+fn compact(
   strategy: Strategy,
+  layers: List(Notes),
   context: Context,
   history: List(types.Input),
 ) -> Result(Prepared, String) {
-  use view <- result.map(strategy.project(
-    Context(..context, force: False),
-    history,
-  ))
-  Prepared(view.inputs, view.observation, False, view.folds)
+  context.compacting()
+  use changed <- result.try(strategy.compact(context, history))
+  // The provider has not seen the compacted request yet.
+  let viewing = Context(..context, force: False, reported: None, current: None)
+  use view <- result.try(strategy.project(viewing, history))
+  case changed {
+    True ->
+      list.try_fold(layers, prepared(view, True), fn(prepared, layer) {
+        layer.compact(context, history, prepared)
+      })
+    False -> layered(layers, viewing, history, prepared(view, False))
+  }
+}
+
+/// The request `strategy` sends for `history` under its saved state, with
+/// each notes layer over it, never compacting even when due: building it
+/// changes nothing, so it can stand in for a request sent earlier.
+pub fn project(
+  strategy: Strategy,
+  layers: List(Notes),
+  context: Context,
+  history: List(types.Input),
+) -> Result(Prepared, String) {
+  let viewing = Context(..context, force: False)
+  use view <- result.try(strategy.project(viewing, history))
+  layered(layers, viewing, history, prepared(view, False))
+}
+
+fn layered(
+  layers: List(Notes),
+  context: Context,
+  history: List(types.Input),
+  prepared: Prepared,
+) -> Result(Prepared, String) {
+  list.try_fold(layers, prepared, fn(prepared, layer) {
+    layer.project(context, history, prepared)
+  })
+}
+
+fn prepared(view: View, compacted: Bool) -> Prepared {
+  Prepared(view.inputs, view.observation, compacted, view.folds)
 }
 
 /// A deliberately approximate request-size estimate. It is used only when a

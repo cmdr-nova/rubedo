@@ -12,7 +12,6 @@
 //// There is no notes layer: the newest memory ends with what is still open.
 
 import albedo/daemon/conversation
-import albedo/daemon/message_content
 import albedo/daemon/note
 import albedo/daemon/requests
 import albedo/daemon/store
@@ -435,7 +434,15 @@ fn compact(
     [] if context.force -> lcm.before_newest_turn(rows)
     foldable -> foldable
   }
-  use folded <- result.try(fold_rows(config, context, scale, covered, foldable))
+  let kept_from = list.drop(rows, list.length(foldable)) |> list.first
+  use folded <- result.try(fold_rows(
+    config,
+    context,
+    scale,
+    covered,
+    foldable,
+    kept_from,
+  ))
   use consolidated <- result.try(consolidate(config, context, scale))
   Ok(seeded || reformed || folded || consolidated)
 }
@@ -453,6 +460,7 @@ fn fold_rows(
   scale: Int,
   covered: Int,
   foldable: List(transcript.SourcedEntry),
+  kept_from: Result(transcript.SourcedEntry, Nil),
 ) -> Result(Bool, String) {
   case list.last(foldable) {
     Error(_) -> Ok(False)
@@ -480,7 +488,12 @@ fn fold_rows(
                 context.store,
                 context.session,
               ))
-              use memory <- result.try(remember(context, frontier, rest))
+              use memory <- result.try(remember(
+                context,
+                frontier,
+                rest,
+                kept_from,
+              ))
               graph.save_leaves_as(
                 context.store,
                 context.session,
@@ -533,26 +546,51 @@ fn chained(
   }
 }
 
-/// A memory of `rows`, written now from the rows themselves, with the
-/// latest memories before them as what the agent already remembers.
+/// A memory of `rows`, written now, with the latest memories before them as
+/// what the agent already remembers. While the provider still caches the
+/// session's last request, and when the rows end where the request's
+/// verbatim tail begins (`kept_from`), it is asked for at the end of the
+/// request the session would send now, which holds the rows; otherwise, or
+/// if that fails, the rows go out as a summarizer request of their own.
 fn remember(
   context: compaction.Context,
   before: List(graph.Node),
   rows: List(transcript.SourcedEntry),
+  kept_from: Result(transcript.SourcedEntry, Nil),
 ) -> Result(String, String) {
-  use inputs <- result.try(
-    context.project(
-      list.map(rows, fn(row) { #(row.entry.provider, row.entry.input) }),
-    ),
-  )
-  lcm.summary_with(
-    context,
-    recent_memories(list.map(before, fn(node) { node.summary })),
-    inputs,
-    from_rows_instructions(span(rows)),
-    combine_instructions,
-    lcm.source_text,
-  )
+  let recent = recent_memories(list.map(before, fn(node) { node.summary }))
+  let replayed = case context.current, rows, kept_from {
+    Some(current), [first, ..], Ok(boundary) ->
+      lcm.attempt_replay(
+        context,
+        current,
+        forming_text(
+          lcm.landmark(first)
+            <> " up to, but not including, "
+            <> lcm.landmark(boundary),
+          recent,
+        ),
+      )
+    _, _, _ -> Error("no cached request to replay")
+  }
+  case replayed {
+    Ok(memory) -> Ok(memory)
+    Error(_) -> {
+      use inputs <- result.try(
+        context.project(
+          list.map(rows, fn(row) { #(row.entry.provider, row.entry.input) }),
+        ),
+      )
+      lcm.summary_with(
+        context,
+        recent,
+        inputs,
+        from_rows_instructions(span(rows)),
+        combine_instructions,
+        lcm.source_text,
+      )
+    }
+  }
 }
 
 /// When `rows` begin and end, as the memory instructions say it.
@@ -703,10 +741,12 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
           )
           |> result.map(list.reverse),
         )
+        // Old rows are no longer in the request, so this one goes out alone.
         use memory <- result.try(remember(
           context,
           list.take(frontier, index),
           rows,
+          Error(Nil),
         ))
         use _ <- result.try(graph.reform(
           context.store,
@@ -859,7 +899,7 @@ fn form(
           let request =
             forming(
               call.request,
-              opening(first),
+              lcm.landmark(first),
               recent_memories(list.map(pending, fn(memory) { memory.summary })),
             )
           use answer <- result.try(handle.call(request, call.prefix))
@@ -932,23 +972,12 @@ fn forming(
   opening: String,
   recent: Option(String),
 ) -> types.Request {
-  let remembered = case recent {
-    Some(text) ->
-      "\n\nYour latest memories, which are not in your context yet, so continue from them:\n<memories>\n"
-      <> text
-      <> "\n</memories>"
-    None -> ""
-  }
   types.Request(
     ..request,
     input: list.append(request.input, [
       types.User(note.wrap(
         memory_origin,
-        "It is time to form a new memory. Write it now as your reply: the memory of everything from "
-          <> opening
-          <> " until this note, as you lived it. "
-          <> memory_shape
-          <> remembered,
+        forming_text(opening <> " until this note", recent),
       )),
     ]),
     max_output_tokens: Some(max_memory_tokens),
@@ -956,37 +985,21 @@ fn forming(
   )
 }
 
-/// Where a memory begins, as the agent can find it in its context.
-fn opening(row: transcript.SourcedEntry) -> String {
-  let when = case row.entry.timestamp {
-    Some(ms) -> " at " <> stamp(ms)
+/// What asks for a memory of the stretch `from`, with the latest memories
+/// the request does not show.
+fn forming_text(from: String, recent: Option(String)) -> String {
+  let remembered = case recent {
+    Some(text) ->
+      "\n\nYour latest memories, which may not be in your context yet, so continue from them:\n<memories>\n"
+      <> text
+      <> "\n</memories>"
     None -> ""
   }
-  case row.entry.input {
-    types.User(text) | types.UserImage(text, _) ->
-      "the message" <> when <> " that begins " <> quoted(text)
-    types.ToolOutput(_, output, _) ->
-      "the tool result" <> when <> " that begins " <> quoted(output)
-    other ->
-      case message_content.visible_assistant_text(other) {
-        Some(text) if text != "" ->
-          "your reply" <> when <> " that begins " <> quoted(text)
-        _ -> "your turn" <> when
-      }
-  }
-}
-
-fn quoted(text: String) -> String {
-  let flat =
-    text
-    |> string.split("\n")
-    |> list.map(string.trim)
-    |> list.filter(fn(line) { line != "" })
-    |> string.join(" ")
-  case text_scalars.length(flat) > 160 {
-    True -> "\"" <> text_scalars.take(flat, 160) <> "…\""
-    False -> "\"" <> flat <> "\""
-  }
+  "It is time to form a new memory. Write it now as your reply: the memory of everything from "
+  <> from
+  <> ", as you lived it. "
+  <> memory_shape
+  <> remembered
 }
 
 // ---------------------------------------------------------------------------

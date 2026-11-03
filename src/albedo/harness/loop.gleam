@@ -531,6 +531,7 @@ pub fn summarize_branch(
           <> wish
         None -> compaction.branch_summary_instructions
       },
+      None,
     ),
   )
 }
@@ -908,6 +909,7 @@ fn prepare(
       // The projection answers newest first, as the session keeps history.
       |> result.map(list.reverse)
     },
+    fn() { cached(state) },
   )
 }
 
@@ -1508,12 +1510,109 @@ fn summarize(
     evicted,
     max_output_tokens,
     instructions,
+    replay,
   ) = request
-  // The evicted history goes out as the conversation it was, so a provider
-  // reads its own signed or encrypted reasoning the way a turn would, and a
-  // foreign model's turns replay as that model's wire replays them. The
-  // session's tools ride along because a provider may refuse tool calls in
-  // a request that defines none; the summary asks for none.
+  let summary_request = case replay {
+    Some(current) -> replayed(state, model, current, instructions)
+    None -> separate(state, model, previous, evicted, instructions)
+  }
+  let summary_request =
+    types.Request(..summary_request, max_output_tokens: Some(max_output_tokens))
+  use #(_, turn, _, _) <- result.try(
+    call(
+      call_context(state),
+      requests.Summarizer,
+      summary_request,
+      // The summarizer's history is exactly what it says; nothing replaced.
+      requests.direct_prefix(
+        option.unwrap(summary_request.instructions, ""),
+        summary_request.tools,
+        summary_request.input,
+      ),
+      state.publish,
+      fn(_) { types.Continue },
+      fn(_, _) { types.Continue },
+      fn(_) { Nil },
+      keep_nothing,
+      1,
+    )
+    |> result.try(whole)
+    |> result.map_error(fn(error) {
+      "summarizer provider request failed: "
+      <> describe(state.upstream, model, error)
+    }),
+  )
+  compaction.reply_text(visible_text(turn), turn.finish)
+}
+
+/// The request a turn would send now, under its own prompt, tools, tool
+/// choice and cache marks, with the summary asked for in a note at its end:
+/// the provider reads everything before the note from the cache the
+/// session's last request wrote (compaction offers it only while `cached`
+/// holds). Changing the tool choice would invalidate its cache of the
+/// messages, so the note asks for no tool call instead.
+fn replayed(
+  state: Loop,
+  model: String,
+  current: List(types.Input),
+  instructions: String,
+) -> types.Request {
+  request_for(
+    model,
+    state.effort,
+    state.prepared,
+    state.upstream.images,
+    request_instructions(state),
+    list.append(current, [types.User(note.wrap("compaction", instructions))]),
+  )
+}
+
+/// Whether the provider still holds the session's last turn request in its
+/// cache, so a request that extends it reads that prefix: the same model and
+/// head as a request sent now, sent or kept warm inside the lifetime its
+/// cache marks or the cache table give, with a tenth spare. Once that cache
+/// is gone, extending the request would pay full price for all of it, tail
+/// included. A provider whose cache has no clock never counts as cached.
+fn cached(state: Loop) -> Bool {
+  let now = request(state, request_instructions(state), [])
+  let head =
+    requests.direct_prefix(option.unwrap(now.instructions, ""), now.tools, [])
+    |> fn(prefix) { prefix.head_hash }
+  case requests.last_turn(runtime.ledger(state.host), state.session) {
+    Ok(Some(#(turn, pings))) -> {
+      let entry =
+        cache_ttl.for_call(state.profile, state.upstream.endpoint, now.model)
+      let latest = list.last(pings) |> result.unwrap(turn)
+      let since = case cache_ttl.from_start(entry) {
+        True -> latest.started_ms
+        False -> latest.finished_ms
+      }
+      let marks = list.map(turn.cache_marks, fn(mark) { mark.ttl_seconds })
+      case cache_ttl.lifetime(marks, entry) {
+        None -> False
+        Some(_) if turn.model != now.model -> False
+        Some(_) if turn.head_hash != head -> False
+        Some(seconds) -> requests.now() < since + seconds * 900
+      }
+    }
+    _ -> False
+  }
+}
+
+/// A summarizer request of its own. The evicted history goes out as the
+/// conversation it was, so a provider reads its own signed or encrypted
+/// reasoning the way a turn would, and a foreign model's turns replay as
+/// that model's wire replays them. The session's tools ride along because a
+/// provider may refuse tool calls in a request that defines none; the
+/// summary asks for none, and since nothing sends this prefix again, it
+/// writes no cache.
+fn separate(
+  state: Loop,
+  model: String,
+  previous: Option(String),
+  evicted: List(types.Input),
+  instructions: String,
+) -> types.Request {
   let opening = case previous {
     Some(previous) -> [
       types.User("<previous-summary>\n" <> previous <> "\n</previous-summary>"),
@@ -1535,43 +1634,14 @@ fn summarize(
       instructions,
       history,
     )
-  let summary_request =
-    types.Request(
-      ..base,
-      max_output_tokens: Some(max_output_tokens),
-      // Nothing sends this prefix again, so a cache write would be paid for
-      // and never read.
-      options: types.Options(
-        ..base.options,
-        tool_choice: Some(types.NoTool),
-        cache: False,
-      ),
-    )
-  use #(_, turn, _, _) <- result.try(
-    call(
-      call_context(state),
-      requests.Summarizer,
-      summary_request,
-      // The summarizer's history is exactly what it says; nothing replaced.
-      requests.direct_prefix(
-        instructions,
-        summary_request.tools,
-        summary_request.input,
-      ),
-      state.publish,
-      fn(_) { types.Continue },
-      fn(_, _) { types.Continue },
-      fn(_) { Nil },
-      keep_nothing,
-      1,
-    )
-    |> result.try(whole)
-    |> result.map_error(fn(error) {
-      "summarizer provider request failed: "
-      <> describe(state.upstream, model, error)
-    }),
+  types.Request(
+    ..base,
+    options: types.Options(
+      ..base.options,
+      tool_choice: Some(types.NoTool),
+      cache: False,
+    ),
   )
-  compaction.reply_text(visible_text(turn), turn.finish)
 }
 
 /// What a reply shows a reader: its visible text, without reasoning.

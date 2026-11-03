@@ -394,6 +394,7 @@ fn summarize_chunks(
         chunk,
         max_output_tokens,
         compaction.summary_instructions,
+        None,
       ))
       |> result.map(string.trim)
       |> result.try(fn(value) {

@@ -209,6 +209,20 @@ pub fn clock_tier(entry: Entry) -> Option(Tier) {
   }
 }
 
+/// How long a call's cached prefix lives, in seconds: the shortest lifetime
+/// its cache marks asked for (`marks`, in seconds), else, for a provider
+/// that caches on its own, the entry's clock. `None` when neither knows,
+/// since best-effort eviction keeps a prefix for as long as it likes.
+pub fn lifetime(marks: List(Int), entry: Option(Entry)) -> Option(Int) {
+  case list.reduce(marks, int.min) {
+    Ok(seconds) -> Some(seconds)
+    Error(Nil) ->
+      entry
+      |> option.then(clock_tier)
+      |> option.map(fn(tier) { tier.seconds })
+  }
+}
+
 /// Fetch and replace the remote copy now, regardless of its age, so an
 /// explicit `/reload` never claims stale data was refreshed. A failed fetch
 /// keeps the previous copy; no configured url is nothing to do.
