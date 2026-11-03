@@ -3,6 +3,9 @@ MCP calls without each result passing through the model's context.
 
 `mcp.search()`, `mcp.tools()`, `mcp.describe()` and `mcp.call()` read the
 live catalogue, which covers every server; no MCP operation is a model tool.
+Configured servers answer on the `mcp` routes and an ACP editor's on the
+`editor_mcp` routes; a session may have either, both, or neither, and their
+server names never collide.
 `mcp.<server>.<tool>(**arguments)` methods are minted from the catalogue at
 kernel boot, so an operation a server adds later is reached through `call`.
 """
@@ -22,6 +25,9 @@ Operation = dict[str, object]
 
 # A search result's description, in characters.
 SUMMARY_CHARS = 300
+
+# The host routes that each serve some of the session's servers.
+SOURCES = ("mcp", "editor_mcp")
 
 
 def _words(text: str) -> set[str]:
@@ -68,11 +74,36 @@ class Mcp:
     CallToolResult: untrusted data, with a tool-reported failure in `isError`
     rather than raised; McpError is raised when the call itself fails."""
 
-    def __init__(self, host: Host) -> None:
+    def __init__(self, host: Host, error: type[Exception]) -> None:
         self._host = host
+        self._error = error
+
+    async def _call(self, given: dict[str, object]) -> object:
+        """The source that knows the operation answers; one the session lacks,
+        or that does not know the name, defers to the next."""
+        failure: Exception | None = None
+        for source in SOURCES:
+            try:
+                return await self._host(f"{source}.call", given)
+            except self._error as error:
+                code = getattr(error, "code", None)
+                if code not in ("unavailable", "unknown"):
+                    raise
+                if failure is None or code == "unknown":
+                    failure = error
+        raise cast(Exception, failure)
 
     async def _operations(self) -> list[Operation]:
-        return cast(list[Operation], await self._host("mcp.list", {}))
+        operations: list[Operation] = []
+        for source in SOURCES:
+            try:
+                operations += cast(
+                    list[Operation], await self._host(f"{source}.list", {})
+                )
+            except self._error as error:
+                if getattr(error, "code", None) != "unavailable":
+                    raise
+        return operations
 
     async def tools(self, server: str | None = None) -> list[Record]:
         """Every operation (name, server, kind, tool, description), or one
@@ -138,7 +169,7 @@ class Mcp:
         merged = {**(arguments or {}), **kwargs}
 
         async def call(given: dict[str, object]) -> Record:
-            result = await self._host("mcp.call", given)
+            result = await self._call(given)
             return cast(Record, _record(result))
 
         return await albedo_trace.noted(
@@ -192,9 +223,9 @@ class Server:
 async def setup(api: PythonApi) -> dict[str, object]:
     """Mint `mcp.<server>.<tool>` from the boot catalogue; an operation whose
     identifiers clash or are not mintable stays reachable through mcp.call."""
-    mcp = Mcp(api.host)
+    mcp = Mcp(api.host, api.HostError)
     servers: dict[str, Server] = {}
-    for item in cast(list[Operation], await api.host("mcp.list", {})):
+    for item in await mcp._operations():
         server = _identifier(str(item.get("server", "")))
         tool = _identifier(str(item.get("tool", "")))
         if not _mintable(server, set(dir(mcp))) or not _mintable(

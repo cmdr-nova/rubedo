@@ -54,6 +54,7 @@ import http.client
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import secrets
@@ -652,26 +653,56 @@ def latest_user(request):
 
 
 def mcp_operations(request):
-    """The `server/operation` names a request's MCP context lists, each server
-    as its latest line says (a refresh repeats the context in a note).
-    Configured servers are reached from Python, never as model tools."""
-    text = request.get("instructions", "") + "\n" + json.dumps(request["input"])
-    servers = {}
-    for line in text.replace("\\n", "\n").replace('\\"', '"').split("\n"):
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and "server" in entry and "operations" in entry:
-            servers[entry["server"]] = entry["operations"]
+    """The `server/operation` names a request's MCP context lists, read the
+    way the model reads it: an extension's latest `<extension-context>` block
+    stands (a capability note supersedes the pinned one) unless a note says
+    its context was removed. Every MCP server, configured or an editor's, is
+    reached from Python, never as a model tool."""
+
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, (dict, list)):
+            for item in value.values() if isinstance(value, dict) else value:
+                yield from strings(item)
+
+    found = re.compile(
+        r'<extension-context name="([^"]+)">(.*?)</extension-context>'
+        r"|Context removed: ([^.\s]+)\.",
+        re.S,
+    )
+    blocks = {}
+    texts = [request.get("instructions", "")]
+    texts += strings(request.get("input", request.get("messages", [])))
+    for value in texts:
+        for match in found.finditer(value):
+            if match.group(3):
+                blocks.pop(match.group(3), None)
+                continue
+            servers = {}
+            for line in match.group(2).split("\n"):
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    isinstance(entry, dict)
+                    and "server" in entry
+                    and "operations" in entry
+                ):
+                    servers[entry["server"]] = entry["operations"]
+            blocks[match.group(1)] = servers
     return sorted(
-        f"{server}/{name}" for server, names in servers.items() for name in names
+        f"{server}/{name}"
+        for servers in blocks.values()
+        for server, names in servers.items()
+        for name in names
     )
 
 
 def mcp_call(operation, **arguments):
     """A cell that calls one MCP operation and prints its result as JSON, the
-    way a model reaches a configured server."""
+    way a model reaches any MCP server."""
     return python(
         f"r = await mcp.call({operation!r}, {arguments!r})\nprint(json.dumps(r))"
     )

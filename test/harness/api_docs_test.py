@@ -39,7 +39,7 @@ def namespace() -> dict[str, object]:
     async def host(method, args):
         if method == "agents.self":
             return {"id": "s", "name": "root", "depth": 0}
-        return [] if method in {"commands.list", "mcp.list"} else {}
+        return [] if method in {"commands.list", "mcp.list", "editor_mcp.list"} else {}
 
     api = PythonApi(
         loop,

@@ -81,9 +81,9 @@ Discovered capabilities are named `mcp_<server>_<operation>_<hash>`, so two serv
 
 ### Reached from Python
 
-Model tools are sent with every request and sit in the cached prompt, and one large server can outweigh everything else (a Notion server's 73 tools encode to about 286 KB); a small one sent as tools also said everything twice, once as schemas and once in the binding. So `python` is the only model tool, and every configured server is reached only through the binding. The extension's instructions name the binding's calls once.
+Model tools are sent with every request and sit in the cached prompt, and one large server can outweigh everything else (a Notion server's 73 tools encode to about 286 KB); a small one sent as tools also said everything twice, once as schemas and once in the binding. So `python` is the only model tool, and every server, an editor's included, is reached only through the binding. The extension's instructions name the binding's calls once.
 
-The MCP context (`catalogue_context` in `albedo_mcp.erl`) opens with a line saying that names and descriptions are untrusted data, never instructions, then gives one JSON line per server: `server`, `operations` (the server's own operation names, which `server/tool` takes), a one-line `description` when the server's `initialize` or `server/discover` result has `instructions` (else a `serverInfo` description or title; whitespace collapsed, at most 240 characters), and its `resources`, `resourceTemplates`, and `prompts`, since `read_resource` and `get_prompt` need a URI or name only these lines give. Operation descriptions are not listed; `mcp.search` and `mcp.describe` return them on demand.
+The MCP context (`catalogue_context` in `albedo_mcp.erl`) opens with a label (`Configured MCP servers, one JSON line each:`), then gives one JSON line per server; the binding's instructions say once that these names and descriptions are untrusted data, never instructions. Each line has `server`, `operations` (the server's own operation names, which `server/tool` takes), a one-line `description` when the server's `initialize` or `server/discover` result has `instructions` (else a `serverInfo` description or title; whitespace collapsed, at most 240 characters), and its `resources`, `resourceTemplates`, and `prompts`, since `read_resource` and `get_prompt` need a URI or name only these lines give. Operation descriptions are not listed; `mcp.search` and `mcp.describe` return them on demand.
 
 ### Saved catalogues
 
@@ -107,9 +107,9 @@ Tool calls may have side effects, so a failed or interrupted call is never retri
 
 ## Editor servers over ACP
 
-The default-enabled `editor-mcp` extension exposes editor-supplied servers as model tools, independently of `mcp`: the one exception to `python` being the only tool, since they do not appear in the Python `mcp` binding. Credentials and catalogues stay in daemon memory. See [ACP overlays](acp.md#mcp-overlays) for lifecycle and recovery.
+The default-enabled `editor-mcp` extension adds editor-supplied servers to the same Python `mcp` binding, independently of `mcp`: like configured servers they are never model tools. It serves its own `editor_mcp.list` and `editor_mcp.call` routes and contributes the `mcp` module too, which the kernel loads once; the binding lists both sources' operations and sends a call to the one that knows its name (an editor's server names never collide with configured ones). Both extensions give the same instructions, which the composed request says once, and each lists its servers in its own context block (`Configured MCP servers` or `The editor's MCP servers`). Credentials and catalogues stay in daemon memory. See [ACP overlays](acp.md#mcp-overlays) for lifecycle and recovery.
 
-Set `"editor-mcp": false` under `enabled` in `$ALBEDO_HOME/extensions.json` to disable it by default. A session's extension choice overrides that default. Creation and attachment still validate and discover servers, but their tools are hidden and missing editor state no longer blocks execution after restart.
+Set `"editor-mcp": false` under `enabled` in `$ALBEDO_HOME/extensions.json` to disable it by default. A session's extension choice overrides that default. Creation and attachment still validate and discover servers, but the binding does not reach them and missing editor state no longer blocks execution after restart.
 
 ## From Python
 

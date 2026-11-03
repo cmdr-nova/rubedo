@@ -55,14 +55,15 @@ pub fn compose(
         list.flatten([composed.static, composed.managed, static, managed])
       let failures = case failures {
         [] ->
-          case extension.duplicate_capabilities(list.map(claimed, value)) {
-            False -> []
-            True -> [
-              broken(
-                candidate.name,
-                "it duplicates tools, commands, python modules, or routes",
-              ),
+          case
+            extension.module_clash(claimed),
+            extension.duplicate_capabilities(list.map(claimed, value))
+          {
+            option.Some(reason), _ -> [broken(candidate.name, reason)]
+            option.None, True -> [
+              broken(candidate.name, "it duplicates tools, commands, or routes"),
             ]
+            option.None, False -> []
           }
         _ -> failures
       }
@@ -257,7 +258,8 @@ pub fn warnings(composition: Composition) -> List(String) {
 }
 
 /// Every contribution's instructions, after one sentence naming where the
-/// session's capabilities are reached, worded from its actual tools.
+/// session's capabilities are reached, worded from its actual tools. Two
+/// extensions that share a binding give the same text, said once.
 pub fn instructions(composition: Composition) -> String {
   let tools = list.map(tools(composition), fn(tool) { tool.definition.name })
   [
@@ -265,6 +267,7 @@ pub fn instructions(composition: Composition) -> String {
     ..list.map(contributions(composition), fn(item) { item.value.instructions })
   ]
   |> list.filter(fn(value) { string.trim(value) != "" })
+  |> list.unique
   |> string.join("\n")
 }
 
@@ -290,12 +293,14 @@ pub fn tools(composition: Composition) -> List(extension.Tool) {
 }
 
 /// With `hook` last when any extension hooks the session: it reports the
-/// calls cells make, which a session without hooks never pays for.
+/// calls cells make, which a session without hooks never pays for. A module
+/// two extensions share (`mcp`) loads once.
 pub fn python_modules(composition: Composition) -> List(String) {
   let modules =
     list.flat_map(contributions(composition), fn(item) {
       item.value.python_modules
     })
+    |> list.unique
   case hooks(composition) {
     [] -> modules
     _ -> list.append(modules, ["hook"])

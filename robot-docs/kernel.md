@@ -51,7 +51,7 @@ stays in each route. The Python JSON boundary is unchanged.
 
 ## tool bindings
 
-`python` is the model's only tool (an ACP editor's own MCP servers aside, see [mcp](mcp.md#editor-servers-over-acp)): every other capability, MCP servers and the `lcm`/`transcript` retrievals included, is a binding in this namespace, contributed as a Python module by its extension (`ToolPlugin.python_modules` or `Managed.python_modules`, routes beside it). Each rule the model reads is stated once, by the extension that owns the behaviour; `test/e2e/prompt_test.py` fails when a composed request repeats a sentence or carries another tool.
+`python` is the model's only tool: every other capability, including MCP servers (an ACP editor's too) and the `lcm`/`transcript` retrievals, is a binding in this namespace, contributed as a Python module by its extension (`ToolPlugin.python_modules` or `Managed.python_modules`, routes beside it). Each rule the model reads is stated once, by the extension that owns the behaviour; `test/e2e/prompt_test.py` fails when a composed request repeats a sentence or carries another tool.
 
 Cells also see the common standard-library modules (`asyncio base64 collections datetime functools hashlib itertools json math os re shutil sys textwrap time`, and `Path`) without importing them; these live in the same session-private builtins, so they are not saved as user variables. `import albedo` and `from albedo import files` answer the injected bindings (`albedo_cells.Bindings`).
 

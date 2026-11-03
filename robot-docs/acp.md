@@ -42,7 +42,7 @@ Tool identities and outcomes survive live delivery and replay. Displayed results
 
 ## MCP overlays
 
-The default-enabled `editor-mcp` extension exposes editor-supplied stdio servers separately from configured MCP servers. See [editor MCP tools](mcp.md#editor-servers-over-acp) for selection and Python-binding behavior.
+The default-enabled `editor-mcp` extension adds editor-supplied stdio servers to the Python `mcp` binding beside configured MCP servers. See [editor MCP servers](mcp.md#editor-servers-over-acp) for selection and binding behavior.
 
 Commands run directly, without a shell, in the session workspace. Literal environment values pass through the secrets path. Duplicate names and collisions with configured servers are rejected. Configuration, credentials, and catalogues stay in daemon memory across disconnects and disappear on restart.
 

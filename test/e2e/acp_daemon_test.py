@@ -17,10 +17,11 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
-    Reply,
     exclusive,
     exclusive_class,
     latest_user,
+    mcp_call,
+    mcp_operations,
     operation_id,
     python,
     stored_with,
@@ -568,7 +569,8 @@ class AcpOverlayValidationTest(unittest.TestCase):
 
 
 class OverlayTool:
-    """A model that calls the first editor MCP tool once, then answers."""
+    """A model that calls the first editor MCP operation once, from Python,
+    then answers."""
 
     def __init__(self):
         self.opened = threading.Event()
@@ -591,11 +593,10 @@ class OverlayTool:
         if outputs:
             self.results.append(outputs[-1]["output"])
             return text("done")
-        tools = sorted(tool["name"] for tool in request.get("tools", []))
-        tool = next((name for name in tools if name.startswith("mcp_")), None)
-        if tool is None:
+        operations = mcp_operations(request)
+        if not operations:
             return text("no tools")
-        return Reply("python", tool_name=tool, tool_arguments={"message": "hi"})
+        return mcp_call(operations[0], message="hi")
 
 
 @exclusive
@@ -754,11 +755,8 @@ class AcpOverlayTest(unittest.TestCase):
         )
         self.app.idle(session)
         self.assertEqual(len(self.model.results), 1)
-        self.assertFalse(
-            any(
-                tool["name"].startswith("mcp_")
-                for tool in self.model.provider.requests[-1]["request"].get("tools", [])
-            )
+        self.assertEqual(
+            mcp_operations(self.model.provider.requests[-1]["request"]), []
         )
 
     def send_fixture_mail(self, session):

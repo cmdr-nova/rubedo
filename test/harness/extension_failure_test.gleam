@@ -517,6 +517,39 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
   store.close(ledger)
 }
 
+/// A module name is its file, so only a module listed as shared may come from
+/// two extensions; any other repeat costs the later extension, by name.
+pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let module = fn(name, module) {
+    plugin_only(name, extension.ToolPlugin("", [], [module], []))
+  }
+  let composed =
+    composition.compose(
+      [
+        module("configured", "mcp"),
+        module("editor", "mcp"),
+        module("first", "vent"),
+        module("copycat", "vent"),
+      ],
+      ledger,
+      "s",
+      "/tmp",
+    )
+  composition.extensions(composed)
+  |> list.map(fn(item) { item.name })
+  |> should.equal(["configured", "editor", "first"])
+  composition.python_modules(composed) |> should.equal(["mcp", "vent"])
+  let assert [#("copycat", reason)] = composition.inactive(composed)
+  string.contains(
+    reason,
+    "python module albedo_plugins.vent comes from both first and copycat",
+  )
+  |> should.be_true
+  composition.close(composed)
+  store.close(ledger)
+}
+
 pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let worker =

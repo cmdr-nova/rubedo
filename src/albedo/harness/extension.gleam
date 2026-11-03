@@ -706,13 +706,19 @@ pub fn conflict(selected: List(Extension)) -> Option(String) {
         _ -> Error(Nil)
       }
     })
+  let contributions =
+    list.flat_map(selected, fn(extension) {
+      list.map(declared(extension), Prepared(extension.name, _))
+    })
   case
-    duplicate_capabilities(list.flat_map(selected, declared)),
+    module_clash(contributions),
+    duplicate_capabilities(list.map(contributions, fn(item) { item.value })),
     list.length(strategies) > 1
   {
-    True, _ -> Some("duplicate capabilities")
-    _, True -> Some("multiple compaction strategies")
-    _, _ -> None
+    Some(reason), _, _ -> Some(reason)
+    None, True, _ -> Some("duplicate capabilities")
+    None, _, True -> Some("multiple compaction strategies")
+    None, _, _ -> None
   }
 }
 
@@ -792,15 +798,12 @@ pub fn contribution_routes(values: List(Managed)) -> List(Route) {
   )
 }
 
+/// Python modules are compared by `module_clash`, which names the extensions.
 pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
   let tools =
     values
     |> list.flat_map(fn(value) { value.tools })
     |> list.map(fn(tool) { tool.definition.name })
-  let modules =
-    values
-    |> list.flat_map(fn(value) { value.python_modules })
-    |> list.map(canonical_module)
   let commands =
     values
     |> list.flat_map(fn(value) { value.commands })
@@ -809,7 +812,6 @@ pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
   || overlapping_routes(
     list.map(contribution_routes(values), fn(route) { route.0 }),
   )
-  || modules != list.unique(modules)
   || commands != list.unique(commands)
 }
 
@@ -1224,6 +1226,40 @@ pub fn upstream(
       }
     },
   )
+}
+
+/// Python modules more than one extension may name: a module name is its
+/// file, so they all get the same code, which the kernel loads once. `mcp` is
+/// the binding `mcp` and `editor-mcp` both serve.
+const shared_modules = ["mcp"]
+
+/// Why these contributions cannot load together: a python module outside
+/// `shared_modules` that two of them name.
+pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
+  let named =
+    list.flat_map(contributions, fn(item) {
+      list.map(item.value.python_modules, fn(module) {
+        #(canonical_module(module), item.extension)
+      })
+    })
+    |> list.filter(fn(entry) {
+      !list.contains(list.map(shared_modules, canonical_module), entry.0)
+    })
+  list.find_map(named, fn(entry) {
+    case list.filter(named, fn(other) { other.0 == entry.0 }) {
+      [#(module, first), #(_, second), ..] ->
+        Ok(
+          "python module "
+          <> module
+          <> " comes from both "
+          <> first
+          <> " and "
+          <> second,
+        )
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
 }
 
 fn canonical_module(name: String) -> String {

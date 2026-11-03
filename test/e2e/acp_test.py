@@ -30,6 +30,8 @@ from harness import (
     exclusive,
     exclusive_class,
     latest_user,
+    mcp_call,
+    mcp_operations,
     operation_id,
     python,
     release_fifo,
@@ -61,8 +63,9 @@ def tool_names(request):
     ]
 
 
-def overlay_tool(request):
-    return next(name for name in tool_names(request) if name.startswith("mcp_overlay"))
+def overlay_operation(request):
+    """The overlay server's first operation in the request's MCP context."""
+    return next(name for name in mcp_operations(request) if name.startswith("overlay/"))
 
 
 def user_messages(request):
@@ -1445,11 +1448,7 @@ class AcpMcpTests(AcpSessionCase):
 
     def call_overlay_tool(self):
         self.script = lambda request: (
-            Reply(
-                "python",
-                tool_name=overlay_tool(request),
-                tool_arguments={"message": "fail"},
-            )
+            mcp_call(overlay_operation(request), message="fail")
             if not answered(request)
             else text("done")
         )
@@ -1473,12 +1472,9 @@ class AcpMcpTests(AcpSessionCase):
             self.stop_reason(self.prompt(client, session, text_block("call tool"))),
             "end_turn",
         )
-        self.assertTrue(
-            any(
-                name.startswith("mcp_overlay")
-                for name in tool_names(self.provider.requests[0]["request"])
-            )
-        )
+        request = self.provider.requests[0]["request"]
+        self.assertEqual(tool_names(request), ["python"])
+        self.assertIn("overlay/echo", mcp_operations(request))
 
     def test_prompt_after_failed_reattach_returns_the_resume_remedy(self):
         client = self.connect()
@@ -1536,12 +1532,9 @@ class AcpMcpTests(AcpSessionCase):
             ),
             "end_turn",
         )
-        self.assertTrue(
-            any(
-                name.startswith("mcp_overlay")
-                for name in tool_names(self.provider.requests[0]["request"])
-            )
-        )
+        request = self.provider.requests[0]["request"]
+        self.assertEqual(tool_names(request), ["python"])
+        self.assertIn("overlay/echo", mcp_operations(request))
         # The call reached the server, which answered with its error.
         # The daemon reports an MCP error to the model without the server's text.
         self.assertIn(
