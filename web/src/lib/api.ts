@@ -418,6 +418,19 @@ export async function models(profile: string): Promise<Model[]> {
   return items;
 }
 
+/** The models an extension offers before any profile uses it, as the TUI's new-profile flow lists them. */
+export async function providerModels(extension: string, endpoint?: string): Promise<Model[]> {
+  const items: Model[] = [];
+  let next: string | null = null;
+  do {
+    const query = `provider=${encodeURIComponent(extension)}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
+    const page: Page<Model> = await get(`/models?${query}`);
+    items.push(...page.items);
+    next = page.next;
+  } while (next);
+  return items;
+}
+
 export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'>;
 export type SessionConfiguration = components['schemas']['SessionConfiguration'];
 
@@ -471,6 +484,41 @@ export async function mcpServers(): Promise<McpServer[]> {
 /** Starts the daemon's browser sign-in for one MCP server; the login carries the authorize URL. */
 export function signInToMcp(server: string): Promise<Login> {
   return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider: `mcp:${server}`, flow: 'browser', values: {} } });
+}
+
+// Provider accounts (the TUI's /login): sign-ins, saved API keys, renames and
+// removals. Secrets go in and never come back; GET /auth is redacted.
+export type Auth = components['schemas']['Auth'];
+export type Account = components['schemas']['Account'];
+export type LoginProvider = components['schemas']['LoginProvider'];
+
+export function readAuth(signal?: AbortSignal): Promise<Auth> {
+  return get('/auth', signal);
+}
+
+/** Starts a provider sign-in at a fresh id; browser and manual flows send no values. */
+export function startLogin(provider: string, flow: 'browser' | 'manual' | 'device' | 'form', values: Record<string, unknown> = {}): Promise<Login> {
+  return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider, flow, values } });
+}
+
+/** Hands the daemon a pasted callback URL or code for a manual sign-in. */
+export async function answerLogin(id: string, response: string): Promise<Login> {
+  const current = await fetch(`/api/auth/logins/${id}`, { headers: { accept: 'application/json' } });
+  if (!current.ok) throw await failure(current);
+  return request('PATCH', `/auth/logins/${id}`, { body: { response }, headers: { 'content-type': 'application/merge-patch+json', 'if-match': current.headers.get('etag') ?? '*' } });
+}
+
+export function saveKeyAccount(provider: string, endpoint: string, apiKey: string, label: string): Promise<Account> {
+  return request('PUT', `/auth/keys/${uuidv7()}`, { body: { provider, endpoint, api_key: apiKey, ...(label ? { label } : {}) } });
+}
+
+export function renameAccount(id: string, label: string): Promise<Account> {
+  // The daemon reads every PATCH as a merge patch (docs/openapi.yaml still says application/json here).
+  return request('PATCH', `/auth/accounts/${encodeURIComponent(id)}`, { body: { label }, headers: { 'content-type': 'application/merge-patch+json' } });
+}
+
+export function removeAccount(id: string): Promise<void> {
+  return request('DELETE', `/auth/accounts/${encodeURIComponent(id)}`);
 }
 
 // Webhooks (the TUI's /webhooks), served while the webhooks extension is on;
