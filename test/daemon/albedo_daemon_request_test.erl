@@ -7,7 +7,7 @@ closed_actor_calls_are_unavailable_test() ->
     lists:foreach(fun(Message) ->
         Reason = #{module => <<"gleam/erlang/process">>,
                    function => <<"perform_call">>, message => Message},
-        ?assertEqual({error,nil}, albedo_daemon:http_request(fun() ->
+        ?assertMatch({error,Message}, albedo_daemon:http_request(fun() ->
             erlang:error(Reason)
         end))
     end, [<<"callee exited: ProcessDown(..., Normal)">>,
