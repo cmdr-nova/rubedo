@@ -438,9 +438,12 @@ pub fn context_block(commands: List(Command)) -> String {
     [] -> ""
     _ -> {
       let methods = method_names(commands)
+      let #(skills, others) =
+        list.partition(commands, fn(command) {
+          option.is_some(command.skill_activation)
+        })
       let rows =
-        commands
-        |> list.map(fn(command) {
+        list.map(others, fn(command) {
           "  "
           <> usage(command)
           <> {
@@ -452,7 +455,21 @@ pub fn context_block(commands: List(Command)) -> String {
           <> ": "
           <> command.description
         })
-        |> string.join("\n")
+      // The skills context describes each skill; naming its method is enough.
+      let rows = case skills {
+        [] -> rows
+        _ ->
+          list.append(rows, [
+            "  skills, each `/name [arguments]` and described in <available_skills>: "
+            <> string.join(
+              list.map(skills, fn(command) {
+                command.name <> " (" <> method_for(methods, command) <> ")"
+              }),
+              ", ",
+            ),
+          ])
+      }
+      let rows = string.join(rows, "\n")
       "Session commands are exposed through the async `commands` object. Every"
       <> " model-callable command is a typed method (commands.<method>(...));"
       <> " commands.catalog() lists the current catalog with argument details, and"

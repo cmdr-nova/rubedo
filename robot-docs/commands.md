@@ -64,7 +64,7 @@ the python extension contributes `/kernel [upgrade]` — whether the session's k
 
 the links extension contributes `/link [add|remove] [workspace]` — the workspaces linked with this one, as a page (`here`, `gone` for a member whose folder is missing, checked on its host for a remote one, or why the host can't say), or, user only, link one or unlink one; every open session in the workspaces it touches gets a note either way. See [workspaces](workspaces.md#linked-workspaces).
 
-skills contributes one command per cataloged skill; `/tree`, `/fork`, `/login`, and the other picker-style entries stay presentation-only in the CLI.
+skills contributes one command per cataloged skill. the model's command list (`command.context_block`) names skill commands on one line, slash name and method only, since the skills context already carries each description; `/tree`, `/fork`, `/login`, and the other picker-style entries stay presentation-only in the CLI.
 
 ## CLI page lifecycle
 

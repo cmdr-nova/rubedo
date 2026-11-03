@@ -51,6 +51,8 @@ stays in each route. The Python JSON boundary is unchanged.
 
 ## tool bindings
 
+`python` is the model's only tool (an ACP editor's own MCP servers aside, see [mcp](mcp.md#editor-servers-over-acp)): every other capability, MCP servers and the `lcm`/`transcript` retrievals included, is a binding in this namespace, contributed as a Python module by its extension (`ToolPlugin.python_modules` or `Managed.python_modules`, routes beside it). Each rule the model reads is stated once, by the extension that owns the behaviour; `test/e2e/prompt_test.py` fails when a composed request repeats a sentence or carries another tool.
+
 Cells also see the common standard-library modules (`asyncio base64 collections datetime functools hashlib itertools json math os re shutil sys textwrap time`, and `Path`) without importing them; these live in the same session-private builtins, so they are not saved as user variables. `import albedo` and `from albedo import files` answer the injected bindings (`albedo_cells.Bindings`).
 
 A cell may not block the kernel with `time.sleep` of a second or more: `albedo_shell` refuses it through the same audit hook that refuses raw subprocess calls, and says to start the work with `run()` and do other useful work while it runs, and when nothing else is left to give the user a status report first, then wait with `await asyncio.sleep(n)`. Job timeouts are seconds, at most a day (`albedo_api.check_timeout`): a job outlives the cell that started it, so it is not held to the cell's hour.

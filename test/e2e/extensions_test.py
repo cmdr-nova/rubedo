@@ -67,9 +67,9 @@ def scripted(request):
             "await asyncio.sleep(30)"
         )
     if "lcm tool probe" in prompt:
-        return python("first turn", tool_name="lcm_grep")
+        return python("print(json.dumps(await lcm.grep('first turn')))")
     if "fold list probe" in prompt:
-        return python("", tool_name="lcm_list")
+        return python("print(json.dumps(await lcm.list()))")
     if "call display as a tool" in prompt:
         return python("display()", tool_name="display")
     return text("older conversation summary")
@@ -235,7 +235,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertTrue(prompt.startswith("CUSTOM_BASE_ONLY\n"))
         self.assertNotIn("You are a coding agent operating inside albedo", prompt)
         self.assertLess(
-            prompt.index("Local workspace context supplied by an enabled extension"),
+            prompt.index("<extension-context name="),
             prompt.index("CUSTOM_APPEND_ONLY"),
         )
         self.assertLess(
@@ -1022,10 +1022,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(refused_reload["session"]["state"], "failed")
         self.assertIsNotNone(refused_reload["session"]["failure"])
         (request,) = self.turn("lcm preflight")
-        self.assertTrue(
-            {"lcm_list", "lcm_grep", "lcm_describe", "lcm_expand"}
-            <= {tool["name"] for tool in request["tools"]}
-        )
+        self.assertIn("await lcm.grep(", request["instructions"])
         requests = self.turn("lcm tool probe", expected=2)
         self.assertIn("LCM summary node #", json.dumps(requests[0]["input"]))
         self.assertIn("source_count", self.output(requests[-1]))
@@ -1048,7 +1045,8 @@ class ExtensionTests(unittest.TestCase):
         (request,) = self.turn("folded under rolling")
         self.assertIn("LCM summary node #", json.dumps(request["input"]))
         requests = self.turn("fold list probe", expected=2)
-        self.assertGreater(json.loads(self.output(requests[-1]))["total"], 0)
+        listed = json.loads(json.loads(self.output(requests[-1]))["output"])
+        self.assertGreater(listed["total"], 0)
         self.assertEqual(
             self.get(f"/sessions/{self.sid}/context")["compaction"]["strategy"],
             "rolling",

@@ -218,12 +218,10 @@ pub fn context(catalog: Catalog) -> String {
       }
       <> "\n  </diagnostics>"
   }
-  "The following skills provide specialized instructions and domain conventions for specific tasks. When a task or user request matches a skill's description, read and follow its instructions using `await skills.read(name)` or invoke it via `await commands.<method>()` before implementing.\n\n"
-  <> "<available_skills>\n"
+  "<available_skills>\n"
   <> skill_xml
   <> diagnostic_xml
-  <> "\n</available_skills>\n"
-  <> "This catalog contains metadata only. Every listed slash command is a session command: invoke it through the `commands` object (commands.catalog() maps slash names to typed methods) to receive its instructions as data before applying them. await skills.resources(name) lists bundled resource names, and await skills.read(name, resource=...) reads one bounded page, returning {content, next_offset, size, truncated}. A user may explicitly run the shown slash command, which submits the activation as one user turn. Reading or activating a skill never executes scripts, imports skill modules, fetches links, or grants tools; allowed-tools metadata is descriptive only."
+  <> "\n</available_skills>"
 }
 
 pub fn activate(

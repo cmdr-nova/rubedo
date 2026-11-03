@@ -256,11 +256,33 @@ pub fn warnings(composition: Composition) -> List(String) {
   list.flat_map(contributions(composition), fn(item) { item.value.warnings })
 }
 
+/// Every contribution's instructions, after one sentence naming where the
+/// session's capabilities are reached, worded from its actual tools.
 pub fn instructions(composition: Composition) -> String {
-  contributions(composition)
-  |> list.map(fn(item) { item.value.instructions })
+  let tools = list.map(tools(composition), fn(tool) { tool.definition.name })
+  [
+    reach(tools),
+    ..list.map(contributions(composition), fn(item) { item.value.instructions })
+  ]
   |> list.filter(fn(value) { string.trim(value) != "" })
   |> string.join("\n")
+}
+
+/// Empty without a python tool; a tool beside it is named, since its schema
+/// is the only place it is described.
+fn reach(tools: List(String)) -> String {
+  case
+    list.contains(tools, "python"),
+    list.filter(tools, fn(name) { name != "python" })
+  {
+    False, _ -> ""
+    True, [] ->
+      "python is your only tool: every capability this session has is a Python binding in its kernel, so call these names inside a python cell."
+    True, others ->
+      "Every capability this session has is a Python binding in the python tool's kernel, except the tools "
+      <> string.join(others, ", ")
+      <> ", which their own schemas describe; call everything else inside a python cell."
+  }
 }
 
 pub fn tools(composition: Composition) -> List(extension.Tool) {
