@@ -283,22 +283,30 @@ class IdleReapTests(unittest.TestCase):
         self.assert_advanced(0)
 
     @exclusive
-    def test_kept_kernel_is_released_once_idle_past_a_day(self):
+    def test_kept_kernel_outlives_a_day_and_goes_only_over_budget(self):
         session, kernel = self.keep_a_generator_then_crash()
         saved, before = self.first_save(session)
         self.assertTrue(alive(kernel), "the kernel was not kept at first")
-        # Scaled by 100, the day-long cap is 864 s of idling. Setting the last
-        # turn back past it only once the sweep has kept the kernel makes the
-        # next sweep's release independent of how long the restart took.
+        # Scaled by 100, a day is 864 s of idling: age alone loses nothing.
         with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
             database.execute(
                 "UPDATE sessions SET activity_at=activity_at-? WHERE id=?",
                 (86_400_000 // 100, session),
             )
+        self.assert_idle_and_kept(kernel, saved, before)
+
+        def over_budget(a):
+            a.env.update(
+                ALBEDO_KERNEL_BUDGET_MB="0",
+                ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
+                ALBEDO_TEST_TIME_SCALE="100",
+            )
+
+        self.app.restart(crash=True, prepare=over_budget)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and alive(kernel):
             time.sleep(0.1)
-        self.assertFalse(alive(kernel), "a kept kernel outlived the idle cap")
+        self.assertFalse(alive(kernel), "an over-budget pool kept a kernel")
         # Nothing ran, so the releasing save wrote nothing either.
         self.assertEqual(identity(saved), before)
         self.app.restart(prepare=lambda a: a.env.update(ALBEDO_TEST_TIME_SCALE="1"))

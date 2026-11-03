@@ -43,11 +43,11 @@ pub fn run(sweep: Sweep) -> Nil {
   let unowned =
     runtime.held_kernels(sweep.host)
     |> list.filter(fn(entry) { session.live(entry.0) == None })
-  release_idle(reports, unowned, sweep)
+  let #(over, usage) = release_idle(reports, unowned, sweep)
   python.reap_orphans(sweep.ledger, sweep.idle_ms)
   case conversation.activity(sweep.ledger) {
     Ok(activity) -> {
-      release_unowned(unowned, activity, sweep)
+      release_unowned(unowned, activity, sweep, over, usage)
       unload_quiet(reports, activity, sweep)
     }
     Error(_) -> Nil
@@ -71,11 +71,13 @@ fn prune_pastes(sweep: Sweep) -> Nil {
   }
 }
 
+/// Releases idle loaded kernels; answers the kilobytes the pool is still over
+/// its budget and each kernel's resident set, by pid.
 fn release_idle(
   reports: List(#(String, session.Session, session.Report)),
   unowned: List(#(String, runtime.Session)),
   sweep: Sweep,
-) -> Nil {
+) -> #(Int, List(#(Int, Int))) {
   let held =
     list.filter_map(reports, fn(entry) {
       case entry.2.kernel {
@@ -145,7 +147,7 @@ fn release_idle(
     reaper.releasable(candidates, limits)
     |> list.filter(fn(one) { !list.contains(victims, one) })
   let #(over, refused) = relieve(untried, over, release(_, True))
-  let _ =
+  let #(over, _) =
     list.append(kept, refused)
     |> list.sort(fn(a, b) { int.compare(b.idle_ms, a.idle_ms) })
     |> relieve(over, fn(victim) {
@@ -180,6 +182,7 @@ fn release_idle(
       False -> Nil
     }
   })
+  #(over, usage)
 }
 
 /// Releases `order` one kernel at a time while `over` (kilobytes past the
@@ -236,38 +239,70 @@ fn unload_quiet(
 
 /// Save and stop kernels no session actor is loaded for, once their session's
 /// last turn is older than the idle limit and no job or cell runs in them,
-/// keeping one whose save missed names or retained output, as for loaded sessions.
+/// keeping one whose save missed names or retained output, as for loaded
+/// sessions, unless the pool is still over the budget.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(
   unowned: List(#(String, runtime.Session)),
   activity: List(#(String, Int)),
   sweep: Sweep,
+  over: Int,
+  usage: List(#(Int, Int)),
 ) -> Nil {
   let pressed = kernel_pressure()
   let idle_ms = case pressed {
     True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
   }
-  list.each(unowned, fn(entry) {
-    let #(id, kernel) = entry
-    let last = list.key_find(activity, id) |> result.unwrap(0)
-    let idle = sweep.now_seconds * 1000 - last
-    case
-      session.live(id) == None
-      && runtime.live_work(kernel) == Ok(0)
-      && idle >= idle_ms
-    {
-      True -> {
-        let saved = session_namespace.save_state(sweep.home, id, kernel)
-        case session_namespace.may_release(saved, automatic: True) {
-          True -> runtime.forget_session(sweep.host, id)
-          False -> Nil
+  let idle = fn(id) {
+    sweep.now_seconds
+    * 1000
+    - { list.key_find(activity, id) |> result.unwrap(0) }
+  }
+  let kilobytes = fn(kernel) {
+    runtime.kernel_pid(kernel)
+    |> result.try(list.key_find(usage, _))
+    |> result.unwrap(0)
+  }
+  let #(over, kept) =
+    unowned
+    |> list.filter(fn(entry) {
+      session.live(entry.0) == None
+      && runtime.live_work(entry.1) == Ok(0)
+      && idle(entry.0) >= idle_ms
+    })
+    |> list.sort(fn(a, b) { int.compare(idle(b.0), idle(a.0)) })
+    |> list.fold(#(over, []), fn(acc, entry) {
+      let #(id, kernel) = entry
+      let saved = session_namespace.save_state(sweep.home, id, kernel)
+      case session_namespace.may_release(saved, automatic: True) {
+        True -> {
+          runtime.forget_session(sweep.host, id)
+          #(acc.0 - kilobytes(kernel), acc.1)
         }
+        False -> #(acc.0, [entry, ..acc.1])
       }
-      False -> Nil
-    }
-  })
+    })
+  // Still over the budget: the kept ones go too, the longest unattended first.
+  let _ =
+    list.reverse(kept)
+    |> list.fold(over, fn(over, entry) {
+      let #(id, kernel) = entry
+      case over > 0 {
+        True -> {
+          io.println(
+            "kernel budget: released session "
+            <> id
+            <> "'s reattached kernel with state it could not save; its next restore names what was lost",
+          )
+          runtime.forget_session(sweep.host, id)
+          over - kilobytes(kernel)
+        }
+        False -> over
+      }
+    })
+  Nil
 }
 
 @external(erlang, "albedo_daemon", "set_kernel_pressure")
