@@ -539,6 +539,7 @@ pub fn start(
         releasing: None,
         closing: False,
         blocked_until: 0,
+        holding_failure: False,
         generation: generation,
         tool_progress: tool_progress_state.new(),
         progress_timer_token: 0,
@@ -3942,7 +3943,9 @@ fn admit_within_limits(
         session_state.State(
           ..state,
           steering: list.append(state.steering, [submission]),
-        ),
+          holding_failure: True,
+        )
+          |> session_state.announce,
         reply,
         Ok(True),
       )
@@ -4790,7 +4793,7 @@ fn children_working(host: runtime.Runtime, id: String) -> Bool {
 }
 
 fn start_queued(state: State) -> State {
-  let state = flush_shell(state)
+  let state = flush_shell(session_state.State(..state, holding_failure: False))
   case turn.running(state.activity) {
     Some(_) -> state
     None ->

@@ -87,6 +87,9 @@ pub type State(message) {
     releasing: Option(List(message)),
     closing: Bool,
     blocked_until: Int,
+    /// A child's failure letter waits briefly for its siblings' before its
+    /// turn starts; the session reports itself preparing meanwhile.
+    holding_failure: Bool,
     generation: String,
     tool_progress: tool_progress.Projection,
     progress_timer_token: Int,
@@ -396,7 +399,9 @@ pub fn current_status(state: State(message)) -> session_activity.Status {
   }
   session_activity.status(
     state.activity,
-    state.booting != None || state.workspace_reset != None,
+    state.booting != None
+      || state.workspace_reset != None
+      || state.holding_failure,
     blocking,
   )
 }

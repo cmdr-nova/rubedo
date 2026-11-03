@@ -181,6 +181,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     releasing: None,
     closing: False,
     blocked_until: 0,
+    holding_failure: False,
     generation: "fixture",
     tool_progress: tool_progress.new(),
     progress_timer_token: 0,

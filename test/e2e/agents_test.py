@@ -636,6 +636,23 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             self.assertNotIn(raw, reports)
         self.app.idle(parent)
 
+    def test_a_parent_holding_a_child_failure_does_not_read_idle(self):
+        answer = self.provider.script
+
+        def limited(request):
+            if "hit the limit" in latest_user(request):
+                return error(429, json.dumps({"error": {"type": "insufficient_quota"}}))
+            return answer(request)
+
+        self.provider.script = limited
+        parent = self.app.session()
+        child = self.spawn(parent, "limited", task="hit the limit")["id"]
+        self.app.idle(child)
+        # The failure letter waits for siblings before the parent's turn
+        # starts; a parent that read idle meanwhile let callers move on early.
+        self.app.idle(parent)
+        self.assertTrue(self.asked('kind="unreviewed"'))
+
     # exclusive: saves extensions.json
     @exclusive
     def test_saved_subagent_limits_hold_for_the_next_child(self):
