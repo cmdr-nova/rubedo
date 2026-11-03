@@ -284,13 +284,17 @@ class IdleReapTests(unittest.TestCase):
 
     @exclusive
     def test_kept_kernel_is_released_once_idle_past_a_day(self):
-        # Scaled by 100, the day-long cap is 864 s of idling; the last turn is
-        # set back so it passes a few seconds after the first sweep kept it.
-        session, kernel = self.keep_a_generator_then_crash(
-            idle_ms=86_400_000 // 100 - 8000
-        )
+        session, kernel = self.keep_a_generator_then_crash()
         saved, before = self.first_save(session)
         self.assertTrue(alive(kernel), "the kernel was not kept at first")
+        # Scaled by 100, the day-long cap is 864 s of idling. Setting the last
+        # turn back past it only once the sweep has kept the kernel makes the
+        # next sweep's release independent of how long the restart took.
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+            database.execute(
+                "UPDATE sessions SET activity_at=activity_at-? WHERE id=?",
+                (86_400_000 // 100, session),
+            )
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and alive(kernel):
             time.sleep(0.1)
