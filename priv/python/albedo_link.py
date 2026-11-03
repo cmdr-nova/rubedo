@@ -9,6 +9,12 @@ the daemon acknowledges it and resends the rest on the next attach, and it
 drops any daemon frame it has already seen, so a reconnect neither loses nor
 repeats a message. A kernel run over plain stdio (the remote plugin's targets)
 keeps the raw frames and ends with its pipe.
+
+Beside the sequenced frames the owner may write ``{"ping": n}``, which the
+reader thread answers with ``{"pong": n}`` without touching the loop. The
+answer proves the interpreter can still run Python; its absence is how the
+owner tells a kernel that native code is holding, or a stopped process, from
+one that is merely busy (robot-docs/kernel.md, "wedges").
 """
 
 from __future__ import annotations
@@ -218,7 +224,12 @@ class StdioLink:
     def serve(self, dispatch: Callable[[object], None]) -> None:
         """Deliver frames until the pipe closes; raises when it does."""
         while True:
-            dispatch(read_frame(self.control_in.read))
+            frame = read_frame(self.control_in.read)
+            if isinstance(frame, dict) and "ping" in frame:
+                with self.lock:
+                    write_frame(self.control_out.write, encode({"pong": frame["ping"]}))
+                continue
+            dispatch(frame)
 
     def attached(self) -> bool:
         return True
@@ -369,6 +380,16 @@ class SocketLink:
                 message = read_frame(connection.recv)
                 if not isinstance(message, dict):
                     raise ValueError("expected an envelope")
+                # A liveness probe is answered here, on this thread, so the
+                # owner learns whether the interpreter can run Python at all:
+                # a cell blocking the loop still lets this thread take the GIL;
+                # native code that holds it, or a stopped process, does not.
+                ping = message.get("ping")
+                if isinstance(ping, int) and not isinstance(ping, bool):
+                    with self.lock:
+                        if self.connection is connection:
+                            self._write(encode({"pong": ping}))
+                    continue
                 ack = message.get("ack")
                 seq = message.get("seq")
                 with self.lock:

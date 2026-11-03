@@ -7,13 +7,16 @@ daemon frames, token checks, newest-attach-wins, and resending what the daemon
 never acknowledged.
 """
 
+from collections.abc import Callable
 from pathlib import Path
+import ctypes
 import os
 import shutil
 import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -194,6 +197,78 @@ class SocketLinkTest(unittest.TestCase):
                 }
             ],
         )
+
+
+class LivenessProbeTest(unittest.TestCase):
+    """A `{"ping": n}` is answered on the reader thread, so the answer says
+    whether the interpreter can run Python at all, not whether a cell is
+    blocking the loop. The owner's wedge verdicts rest on that distinction,
+    and no E2E scenario can hold the GIL from outside the kernel to check it."""
+
+    def setUp(self):
+        self.run_dir = tempfile.mkdtemp(prefix="link-")
+        self.handler: Callable[[object], None] = lambda _frame: None
+        self.link = albedo_link.SocketLink(
+            self.run_dir,
+            "secret",
+            lambda: {"pid": os.getpid()},
+            bundle="bundle",
+            grace=60,
+        )
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        try:
+            self.link.serve(lambda frame: self.handler(frame))
+        except OSError:
+            pass  # the listener closed in tearDown
+
+    def tearDown(self):
+        self.link.listener.close()
+        shutil.rmtree(self.run_dir, ignore_errors=True)
+
+    attach = SocketLinkTest.attach
+
+    def test_a_ping_is_answered_while_a_dispatched_frame_blocks(self):
+        connection, _ = self.attach()
+        gate = threading.Event()
+
+        def park(_frame: object) -> None:
+            gate.wait(5)
+
+        self.handler = park
+        albedo_link.write_frame(
+            connection.send,
+            albedo_link.encode({"seq": 1, "ack": 0, "frame": {"type": "release"}}),
+        )
+        try:
+            # The dispatch for seq 1 parks this connection's reader thread, as
+            # a synchronous cell parks the loop; the owner's next attach gets
+            # a reader of its own, and its probe is answered at once.
+            probe, _ = self.attach()
+            albedo_link.write_frame(probe.send, albedo_link.encode({"ping": 7}))
+            self.assertEqual(albedo_link.read_frame(probe.recv), {"pong": 7})
+        finally:
+            gate.set()
+
+    def test_a_ping_waits_while_native_code_holds_the_gil(self):
+        connection, _ = self.attach()
+        written: list[float] = []
+        underlying = self.link._write
+
+        def timed_write(data: bytes) -> None:
+            written.append(time.monotonic())
+            underlying(data)
+
+        with patch.object(self.link, "_write", timed_write):
+            # The ping is in the socket before this thread blocks in libc
+            # with the GIL held, as a cell blocks the loop; the reader thread
+            # wakes on it but cannot run until the call returns.
+            albedo_link.write_frame(connection.send, albedo_link.encode({"ping": 9}))
+            held_from = time.monotonic()
+            ctypes.PyDLL(None).sleep(1)
+            self.assertEqual(albedo_link.read_frame(connection.recv), {"pong": 9})
+        self.assertGreaterEqual(written[-1] - held_from, 1.0)
 
 
 if __name__ == "__main__":
