@@ -2,6 +2,7 @@
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import McpServers from './McpServers.svelte';
+  import ExtensionsSettings from './settings/ExtensionsSettings.svelte';
 
   let { onclose, showHeader = false }: { onclose: () => void; showHeader?: boolean } = $props();
   const sections = [
@@ -9,6 +10,7 @@
     { id: 'layout', label: 'layout', detail: 'Make room for the way you work', scope: 'this browser' },
     { id: 'notifications', label: 'notifications', detail: 'Know when your sessions need you', scope: 'this browser' },
     { id: 'configuration', label: 'extension config', detail: 'Tools, context and agent limits', scope: 'shared daemon' },
+    { id: 'extensions', label: 'extensions', detail: 'Enable or disable extensions globally', scope: 'shared daemon' },
     { id: 'mcp', label: 'MCP sign-ins', detail: 'Connect your tools and services', scope: 'shared daemon' },
   ] as const;
   type Section = (typeof sections)[number]['id'];
@@ -16,7 +18,8 @@
   let visited = $state<Section[]>(['appearance']);
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
-  const saving = $derived(configurationSaving);
+  let extensionsSaving = $state(false);
+  const saving = $derived(configurationSaving || extensionsSaving);
   let configurationDirty = $state(false);
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
@@ -94,6 +97,9 @@
       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
         <p class="persistence">Changes apply immediately and stay in this browser.</p>
         <BrowserSettings section={selected} />
+      {/if}
+      {#if visited.includes('extensions')}
+        <section hidden={selected !== 'extensions'} aria-label="Extension selection"><ExtensionsSettings onbusy={(value) => (extensionsSaving = value)} /></section>
       {/if}
       {#if visited.includes('configuration')}
         <section hidden={selected !== 'configuration'} aria-label="Daemon extension config">
