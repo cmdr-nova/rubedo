@@ -118,6 +118,23 @@ export function reloadSession(sessionId: string, target: 'session' | 'models' | 
 
 export type GlobalExtension = components['schemas']['GlobalExtension'];
 
+export type WebSearchProvider = components['schemas']['WebSearchProvider'];
+export type WebSearchChange = components['schemas']['WebSearchProviderChangeRequest']['change'];
+
+/** Web search providers in the order a search tries them (global, in
+ * extensions.json). 404 means the web-search extension is off. */
+export async function listWebSearchProviders(signal?: AbortSignal): Promise<WebSearchProvider[]> {
+  const page = await get<components['schemas']['WebSearchProviderPage']>('/extensions/web-search/providers', signal);
+  return page.items.map((item) => item.value);
+}
+
+/** Moves one provider a place up or down, or turns it on or off. A move past
+ * either end leaves the order as it was. */
+export async function changeWebSearchProvider(name: string, change: WebSearchChange): Promise<WebSearchProvider> {
+  const result = await request<components['schemas']['WebSearchProviderChange']>('POST', `/extensions/web-search/providers/${encodeURIComponent(name)}`, { body: { change } });
+  return result.resource.value;
+}
+
 /** Installed extensions and resolved global defaults; no session is selected or changed. */
 export async function listGlobalExtensions(signal?: AbortSignal): Promise<GlobalExtension[]> {
   try {

@@ -36,6 +36,6 @@ the order is global, in `extensions.json`:
 { "web-search": { "order": ["claude", "codex", "antigravity", "perplexity", "exa"], "off": ["exa"] } }
 ```
 
-names `order` leaves out follow it in registry order; names in `off` are never tried. `/web-search` is the page for it: `u` and `d` move the selected provider, `t` turns it on or off, and each change writes both lists under one settings lock. Providers hidden by extension selection keep their saved positions and exclusions. the service is `GET /extensions/web-search/providers` and `POST /extensions/web-search/providers/{name}` with `{"change": "up" | "down" | "toggle"}`; a move past either end changes nothing. see [OpenAPI](../docs/openapi.yaml).
+names `order` leaves out follow it in registry order; names in `off` are never tried. `/web-search` is the page for it: `u` and `d` move the selected provider, `t` turns it on or off, and each change writes both lists under one settings lock. Providers hidden by extension selection keep their saved positions and exclusions. the service is `GET /extensions/web-search/providers` and `POST /extensions/web-search/providers/{name}` with `{"change": "up" | "down" | "toggle"}`; a move past either end changes nothing. see [OpenAPI](../docs/openapi.yaml). the web client's settings has the same page as its **web search** section (`web/src/lib/settings/WebSearchSettings.svelte`; robot-docs/web.md).
 
 tests: `test/e2e/web_search_test.py`.
