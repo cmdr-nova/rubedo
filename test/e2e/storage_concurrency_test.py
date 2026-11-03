@@ -109,7 +109,9 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("hold_writer", f"[<<{json.dumps(str(ready))}>>]")
                 wait_until(ready.exists, 10, "writer gate never opened")
                 prompt.start()
-                self.assertEqual(probe.call("admission_queued"), "queued")
+                self.assertEqual(
+                    probe.call("queued", '[<<"admit_pending">>, 1]'), "queued"
+                )
                 # A slow commit delays the receipt, not the session: on a slow
                 # disk a session waiting here refused everything for 15 s.
                 with app.api(f"/sessions/{session}?view=status") as response:
@@ -127,6 +129,42 @@ class StorageConcurrencyTest(unittest.TestCase):
                     for part in app.history(session)["items"][-1]["content"]
                 )
             )
+
+    def test_creations_commit_together_behind_a_slow_commit(self):
+        def prepare(app):
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
+
+        with Albedo(self.provider, prepare=prepare) as app:
+            probe = Inspection(
+                app, ROOT / "test/e2e/albedo_storage_concurrency_probe.erl"
+            )
+            app.session()
+            ready = app.home / "writer-ready"
+            created = []
+            spawns = [
+                threading.Thread(target=lambda: created.append(app.session()))
+                for _ in range(2)
+            ]
+            try:
+                probe.call("hold_writer", f"[<<{json.dumps(str(ready))}>>]")
+                wait_until(ready.exists, 10, "writer gate never opened")
+                for spawn in spawns:
+                    spawn.start()
+                # The registry decides each creation and leaves its commit to
+                # the caller: one slow commit holds neither the registry nor
+                # the creations behind it, which then share one commit.
+                self.assertEqual(
+                    probe.call("queued", '[<<"create_identified">>, 2]'), "queued"
+                )
+            finally:
+                probe.call("release")
+                wait_until(lambda: not ready.exists(), 10, "writer gate did not close")
+                for spawn in spawns:
+                    spawn.join(30)
+            self.assertEqual(len(created), 2)
+            for session in created:
+                with app.api(f"/sessions/{session}?view=status") as response:
+                    self.assertEqual(response.status, 200)
 
     def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(self):
         def prepare(app):

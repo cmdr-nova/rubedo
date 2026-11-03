@@ -361,7 +361,7 @@ took 19.3 ms median through the actor and under 1 µs read directly.
 
 `daemon/registry.host` owns the five-second runtime-host lookup. Callers retain
 `Result(Runtime, String)` and map failures at the HTTP boundary. Reuse this
-function rather than sending `Host` with a local copy of its timeout. Timer-driven operation and creation-receipt pruning runs on the single scheduling worker, not on the registry, so pruning behind a writer does not block host and loaded-session lookups. Session activation still registers its live owner on the writer, serialized with deletion claims, and can delay registry requests while that writer is busy. Page
+function rather than sending `Host` with a local copy of its timeout. Timer-driven operation and creation-receipt pruning runs on the single scheduling worker, not on the registry, so pruning behind a writer does not block host and loaded-session lookups. Session activation still registers its live owner on the writer, serialized with deletion claims, and can delay registry requests while that writer is busy. Creation does not wait there: the registry decides it and hands the commit back to the creating request (`Creating`), then holds the new session once told `Created`, so a burst of spawns shares one commit instead of holding the registry for a commit each. Page
 contributors construct `page.Row` directly; forwarding constructors add no policy.
 
 ## closure registry tables

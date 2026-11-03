@@ -81,8 +81,10 @@ pub type Message {
     String,
     session_creation.Intent,
     Option(child_models.Choice),
-    Subject(Result(operations.Receipt, String)),
+    Subject(Result(Creating, String)),
   )
+  /// The caller committed this creation; hold the session it made.
+  Created(String, session_creation.Intent, Subject(Result(Nil, String)))
 
   /// A session in a workspace, on a named provider or the active one, with a
   /// model or "" for the provider's.
@@ -172,8 +174,12 @@ fn handle(state: State, message: Message) -> actor.Next(State, a) {
 fn serve(state: State, message: Message) -> actor.Next(State, a) {
   case message {
     CreateIdentified(id, creation, choice, reply) -> {
-      let #(state, outcome) = create_identified(state, id, creation, choice)
-      process.send(reply, outcome)
+      process.send(reply, Ok(create_identified(state, id, creation, choice)))
+      actor.continue(state)
+    }
+    Created(id, intent, reply) -> {
+      let state = created(state, id, intent)
+      process.send(reply, Ok(Nil))
       actor.continue(state)
     }
     ReadHealth(reply) -> {
@@ -429,6 +435,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
 fn refuse(state: State, message: Message) -> Nil {
   case message {
     CreateIdentified(_, _, _, reply) -> process.send(reply, Error(closed))
+    Created(_, _, reply) -> process.send(reply, Error(closed))
     ReadHealth(reply) ->
       process.send(
         reply,
@@ -1245,7 +1252,7 @@ fn create_identified(
   id: String,
   intent: session_creation.Intent,
   choice: Option(child_models.Choice),
-) -> #(State, Result(operations.Receipt, String)) {
+) -> Creating {
   let db = runtime.ledger(state.host)
   let submitted = session_creation.encode(intent) |> json.to_string
   let operation =
@@ -1263,8 +1270,8 @@ fn create_identified(
     _ -> Ok(None)
   }
   case recovered {
-    Ok(Some(receipt)) -> #(state, Ok(receipt))
-    Error("operation_conflict") -> #(state, Error("creation_conflict"))
+    Ok(Some(receipt)) -> Decided(Ok(receipt))
+    Error("operation_conflict") -> Decided(Error("creation_conflict"))
     _ -> create_checked(state, db, id, intent, choice, submitted, operation)
   }
 }
@@ -1277,7 +1284,7 @@ fn create_checked(
   choice: Option(child_models.Choice),
   submitted: String,
   operation: operations.Request,
-) -> #(State, Result(operations.Receipt, String)) {
+) -> Creating {
   let checked = {
     use prior <- result.try(conversation.creation(db, id))
     use _ <- result.try(case prior {
@@ -1292,8 +1299,8 @@ fn create_checked(
     operations.check(db, operation)
   }
   case checked {
-    Error(reason) -> #(state, Error(reason))
-    Ok(Some(receipt)) -> #(state, Ok(receipt))
+    Error(reason) -> Decided(Error(reason))
+    Ok(Some(receipt)) -> Decided(Ok(receipt))
     Ok(None) -> {
       let prepared = case intent {
         session_creation.NewSession(
@@ -1423,10 +1430,11 @@ fn create_checked(
         }
       }
       case prepared {
-        Error(reason) -> #(
-          state,
-          session_creation.reject(db, operation, reason),
-        )
+        Error(reason) ->
+          Commit(fn() {
+            session_creation.reject(db, operation, reason)
+            |> result.map(fn(receipt) { #(receipt, False) })
+          })
         Ok(info) -> {
           let resolved = conversation.resolved_creation(info)
           let name = case intent {
@@ -1437,117 +1445,119 @@ fn create_checked(
           }
           let creation =
             conversation.Creation(operation, submitted, resolved, name)
-          let result = case intent {
-            session_creation.NewSession(context_window:, ..) ->
-              conversation.create_identified(db, info, creation, context_window)
-            session_creation.AcpSession(_, _, identities) ->
-              conversation.create_acp_identified(
-                db,
-                info,
-                creation,
-                acp.encode_identities(identities) |> json.to_string,
-              )
-            session_creation.ForkSession(source, checkpoint, _) -> {
-              use checkpoint <- result.try(
-                int.parse(checkpoint)
-                |> result.replace_error("invalid checkpoint"),
-              )
-              history.fork_identified(
-                db,
-                history.ForkCreation(source, id, checkpoint, creation),
-              )
-            }
-            session_creation.ChildSession(
-              parent,
-              address,
-              _,
-              input_id,
-              task,
-              _,
-              _,
-            ) -> {
-              let letter =
-                mail.Letter(
-                  input_id,
-                  id,
-                  Some(parent),
-                  family.name_of(db, parent),
-                  mail.Task,
-                  task,
-                  usage.now(),
-                )
-              let submitted =
-                turn.Submission(
-                  mail.display(letter),
-                  mail.text(letter),
-                  "",
-                  turn.Mail(input_id, mail.Task),
-                  [],
-                  Some(input_id),
-                  Some(input_id),
-                )
-              let input = session_creation.task_input(input_id, id, task)
-              use _ <- result.try(operations.validate_id(input_id, usage.now()))
-              conversation.create_child_identified(
-                db,
-                conversation.ChildCreation(
-                  info,
-                  creation,
-                  parent,
-                  address,
-                  input,
-                  session_submission.encode(submitted),
-                  letter,
-                ),
-              )
-            }
-          }
-          case result {
-            Error("session_exists") -> #(state, Error("session_exists"))
-            Error("session_deleted") -> #(state, Error("session_deleted"))
-            Error(reason) -> #(
-              state,
-              session_creation.reject(
-                db,
-                operation,
-                session_creation.failure(reason),
-              ),
-            )
-            Ok(receipt) -> {
-              let info = conversation.get(db, id) |> result.unwrap(info)
-              let state = holding(state, id, #(info, None))
-              case intent {
-                session_creation.ChildSession(
-                  parent,
-                  _,
-                  _,
-                  input_id,
-                  task,
-                  _,
-                  _,
-                ) -> {
-                  case family.get(db, id) {
-                    Ok(Some(member)) -> bus.spawned(member)
-                    _ -> Nil
-                  }
-                  bus.mailed(
-                    input_id,
-                    Some(parent),
-                    family.name_of(db, parent),
-                    id,
-                    "task",
-                    string.byte_size(task),
-                  )
-                  let #(state, _) = activate(state, id)
-                  #(state, Ok(receipt))
-                }
-                _ -> #(state, Ok(receipt))
-              }
-            }
-          }
+          Commit(fn() {
+            commit_creation(db, id, intent, info, creation, operation)
+          })
         }
       }
     }
+  }
+}
+
+/// Commits a decided creation: whether a session now exists to hold, or the
+/// receipt of a refusal.
+fn commit_creation(
+  db: store.Store,
+  id: String,
+  intent: session_creation.Intent,
+  info: conversation.Info,
+  creation: conversation.Creation,
+  operation: operations.Request,
+) -> Result(#(operations.Receipt, Bool), String) {
+  let result = case intent {
+    session_creation.NewSession(context_window:, ..) ->
+      conversation.create_identified(db, info, creation, context_window)
+    session_creation.AcpSession(_, _, identities) ->
+      conversation.create_acp_identified(
+        db,
+        info,
+        creation,
+        acp.encode_identities(identities) |> json.to_string,
+      )
+    session_creation.ForkSession(source, checkpoint, _) -> {
+      use checkpoint <- result.try(
+        int.parse(checkpoint)
+        |> result.replace_error("invalid checkpoint"),
+      )
+      history.fork_identified(
+        db,
+        history.ForkCreation(source, id, checkpoint, creation),
+      )
+    }
+    session_creation.ChildSession(parent, address, _, input_id, task, _, _) -> {
+      let letter =
+        mail.Letter(
+          input_id,
+          id,
+          Some(parent),
+          family.name_of(db, parent),
+          mail.Task,
+          task,
+          usage.now(),
+        )
+      let submitted =
+        turn.Submission(
+          mail.display(letter),
+          mail.text(letter),
+          "",
+          turn.Mail(input_id, mail.Task),
+          [],
+          Some(input_id),
+          Some(input_id),
+        )
+      let input = session_creation.task_input(input_id, id, task)
+      use _ <- result.try(operations.validate_id(input_id, usage.now()))
+      conversation.create_child_identified(
+        db,
+        conversation.ChildCreation(
+          info,
+          creation,
+          parent,
+          address,
+          input,
+          session_submission.encode(submitted),
+          letter,
+        ),
+      )
+    }
+  }
+  case result {
+    Error("session_exists") -> Error("session_exists")
+    Error("session_deleted") -> Error("session_deleted")
+    Error(reason) ->
+      session_creation.reject(db, operation, session_creation.failure(reason))
+      |> result.map(fn(receipt) { #(receipt, False) })
+    Ok(receipt) -> Ok(#(receipt, True))
+  }
+}
+
+/// Holds a session its creator committed, and starts a child on its task. A
+/// retried creation of one already held keeps the session as it is.
+fn created(state: State, id: String, intent: session_creation.Intent) -> State {
+  let db = runtime.ledger(state.host)
+  case dict.has_key(state.sessions, id), conversation.get(db, id) {
+    False, Ok(info) -> {
+      let state = holding(state, id, #(info, None))
+      case intent {
+        session_creation.ChildSession(parent, _, _, input_id, task, _, _) -> {
+          case family.get(db, id) {
+            Ok(Some(member)) -> bus.spawned(member)
+            _ -> Nil
+          }
+          bus.mailed(
+            input_id,
+            Some(parent),
+            family.name_of(db, parent),
+            id,
+            "task",
+            string.byte_size(task),
+          )
+          activate(state, id).0
+        }
+        _ -> state
+      }
+    }
+    _, _ -> state
   }
 }
 
@@ -1664,13 +1674,36 @@ pub fn existing(
   call(registry, Existing(id, _))
 }
 
+/// What the registry decided about a creation before any write.
+pub opaque type Creating {
+  Decided(Result(operations.Receipt, String))
+  /// The caller commits the creation itself, so the registry never waits on
+  /// the disk; the flag says whether a session now exists to hold.
+  Commit(fn() -> Result(#(operations.Receipt, Bool), String))
+}
+
+/// Creation commits in the caller's process, waiting for the store as long
+/// as it lives; the registry only decides and then holds the new session.
 pub fn create_session_identified(
   registry: Subject(Message),
   id: String,
   creation: session_creation.Intent,
   choice: Option(child_models.Choice),
 ) -> Result(operations.Receipt, String) {
-  call(registry, CreateIdentified(id, creation, choice, _))
+  use creating <- result.try(
+    call(registry, CreateIdentified(id, creation, choice, _)),
+  )
+  case creating {
+    Decided(result) -> result
+    Commit(write) -> {
+      use #(receipt, made) <- result.try(write())
+      case made {
+        True ->
+          call(registry, Created(id, creation, _)) |> result.replace(receipt)
+        False -> Ok(receipt)
+      }
+    }
+  }
 }
 
 pub fn list(
