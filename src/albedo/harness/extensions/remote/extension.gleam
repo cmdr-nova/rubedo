@@ -54,7 +54,7 @@ pub fn extension() -> harness_extension.Extension {
         <> " Jobs spill automatically on their capture host, with the same 16 MiB disk cap."
         <> " await job.read(offset=0, limit=65536) pages the spill file past 1 MiB."
         <> " await job.read() returns complete text up to 1 MiB; await job.save(path) saves"
-        <> " exact output bytes on that host. Both refuse incomplete output. In degraded"
+        <> " exact output bytes on that host. Both raise an error if the output is incomplete, so you can page with job.read(offset=..., limit=...) instead. In degraded"
         <> " SSH command mode, job.save(path) saves locally, where output is captured."
         <> " await rem.read(path) and"
         <> " await rem.write(path, content) move one file (read returns text, or bytes for"

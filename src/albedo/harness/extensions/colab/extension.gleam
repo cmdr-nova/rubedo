@@ -36,8 +36,8 @@ const instructions =
   <> " lists a directory (content=False gives metadata); await colab.read(vm, path) reads text;"
   <> " await colab.pull(vm, remote, local, resume=True) streams a file to disk in 1 MiB chunks."
   <> " Paths are relative to Jupyter's root, not /content; resume assumes unchanged content."
-  <> " stop()/unassign forcefully resets ssh but destroys the VM; use HTTP to recover files first."
-  <> " Always call await vm.stop() (or await colab.stop(vm)) when done"
+  <> " stop()/unassign resets ssh and stops and releases the VM; use HTTP to recover files first."
+  <> " Call await vm.stop() (or await colab.stop(vm)) when done"
   <> " to release the runtime and preserve compute units. Failures raise ColabError."
 
 /// The kernel's `colab` binding: `colab.account` is the signed-in account's
