@@ -22,8 +22,12 @@ const (
 )
 
 // signInDraft is a new profile for a sign-in provider, before it has an
-// account or a model.
+// account or a model. A provider the wizard also lists starts from that row's
+// endpoint, so a key entered for it goes to the same place.
 func signInDraft(provider string) config.Settings {
+	if p, ok := customFor(provider); ok {
+		return p.draft()
+	}
 	return config.Settings{Extension: provider, Protocol: providerProtocol(provider)}
 }
 
@@ -86,7 +90,7 @@ func (m LoginModel) acceptProfileName() (LoginModel, tea.Cmd) {
 		m.Draft.AccountID = &m.SelectedAccount.ID
 		m.Draft.AccountIDs = nil
 		if m.SelectedAccount.Kind == "key" {
-			m.Draft.BaseURL = deref(m.SelectedAccount.Endpoint)
+			m.Draft.BaseURL = cmp.Or(deref(m.SelectedAccount.Endpoint), m.Draft.BaseURL)
 		}
 		return m, m.credentialChosen()
 	}
@@ -115,7 +119,8 @@ func (m LoginModel) credentialAccounts() []daemon.Account {
 			return true
 		}
 		if a.Kind == "key" {
-			return a.Endpoint == nil || *a.Endpoint != m.Draft.BaseURL
+			// A key saved with no endpoint (a Mistral sign-in) uses the profile's.
+			return a.Endpoint == nil || *a.Endpoint != "" && *a.Endpoint != m.Draft.BaseURL
 		}
 		return m.Provider == "openai"
 	})

@@ -171,6 +171,12 @@ func (p customProvider) facts() []loginFact {
 	return facts
 }
 
+// draft is a new profile as this row starts it: its extension, API, default
+// endpoint and protocol.
+func (p customProvider) draft() config.Settings {
+	return config.Settings{Extension: p.Extension, API: p.FixedAPI, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
+}
+
 func customProviderByID(id string) (customProvider, bool) {
 	for _, p := range customProviders {
 		if p.ID == id {
@@ -180,15 +186,21 @@ func customProviderByID(id string) (customProvider, bool) {
 	return customProvider{}, false
 }
 
-// custom finds the api-key provider by the draft's extension, the first row with
-// it, since a draft does not remember which row began it. Rows that share an
-// extension must agree on the flags read through here.
-func (m LoginModel) custom() (customProvider, bool) {
-	i := slices.IndexFunc(customProviders, func(p customProvider) bool { return p.Extension == m.Draft.Extension })
+// customFor finds the api-key provider row for an extension, the first row
+// with it. Rows that share an extension must agree on the flags read through
+// here.
+func customFor(extension string) (customProvider, bool) {
+	i := slices.IndexFunc(customProviders, func(p customProvider) bool { return p.Extension == extension })
 	if i < 0 {
 		return customProvider{}, false
 	}
 	return customProviders[i], true
+}
+
+// custom is the row for the draft's extension, since a draft does not
+// remember which row began it.
+func (m LoginModel) custom() (customProvider, bool) {
+	return customFor(m.Draft.Extension)
 }
 
 func (m LoginModel) optionalKey() bool {
@@ -265,7 +277,7 @@ func (m *LoginModel) advanceToModels() tea.Cmd {
 
 func (m *LoginModel) startCustomProvider(p customProvider) tea.Cmd {
 	m.Name = p.DefaultName
-	m.Draft = config.Settings{Extension: p.Extension, API: p.FixedAPI, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
+	m.Draft = p.draft()
 	m.Step = StepName
 	m.TextInput.Placeholder = p.DefaultName
 	return m.promptInput("", false)

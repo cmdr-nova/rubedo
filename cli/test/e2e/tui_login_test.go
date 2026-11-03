@@ -286,6 +286,78 @@ func TestTUILoginRefusedRemovalKeepsThePinnedAccount(t *testing.T) {
 	}
 }
 
+// The OpenCode Go sign-in row reaches the key prompt without asking for an
+// endpoint, so its draft must already hold the provider's; the daemon refuses
+// a key account without one, and says so rather than blaming the key.
+func TestTUILoginOpenCodeGoSignInRowSavesAKeyAccount(t *testing.T) {
+	name, key, model := "go-from-signin", "sk-opencode-signin-fixture", "glm-fixture"
+	endpoint := "https://opencode.ai/inference/go/v1"
+	providerRoute(t, echoReply)
+	t.Setenv("ALBEDO_HOME", suite.home)
+	connection := conn(t)
+	if _, err := daemon.PutKeyAccount(t.Context(), connection, "opencode-go", "", key, ""); err == nil || !strings.Contains(err.Error(), "endpoint is required") {
+		t.Fatalf("a key account with no endpoint was not refused for its endpoint: %v", err)
+	}
+	// Cleanups run last first: the profile goes before the account it pins.
+	var accountID string
+	t.Cleanup(func() {
+		if accountID == "" {
+			return
+		}
+		if removeErr := daemon.RemoveAccount(context.Background(), connection, accountID); removeErr != nil {
+			t.Errorf("remove the fixture account: %v", removeErr)
+		}
+	})
+	preserveLoginState(t, name)
+	d := newTUIDriver(t)
+	expect := func(want tui.LoginStep) {
+		t.Helper()
+		if d.App.Login.Step != want {
+			t.Fatalf("the wizard is on step %v, want %v\nerror %q\n%s", d.App.Login.Step, want, d.App.Login.Error, d.View())
+		}
+	}
+	d.App.Chat.TextArea.SetValue("/login")
+	d.Dispatch(d.Key(tea.KeyEnter))
+	expect(tui.StepChoose)
+	d.Dispatch(tui.PickerSelectMsg{ID: "signin:opencode-go"})
+	expect(tui.StepProfileName)
+	d.App.Login.TextInput.SetValue(name)
+	d.Key(tea.KeyEnter)
+	// Another test may have left a key at this endpoint; add a new one.
+	if d.App.Login.Step == tui.StepCredential {
+		d.Dispatch(tui.PickerSelectMsg{ID: "signin"})
+	}
+	expect(tui.StepAPIKey)
+	d.App.Login.TextInput.SetValue(key)
+	d.Dispatch(d.Key(tea.KeyEnter))
+	expect(tui.StepModels)
+	d.Dispatch(tui.PickerSelectMsg{ID: "manual"})
+	expect(tui.StepModel)
+	d.App.Login.TextInput.SetValue(model)
+	d.Dispatch(d.Key(tea.KeyEnter))
+	if d.App.State != tui.AppStateChat || d.App.Profiles.Active != name {
+		t.Fatalf("the app did not return to chat with %q active: state=%v active=%q\n%s", name, d.App.State, d.App.Profiles.Active, d.View())
+	}
+
+	profiles, err := daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := profiles.Providers[name]
+	if got.Extension != "opencode-go" || got.BaseURL != endpoint || got.AccountID == nil || got.Model != model {
+		t.Fatalf("config.json kept %+v", got)
+	}
+	accountID = *got.AccountID
+	listed, err := daemon.SignInList(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed.Accounts, func(a daemon.Account) bool { return a.ID == *got.AccountID })
+	if i < 0 || deref(listed.Accounts[i].Endpoint) != endpoint {
+		t.Fatalf("the saved key account is not at %s: %+v", endpoint, listed.Accounts)
+	}
+}
+
 func deref(value *string) string {
 	if value == nil {
 		return ""

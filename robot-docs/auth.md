@@ -49,7 +49,7 @@ Clients use these resources with the daemon bearer token:
 - `GET /auth/logins/<id>` returns retained state, browser URL, progress, completion account, and validator. States are `waiting`, `exchanging`, `complete`, `failed`, or `cancelled`.
 - `PATCH /auth/logins/<id>` with `{response}` and `If-Match` delivers a pasted callback URL, `code#state`, query string, or code. Callback and manual response compete for one exchange.
 - `DELETE /auth/logins/<id>` cancels the login and closes its listener.
-- `PUT /auth/keys/<uuidv7>` with `{provider, endpoint, api_key, label?}` saves a key account (`201`), or recovers an identical intent (`200`). Different content at that id is `409 conflict`; a duplicate endpoint and key is `409 key_exists` with the existing id.
+- `PUT /auth/keys/<uuidv7>` with `{provider, endpoint, api_key, label?}` saves a key account (`201`), or recovers an identical intent (`200`). Different content at that id is `409 conflict`; a duplicate endpoint and key is `409 key_exists` with the existing id. A missing or invalid endpoint and an invalid key are each `400 invalid_request`, with a detail naming which one failed. `/login`'s sign-in rows start their draft from the wizard row of the same extension (`customFor` in `cli/internal/tui/login_provider.go`), so a key entered there goes to the provider's default endpoint.
 - `PATCH /auth/accounts/<id>` with `{label}` renames an account and returns its descriptor.
 - `DELETE /auth/accounts/<id>` removes a saved account and drops it from rotations in the same commit. A pin or last rotation member is `409 account_in_use`. Environment PATCH and DELETE return `409 account_external`.
 

@@ -71,6 +71,32 @@ func TestLoginRefusedRemovalKeepsTheAccountListed(t *testing.T) {
 	}
 }
 
+// A Mistral sign-in saves its key with no endpoint, so the profile's own
+// applies. Now that a sign-in draft starts from Mistral's endpoint, that key
+// must still be offered, and picking it must keep the endpoint.
+func TestLoginSignInDraftKeepsEndpointlessKeys(t *testing.T) {
+	m := loginModel(120, 40)
+	none, other := "", "https://elsewhere.example/v1"
+	m.SignIns = append(m.SignIns, daemon.SignIn{Provider: "mistral", Label: "sign in to mistral"})
+	m.Accounts = []daemon.Account{
+		{Provider: "mistral", ID: "signed-in", Label: "Mistral sign-in", Kind: "key", Source: "saved", Endpoint: &none},
+		{Provider: "mistral", ID: "elsewhere", Label: "other endpoint", Kind: "key", Source: "saved", Endpoint: &other},
+	}
+	m.askProfileName("mistral")
+	if m.Draft.BaseURL != "https://api.mistral.ai/v1" {
+		t.Fatalf("the sign-in draft has no endpoint: %+v", m.Draft)
+	}
+	if got := m.credentialAccounts(); len(got) != 1 || got[0].ID != "signed-in" {
+		t.Fatalf("the chooser offers %+v, want only the endpointless sign-in key", got)
+	}
+	m.SelectedAccount = &m.Accounts[0]
+	m.TextInput.SetValue("mistral")
+	m, _ = m.acceptProfileName()
+	if m.Draft.BaseURL != "https://api.mistral.ai/v1" || m.Draft.AccountID == nil || *m.Draft.AccountID != "signed-in" {
+		t.Fatalf("pinning the sign-in key lost the endpoint: %+v", m.Draft)
+	}
+}
+
 func TestLoginFailedReadKeepsTheRows(t *testing.T) {
 	m := pinnedKeyLogin(t, &daemon.Connection{})
 	before := len(m.Accounts)
