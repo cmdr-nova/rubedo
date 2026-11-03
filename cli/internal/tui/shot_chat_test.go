@@ -58,6 +58,12 @@ func init() {
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
+		shotState{name: "command-argument-choices", view: func(w, h int) string {
+			return renderCommandMenuChatShot("/reload ", w, h)
+		}},
+		shotState{name: "command-argument-filtered", view: func(w, h int) string {
+			return renderCommandMenuChatShot("/reload m", w, h)
+		}},
 		shotState{name: "shell-running", view: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-1", Command: "printf output", Status: "running", Output: "first\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 38}, false, w, h)
 		}},
@@ -168,6 +174,19 @@ func renderShellChatShot(command daemon.ShellCommand, expanded bool, width, heig
 	}
 	m.SetSize(width, height)
 	m.refreshViewportContent()
+	return m.View()
+}
+
+func renderCommandMenuChatShot(input string, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.CommandMenu.Catalog = []daemon.SessionCommand{{
+		Name:      "/reload",
+		Arguments: []daemon.CommandArgument{{Name: "target", Description: "reload target", Choices: []string{"session", "models", "both"}}},
+	}}
+	m.TextArea.SetValue(input)
+	m.SetSize(width, height)
 	return m.View()
 }
 

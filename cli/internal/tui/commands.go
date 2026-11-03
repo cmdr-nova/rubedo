@@ -31,7 +31,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/reload", Description: "apply selected configuration and refresh models"},
 	{Name: "/compact-at", Description: "show or set this session's compaction window"},
 	{Name: "/compact", Description: "compact durable context"},
-	{Name: "/kernel", Description: "upgrade the session kernel"},
+	{Name: "/kernel", Description: "upgrade or restart the session kernel"},
 	{Name: "/model", Description: "choose a model"},
 	{Name: "/context", Description: "inspect prepared context"},
 	{Name: "/login", Description: "add or select a model provider"},
@@ -63,6 +63,45 @@ func NewCommandMenuModel() CommandMenuModel {
 func (m CommandMenuModel) Matches(input string) []ChatCommand {
 	if !strings.HasPrefix(input, "/") || strings.Contains(input, "\n") || input == m.Dismissed {
 		return nil
+	}
+
+	if name, rest, ok := strings.Cut(input, " "); ok {
+		words := strings.Fields(rest)
+		argumentIndex := len(words)
+		partial := ""
+		if rest != "" && !strings.HasSuffix(rest, " ") {
+			argumentIndex--
+			partial = words[argumentIndex]
+		}
+		prefix := name + " "
+		if partial != "" {
+			prefix += strings.TrimSuffix(rest, partial)
+		}
+		seen := make(map[string]bool)
+		var direct, others []ChatCommand
+		for _, command := range m.Catalog {
+			if command.Name != name || argumentIndex >= len(command.Arguments) {
+				continue
+			}
+			argument := command.Arguments[argumentIndex]
+			description := argument.Description
+			if description == "" {
+				description = argument.Name
+			}
+			for _, choice := range argument.Choices {
+				if seen[choice] || !strings.HasPrefix(choice, partial) {
+					continue
+				}
+				seen[choice] = true
+				match := ChatCommand{Name: prefix + choice, Description: description}
+				if match.Name == input {
+					direct = append(direct, match)
+				} else {
+					others = append(others, match)
+				}
+			}
+		}
+		return append(direct, others...)
 	}
 
 	all := slices.Clone(AppCommands)
