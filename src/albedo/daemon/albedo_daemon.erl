@@ -300,11 +300,20 @@ http_request(Handle) ->
                 function := <<"perform_call">>,
                 message := Message}=Reason:Stack ->
             case Message of
-                <<"callee exited: ",_/binary>> -> {error,nil};
-                <<"Callee subject had no owner">> -> {error,nil};
-                <<"callee did not send reply before timeout">> -> {error,nil};
+                <<"callee exited: ",_/binary>> -> {error,unavailable(Message,Stack)};
+                <<"Callee subject had no owner">> -> {error,unavailable(Message,Stack)};
+                <<"callee did not send reply before timeout">> -> {error,unavailable(Message,Stack)};
                 _ -> erlang:raise(error,Reason,Stack)
             end
+    end.
+
+%% The failed call and the albedo functions on the stack that made it.
+unavailable(Message, Stack) ->
+    Callers = [io_lib:format("~s:~s", [M, F]) || {M, F, _, _} <- Stack,
+               lists:prefix("albedo@", atom_to_list(M))],
+    case Callers of
+        [] -> Message;
+        _ -> unicode:characters_to_binary([Message, " in ", lists:join(" < ", Callers)])
     end.
 
 %% Megabytes of physical memory, or 0 when it cannot be read.

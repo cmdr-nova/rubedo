@@ -257,20 +257,29 @@ fn route(
 ) -> response.Response(mist.ResponseData) {
   case http_request(fn() { handle_request(config, registry, boundary, req) }) {
     Ok(response) -> http_coding.encode(req, response)
-    Error(_) ->
+    Error(why) -> {
+      io.println_error(
+        "daemon_unavailable: "
+        <> http.method_to_string(req.method)
+        <> " "
+        <> req.path
+        <> ": "
+        <> why,
+      )
       http_api.fail(http_api.Failure(
         503,
         "daemon_unavailable",
         "daemon request process is unavailable",
       ))
       |> response.set_header("connection", "close")
+    }
   }
 }
 
 @external(erlang, "albedo_daemon", "http_request")
 fn http_request(
   handle: fn() -> response.Response(mist.ResponseData),
-) -> Result(response.Response(mist.ResponseData), Nil)
+) -> Result(response.Response(mist.ResponseData), String)
 
 fn handle_request(
   config: Config,

@@ -580,10 +580,14 @@ class Daemon:
             return response
         payload = response.read()
         response.close()
+        detail = payload.decode(errors="replace")
+        if b"daemon_unavailable" in payload:
+            # The daemon logs which call it gave up on.
+            detail += "\n" + log_tail(self.home / "daemon.log")
         raise urllib.error.HTTPError(
             self.base + path,
             response.status,
-            f"{response.reason} ({method} {path}): " + payload.decode(errors="replace"),
+            f"{response.reason} ({method} {path}): " + detail,
             response.headers,
             io.BytesIO(payload),
         )
