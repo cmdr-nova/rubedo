@@ -15,6 +15,8 @@ export function windowTitle(window: Shown): string {
   const session = typeof data.sessionId === 'string' ? sessions.byId.get(data.sessionId) : undefined;
   const name = session?.name || 'untitled session';
   switch (window.type) {
+    case 'settings':
+      return 'settings';
     case 'session':
       return name;
     case 'command':

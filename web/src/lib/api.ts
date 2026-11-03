@@ -494,3 +494,34 @@ export function frameUrl(artifact: Pick<Artifact, 'id' | 'key'>, version: number
 export function latestFrameUrl(artifact: Pick<Artifact, 'id' | 'key'>): string {
   return `/frame/${artifact.id}.${artifact.key}/latest/`;
 }
+
+
+/** A global settings group as read: the validator `If-Match` needs, and the value. */
+export type SettingsRead<T> = { etag: string; value: T };
+export type SettingsSaved<T> = { etag: string; value: T; warnings: string[] };
+export type ProviderSettings = components['schemas']['ProviderSettings'];
+export type ProviderSettingsPatch = components['schemas']['ProviderSettingsPatch'];
+export type DeclaredSettings = components['schemas']['DeclaredSettings'];
+export type DeclaredSettingsSection = components['schemas']['DeclaredSettingsSection'];
+export type DeclaredSetting = components['schemas']['DeclaredSetting'];
+export type DeclaredSettingsPatch = components['schemas']['DeclaredSettingsPatch'];
+
+/** One global settings group with its validator. */
+export async function readSettingsGroup<T>(group: string, signal?: AbortSignal): Promise<SettingsRead<T>> {
+  const response = await fetch(`/api/settings?group=${encodeURIComponent(group)}`, { signal, headers: { accept: 'application/json' } });
+  if (!response.ok) throw await failure(response);
+  return { etag: response.headers.get('etag') ?? '', value: await response.json() };
+}
+
+/**
+ * Changes a group against the validator it was read with. A 412 is thrown as
+ * an ApiError; the caller decides, and nothing is retried with a newer one.
+ */
+export async function patchSettingsGroup<T>(group: string, etag: string, patch: unknown): Promise<SettingsSaved<T>> {
+  const change = await request<{ resource: { etag: string; value: T }; application?: { warnings?: { code: string; detail: string }[] } }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
+    body: patch,
+    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
+  });
+  const warnings = (change.application?.warnings ?? []).map((warning) => warning.detail || warning.code);
+  return { etag: change.resource.etag, value: change.resource.value, warnings };
+}

@@ -101,6 +101,7 @@ class Boards {
   }
 
   delete(id: string) {
+    if (!this.#get(id).canClose()) return;
     this.#leave(id);
     this.entries = this.entries.filter((entry) => entry.id !== id);
     this.#get(id).forget();
@@ -146,6 +147,14 @@ class Boards {
     const tab = this.#sessionBoard(session.id);
     if (tab) this.show(tab.id);
     this.openSession(session);
+  }
+
+  /** Reveal the existing settings window on any board, including a closed board, before making one. */
+  openSettings() {
+    layout.unfocus();
+    const existing = this.board?.windows.settings ? this.board : [...this.#boards.values()].find((board) => board.windows.settings?.type === 'settings');
+    if (existing) this.show(existing.id);
+    this.board?.openSettings();
   }
 
   /** Opens a session: a window on the canvas, or the whole screen on a phone. */

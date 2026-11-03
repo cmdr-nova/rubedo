@@ -71,6 +71,8 @@ export type ReviewWindow = Of<'review', { sessionId: string; turnId: string; fro
 export type TerminalWindow = Of<'terminal', { sessionId: string; job: string; parent?: string; zoom?: number }>;
 /** Read-only output from one shell command, addressed by its session resource id. */
 export type ShellCommandWindow = Of<'command', { sessionId: string; commandId: string; parent?: string; zoom?: number }>;
+/** Global settings: only layout metadata is saved, never form drafts or daemon values. */
+export type SettingsWindow = Of<'settings', { sessionId?: undefined; parent?: string; zoom?: number }>;
 /** An interactive pseudo-terminal window running a live shell session. */
 export type PtyWindow = Of<'pty', { terminalId: string; sessionId?: string; cwd?: string; title?: string; parent?: string; zoom?: number }>;
 /**
@@ -111,7 +113,7 @@ export type Target =
  * its own button.
  */
 export type NoteWindow = Of<'note', { text: string; target?: Target; sent?: boolean; alone?: boolean; zoom?: number }>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ExtensionsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ExtensionsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow | SettingsWindow;
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
 export type Place = 'canvas' | 'float' | 'tab' | 'group' | 'tile';
@@ -391,6 +393,7 @@ export class Board {
   #before: Tile | null = null;
   /** The canvas root left for another layout, and the layout it became, to come back to while nothing moved. */
   #left = $state.raw<Left | null>(null);
+  #closeGuards = new Map<string, () => boolean>();
   #past: Layout[] = [];
   #future: Layout[] = [];
   list = $derived(Object.values(this.windows));
@@ -443,6 +446,8 @@ export class Board {
 
   /** Drops the saved layout, for a deleted board. */
   forget() {
+    for (const window of this.list) if (window.type === 'settings') hosts.free(this.id, window.id, 'settings');
+    this.#closeGuards.clear();
     clearTimeout(this.#save);
     this.#stop();
     all.delete(this.id);
@@ -616,6 +621,13 @@ export class Board {
 
   openExtensions(sessionId: string, parent?: string) {
     this.#open({ id: `extensions:${sessionId}`, type: 'extensions', data: { sessionId, parent } }, 820);
+  }
+
+  /** One settings window per board; the board collection reuses one on another board too. */
+  openSettings() {
+    if (this.expanded && this.expanded !== 'settings') this.collapse();
+    this.#open({ id: 'settings', type: 'settings', data: {} }, 940);
+    requestAnimationFrame(() => hosts.slot('settings')?.querySelector<HTMLElement>('[aria-current=page]')?.focus({ preventScroll: true }));
   }
 
   /** Opens the tree of a family's agents beside the window it was asked from. */
@@ -1012,6 +1024,22 @@ export class Board {
     this.#withFlow(canvasOf(this.root, id)?.id, () => this.reveal(id));
   }
 
+  /** A mounted editor may refuse a close while saving or ask to discard its draft. */
+  guardClose(id: string, guard: () => boolean): () => void {
+    this.#closeGuards.set(id, guard);
+    return () => { if (this.#closeGuards.get(id) === guard) this.#closeGuards.delete(id); };
+  }
+
+  canClose(ids: string[] = Object.keys(this.windows)): boolean {
+    for (const id of ids) {
+      if (this.#closeGuards.get(id)?.() === false) {
+        this.focus(id);
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Closes a window wherever it is, with any chip torn off it, as a step ⌘Z
    * takes back (an empty note goes for good). A shell closed with its window
@@ -1023,6 +1051,7 @@ export class Board {
       if (undoable) this.closeTile(id);
       return;
     }
+    if (!this.canClose([id])) return;
     const gone = [id, ...this.list.filter((other) => other.type === 'chip' && other.data.parent === id).map((chip) => chip.id)];
     if (undoable && !(window.type === 'note' && !window.data.text.trim())) {
       this.#remember(Object.fromEntries(gone.map((closing) => [closing, this.windows[closing]])));
@@ -1038,6 +1067,7 @@ export class Board {
       if (window?.type === 'artifact') this.#dismissed.add(id);
       // A shell lives on its own until its window is closed, not while its window is merely out of sight.
       if (window?.type === 'pty') deleteTerminal(window.data.terminalId);
+      if (window?.type === 'settings') hosts.free(this.id, id, 'settings');
     }
     const windows = { ...this.windows };
     let root = this.root;
@@ -1061,7 +1091,7 @@ export class Board {
   popOut(id: string) {
     if (this.lifted) this.unlift();
     const pane = this.pane(id);
-    if (!pane || this.windows[id]?.type === 'note' || (!this.windows[id] && pane.tile === this.root)) return;
+    if (!pane || Object.values(pane.windows).some((window) => window.type === 'settings') || this.windows[id]?.type === 'note' || (!this.windows[id] && pane.tile === this.root)) return;
     const spot = this.#spotOf(id);
     this.away = { ...this.away, [id]: { ...pane, spot, root: spot && 'canvas' in spot ? undefined : this.root } };
     this.#close(windowsIn(pane.tile), false);
@@ -1094,7 +1124,7 @@ export class Board {
 
   /** Opens a window asked for from a popped-out window's page, as the board would open it. */
   adopt(window: Exclude<Window, NoteWindow>) {
-    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, review: 640, terminal: 640, command: 640, pty: 640 };
+    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, review: 640, terminal: 640, command: 640, pty: 640, settings: 940 };
     this.#open(window, widths[window.type] ?? sizeOf(window.type).width);
   }
 
@@ -1439,6 +1469,7 @@ export class Board {
     const tile = find(this.root, id);
     if (!tile || tile.kind === 'leaf' || this.root.id === id) return;
     const inside = windowsIn(tile);
+    if (!this.canClose(inside)) return;
     const gone = [...inside, ...this.list.filter((other) => other.type === 'chip' && inside.includes(other.data.parent)).map((chip) => chip.id)];
     this.#remember(Object.fromEntries(gone.map((closing) => [closing, this.windows[closing]])));
     const count = inside.length ? ` · ${inside.length} window${inside.length === 1 ? '' : 's'}` : '';
@@ -1748,13 +1779,15 @@ export class Board {
    * out, and one opened since is placed again.
    */
   #step(from: Layout[], to: Layout[]) {
-    const layout = from.pop();
+    const layout = from.at(-1);
     if (!layout) return;
+    const closing = Object.keys(layout.windows ?? {}).filter((id) => !layout.windows![id] && this.windows[id]);
+    if (!this.canClose(closing)) return;
+    from.pop();
     this.unlift();
     this.#expanded = null;
     const back = layout.windows ?? {};
     to.push({ root: this.root, floats: this.floats, windows: layout.windows && Object.fromEntries(Object.keys(back).map((id) => [id, this.windows[id] ?? null])) });
-    const closing = Object.keys(back).filter((id) => !back[id] && this.windows[id]);
     if (closing.length) this.#close(closing);
     for (const window of Object.values(back)) if (window) this.#dismissed.delete(window.id);
     this.windows = { ...this.windows, ...Object.fromEntries(Object.values(back).flatMap((window) => (window ? [[window.id, window]] : []))) };

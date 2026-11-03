@@ -43,7 +43,7 @@ class Hosts {
   #entries = new Map<string, Entry>();
   #parking: HTMLElement | null = null;
   #sweep = 0;
-  #held = new Set<string>();
+  #held = new Map<string, Set<string>>();
   /** The slot showing each window, by window id: only one board is on screen at a time. */
   #slots = new Map<string, HTMLElement>();
 
@@ -118,14 +118,20 @@ class Hosts {
     return slot?.isConnected ? slot : null;
   }
 
-  /** Keeps `window` of `board` mounted while it is parked, for a window carried out of the layout. */
-  hold(board: string, window: string) {
-    this.#held.add(hostKey(board, window));
+  /** Keeps a parked window mounted. Independent reasons (a carry, a live settings draft) release only their own hold. */
+  hold(board: string, window: string, reason = 'carry') {
+    const key = hostKey(board, window);
+    let reasons = this.#held.get(key);
+    if (!reasons) this.#held.set(key, (reasons = new Set()));
+    reasons.add(reason);
   }
 
   /** Lets a held window go: unmounted next frame unless a slot has claimed it. */
-  free(board: string, window: string) {
-    this.#held.delete(hostKey(board, window));
+  free(board: string, window: string, reason = 'carry') {
+    const key = hostKey(board, window);
+    const reasons = this.#held.get(key);
+    reasons?.delete(reason);
+    if (!reasons?.size) this.#held.delete(key);
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 

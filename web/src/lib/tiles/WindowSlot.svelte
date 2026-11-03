@@ -7,6 +7,7 @@
   import ChipNode from '../nodes/ChipNode.svelte';
   import NoteNode from '../nodes/NoteNode.svelte';
   import PtyNode from '../nodes/PtyNode.svelte';
+  import SettingsNode from '../nodes/SettingsNode.svelte';
   import ReviewNode from '../nodes/ReviewNode.svelte';
   import SessionNode from '../nodes/SessionNode.svelte';
   import ShellCommandNode from '../nodes/ShellCommandNode.svelte';
@@ -33,6 +34,7 @@
     chip: ChipNode,
     note: NoteNode,
     pty: PtyNode,
+    settings: SettingsNode,
   };
 
   const type = $derived(board.windows[window]?.type);

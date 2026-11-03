@@ -18,7 +18,7 @@
   import FocusChat from './lib/FocusChat.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
-  import Settings from './lib/Settings.svelte';
+  import SettingsDialog from './lib/SettingsDialog.svelte';
   import { sessions } from './lib/sessions.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
@@ -32,6 +32,10 @@
   /** What the palette opens with typed: `>` from ⌘⇧P, for commands only. */
   let paletteStart = $state('');
   let settingsOpen = $state(false);
+  function openSettings() {
+    if (layout.phone) settingsOpen = true;
+    else boards.openSettings();
+  }
   /** The pane under the (?): the about card, or the keys. */
   let help = $state<'about' | 'keys' | null>(null);
   let newOpen = $state(false);
@@ -186,7 +190,7 @@
     { category: 'session', label: 'filter', hint: '/', run: () => focusFilter() },
     { category: 'session', label: 'extensions', run: openExtensions },
     { category: 'session', label: 'refresh', hint: 'R', run: () => sessions.refresh() },
-    { category: 'settings', label: 'open', hint: shortcut(','), run: () => (settingsOpen = true) },
+    { category: 'settings', label: 'open', hint: shortcut(','), run: openSettings },
     { category: 'theme', label: 'follow the system', run: () => (prefs.theme = 'system') },
     { category: 'theme', label: 'light', run: () => (prefs.theme = 'light') },
     { category: 'theme', label: 'dark', run: () => (prefs.theme = 'dark') },
@@ -490,9 +494,10 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (settingsOpen) return;
     if ((event.metaKey || event.ctrlKey) && event.key === ',') {
       event.preventDefault();
-      settingsOpen = !settingsOpen;
+      openSettings();
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -550,7 +555,7 @@
 <svelte:window onkeydowncapture={boardKey} onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
 
 {#if layout.phone}
-  <Phone onsettings={() => (settingsOpen = !settingsOpen)} onnew={() => (newOpen = true)} />
+  <Phone onsettings={openSettings} onnew={() => (newOpen = true)} />
 {:else}
 <div class="shell" class:rail-closed={!railOpen} class:right={prefs.sidebarRight}>
   <header class="topbar">
@@ -573,8 +578,8 @@
       <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={help === 'about'} title="about albedo" onclick={() => (help = help === 'about' ? null : 'about')}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg>
       </button>
-      <button class="icon" class:on={settingsOpen} data-settings-toggle aria-label="Settings" aria-expanded={settingsOpen} title="Settings ({shortcut(',')})" onclick={() => (settingsOpen = !settingsOpen)}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="10" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
+      <button class="icon" class:on={!!boards.board?.windows.settings} data-settings-toggle aria-label="Settings" aria-pressed={boards.board?.selected === 'settings'} title="Settings ({shortcut(',')})" onclick={openSettings}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
       </button>
     </div>
   </header>
@@ -607,7 +612,7 @@
 {/if}
 
 {#if settingsOpen}
-  <Settings onclose={() => (settingsOpen = false)} />
+  <SettingsDialog onclose={() => (settingsOpen = false)} />
 {/if}
 
 {#if newOpen}

@@ -62,7 +62,7 @@ export function popOut(id: string) {
   const board = boards.board;
   const window = board?.windows[id];
   const pane = board?.pane(id);
-  if (!board || !pane || window?.type === 'note' || layout.phone || (!window && pane.tile === board.root)) return;
+  if (!board || !pane || Object.values(pane.windows).some((window) => window.type === 'settings') || window?.type === 'note' || layout.phone || (!window && pane.tile === board.root)) return;
   const rect = tileElement(id)?.getBoundingClientRect();
   const size = `width=${Math.round(Math.max(rect?.width ?? 0, 480))},height=${Math.round(Math.max(rect?.height ?? 0, 480))}`;
   let query: Record<string, string> = { pop: board.id, window: JSON.stringify(window) };

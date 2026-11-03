@@ -23,6 +23,7 @@
     meta,
     menu,
     autoHeight = false,
+    canPopOut = true,
     children,
   }: {
     id: string;
@@ -33,6 +34,7 @@
     /** The view's own entries in the window menu, under its zoom, each a `.item` with `role="menuitem"`. */
     menu?: Snippet;
     autoHeight?: boolean;
+    canPopOut?: boolean;
     children: Snippet;
   } = $props();
 
@@ -93,7 +95,7 @@
           </span>
         </div>
         {#if menu}{@render menu()}{/if}
-        {#if !popup && !layout.phone}
+        {#if canPopOut && !popup && !layout.phone}
           <button class="item" role="menuitem" onclick={() => popOut(id)}>
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>pop out into a window
           </button>
