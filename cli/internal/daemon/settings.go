@@ -242,9 +242,6 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 		if server.CallTimeoutMs != 0 {
 			patch["call_timeout_ms"] = server.CallTimeoutMs
 		}
-		if server.Tools != "" {
-			patch["tools"] = server.Tools
-		}
 		definition = patch
 	}
 	var change protocol.MCPSettingsChange

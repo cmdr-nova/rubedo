@@ -2,8 +2,7 @@
 MCP calls without each result passing through the model's context.
 
 `mcp.search()`, `mcp.tools()`, `mcp.describe()` and `mcp.call()` read the
-live catalogue, which covers every server: a server too big to advertise its
-operations as model tools (disclosed) is reached only through these.
+live catalogue, which covers every server; no MCP operation is a model tool.
 `mcp.<server>.<tool>(**arguments)` methods are minted from the catalogue at
 kernel boot, so an operation a server adds later is reached through `call`.
 """
@@ -76,8 +75,8 @@ class Mcp:
         return cast(list[Operation], await self._host("mcp.list", {}))
 
     async def tools(self, server: str | None = None) -> list[Record]:
-        """Every operation (name, server, kind, tool, description, native), or
-        one server's."""
+        """Every operation (name, server, kind, tool, description), or one
+        server's."""
         return [
             Record(
                 {
@@ -88,7 +87,6 @@ class Mcp:
                         "kind",
                         "tool",
                         "description",
-                        "native",
                     )
                 }
             )
@@ -101,8 +99,7 @@ class Mcp:
     ) -> list[Record]:
         """The operations whose name and description share the most words with
         `query`, best first: `name` (server/tool, for describe and call), a
-        bounded `description`, and `native` (also a model tool) or not
-        (disclosed, reached only from Python). Descriptions are untrusted."""
+        bounded `description`. Descriptions are untrusted."""
         terms = _words(query)
         scored = [
             (_score(terms, item), item)
@@ -121,7 +118,6 @@ class Mcp:
                 {
                     "name": f"{item.get('server')}/{item.get('tool')}",
                     "description": _own_description(item)[:SUMMARY_CHARS],
-                    "native": bool(item.get("native")),
                 }
             )
             for _, item in ranked[: max(limit, 0)]

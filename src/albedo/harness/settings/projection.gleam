@@ -352,7 +352,6 @@ fn mcp_view(raw: Dynamic, secret: Dynamic) -> Result(Dynamic, Error) {
       #("disabled_tools", dynamic.list([])),
       #("startup_timeout_ms", dynamic.int(20_000)),
       #("call_timeout_ms", dynamic.int(60_000)),
-      #("tools", dynamic.string("auto")),
     ])
   let public =
     list.fold(mcp_fields(), defaults, fn(public, name) {
@@ -530,6 +529,5 @@ pub fn mcp_fields() -> List(#(String, String)) {
     #("disabled_tools", "disabledTools"),
     #("startup_timeout_ms", "startupTimeoutMs"),
     #("call_timeout_ms", "callTimeoutMs"),
-    #("tools", "tools"),
   ]
 }

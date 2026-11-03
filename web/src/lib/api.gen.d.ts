@@ -1920,11 +1920,6 @@ export interface components {
             disabled_tools: string[];
             startup_timeout_ms: number;
             call_timeout_ms: number;
-            /**
-             * @description Whether the server's tools are model tools (native), reached from python only (disclosed), or chosen by the size of their definitions against nativeToolBytes (auto).
-             * @enum {string}
-             */
-            tools: "native" | "disclosed" | "auto";
             secret_presence: components["schemas"]["SecretPresence"];
             auth: components["schemas"]["MCPAuth"];
         };
@@ -1964,11 +1959,6 @@ export interface components {
             disabled_tools?: string[];
             startup_timeout_ms?: number;
             call_timeout_ms?: number;
-            /**
-             * @description Whether the server's tools are model tools (native), reached from python only (disclosed), or chosen by the size of their definitions against nativeToolBytes (auto).
-             * @enum {string}
-             */
-            tools?: "native" | "disclosed" | "auto";
             secrets?: components["schemas"]["MCPSecretsPatch"];
         };
         MCPSettings: {

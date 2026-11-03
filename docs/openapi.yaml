@@ -6624,17 +6624,12 @@ components:
           type: integer
           minimum: 1
           maximum: 3600000
-        tools:
-          type: string
-          enum: [native, disclosed, auto]
-          description: Whether the server's tools are model tools (native), reached from python only (disclosed),
-            or chosen by the size of their definitions against nativeToolBytes (auto).
         secret_presence:
           $ref: '#/components/schemas/SecretPresence'
         auth:
           $ref: '#/components/schemas/MCPAuth'
       required: [enabled, transport, command, arguments, cwd, url, environment, headers, bearer_token_env_var,
-        enabled_tools, disabled_tools, startup_timeout_ms, call_timeout_ms, tools, secret_presence, auth]
+        enabled_tools, disabled_tools, startup_timeout_ms, call_timeout_ms, secret_presence, auth]
       additionalProperties: false
     MCPSecretsPatch:
       type: object
@@ -6758,11 +6753,6 @@ components:
           type: integer
           minimum: 1
           maximum: 3600000
-        tools:
-          type: string
-          enum: [native, disclosed, auto]
-          description: Whether the server's tools are model tools (native), reached from python only (disclosed),
-            or chosen by the size of their definitions against nativeToolBytes (auto).
         secrets:
           $ref: '#/components/schemas/MCPSecretsPatch'
       description: Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields

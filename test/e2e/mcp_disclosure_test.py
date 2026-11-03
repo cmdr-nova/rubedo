@@ -1,5 +1,4 @@
-"""MCP servers whose tool definitions outgrow a byte budget are disclosed: left
-out of the model's tools, indexed in the context, and reached from Python."""
+"""Configured MCP servers stay out of model tools and are reached from Python."""
 
 import json
 import sys
@@ -80,7 +79,7 @@ class McpDisclosureTests(unittest.TestCase):
                 "env": {"FAKE_MCP_CONTROL": {"env": f"ALBEDO_MCP_{name.upper()}"}},
             }
             if name in classes:
-                servers[name]["tools"] = classes[name]
+                servers[name]["tools"] = classes[name]  # legacy key must be ignored
         settings["mcp"] = {"servers": servers, **section}
         path.write_text(json.dumps(settings))
 
@@ -108,9 +107,7 @@ class McpDisclosureTests(unittest.TestCase):
 
     def advertised(self, request):
         return {
-            tool["name"].split("_")[1]
-            for tool in request["tools"]
-            if tool["name"].startswith("mcp_")
+            tool["name"] for tool in request["tools"] if tool["name"].startswith("mcp_")
         }
 
     def index(self, request):
@@ -122,44 +119,37 @@ class McpDisclosureTests(unittest.TestCase):
                 entries[entry["server"]] = entry
         return entries
 
-    def test_a_big_server_is_disclosed_and_reached_through_search(self):
+    def test_every_server_is_indexed_and_reached_from_python(self):
         self.assertEqual(self.set_mcp()["state"], "applied")
         self.cell = (
             'hits = await mcp.search("find a page by title")\n'
-            "print(hits[0].name, hits[0].native)\n"
+            "print(hits[0].name)\n"
             'r = await mcp.call(hits[0].name, message="found by search")\n'
             "print(r.content[0].text)"
         )
         requests = self.turn("find the page")
-        self.assertEqual(self.advertised(requests[0]), {"small"})
+        self.assertEqual(self.advertised(requests[0]), set())
         index = self.index(requests[0])
-        self.assertEqual(index["small"]["tools"], "native")
+        self.assertEqual(set(index), {"small", "big"})
         self.assertEqual(index["small"]["operations"], ["echo"])
-        self.assertEqual(index["big"]["tools"], "disclosed")
         self.assertEqual(len(index["big"]["operations"]), 30)
         self.assertIn("find_page", index["big"]["operations"])
         self.assertEqual(index["big"]["description"], "A large workspace of pages.")
-        self.assertIn('mcp.search("query")', requests[0]["instructions"])
+        self.assertNotIn("tools", index["small"])
+        self.assertIn("await mcp.search(", requests[0]["instructions"])
         output = next(
             item["output"]
             for item in requests[1]["input"]
             if item.get("type") == "function_call_output"
         )
-        self.assertIn("big/find_page False", output)
+        self.assertIn("big/find_page", output)
         self.assertIn("found by search", output)
 
-    def test_the_budget_and_a_server_override_choose_the_class(self):
-        self.configure(self.app, {"small": "disclosed"}, nativeToolBytes=1_000_000)
+    def test_saved_legacy_tools_setting_is_ignored(self):
+        self.configure(self.app, {"small": "native"})
         self.assertEqual(self.set_mcp()["state"], "applied")
-        requests = self.turn("which tools are native?")
-        self.assertEqual(self.advertised(requests[0]), {"big"})
-        index = self.index(requests[0])
-        self.assertEqual(index["small"]["tools"], "disclosed")
-        self.assertEqual(index["big"]["tools"], "native")
-
-    def test_an_unknown_tools_class_fails_preparation(self):
-        self.configure(self.app, {"small": "sometimes"})
-        self.assertEqual(self.set_mcp()["state"], "failed")
+        requests = self.turn("find the page")
+        self.assertEqual(self.advertised(requests[0]), set())
 
 
 if __name__ == "__main__":

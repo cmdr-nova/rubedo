@@ -15,8 +15,9 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
-    Reply,
     exclusive,
+    mcp_call,
+    mcp_operations,
     operation_id,
     text,
     wait_until,
@@ -63,8 +64,9 @@ def refused(test, call, status, code):
 
 
 class ToolModel:
-    """A model that calls the first MCP tool once, then answers. It keeps the
-    names it was offered and each tool output it was shown."""
+    """A model that calls the first MCP operation the context lists once,
+    from Python, then answers. It keeps the operations it was offered and
+    each cell output it was shown."""
 
     def __init__(self):
         self.offered = []
@@ -80,18 +82,10 @@ class ToolModel:
         if outputs:
             self.outputs.append(outputs[-1]["output"])
             return text("done")
-        self.offered = sorted(
-            tool["name"]
-            for tool in request.get("tools", [])
-            if tool["name"].startswith("mcp_")
-        )
+        self.offered = mcp_operations(request)
         if not self.offered:
             return text("no mcp tools")
-        return Reply(
-            "python",
-            tool_name=self.offered[0],
-            tool_arguments={"message": "wire check"},
-        )
+        return mcp_call(self.offered[0], message="wire check")
 
 
 # exclusive: configured servers live in extensions.json, and the strict flags
@@ -165,8 +159,7 @@ class McpWireConfiguredTests(unittest.TestCase):
         self.assertEqual(self.select_mcp(True)["session"]["state"], "applied")
         self.turn()
         offered_versions(self, self.record)
-        self.assertEqual(len(self.model.offered), 1, self.model.offered)
-        self.assertTrue(self.model.offered[0].startswith("mcp_fake_echo_"))
+        self.assertEqual(self.model.offered, ["fake/echo"])
         self.assertTrue(self.model.outputs, "the tool never ran")
         self.assertIn("wire check", self.model.outputs[-1])
 

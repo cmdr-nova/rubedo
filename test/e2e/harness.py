@@ -651,6 +651,37 @@ def latest_user(request):
     )
 
 
+def mcp_operations(request):
+    """The `server/operation` names a request's MCP context lists, each server
+    as its latest line says (a refresh repeats the context in a note).
+    Configured servers are reached from Python, never as model tools."""
+    text = request.get("instructions", "") + "\n" + json.dumps(request["input"])
+    servers = {}
+    for line in text.replace("\\n", "\n").replace('\\"', '"').split("\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and "server" in entry and "operations" in entry:
+            servers[entry["server"]] = entry["operations"]
+    return sorted(
+        f"{server}/{name}" for server, names in servers.items() for name in names
+    )
+
+
+def mcp_call(operation, **arguments):
+    """A cell that calls one MCP operation and prints its result as JSON, the
+    way a model reaches a configured server."""
+    return python(
+        f"r = await mcp.call({operation!r}, {arguments!r})\nprint(json.dumps(r))"
+    )
+
+
+def cell_output(raw):
+    """What a python call's output printed."""
+    return json.loads(raw)["output"]
+
+
 def prompt_text(request):
     """The last user's text without a trailing `<system-note>`: a daemon note
     (a restore after a kernel release, a switch) rides on the user turn, and a

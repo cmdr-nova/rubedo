@@ -13,7 +13,18 @@ import time
 import unittest
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, operation_id, Reply, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    cell_output,
+    exclusive,
+    mcp_call,
+    mcp_operations,
+    operation_id,
+    Reply,
+    text,
+    wait_until,
+)
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
@@ -27,14 +38,12 @@ class McpTests(unittest.TestCase):
         self.cell = None
 
         def script(request):
-            tools = sorted(tool["name"] for tool in request.get("tools", []))
             answered = any(
                 item.get("type") == "function_call_output" for item in request["input"]
             )
-            mcp_tool = next((name for name in tools if name.startswith("mcp_")), None)
             if self.cell and not answered:
                 return Reply("python", tool_arguments={"code": self.cell})
-            if mcp_tool and not answered:
+            if "fake/echo" in mcp_operations(request) and not answered:
                 if self.python_mode:
                     code = (
                         "import asyncio\n"
@@ -49,11 +58,7 @@ class McpTests(unittest.TestCase):
                         "print(results)"
                     )
                     return Reply("python", tool_arguments={"code": code})
-                return Reply(
-                    "python",
-                    tool_name=mcp_tool,
-                    tool_arguments={"message": self.message},
-                )
+                return mcp_call("fake/echo", message=self.message)
             return text("done")
 
         self.provider = Provider(script)
@@ -104,11 +109,10 @@ class McpTests(unittest.TestCase):
         path.write_text(json.dumps(settings))
 
     def tools(self, requests):
-        return [
-            tool["name"]
-            for tool in requests[0]["tools"]
-            if tool["name"].startswith("mcp_")
-        ]
+        """The operations the first request lists; none is a model tool."""
+        names = [tool["name"] for tool in requests[0]["tools"]]
+        self.assertEqual(names, ["python"])
+        return mcp_operations(requests[0])
 
     def mcp(self):
         with self.app.api(f"/sessions/{self.session}/catalog") as response:
@@ -258,20 +262,9 @@ class McpTests(unittest.TestCase):
         self.assertNotIn("<extension-context", json.dumps(requests[0]["input"]))
         self.assertIn('name="mcp"', context)
         self.assertIn("echo", context)
-        advertised = [
-            tool["name"]
-            for tool in requests[0]["tools"]
-            if tool["name"].startswith("mcp_")
-        ]
-        self.assertEqual(len(advertised), 1)
-        self.assertTrue(advertised[0].startswith("mcp_fake_echo_"))
-        output = next(
-            item["output"]
-            for item in requests[1]["input"]
-            if item.get("type") == "function_call_output"
-        )
+        self.assertEqual(self.tools(requests), ["fake/echo"])
         self.assertEqual(
-            json.loads(json.loads(output)["content"][0]["text"]),
+            json.loads(json.loads(self.output(requests))["content"][0]["text"]),
             {"echoed": "ping from albedo", "secret": "stored-secret", "ambient": None},
         )
 
@@ -302,7 +295,8 @@ class McpTests(unittest.TestCase):
             for item in requests[1]["input"]
             if item.get("type") == "function_call_output"
         )
-        self.assertIn("MCP request failed", json.loads(output)["error"])
+        # The cell's mcp.call raised; the turn went on.
+        self.assertIn("MCP request failed", cell_output(output))
         self.assertIn("done", json.dumps(self.app.history(self.session)))
 
     def test_disable_closes_server_and_removes_tools(self):
@@ -315,9 +309,7 @@ class McpTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(closed.exists(), "disabling must close the server")
         requests = self.turn("the server is gone")
-        self.assertFalse(
-            any(tool["name"].startswith("mcp_") for tool in requests[0]["tools"])
-        )
+        self.assertEqual(mcp_operations(requests[0]), [])
 
     def test_insecure_credentials_fail_closed(self):
         credentials = self.app.home / "creds.json"
@@ -341,8 +333,7 @@ class McpTests(unittest.TestCase):
         path.write_text(json.dumps(settings))
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         advertised = self.tools(self.turn("one server is down"))
-        self.assertEqual(len(advertised), 1)
-        self.assertTrue(advertised[0].startswith("mcp_fake_echo_"))
+        self.assertEqual(advertised, ["fake/echo"])
 
     def test_a_server_that_comes_online_joins_the_session_after_a_turn(self):
         late = self.app.root / "late_server.py"
@@ -355,8 +346,9 @@ class McpTests(unittest.TestCase):
         while time.monotonic() < deadline and not advertised:
             time.sleep(0.5)
             advertised = self.tools(self.turn("is it up now?"))
-        self.assertEqual(len(advertised), 1, "the server never joined the session")
-        self.assertTrue(advertised[0].startswith("mcp_fake_echo_"))
+        self.assertEqual(
+            advertised, ["fake/echo"], "the server never joined the session"
+        )
         history = json.dumps(self.app.history(self.session))
         self.assertIn("capabilities changed", history)
         self.assertIn("fake", history)
@@ -413,10 +405,13 @@ class McpTests(unittest.TestCase):
         return path.read_text().split() if path.exists() else []
 
     def output(self, requests):
-        return next(
-            item["output"]
-            for item in requests[-1]["input"]
-            if item.get("type") == "function_call_output"
+        """What the turn's last cell printed."""
+        return cell_output(
+            next(
+                item["output"]
+                for item in requests[-1]["input"]
+                if item.get("type") == "function_call_output"
+            )
         )
 
     def test_a_stateless_server_answers_the_discover_probe(self):
@@ -499,7 +494,7 @@ class McpTests(unittest.TestCase):
             time.sleep(0.1)
         advertised = self.tools(self.turn("now the new ones", session))
         self.assertEqual(len(advertised), 2)
-        self.assertTrue(any(name.startswith("mcp_fake_shout_") for name in advertised))
+        self.assertIn("fake/shout", advertised)
 
     def test_a_reload_during_a_kernel_release_survives_the_release(self):
         # A release ends by storing the kernel handle it began with; a reload

@@ -1901,11 +1901,8 @@ type MCPDefinition struct {
 	Headers           map[string]ValueSource `json:"headers"`
 	SecretPresence    SecretPresence         `json:"secret_presence"`
 	StartupTimeoutMs  int64                  `json:"startup_timeout_ms"`
-
-	// Tools Whether the server's tools are model tools (native), reached from python only (disclosed), or chosen by the size of their definitions against nativeToolBytes (auto).
-	Tools     string  `json:"tools"`
-	Transport string  `json:"transport"`
-	URL       *string `json:"url" nullable:"true"`
+	Transport         string                 `json:"transport"`
+	URL               *string                `json:"url" nullable:"true"`
 }
 
 // MCPDefinitionPatch Partial merge patch. Public and secret sources cannot overlap. HTTP and stdio fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch.
@@ -1922,11 +1919,8 @@ type MCPDefinitionPatch struct {
 	Headers           *map[string]*ValueSource `json:"headers,omitempty" nullable:"true"`
 	Secrets           *MCPSecretsPatch         `json:"secrets,omitempty"`
 	StartupTimeoutMs  *int64                   `json:"startup_timeout_ms,omitempty"`
-
-	// Tools Whether the server's tools are model tools (native), reached from python only (disclosed), or chosen by the size of their definitions against nativeToolBytes (auto).
-	Tools     *string `json:"tools,omitempty"`
-	Transport *string `json:"transport,omitempty"`
-	URL       *string `json:"url,omitempty" nullable:"true"`
+	Transport         *string                  `json:"transport,omitempty"`
+	URL               *string                  `json:"url,omitempty" nullable:"true"`
 }
 
 // MCPSecretsPatch defines model for MCPSecretsPatch.

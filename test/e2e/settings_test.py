@@ -810,44 +810,14 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.group("mcp"), before)
         self.assertEqual((self.app.home / "creds.json").read_bytes(), creds)
         self.turn("still usable")
-        tools = self.provider.requests[-1]["request"]["tools"]
-        self.assertTrue(
-            any(
-                tool.get("name", tool.get("function", {}).get("name", "")).startswith(
-                    "mcp_settings_mcp_"
-                )
-                for tool in tools
-            )
-        )
+        # The server still prepared: the MCP context lists it.
+        request = self.provider.requests[-1]["request"]
+        self.assertIn('\\"server\\":\\"settings-mcp\\"', json.dumps(request))
         self.patch("mcp", {"definitions": {"settings-mcp": None}})
         self.assertNotIn("settings-mcp", self.group("mcp")["definitions"])
         self.assertNotIn(
             "settings-mcp",
             json.loads((self.app.home / "creds.json").read_text())["mcp"],
-        )
-
-    # exclusive: validates global MCP candidates against a running server
-    @exclusive
-    def test_mcp_tool_class_is_saved_shown_and_checked(self):
-        self.change({"selection": {"extensions": {"mcp": True}}})
-        server = {
-            "enabled": True,
-            "transport": "stdio",
-            "command": sys.executable,
-            "arguments": [str(SERVER)],
-        }
-        self.patch("mcp", {"definitions": {"classed": server}})
-        self.assertEqual(self.group("mcp")["definitions"]["classed"]["tools"], "auto")
-        self.patch("mcp", {"definitions": {"classed": {"tools": "disclosed"}}})
-        self.assertEqual(
-            self.group("mcp")["definitions"]["classed"]["tools"], "disclosed"
-        )
-        saved = json.loads((self.app.home / "extensions.json").read_text())
-        self.assertEqual(saved["mcp"]["servers"]["classed"]["tools"], "disclosed")
-        with self.assertRaises(urllib.error.HTTPError):
-            self.patch("mcp", {"definitions": {"classed": {"tools": "sometimes"}}})
-        self.assertEqual(
-            self.group("mcp")["definitions"]["classed"]["tools"], "disclosed"
         )
 
     # exclusive: malformed persistent documents must never be overwritten

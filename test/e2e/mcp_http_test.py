@@ -7,7 +7,15 @@ import time
 import unittest
 
 from fake_mcp_http_server import MODERN, SCHEMA, SESSION, TOOLS, Server
-from harness import Albedo, Provider, Reply, exclusive, text
+from harness import (
+    Albedo,
+    Provider,
+    cell_output,
+    exclusive,
+    mcp_call,
+    mcp_operations,
+    text,
+)
 
 
 class HttpFixture(unittest.TestCase):
@@ -23,7 +31,6 @@ class HttpFixture(unittest.TestCase):
         self.addCleanup(self.server.stop)
 
         def script(request):
-            tools = sorted(tool["name"] for tool in request.get("tools", []))
             answered = (
                 sum(
                     item.get("type") == "function_call_output"
@@ -31,13 +38,8 @@ class HttpFixture(unittest.TestCase):
                 )
                 >= self.calls
             )
-            echo = next(
-                (name for name in tools if name.startswith("mcp_web_echo_")), None
-            )
-            if echo and not answered:
-                return Reply(
-                    "python", tool_name=echo, tool_arguments={"message": self.message}
-                )
+            if "web/echo" in mcp_operations(request) and not answered:
+                return mcp_call("web/echo", message=self.message)
             return text("done")
 
         self.provider = Provider(script)
@@ -71,21 +73,21 @@ class HttpFixture(unittest.TestCase):
         path.write_text(json.dumps(settings))
 
     def output(self, requests):
-        return [
-            item["output"]
-            for item in requests[-1]["input"]
-            if item.get("type") == "function_call_output"
-        ][-1]
+        return cell_output(
+            [
+                item["output"]
+                for item in requests[-1]["input"]
+                if item.get("type") == "function_call_output"
+            ][-1]
+        )
 
     def echoed(self, requests):
         return json.loads(json.loads(self.output(requests))["content"][0]["text"])
 
     def tools(self, requests):
-        return sorted(
-            tool["name"]
-            for tool in requests[0]["tools"]
-            if tool["name"].startswith("mcp_")
-        )
+        """The operations the first request lists; none is a model tool."""
+        self.assertEqual([tool["name"] for tool in requests[0]["tools"]], ["python"])
+        return mcp_operations(requests[0])
 
     def set_mcp(self, enabled):
         route = f"/sessions/{self.session}?view=configuration"
@@ -146,8 +148,8 @@ class McpHttpTests(HttpFixture):
         requests = self.turn("use the http server")
         advertised = self.tools(requests)
         self.assertEqual(len(advertised), 2, advertised)
-        self.assertTrue(advertised[0].startswith("mcp_web_echo_"))
-        self.assertTrue(advertised[1].startswith("mcp_web_shout_"))
+        self.assertTrue(advertised[0] == "web/echo")
+        self.assertTrue(advertised[1] == "web/shout")
         self.assertEqual(
             self.echoed(requests), {"echoed": "hi", "tool": "echo", "roots": -32601}
         )
@@ -177,7 +179,8 @@ class McpHttpTests(HttpFixture):
         self.configure(self.app, call_timeout=1500)
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
         self.message = "hang"
-        self.assertIn("timed out", json.loads(self.output(self.turn("hang")))["error"])
+        # The cell's mcp.call raised.
+        self.assertIn("timed out", self.output(self.turn("hang")))
         call = next(
             entry["message"]
             for entry in self.server.seen
@@ -204,7 +207,7 @@ class McpHttpTests(HttpFixture):
         self.assertIsNotNone(answer, "the ping on the GET stream was not answered")
         self.assertEqual(answer.get("result"), {})
         advertised = self.push_changed_tools(TOOLS)
-        self.assertTrue(advertised[1].startswith("mcp_web_shout_"))
+        self.assertTrue(advertised[1] == "web/shout")
 
     def test_a_dropped_call_stream_resumes_with_last_event_id(self):
         self.set_mcp(True)
@@ -266,7 +269,7 @@ class McpModernHttpTests(HttpFixture):
         requests = self.turn("use the modern server")
         advertised = self.tools(requests)
         self.assertEqual(len(advertised), 1, advertised)
-        self.assertTrue(advertised[0].startswith("mcp_web_echo_"))
+        self.assertTrue(advertised[0] == "web/echo")
         self.assertEqual(self.echoed(requests)["echoed"], "hi")
 
         posts = self.seen("POST")
@@ -290,4 +293,4 @@ class McpModernHttpTests(HttpFixture):
         self.assertEqual(len(self.tools(self.turn("one tool"))), 1)
         shout = {"name": "shout", "description": "shout", "inputSchema": SCHEMA}
         advertised = self.push_changed_tools([self.server.tools[0], shout])
-        self.assertTrue(advertised[1].startswith("mcp_web_shout_"))
+        self.assertTrue(advertised[1] == "web/shout")

@@ -15,7 +15,16 @@ from urllib.parse import parse_qs, urlparse
 
 from fake_mcp_http_server import SCHEMA, Server
 from fake_oauth_server import AuthServer
-from harness import Albedo, Provider, Reply, exclusive, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    cell_output,
+    exclusive,
+    mcp_call,
+    mcp_operations,
+    operation_id,
+    text,
+)
 
 TOOLS = [
     {"name": name, "description": f"{name} one message", "inputSchema": SCHEMA}
@@ -39,19 +48,13 @@ class McpOAuthTests(unittest.TestCase):
         self.addCleanup(self.server.stop)
 
         def script(request):
-            tools = [tool["name"] for tool in request.get("tools", [])]
             called = any(
                 item.get("type") == "function_call_output"
                 for item in request["input"][-1:]
             )
-            wanted = next(
-                (name for name in tools if name.startswith(f"mcp_web_{self.tool}_")),
-                None,
-            )
-            if wanted and not called:
-                return Reply(
-                    "python", tool_name=wanted, tool_arguments={"message": "hi"}
-                )
+            wanted = f"web/{self.tool}"
+            if wanted in mcp_operations(request) and not called:
+                return mcp_call(wanted, message="hi")
             return text("done")
 
         self.provider = Provider(script)
@@ -114,7 +117,7 @@ class McpOAuthTests(unittest.TestCase):
             for item in requests[-1]["input"]
             if item.get("type") == "function_call_output"
         ]
-        return outputs[-1] if outputs else None
+        return cell_output(outputs[-1]) if outputs else None
 
     def sign_in(self):
         """Starts the sign-in, follows the authorization server's redirect to
@@ -157,9 +160,7 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual(auth["state"], "needs_sign_in", auth)
         self.set_mcp(True)
         requests = self.turn("anything there?")
-        self.assertFalse(
-            [t for t in requests[0]["tools"] if t["name"].startswith("mcp_web_")]
-        )
+        self.assertEqual(mcp_operations(requests[0]), [])
         self.assertIn("needs the user to sign in", json.dumps(requests[0]))
 
         query = self.sign_in()
