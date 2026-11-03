@@ -1759,6 +1759,15 @@ export interface components {
             items: components["schemas"]["QuotaObservation"][];
             next: components["schemas"]["PageToken"] | null;
         };
+        /** @description Installed extension and its resolved global default, independent of session overrides. */
+        GlobalExtension: {
+            id: components["schemas"]["ID"];
+            description: string;
+            requires: components["schemas"]["ID"][];
+            enabled: boolean;
+            quarantined: boolean;
+            diagnostic: string | null;
+        };
         /**
          * @example {
          *       "instance_id": "instance-1",
@@ -1808,6 +1817,8 @@ export interface components {
                 kind: "info" | "warning" | "migration";
                 message: string;
             }[];
+            /** @description Returned only with include=extensions. Includes disabled and quarantined extensions; never prepares a session. */
+            extension_inventory?: components["schemas"]["GlobalExtension"][];
             quota_history?: components["schemas"]["QuotaPage"];
         };
         ShutdownRequest: {
@@ -5741,7 +5752,7 @@ export interface operations {
     getServer: {
         parameters: {
             query?: {
-                include?: "quota_history";
+                include?: "quota_history" | "extensions";
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];
                 /** @description Exact provider ID to filter quota history. Requires include=quota_history, quota_account, and quota_limit. */

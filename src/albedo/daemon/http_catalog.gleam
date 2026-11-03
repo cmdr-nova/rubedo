@@ -7,9 +7,41 @@ import albedo/harness/extension
 import albedo/harness/extension/shelves
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import gleam/dict
 import gleam/json
 import gleam/list
 import gleam/option.{None}
+
+/// Global extension switches, independent of any session or loaded kernel.
+pub fn global_extensions(
+  host: runtime.Runtime,
+  enabled: List(extension.Extension),
+) -> json.Json {
+  let active = dict.from_list(list.map(enabled, fn(item) { #(item.name, Nil) }))
+  let installed =
+    list.map(runtime.installed(host), fn(item) {
+      json.object([
+        #("id", json.string(item.name)),
+        #("description", json.string(item.description)),
+        #("requires", json.array(item.requires, json.string)),
+        #("enabled", json.bool(dict.has_key(active, item.name))),
+        #("quarantined", json.bool(False)),
+        #("diagnostic", json.null()),
+      ])
+    })
+  let quarantined =
+    list.map(runtime.quarantined(host), fn(item) {
+      json.object([
+        #("id", json.string(item.name)),
+        #("description", json.string(item.description)),
+        #("requires", json.array([], json.string)),
+        #("enabled", json.bool(False)),
+        #("quarantined", json.bool(True)),
+        #("diagnostic", json.string(item.reason)),
+      ])
+    })
+  json.array(list.append(installed, quarantined), fn(item) { item })
+}
 
 pub fn encode(candidate: session_catalog.Candidate) -> json.Json {
   json.object([

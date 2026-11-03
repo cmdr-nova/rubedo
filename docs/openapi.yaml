@@ -237,7 +237,7 @@ paths:
         required: false
         schema:
           type: string
-          enum: [quota_history]
+          enum: [quota_history, extensions]
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Next'
       - name: quota_provider
@@ -6245,6 +6245,26 @@ components:
           - type: 'null'
       required: [items, next]
       additionalProperties: false
+    GlobalExtension:
+      type: object
+      description: Installed extension and its resolved global default, independent of session overrides.
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        description:
+          type: string
+        requires:
+          type: array
+          items:
+            $ref: '#/components/schemas/ID'
+        enabled:
+          type: boolean
+        quarantined:
+          type: boolean
+        diagnostic:
+          type: [string, 'null']
+      required: [id, description, requires, enabled, quarantined, diagnostic]
+      additionalProperties: false
     Server:
       type: object
       properties:
@@ -6314,6 +6334,11 @@ components:
             required: [id, kind, message]
             additionalProperties: false
           maxItems: 100
+        extension_inventory:
+          type: array
+          description: Returned only with include=extensions. Includes disabled and quarantined extensions; never prepares a session.
+          items:
+            $ref: '#/components/schemas/GlobalExtension'
         quota_history:
           $ref: '#/components/schemas/QuotaPage'
       required: [instance_id, protocol, state, capabilities, build, digest, extensions, quota, notices]

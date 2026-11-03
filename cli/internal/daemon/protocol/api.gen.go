@@ -1344,6 +1344,18 @@ type Glance struct {
 	URL ResourceURL `json:"url"`
 }
 
+// GlobalExtension Installed extension and its resolved global default, independent of session overrides.
+type GlobalExtension struct {
+	Description string  `json:"description"`
+	Diagnostic  *string `json:"diagnostic" nullable:"true"`
+	Enabled     bool    `json:"enabled"`
+
+	// ID Opaque identity. Never infer a resource type or route from its contents.
+	ID          ID   `json:"id"`
+	Quarantined bool `json:"quarantined"`
+	Requires    []ID `json:"requires"`
+}
+
 // HTTPCommand defines model for HTTPCommand.
 type HTTPCommand struct {
 	Arguments         []FormField `json:"arguments"`
@@ -2848,8 +2860,11 @@ type Server struct {
 	Capabilities map[string]int64 `json:"capabilities"`
 
 	// Digest Content digest of the running code tree; update information, not attachment compatibility.
-	Digest     *string `json:"digest" nullable:"true"`
-	Extensions []struct {
+	Digest *string `json:"digest" nullable:"true"`
+
+	// ExtensionInventory Returned only with include=extensions. Includes disabled and quarantined extensions; never prepares a session.
+	ExtensionInventory []GlobalExtension `json:"extension_inventory,omitempty"`
+	Extensions         []struct {
 		// Name Opaque identity. Never infer a resource type or route from its contents.
 		Name    ID    `json:"name"`
 		Version int64 `json:"version"`

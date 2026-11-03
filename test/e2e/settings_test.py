@@ -26,6 +26,24 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
+    @exclusive
+    def test_global_extension_inventory_never_prepares_or_reconfigures_sessions(self):
+        before = self.read(f"/sessions/{self.session}")
+        inventory = self.read("/server?include=extensions")["extension_inventory"]
+        skills = next(item for item in inventory if item["id"] == "skills")
+        self.assertTrue(skills["enabled"])
+        self.assertNotIn("extension_inventory", self.read("/server"))
+        self.patch("extensions", {"defaults": {"skills": False}})
+        inventory = self.read("/server?include=extensions")["extension_inventory"]
+        self.assertFalse(
+            next(item for item in inventory if item["id"] == "skills")["enabled"]
+        )
+        after = self.read(f"/sessions/{self.session}")
+        self.assertEqual(
+            before["configuration_resource"], after["configuration_resource"]
+        )
+        self.assertEqual(before["kernel"], after["kernel"])
+
     def read(self, path):
         with self.app.api(path) as response:
             return json.load(response)

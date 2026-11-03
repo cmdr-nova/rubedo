@@ -7,6 +7,7 @@ import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
 import albedo/daemon/http_auth
+import albedo/daemon/http_catalog
 import albedo/daemon/http_coding
 import albedo/daemon/http_events
 import albedo/daemon/http_resources
@@ -1028,6 +1029,7 @@ fn protocol_server(
     use _ <- result.try(case list.key_find(parameters, "include") {
       Error(_) if parameters == [] -> Ok(Nil)
       Ok("quota_history") -> Ok(Nil)
+      Ok("extensions") if parameters == [#("include", "extensions")] -> Ok(Nil)
       _ -> Error(http_api.invalid("pagination requires include=quota_history"))
     })
     use host <- result.try(
@@ -1143,6 +1145,15 @@ fn protocol_server(
       ),
     ]
     let fields = case list.key_find(parameters, "include") {
+      Ok("extensions") ->
+        Ok(
+          list.append(fields, [
+            #(
+              "extension_inventory",
+              http_catalog.global_extensions(host, enabled),
+            ),
+          ]),
+        )
       Ok("quota_history") -> {
         use limit <- result.try(http_api.limit_parameter(parameters, 50))
         use before <- result.try(http_api.page_offset(
