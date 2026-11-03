@@ -320,6 +320,21 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
 
+    @exclusive
+    def test_paths_globs_with_color_enabled_in_ripgrep_config(self):
+        config = self.app.workspace / "ripgrep.conf"
+        config.write_text("--pretty\n")
+        self.app.restart(
+            prepare=lambda app: app.daemon.env.update(RIPGREP_CONFIG_PATH=str(config))
+        )
+        (self.app.workspace / "src" / "deep").mkdir(parents=True)
+        (self.app.workspace / "src" / "deep" / "stream_test.go").write_text("x")
+        output = self.execute(
+            "print([str(row) for row in await files.paths('src/*/*_test.go')])\n"
+            "print([str(row) for row in await files.paths('./src/*/*_test.go')])"
+        )
+        self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
+
     def test_file_reads_decode_complete_lines_across_chunk_boundaries(self):
         fixtures = [
             (b"", []),

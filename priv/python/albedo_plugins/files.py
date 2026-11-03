@@ -527,7 +527,7 @@ class Files:
         globs = _globs(glob)
         if not _which("rg"):
             return _fallback_paths(pattern, targets, globs, max_results, hidden)
-        flags = ["--files"]
+        flags = ["--files", "--color=never"]
         if hidden:
             flags.append("--hidden")
         for value in globs:
