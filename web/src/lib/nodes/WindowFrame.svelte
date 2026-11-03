@@ -194,7 +194,8 @@
     border-radius: 6px;
   }
   /* Below the bar's width the title, then this, give way: the window's own
-     buttons always stay inside it. */
+     buttons always stay inside it. The clip lifts while a chip's menu is
+     open, since that menu hangs below the bar and the clip would hide it. */
   .meta {
     display: flex;
     flex: 0 1 auto;
@@ -204,6 +205,9 @@
     gap: 6px;
     color: var(--muted);
     font-size: calc(12px * var(--canvas-scale));
+  }
+  .meta:has(:global([aria-haspopup][aria-expanded='true'])) {
+    overflow: visible;
   }
   .level {
     flex: none;
