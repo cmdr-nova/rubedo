@@ -4,6 +4,7 @@
   import McpServers from './McpServers.svelte';
   import ExtensionsSettings from './settings/ExtensionsSettings.svelte';
   import WebSearchSettings from './settings/WebSearchSettings.svelte';
+  import WebhooksSettings from './settings/WebhooksSettings.svelte';
 
   let { onclose, showHeader = false }: { onclose: () => void; showHeader?: boolean } = $props();
   const sections = [
@@ -14,6 +15,7 @@
     { id: 'extensions', label: 'extensions', detail: 'Enable or disable extensions globally', scope: 'shared daemon' },
     { id: 'mcp', label: 'MCP sign-ins', detail: 'Connect your tools and services', scope: 'shared daemon' },
     { id: 'web-search', label: 'web search', detail: 'Which providers search, and in what order', scope: 'shared daemon' },
+    { id: 'webhooks', label: 'webhooks', detail: 'Let outside services wake a session', scope: 'shared daemon' },
   ] as const;
   type Section = (typeof sections)[number]['id'];
   let selected = $state<Section>('appearance');
@@ -110,6 +112,9 @@
         <section hidden={selected !== 'configuration'} aria-label="Daemon extension config">
           <ConfigurationSettings scrollRoot={content} ondirty={(value) => (configurationDirty = value)} onbusy={(value) => (configurationSaving = value)} />
         </section>
+      {/if}
+      {#if visited.includes('webhooks')}
+        <section hidden={selected !== 'webhooks'} aria-label="Webhooks"><WebhooksSettings active={selected === 'webhooks'} onopen={choose} /></section>
       {/if}
       {#if visited.includes('mcp')}
         <section hidden={selected !== 'mcp'} aria-label="MCP sign-ins"><McpServers /></section>

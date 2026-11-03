@@ -473,6 +473,59 @@ export function signInToMcp(server: string): Promise<Login> {
   return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider: `mcp:${server}`, flow: 'browser', values: {} } });
 }
 
+// Webhooks (the TUI's /webhooks), served while the webhooks extension is on;
+// a 404 from the list means it is off.
+export type Hook = components['schemas']['Hook'];
+export type HookConfiguration = components['schemas']['HookConfiguration'];
+export type HookChange = components['schemas']['HookChange'];
+export type HookCreate = components['schemas']['HookCreate'];
+export type HookPatch = components['schemas']['HookPatch'];
+export type Delivery = components['schemas']['Delivery'];
+
+export async function listHooks(signal?: AbortSignal): Promise<Hook[]> {
+  const hooks: Hook[] = [];
+  let next: string | null = null;
+  do {
+    const page: components['schemas']['HookPage'] = await get(`/extensions/webhooks/hooks?limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`, signal);
+    hooks.push(...page.items);
+    next = page.next ?? null;
+  } while (next);
+  return hooks;
+}
+
+export function createHook(hook: HookCreate): Promise<HookChange> {
+  return request('POST', '/extensions/webhooks/hooks', { body: hook });
+}
+
+export function editHook(id: string, etag: string, patch: HookPatch): Promise<HookChange> {
+  return request('PATCH', `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`, { body: patch, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
+}
+
+export function rotateHookSecret(id: string, etag: string, secret?: string): Promise<HookChange> {
+  return request('POST', `/extensions/webhooks/hooks/${encodeURIComponent(id)}/secret`, { body: secret ? { secret } : {}, headers: { 'if-match': etag } });
+}
+
+export function deleteHook(id: string, etag: string): Promise<unknown> {
+  return request('DELETE', `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`, { headers: { 'if-match': etag } });
+}
+
+export async function hookDeliveries(id: string, signal?: AbortSignal): Promise<Delivery[]> {
+  const page: components['schemas']['DeliveryPage'] = await get(`/extensions/webhooks/hooks/${encodeURIComponent(id)}/deliveries?limit=20`, signal);
+  return page.items;
+}
+
+/** Whether a session's agent may manage hooks itself, with the validator a change needs. */
+export async function hookPermission(session: string, signal?: AbortSignal): Promise<{ agent_manage: boolean; etag: string }> {
+  const response = await fetch(`/api/extensions/webhooks/permissions/${encodeURIComponent(session)}`, { signal, headers: { accept: 'application/json' } });
+  if (!response.ok) throw await failure(response);
+  const value: components['schemas']['HookPermission'] = await response.json();
+  return { agent_manage: value.agent_manage, etag: response.headers.get('etag') ?? '' };
+}
+
+export async function setHookPermission(session: string, etag: string, agentManage: boolean): Promise<void> {
+  await request('PATCH', `/extensions/webhooks/permissions/${encodeURIComponent(session)}`, { body: { agent_manage: agentManage }, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
+}
+
 export function readLogin(id: string, signal?: AbortSignal): Promise<Login> {
   return get(`/auth/logins/${id}`, signal);
 }
