@@ -5,13 +5,15 @@ arrives later as mail and starts your next turn."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from dataclasses import dataclass, field
 from typing import cast
 
-from albedo_api import Host, PythonApi, Record
-from albedo_plugins import hook
+import albedo_resources
+from albedo_api import Host, PythonApi, Record, nested_record
+from albedo_plugins import hook, run
 
 host: Host
 _models_seen = False
@@ -200,6 +202,19 @@ class Agent:
             )
         )
 
+    async def resources(self) -> Record:
+        """What this session's processes use: {session, name, cwd,
+        process_count, cpu_percent, memory_bytes, rss_bytes, total, processes},
+        each process {pid, ppid, pgid, session, job_id, name, command, cwd,
+        cpu_percent, rss_bytes, memory_bytes, elapsed_seconds}. Only processes
+        on this machine are seen: its kernel, its run jobs, and what they
+        started."""
+        (owner,) = cast(list, await host("agents.resources", {"to": self.id}))
+        found = await _processes([owner])
+        return nested_record(
+            albedo_resources.session_record(owner, found.get(owner["id"], []))
+        )
+
     async def delete(self) -> None:
         await _act("agents.delete", {"id": self.id})
 
@@ -227,6 +242,17 @@ def _directory(cwd: str | None) -> str:
     return os.path.abspath(os.path.expanduser(cwd)) if cwd else ""
 
 
+async def _processes(owners: list[dict]) -> dict[str, list[dict]]:
+    """Live processes by session id. Jobs this kernel has just started are
+    spawned first, so a run() on the previous line is already visible."""
+    pending = [job._spawn() for job in list(run.active.values()) if job.process is None]
+    await asyncio.gather(*pending, return_exceptions=True)
+    own_jobs = {
+        job.id: group.pgid for job in run.active.values() if (group := job.claim())
+    }
+    return await albedo_resources.collect(owners, agents.self.id, own_jobs)
+
+
 def _brief(
     task: str,
     *,
@@ -236,22 +262,22 @@ def _brief(
     falsifier: str | None,
     verifier: str | None = None,
 ) -> str:
-    parts = [f"TASK:\n{task.strip()}"]
+    parts = [f"Task:\n{task.strip()}"]
     if deliverable:
         parts.append(
-            f"DELIVERABLE: {deliverable.strip()}\nWrite it to {deliverable.strip()}.partial and rename it "
+            f"Deliverable: {deliverable.strip()}\nWrite it to {deliverable.strip()}.partial and rename it "
             "into place when finished, so a reader never sees half of it."
         )
     if evidence_bar:
-        parts.append(f"EVIDENCE BAR:\n{evidence_bar.strip()}")
+        parts.append(f"Evidence bar:\n{evidence_bar.strip()}")
     if falsifier:
-        parts.append(f"FALSIFIER:\n{falsifier.strip()}")
+        parts.append(f"Falsifier:\n{falsifier.strip()}")
     if verifier:
         parts.append(
-            f'VERIFIER:\n`{verifier.strip()}` must exit 0 before `mail.submit("parent", ...)` or turn completion will succeed.'
+            f'Verifier:\n`{verifier.strip()}` must exit 0 before `mail.submit("parent", ...)` or turn completion will succeed.'
         )
     parts.append(
-        'WHEN DONE: await mail.submit("parent", <short summary, with paths to anything large>).'
+        'When done: await mail.submit("parent", <short summary, with paths to anything large>).'
     )
     return "\n\n".join(parts)
 
@@ -263,7 +289,15 @@ class Agents:
         """Models a child may run on. Required once before spawning."""
         global _models_seen
         _models_seen = True
-        return list(cast(list, await host("agents.models", {})))
+        models = [str(model) for model in cast(list, await host("agents.models", {}))]
+        if all("/" in model for model in models):
+            return models
+        # An older daemon lists bare ids for the caller's own profile.
+        provider = cast(dict, await host("agents.self", {})).get("provider")
+        return [
+            model if "/" in model or not provider else f"{provider}/{model}"
+            for model in models
+        ]
 
     async def start(
         self,
@@ -362,6 +396,73 @@ class Agents:
         )
 
 
+class Resources:
+    async def query(
+        self,
+        query: str = "",
+        *,
+        process: str | None = None,
+        cwd: str | None = None,
+        session: object = None,
+    ) -> Record:
+        """What every session's processes use, with session ids. `query` and
+        `process` keep processes whose name or command contains the text,
+        case-insensitively; `cwd` keeps those running in that directory or
+        below it (a relative or remote path matches as a substring). `session`
+        is "parent", a family name, a session id, or a handle, and limits the
+        answer to that session; without it only sessions with a matching
+        process are listed. Returns {sessions, processes, session_count,
+        process_count, cpu_percent, memory_bytes, rss_bytes, total}; every
+        figure counts the matching processes. Only processes on this machine
+        are seen."""
+        arguments: dict[str, object] = {}
+        if session is not None:
+            target = getattr(session, "id", session)
+            if not isinstance(target, str) or not target.strip():
+                raise TypeError(
+                    'session is "parent", a name, a session id, or an agent handle'
+                )
+            arguments["to"] = target.strip()
+        owners = cast(list, await host("agents.resources", arguments))
+        found = await _processes(owners)
+        needles = [text.lower() for text in (query, process) if text]
+        wanted = _directory(cwd)
+        sessions, matching = [], []
+        for owner in owners:
+            kept = [
+                p
+                for p in found.get(owner["id"], [])
+                if all(n in f"{p['name']}\n{p['command']}".lower() for n in needles)
+                and _in_directory(p["cwd"], cwd, wanted)
+            ]
+            if kept or session is not None:
+                sessions.append(albedo_resources.session_record(owner, kept))
+                matching += kept
+        total = {
+            "session_count": len(sessions),
+            **albedo_resources.totals(matching),
+        }
+        return nested_record(
+            {
+                "sessions": sessions,
+                "processes": matching,
+                **total,
+                "total": total,
+            }
+        )
+
+
+def _in_directory(actual: str, given: str | None, normalized: str) -> bool:
+    if not given:
+        return True
+    return (
+        actual == normalized
+        or actual.startswith(normalized.rstrip("/") + "/")
+        or given in actual
+    )
+
+
+resources = Resources()
 agents = Agents()
 
 
@@ -369,4 +470,9 @@ async def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = api.host
     agents.self = _agent(cast(dict, await host("agents.self", {})))
-    return {"agents": agents, "Agent": Agent, "AgentsError": api.HostError}
+    return {
+        "agents": agents,
+        "resources": resources,
+        "Agent": Agent,
+        "AgentsError": api.HostError,
+    }

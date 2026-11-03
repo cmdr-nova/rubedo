@@ -22,23 +22,25 @@ one = await other.messages(7, through=7)      # exactly row 7; limit/offset coun
 hits = await kid.search_messages("error")     # rows by seq, kind and preview
 older = await kid.search_messages("error", before_seq=7)  # also after_seq
 await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
+mine = await kid.resources()                  # its processes and their totals
+found = await resources.query("cargo", cwd="~/proj/albedo")   # across sessions
 ```
 
 - `running=False` means no active turn. A new child can be waiting for kernel
   preparation with an empty transcript; neither observation proves spawn failed.
   End the parent turn and wait for mail instead of cancelling on that snapshot.
-- spawn never returns the child's answer: the answer arrives later as `<mail>` and starts the parent's next turn. a child about to end its turn without answering is reminded once (a [hook](hooks.md)); one that still ends without answering forwards its last message, marked `unreviewed`.
+- spawn never returns the child's answer: the answer arrives later as `<mail>` and starts the parent's next turn. a child about to end its turn without answering is reminded once (a [hook](hooks.md)); one that still ends without answering forwards its last message, marked `unreviewed`. a child whose turn fails formats the error in plain words (`daemon/child_failure.gleam`: quota exhausted, rate limit, credential, timeout, provider unavailable, or a cleaned one-line error, followed by its last message if any); when an idle parent receives a failure letter it holds 400 ms so siblings failing together merge into one grouped `unreviewed` summary (`agents stopped together: N stopped due to ...`) instead of interrupting the parent one by one.
 - `verifier` is an optional shell command stored on the child's `session_family` row (up to 4096 characters). When set, normal `mail.submit` to the parent and `Stopping` while a reply is owed run the command in the child's workspace (in its own process group, 300 s timeout) and refuse with its exit status and output until it exits 0. To ask questions or clarify without completing, the child uses `await mail.request("parent", ...)`; to report an unavoidable blocker when the verifier fails, `await mail.submit("parent", ..., blocker=True)`. Mail to siblings or other sessions is unaffected.
 - names resolve inside the family (children, siblings, parent); anything else takes a session id.
 - any session may look up and read any other: `get`, `messages`, and `search_messages` resolve names and ids the way mail does, and closed agents stay readable. cancel and close work on your own children only. `cancel(tree=True)` and `cancel_all()` stop parents before their children, so a stopped agent cannot answer by spawning, and answer the sessions that were running; they never close or delete anything. the model cannot delete an agent; it asks the user.
-- `models()` names every entry's profile as `provider/model`, the caller's own
+- `models()` names every entry's profile as `provider/model` (a bare entry from an older daemon is prefixed with the caller's provider), the caller's own
   model first and its own profile's models included, so which profile a choice
   runs on is always visible. spawn and switch still accept a bare model id: it
   stays on the caller's profile when that lists it, else moves to the one other
   profile that does. A caller's list already at hand ([model
   lists](models.md#model-lists)) is read alone; one that must be fetched is
   asked together with every other profile's, so a lookup waits at most one
-  first fetch (8 s), and the caller's answer still decides before any other's.
+  first fetch (8 s), and the caller's answer still decides before any other's. A legacy session with no provider recorded resolves as the flat config's profile.
 - `switch(model)` accepts a bare model id or `provider/model`, like spawn, but
   refuses any id no profile lists. It returns `{model: "provider/model", pending:
   bool}`: idle sessions change now; a running request and its tools finish on the
@@ -54,6 +56,38 @@ await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
   forks and transcript reloads. Switch, cancel and close share the ownership rule
   (your own children or root peers).
 - limits: 3 deep and 12 open children per parent by default, set in the daemon's `subagents` settings section (`maxDepth`, `maxOpenChildren`; -1 for no limit; see [settings](settings.md#extension-settings)), and fixed at 1 MiB per letter and 1000 undelivered letters per session.
+
+## resources
+
+`await h.resources()` on any handle (including `agents.self`) answers what that
+session's processes use: `{session, name, cwd, process_count, cpu_percent,
+memory_bytes, rss_bytes, total, processes}`, where each process is `{pid, ppid,
+pgid, session, job_id, name, command, cwd, cpu_percent, rss_bytes,
+memory_bytes, elapsed_seconds}`. `resources.query(query="", process=None,
+cwd=None, session=None)` does the same across every session with a kernel:
+`query` and `process` keep processes whose name or command contains the text
+(case-insensitive), `cwd` those running in that directory or below (a relative
+or remote path matches as a substring), and `session` (`"parent"`, a name, an
+id or a handle) one session. It answers `{sessions, processes, session_count,
+process_count, cpu_percent, memory_bytes, rss_bytes, total}` counting the
+matches; without `session` only sessions with a match are listed.
+
+The daemon (`harness/extensions/agents/resources.gleam`, host call
+`agents.resources`) only says who owns what: each session's name and workspace
+plus the kernel pid and group and the job groups its kernel last reported
+(`kernel_links`, else a staging `kernel_stages` row). `priv/python/albedo_resources.py`
+reads the live table with `ps` and attributes a process to a session when it is
+in the group of one of its jobs (`job_id` set) or its kernel, or descends from
+one that is. Members that a process which left the job's group still parents
+(`albedo_proc.adopted`, e.g. ssh's ControlPersist proxy) belong to nobody.
+Jobs the calling kernel has just started are spawned and counted before
+sampling, so a `run()` on the previous line is visible. `memory_bytes` is the
+physical footprint on macOS and the resident set elsewhere; `cwd` is the
+process's own (`/proc` or libproc), else the session's.
+
+The sample is of the machine the calling kernel runs on. Sessions whose
+workspace is on another host are left without processes rather than matched
+against this machine's pids.
 
 ## root peers, roles, and snapshots
 

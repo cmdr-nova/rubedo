@@ -17,7 +17,7 @@ import albedo_cells as kernel  # noqa: E402
 from albedo_api import PythonApi  # noqa: E402
 
 # Plumbing the kernel or the remote relay calls; not part of the model's API.
-INTERNAL = {"run.Job.claim"}
+INTERNAL = {"run.Job.claim", "agents.Agents.spawn"}
 
 
 def model_text() -> str:
@@ -36,6 +36,8 @@ def namespace() -> dict[str, object]:
     loop = asyncio.new_event_loop()
 
     async def host(method, args):
+        if method == "agents.self":
+            return {"id": "s", "name": "root", "depth": 0}
         return [] if method in {"commands.list", "mcp.list"} else {}
 
     api = PythonApi(
@@ -57,6 +59,7 @@ def namespace() -> dict[str, object]:
     }
     for name in [
         "run",
+        "agents",
         "work",
         "paperclips",
         "files",

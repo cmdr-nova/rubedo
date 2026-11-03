@@ -85,6 +85,20 @@ except AgentsError as error:
     print('PEEK_MISSING', error)
 """
 
+RESOURCES = """job = run('sleep', '47')
+mine = await agents.self.resources()
+sleeper = [p for p in mine.processes if p.name == 'sleep']
+print('MINE', len(sleeper), sleeper[0].job_id == job.id, mine.session == agents.self.id)
+print('TOTAL', mine.process_count >= 2, mine.total.process_count == mine.process_count, mine.memory_bytes > 0)
+found = await resources.query('sleep 47')
+print('QUERY', [s.session for s in found.sessions] == [agents.self.id], found.process_count)
+here = await resources.query(process='SLEEP', cwd=sleeper[0].cwd, session=agents.self)
+print('CWD', here.process_count, here.sessions[0].session == agents.self.id)
+print('ELSEWHERE', (await resources.query('sleep', cwd='/nowhere')).session_count)
+await job.stop()
+print('GONE', len([p for p in (await agents.self.resources()).processes if p.name == 'sleep']))
+"""
+
 
 def wait_for(predicate, timeout=60):
     deadline = time.monotonic() + timeout
@@ -350,5 +364,32 @@ class AgentsPythonTests(unittest.TestCase):
                 except Exception:
                     print("DEBUG_OBSERVED:", json.dumps(observed(), indent=2))
                     raise
+        finally:
+            provider.close()
+
+    def test_resources_attribute_a_sessions_processes_to_its_jobs(self):
+        def script(request):
+            if request["messages"][-1].get("role") == "user":
+                return python(RESOURCES)
+            return text("ok")
+
+        provider = Provider(script)
+        try:
+            with Albedo(provider) as app:
+                session = app.session()
+                app.prompt(session, "look at your processes").close()
+                app.idle(session, timeout=60)
+                tool = " ".join(
+                    str(m.get("content", ""))
+                    for item in provider.requests
+                    for m in item["request"]["messages"]
+                    if m.get("role") == "tool"
+                )
+                self.assertIn("MINE 1 True True", tool)
+                self.assertIn("TOTAL True True True", tool)
+                self.assertRegex(tool, r"QUERY True [1-9]")
+                self.assertIn("CWD 1 True", tool)
+                self.assertIn("ELSEWHERE 0", tool)
+                self.assertIn("GONE 0", tool)
         finally:
             provider.close()
