@@ -63,13 +63,16 @@ class KernelLazyTests(unittest.TestCase):
         self.model_waiting = threading.Event()
         self.cells = {}
         self.follow = {}
+        self.call_id = None
 
         def script(request):
             last = request["input"][-1]
             prompt = prompt_of(request)
             if last.get("role") == "user" and not is_note(last):
                 if prompt in self.cells:
-                    return python(self.cells[prompt])
+                    reply = python(self.cells[prompt])
+                    reply.call_id = self.call_id
+                    return reply
                 if prompt.startswith("wait for the model"):
                     self.model_waiting.set()
                     self.model_gate.wait(60)
@@ -306,9 +309,24 @@ class KernelLazyTests(unittest.TestCase):
         session = app.session()
         place = app.workspace / "place"
         place.mkdir()
-        self.cells["work"] = f"import os\nanswer = 7\nos.chdir({str(place)!r})"
+        self.call_id = "fixture-" + "provider-state-" * 200
+        self.cells["work"] = (
+            f"import os\nanswer = 7\nos.chdir({str(place)!r})\n"
+            f"kept_cell = {session + '/' + self.call_id!r}\n"
+            "finished = run(sys.executable, '-c', \"print(123)\")\n"
+            "await finished\n"
+            "pending = run(sys.executable, '-c', \"import time; time.sleep(.3); print(456)\")\n"
+            "await pending\n"
+            "print('retained marker')"
+        )
         self.follow["work"] = [
-            (True, "import os\nprint('kept', answer, os.getcwd())"),
+            (
+                True,
+                "print('kept', answer, os.getcwd())\n"
+                "assert 'retained marker' in output.read(kept_cell)\n"
+                "assert finished is jobs[finished.id] and pending is jobs[pending.id]\n"
+                "assert '123' in finished.read() and '456' in pending.read()",
+            ),
             (False, "print('again', answer)"),
         ]
 
@@ -338,6 +356,47 @@ class KernelLazyTests(unittest.TestCase):
             outputs,
         )
         self.assertTrue(any("again 7" in output for output in outputs), outputs)
+        self.assertFalse(
+            any(is_note(item) for item in inputs(self.provider.requests[-1]))
+        )
+        self.assertFalse(
+            any(
+                "AssertionError" in output or "Traceback" in output
+                for output in outputs
+            ),
+            outputs,
+        )
+
+    def test_an_unsavable_value_keeps_the_kernel_during_model_and_idle_waits(self):
+        app = self.start()
+        session = app.session()
+        self.cells["keep a lock"] = (
+            "import threading\nlock = threading.Lock()\n"
+            "pid = os.getpid()\nprint('lock ready')"
+        )
+        self.follow["keep a lock"] = [
+            (True, "assert os.getpid() == pid\nassert lock.acquire(False)")
+        ]
+        app.prompt(session, "keep a lock").close()
+        self.assertTrue(self.model_waiting.wait(30))
+        state = app.home / "kernels" / f"{session}.state"
+        self.assertTrue(wait_until(state.exists))
+        self.model_gate.set()
+        app.idle(session)
+        # Idle sweeps must keep the same unsavable namespace too.
+        time.sleep(1)
+        self.cells["check lock"] = (
+            "assert os.getpid() == pid\nassert lock.locked()\nprint('lock kept')"
+        )
+        self.turn(app, session, "check lock")
+        request = inputs(self.provider.requests[-1])
+        self.assertFalse(any(is_note(item) for item in request), request)
+        self.assertTrue(
+            any("lock kept" in item.get("output", "") for item in request), request
+        )
+        self.assertFalse(
+            any("AssertionError" in item.get("output", "") for item in request), request
+        )
 
     # exclusive: boots an edited kernel bundle
     @exclusive

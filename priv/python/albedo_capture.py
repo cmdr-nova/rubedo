@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import struct
@@ -83,8 +84,10 @@ class Capture:
         self._copy: tuple[int, str] | None = None  # persist()'s file, at `seen` bytes
 
     def _new_spill_file(self) -> tuple[int, str]:
+        readable = re.sub(r"[^a-zA-Z0-9_.-]", "_", self.id)[:40]
+        digest = hashlib.sha256(self.id.encode()).hexdigest()[:16]
         return tempfile.mkstemp(
-            prefix=re.sub(r"[^\w.-]", "_", self.id) + "-", suffix=".txt", dir=SPILL_DIR
+            prefix=f"{readable}-{digest}-", suffix=".txt", dir=SPILL_DIR
         )
 
     def spills(self) -> bool:
@@ -219,7 +222,7 @@ class Capture:
 
     @classmethod
     def revive(cls, saved: dict[str, object]) -> Capture:
-        """A capture read from its spill file, holding no output in memory."""
+        """Read cell/job output from disk; rehydrate the writable native channel."""
         capture = cls(str(saved["id"]), str(saved["kind"]))
         capture.seen = int(cast(int, saved["seen"]))
         capture.spill = cast("str | None", saved["spill"])
@@ -227,6 +230,9 @@ class Capture:
         tail = saved.get("tail")
         if isinstance(tail, bytes):
             capture._tail = bytearray(tail)
+        if capture.kind == "native":
+            capture.data = bytearray(capture.read_bytes(0, min(capture.seen, RETAIN)))
+            capture.spill, capture.spilled = None, 0
         return capture
 
     @property

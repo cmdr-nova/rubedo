@@ -45,6 +45,7 @@ class Reply:
     tool_name: str = "python"
     timeout_ms: int | None = None
     tool_arguments: dict | None = None
+    call_id: str | None = None
     events: Iterable[dict] | None = None
 
 
@@ -191,7 +192,7 @@ class Provider:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
                 return
-            call_id = f"fixture-call-{index + 1}"
+            call_id = reply.call_id or f"fixture-call-{index + 1}"
             arguments = json.dumps(
                 reply.tool_arguments
                 if reply.tool_arguments is not None

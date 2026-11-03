@@ -24,20 +24,26 @@ fn sum_kb(candidates: List(Candidate)) -> Int {
 /// Kernels to release, in the order to release them: those idle past the limit,
 /// then, while the pool is still over budget, the ones unattended longest.
 pub fn victims(candidates: List(Candidate), limits: Limits) -> List(Candidate) {
-  // A limit shorter than the detachment grace must still be honourable.
-  let grace = int.min(limits.detached_ms, limits.idle_ms)
   let #(expired, resident) =
-    candidates
-    |> list.filter(fn(one) {
-      !one.running && one.jobs == 0 && one.idle_ms >= grace
-    })
+    releasable(candidates, limits)
     |> list.partition(fn(one) { one.idle_ms >= limits.idle_ms })
   let over = sum_kb(candidates) - sum_kb(expired) - limits.budget_kb
-  let crowded =
-    resident
-    |> list.sort(fn(a, b) { int.compare(b.idle_ms, a.idle_ms) })
-    |> trim(over)
-  list.append(expired, crowded)
+  list.append(expired, trim(resident, over))
+}
+
+/// The kernels nobody waits on, unattended longest first: not running, no
+/// live job, and detached past the grace.
+pub fn releasable(
+  candidates: List(Candidate),
+  limits: Limits,
+) -> List(Candidate) {
+  // A limit shorter than the detachment grace must still be honourable.
+  let grace = int.min(limits.detached_ms, limits.idle_ms)
+  candidates
+  |> list.filter(fn(one) {
+    !one.running && one.jobs == 0 && one.idle_ms >= grace
+  })
+  |> list.sort(fn(a, b) { int.compare(b.idle_ms, a.idle_ms) })
 }
 
 fn trim(candidates: List(Candidate), over: Int) -> List(Candidate) {

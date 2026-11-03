@@ -159,6 +159,17 @@ class OutputCapture(Protocol):
 
 
 SaveState = Callable[[str], object]
+
+
+class PartialSave(Exception):
+    """Raised by a state hook that kept `state` but could not keep the parts
+    `lost` names, so a restore brings back the rest and reports the loss."""
+
+    def __init__(self, state: object, lost: list[str]) -> None:
+        super().__init__(", ".join(lost))
+        self.state, self.lost = state, lost
+
+
 RestoreState = Callable[[object, Mapping[str, OutputCapture]], None]
 
 

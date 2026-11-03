@@ -1031,7 +1031,7 @@ def save_kernel(path: str) -> dict[str, object]:
     archives: list[dict[str, object]] = []
     lost: list[str] = []
     for capture in ARCHIVES.values():
-        if capture.kind in ("cell", "job"):
+        if capture.kind in ("cell", "job", "native"):
             saved = capture.persist()
             if saved is None:
                 lost.append(capture.id)
@@ -1041,6 +1041,9 @@ def save_kernel(path: str) -> dict[str, object]:
     for name, (save, _) in STATE_HOOKS.items():
         try:
             plugins[name] = save(path)
+        except albedo_api.PartialSave as partial:
+            plugins[name] = partial.state
+            lost.extend(f"{name}: {part}" for part in partial.lost)
         except Exception as error:
             # Lost like before it could be saved; the reason reaches the daemon.
             lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
@@ -1051,17 +1054,25 @@ def restore_kernel(saved: object) -> list[str]:
     """Revive retained output and the plugins' state; returns what was lost:
     output the save could not keep or whose file is gone, and plugin state
     that would not save or restore."""
+    global NATIVE
     if not isinstance(saved, dict):
         return []
     lost = list(cast(list[str], saved.get("lost", [])))
     captures: dict[str, Capture] = {}
     for entry in cast(list[dict[str, object]], saved.get("archives", [])):
-        capture = Capture.revive(entry)
-        if capture.spill is not None and not os.path.exists(capture.spill):
-            lost.append(capture.id)
+        try:
+            capture = Capture.revive(entry)
+            if capture.spill is not None and not os.path.exists(capture.spill):
+                raise FileNotFoundError(capture.spill)
+        except OSError:
+            lost.append(str(entry["id"]))
             continue
         captures[capture.id] = capture
-        if capture.id not in ARCHIVES:
+        if capture.kind == "native":
+            with NATIVE_LOCK:
+                NATIVE = capture
+                remember(capture)
+        elif capture.id not in ARCHIVES:
             remember(capture)
     plugins = cast(dict[str, object], saved.get("plugins", {}))
     for name, (_, restore) in STATE_HOOKS.items():
@@ -1080,9 +1091,9 @@ def snapshot(path: str) -> dict[str, object]:
     if SAVED is not None and SAVED[:2] == (path, CHANGES) and file_id(path) == SAVED[2]:
         return SAVED[3]
     changes = CHANGES
-    state = albedo_state.save_state(
-        path, NAMESPACE, DEFINITIONS, INJECTED, save_kernel(path)
-    )
+    kernel = save_kernel(path)
+    state = albedo_state.save_state(path, NAMESPACE, DEFINITIONS, INJECTED, kernel)
+    state["output_lost"] = kernel["lost"]
     written = file_id(path)
     SAVED = (
         None if "error" in state or written is None else (path, changes, written, state)

@@ -550,20 +550,24 @@ not written to namespace snapshots. Returning the environment to its original
 values permits release again. Eligibility is published with cell counts before
 results and refreshed once a second while the event loop can run.
 
-Release keeps what the kernel retained. At save, every retained cell and
-job output is described by a spill file under `$ALBEDO_HOME/output` (bytes
+Release keeps what the kernel retained. At save, every retained cell, job,
+and native output channel is described by a spill file under `$ALBEDO_HOME/output` (bytes
 held only in memory are copied there first, and the capture itself is left
 alone, so a save while work runs does not stop its spill), with the tail
 the file lacks kept in the index; the run plugin saves its finished-job book
 (ids, commands, exit codes, durations, start times) through `on_state`. Both
 go into the saved state, and a restore revives them before the namespace, so
 `output.read`, a job handle's `read`/`tail`/`head`, and `jobs` answer as
-before, from disk, holding no output in memory. Retention rules stay the
+before, from disk, holding no cell/job output in memory. The writable native
+channel reloads its bounded prefix and tail so later writes append. Retention rules stay the
 kernel's: 16 cells, 64 jobs, 16 MiB spills, 14 days. The restore result's
 `output_lost` names every retained channel that did not come back (output
 the save could not copy, a spill file gone since, plugin state that failed to
 save or restore); empty means nothing was lost, and it is absent for a state
-saved before this existed.
+saved before this existed. A state hook that kept only part of its state
+raises `albedo_api.PartialSave(state, lost)`: the kept part is saved and
+restored, and only the named parts count as lost (the job book does this for
+a job it cannot save, and restores every job whose output is still on disk).
 
 The run plugin also writes `<state>.jobs.json` atomically beside the state:
 the finished jobs as the job book lists them, plus each one's spill path and
@@ -574,9 +578,17 @@ kernel; with a kernel attached they ask the kernel as before.
 job (`test/harness/saved_job_window_test.py` pages one file through both).
 The file is deleted with the state.
 
-A lossless namespace restore gives the model a short note that the namespace
-was restored and source definitions re-run. Missed values or ended work retain
-the detailed loss notice.
+A lossless restore is silent, during a model wait or between turns. Automatic
+releases keep the kernel if variables, retained output, or plugin state cannot
+be saved. Live jobs keep it until they finish; the next save includes their
+finished handles and output. Spill filenames use a bounded readable prefix and
+an ID hash, so provider tool-call IDs never become filesystem component limits;
+old spill paths still restore unchanged.
+
+Only actual restore losses produce a model note and a daemon log entry: missed
+variables with their reasons, retained output channels or plugin state, and jobs
+or cells ended by the restart. Old states without output-loss accounting do not
+by themselves imply a loss. A forced release or crash can still lose values.
 
 ## handshake
 
@@ -701,7 +713,7 @@ The runtime keeps a bounded pool of fresh local Python processes, but only while
 
 The Python owner checks the source bundle before adoption. A stale spare stops before a cold replacement starts. Explicit reloads and upgrades retire ready spares and invalidate in-flight warmups. Failed cleanup retains its resource in the bounded pool accounting. Warmup failures retry after one second and mark the pool unhealthy until the retry. Shutdown drains admitted workers, stops all remaining spares, then closes the ledger. A spare also monitors the runtime actor and stops when that owner dies; spares never survive a daemon restart.
 
-Kernels stay resident while their session uses them. A resting session releases its kernel once two minutes pass without a turn, cell or job, whether or not a client is watching it (`idle_release_ms` in session.gleam; each turn end or job ending restarts the wait, and a kernel swap or boot under way when the wait ends defers it a second at a time), and a long model wait releases a waiting turn's kernel (runtime.md). The kernel memory budget (`ALBEDO_KERNEL_BUDGET_MB`, default a tenth of physical memory, at most 256 MiB; `0` releases every idle kernel) is a cap on top. Each maintenance sweep adds up the live kernels' resident sets; near or over nine tenths of the budget it marks the daemon pressed (`albedo_daemon:kernel_pressure/0`, read without a call; between sweeps live kernels times the last average count too), releases idle kernels past the 30 s detached grace (or the idle limit, if shorter) and then the least recently used ones until the sum is back under, and while pressed a completed turn releases its kernel at once. The sum includes reattached kernels no session has loaded. A release saves the namespace, rechecks that the session is resting and has no live cell or job, and keeps a kernel whose snapshot failed or whose live work is unknown. A kernel whose snapshot reports unsaved names (a generator, a value over the cap) is kept too, by the resting release, the sweep's idle release, its release of a reattached kernel no session has loaded, and an unload (`session_namespace.may_release`); it counts against the budget, and a pressed sweep releases it anyway, as does any sweep once its session has idled a day (`kept_ms` in registry.gleam, through the shared clock); the restore then tells the model which names were not restored. Closing an agent also releases it. A kept kernel that runs nothing writes nothing: its snapshot answers with the last one (robot-docs/kernel-state.md). Release does not wait for a ready spare, so a drained pool costs the next open a cold boot (about 147 ms more on macOS). A test shortens the idle wait with `ALBEDO_TEST_TIME_SCALE`; one that needs a kernel to stay holds it the way a person would, with a running cell or a live job.
+Kernels stay resident while their session uses them. A resting session releases its kernel once two minutes pass without a turn, cell or job, whether or not a client is watching it (`idle_release_ms` in session.gleam; each turn end or job ending restarts the wait, and a kernel swap or boot under way when the wait ends defers it a second at a time), and a long model wait releases a waiting turn's kernel (runtime.md). The kernel memory budget (`ALBEDO_KERNEL_BUDGET_MB`, default a tenth of physical memory, at most 256 MiB; `0` releases every idle kernel) is a cap on top. Each maintenance sweep adds up the live kernels' resident sets; near or over nine tenths of the budget it marks the daemon pressed (`albedo_daemon:kernel_pressure/0`, read without a call; between sweeps live kernels times the last average count too), releases idle kernels past the 30 s detached grace (or the idle limit, if shorter) and then the least recently used ones until the sum is back under, and while pressed a completed turn releases its kernel at once. The sum includes reattached kernels no session has loaded. A release saves the namespace, rechecks that the session is resting and has no live cell or job, and keeps a kernel whose snapshot failed or whose live work is unknown. A kernel whose snapshot reports unsaved names (a generator, a value over the cap) is kept too, by the resting release, the sweep's idle release, its release of a reattached kernel no session has loaded, and an unload (`session_namespace.may_release`); it counts against the budget and stays until a person releases it. Only a sweep whose pool is still over the budget once every kernel that saves whole has gone releases one at a loss (`relieve` in maintenance.gleam): the longest unattended first, one at a time until the pool is back under. The daemon log names the session, and its next restore tells the model what was lost. Closing an agent also releases it. A kept kernel that runs nothing writes nothing: its snapshot answers with the last one (robot-docs/kernel-state.md). Release does not wait for a ready spare, so a drained pool costs the next open a cold boot (about 147 ms more on macOS). A test shortens the idle wait with `ALBEDO_TEST_TIME_SCALE`; one that needs a kernel to stay holds it the way a person would, with a running cell or a live job.
 
 ## drops
 

@@ -13,6 +13,7 @@ import albedo/text_scalars
 import gleam/bool
 import gleam/erlang/process
 import gleam/int
+import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -255,6 +256,7 @@ pub fn may_release(
   case saved, automatic {
     Error(_), _ -> False
     Ok(python.Saved(missed: [_, ..], ..)), True -> False
+    Ok(python.Saved(output_lost: Some([_, ..]), ..)), True -> False
     Ok(_), _ -> True
   }
 }
@@ -277,17 +279,15 @@ fn largest(saved: python.Saved) -> String {
 }
 
 fn missed_names(missed: List(#(String, String))) -> String {
-  list.take(missed, 20)
-  |> list.map(fn(entry) { entry.0 <> " (" <> entry.1 <> ")" })
+  list.map(missed, fn(entry) { entry.0 <> " (" <> entry.1 <> ")" })
   |> string.join(", ")
 }
 
 /// What the model is told when a saved namespace came back, or nothing. A
 /// restore is lossless when no variable was missed, no job or cell ended, every
 /// definition re-ran, and the kernel reports no retained output or job book
-/// lost; it says nothing then. A state saved before the kernel reported that
-/// is not known lossless. Library-internal module state is not detectable and
-/// does not count.
+/// lost; it says nothing then. Old states without output accounting do not
+/// imply a loss. Library-internal module state is not detectable.
 fn restored_notice(
   saved: python.Saved,
   jobs: List(String),
@@ -295,7 +295,11 @@ fn restored_notice(
 ) -> Option(String) {
   case lossless(saved, jobs, cells) {
     True -> None
-    False -> Some(detailed_restored_notice(saved, jobs, cells))
+    False -> {
+      let notice = detailed_restored_notice(saved, jobs, cells)
+      io.println(notice)
+      Some(notice)
+    }
   }
 }
 
@@ -307,7 +311,7 @@ fn lossless(
   cells: List(#(String, String)),
 ) -> Bool {
   case saved.missed, jobs, cells, saved.output_lost {
-    [], [], [], Some([]) -> True
+    [], [], [], Some([]) | [], [], [], None -> True
     _, _, _, _ -> False
   }
 }
@@ -332,7 +336,13 @@ fn detailed_restored_notice(
     [] -> ""
     _ -> ". Largest saved variables: " <> largest(saved)
   }
-  <> ". Other imports and definitions from earlier cells are gone."
+  <> case saved.output_lost {
+    Some([_, ..] as lost) ->
+      ". Retained output or plugin state not restored: "
+      <> string.join(lost, ", ")
+    _ -> ""
+  }
+  <> "."
   <> ended_clauses(jobs, cells, "the restart")
   <> "</system-note>"
 }

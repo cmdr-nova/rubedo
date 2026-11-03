@@ -27,7 +27,6 @@ pub type Sweep {
     unload_ms: Int,
     budget_kb: Int,
     detached_ms: Int,
-    kept_ms: Int,
     state_expiry_seconds: Int,
     expire_states: Bool,
     now_seconds: Int,
@@ -100,19 +99,21 @@ fn release_idle(
       )
     })
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
-  // Kernels no actor has loaded count against the budget too: they are
-  // released in `release_unowned`, but only pressure bounds the ones kept
-  // there for names their save missed.
+  let sessions =
+    list.filter_map(reports, fn(entry) {
+      option.to_result(entry.2.kernel, Nil)
+      |> result.map(fn(pid) { #(pid, entry.0) })
+    })
+  // Kernels no actor has loaded count against the budget too.
+  // `release_unowned` keeps their namespaces under the same save rules.
   let unowned_kb =
     list.fold(unowned_pids, 0, fn(sum, pid) {
       sum + { list.key_find(usage, pid) |> result.unwrap(0) }
     })
   let total_kb =
     list.fold(candidates, unowned_kb, fn(sum, one) { sum + one.kilobytes })
-  // Near the budget, a kernel goes when its turn ends or its model wait runs
-  // long, and idle ones past the detachment grace go here, even when their
-  // save misses names; under it, only the idle limit releases one, and keeps
-  // a kernel whose save missed names until it has idled past `kept_ms`.
+  // Pressure shortens the idle grace. Only a pool still over the budget once
+  // every kernel that saves whole has gone releases one at a loss.
   let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
   set_kernel_pressure(pressed)
   case list.length(candidates) + list.length(unowned_pids) {
@@ -123,23 +124,43 @@ fn release_idle(
     True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
   }
-  reaper.victims(
-    candidates,
-    reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms),
-  )
-  |> list.each(fn(victim) {
+  let limits = reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms)
+  let release = fn(victim: reaper.Candidate, automatic: Bool) {
     case list.key_find(workers, victim.pid) {
-      Ok(worker) -> {
-        let _ =
-          actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
-            _,
-            automatic: !pressed && victim.idle_ms < sweep.kept_ms,
-          ))
-        Nil
-      }
-      Error(_) -> Nil
+      Ok(worker) ->
+        actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
+          _,
+          automatic:,
+        ))
+        == Ok(True)
+      Error(_) -> False
     }
-  })
+  }
+  let victims = reaper.victims(candidates, limits)
+  let kept = list.filter(victims, fn(victim) { !release(victim, True) })
+  let over = total_kb - sum_kb(victims) + sum_kb(kept) - sweep.budget_kb
+  // Kernels the budget rule did not pick go next, whole, while it is still
+  // over; then the ones that cannot save whole, the longest unattended first.
+  let untried =
+    reaper.releasable(candidates, limits)
+    |> list.filter(fn(one) { !list.contains(victims, one) })
+  let #(over, refused) = relieve(untried, over, release(_, True))
+  let _ =
+    list.append(kept, refused)
+    |> list.sort(fn(a, b) { int.compare(b.idle_ms, a.idle_ms) })
+    |> relieve(over, fn(victim) {
+      let released = release(victim, False)
+      case released, list.key_find(sessions, victim.pid) {
+        True, Ok(id) ->
+          io.println(
+            "kernel budget: released session "
+            <> id
+            <> "'s kernel with state it could not save; its next restore names what was lost",
+          )
+        _, _ -> Nil
+      }
+      released
+    })
   list.each(reports, fn(entry) {
     let report = entry.2
     case
@@ -159,6 +180,31 @@ fn release_idle(
       False -> Nil
     }
   })
+}
+
+/// Releases `order` one kernel at a time while `over` (kilobytes past the
+/// budget) stays positive; answers what is still over and the kernels that
+/// would not go.
+fn relieve(
+  order: List(reaper.Candidate),
+  over: Int,
+  release: fn(reaper.Candidate) -> Bool,
+) -> #(Int, List(reaper.Candidate)) {
+  case order {
+    [victim, ..rest] if over > 0 ->
+      case release(victim) {
+        True -> relieve(rest, over - victim.kilobytes, release)
+        False -> {
+          let #(over, refused) = relieve(rest, over, release)
+          #(over, [victim, ..refused])
+        }
+      }
+    _ -> #(over, [])
+  }
+}
+
+fn sum_kb(candidates: List(reaper.Candidate)) -> Int {
+  list.fold(candidates, 0, fn(sum, one) { sum + one.kilobytes })
 }
 
 /// Stop sessions whose last turn is older than the unload limit: their
@@ -190,8 +236,7 @@ fn unload_quiet(
 
 /// Save and stop kernels no session actor is loaded for, once their session's
 /// last turn is older than the idle limit and no job or cell runs in them,
-/// keeping one whose save missed names unless the daemon is pressed or it has
-/// idled past `kept_ms`, as the sweep does for loaded sessions.
+/// keeping one whose save missed names or retained output, as for loaded sessions.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(
@@ -215,8 +260,7 @@ fn release_unowned(
     {
       True -> {
         let saved = session_namespace.save_state(sweep.home, id, kernel)
-        let automatic = !pressed && idle < sweep.kept_ms
-        case session_namespace.may_release(saved, automatic:) {
+        case session_namespace.may_release(saved, automatic: True) {
           True -> runtime.forget_session(sweep.host, id)
           False -> Nil
         }

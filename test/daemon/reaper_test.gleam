@@ -34,6 +34,20 @@ pub fn a_pool_over_budget_loses_the_longest_unattended_first_test() -> Nil {
   victims |> pids |> should.equal([2, 3])
 }
 
+pub fn releasable_kernels_come_longest_unattended_first_test() -> Nil {
+  [
+    Candidate(1, 31_000, False, 0, 600),
+    Candidate(2, 600_000, True, 0, 600),
+    Candidate(3, 90_000, False, 0, 600),
+    Candidate(4, 10_000, False, 0, 600),
+    Candidate(5, 45_000, False, 1, 600),
+  ]
+  |> reaper.releasable(limits)
+  |> pids
+  // running (2), holding a job (5) or attached within the grace (4) stay out.
+  |> should.equal([3, 1])
+}
+
 pub fn memory_freed_by_the_idle_rule_counts_against_the_budget_test() -> Nil {
   let victims =
     [Candidate(1, 120_000, False, 0, 900), Candidate(2, 31_000, False, 0, 600)]

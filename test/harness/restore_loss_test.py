@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+import albedo_api  # noqa: E402
 import albedo_capture  # noqa: E402
 import albedo_cells  # noqa: E402
 import albedo_state  # noqa: E402
@@ -46,9 +47,56 @@ class RestoreLossTest(unittest.TestCase):
         self.assertEqual(self.restore()["output_lost"], [])
         self.assertEqual(albedo_cells.retained("cell-1").read(0, 100), "kept output\n")
 
+    def test_long_provider_ids_keep_output_across_repeated_restores(self):
+        id = "cell/" + "🦊provider/state" * 300
+        capture = albedo_capture.Capture(id, "cell")
+        capture.write("long-id output\n")
+        albedo_cells.remember(capture)
+        for _ in range(2):
+            kernel = albedo_cells.save_kernel(self.path)
+            self.assertEqual(kernel["lost"], [])
+            albedo_state.save_state(self.path, {}, {}, set(), kernel)
+            albedo_cells.ARCHIVES.clear()
+            self.assertEqual(self.restore()["output_lost"], [])
+            revived = albedo_cells.retained(id)
+            self.assertEqual(revived.read(0, 100), "long-id output\n")
+            assert revived.spill is not None
+            self.assertLess(len(os.path.basename(revived.spill).encode()), 100)
+
+    def test_native_output_survives_and_accepts_later_writes(self):
+        previous = albedo_cells.NATIVE
+        self.addCleanup(setattr, albedo_cells, "NATIVE", previous)
+        capture = albedo_capture.Capture("native", "native")
+        capture.write("before\n")
+        albedo_cells.remember(capture)
+        albedo_state.save_state(
+            self.path, {}, {}, set(), albedo_cells.save_kernel(self.path)
+        )
+        albedo_cells.ARCHIVES.clear()
+        self.assertEqual(self.restore()["output_lost"], [])
+        albedo_cells.NATIVE.write("after\n")
+        self.assertEqual(albedo_cells.retained("native").read(), "before\nafter\n")
+
     def test_a_vanished_spill_file_is_named(self):
         os.unlink(self.spill)
         self.assertEqual(self.restore()["output_lost"], ["cell-1"])
+
+    def test_a_partial_plugin_save_keeps_the_rest_and_names_the_loss(self):
+        restored: list[object] = []
+
+        def save(path: str) -> object:
+            raise albedo_api.PartialSave(["job a"], ["job b"])
+
+        albedo_cells.STATE_HOOKS["book"] = (
+            save,
+            lambda state, _: restored.append(state),
+        )
+        self.addCleanup(albedo_cells.STATE_HOOKS.pop, "book")
+        albedo_state.save_state(
+            self.path, {}, {}, set(), albedo_cells.save_kernel(self.path)
+        )
+        self.assertEqual(self.restore()["output_lost"], ["book: job b"])
+        self.assertEqual(restored, [["job a"]])
 
 
 if __name__ == "__main__":

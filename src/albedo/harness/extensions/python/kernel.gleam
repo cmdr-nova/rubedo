@@ -257,7 +257,7 @@ pub type Saved {
     defs: List(String),
     largest: List(#(String, Int)),
     /// Retained cell output and job book that did not come back; `None` for a
-    /// state saved before the kernel reported it, which is not known lossless.
+    /// state saved before the kernel reported it.
     output_lost: Option(List(String)),
   )
 }

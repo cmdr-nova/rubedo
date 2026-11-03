@@ -20,6 +20,9 @@ Pickled state is capped at 64 MiB total and 8 MiB per variable. The per-variable
 
 - `defs`: names saved or restored by definition replay; these also occur in `saved`/`restored`.
 - `largest`: up to five saved variables, biggest first, as `{"name": str, "bytes": int}`, only entries at least 64 KiB.
+- `output_lost`: retained output channels or plugin state that could not be saved or restored. A snapshot reports this before the daemon decides whether to release the kernel.
+
+A resting release keeps ordinary variables, source definitions, retained cell and job output, and the finished-job book. An automatic release refuses a snapshot that missed variables or output/plugin state; running cells and jobs also keep the kernel. A complete restore is silent. Only actual loss produces a model note and daemon log entry naming the missed variables and reasons, output channels, plugin failures, or ended work. Older state files without output accounting do not imply a loss.
 
 State files without `definitions` continue to load.
 

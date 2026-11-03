@@ -30,6 +30,7 @@ from albedo_api import (
     Host,
     PythonApi,
     OutputCapture,
+    PartialSave,
     Send,
     Text,
     check_timeout,
@@ -838,7 +839,13 @@ def trim_retained() -> None:
 def save_jobs(path: str) -> list[dict[str, object]]:
     """The finished jobs, oldest first, and beside the state at `path` the
     listing the daemon serves while no kernel is attached (robot-docs/kernel.md)."""
-    book = [saved for job in retained.values() for saved in [job._saved()] if saved]
+    book, unsaved = [], []
+    for job in retained.values():
+        saved = job._saved()
+        if saved is None:
+            unsaved.append(f"job {job.id}")
+        else:
+            book.append(saved)
     listing = []
     for saved in book:
         if not saved["traced"]:
@@ -871,19 +878,28 @@ def save_jobs(path: str) -> list[dict[str, object]]:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
         raise
+    if unsaved:
+        raise PartialSave(book, unsaved)
     return book
 
 
 def restore_jobs(book: object, captures: Mapping[str, OutputCapture]) -> None:
+    missing = []
     for saved in cast(list[dict[str, object]], book):
         id = cast(str, saved["id"])
         if id in jobs:
             continue
         output = cast(dict[str, object], saved["output"])
         capture = captures.get(id) or albedo_capture.Capture.revive(output)
+        spill = output.get("spill")
+        if isinstance(spill, str) and not os.path.exists(spill):
+            missing.append(id)
+            continue
         job = Job._restored(saved, capture)
         jobs[id] = retained[id] = job
     trim_retained()
+    if missing:
+        raise OSError(f"retained output missing for jobs {', '.join(missing)}")
 
 
 def job_record(job: Job) -> dict[str, object]:

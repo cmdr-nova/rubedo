@@ -64,10 +64,6 @@ pub type Config {
 /// Minimum idle time before reclaiming detached session memory.
 const detached_ms = 30_000
 
-/// How long an idle kernel kept for names its save missed waits before the
-/// sweep releases it anyway, losing them.
-const kept_ms = 86_400_000
-
 /// Examine idleness often enough to honour the limits, never more than once a minute.
 fn sweep_interval(config: Config) -> Int {
   int.clamp(int.min(config.idle_ms, config.unload_ms) / 4, 250, 60_000)
@@ -395,7 +391,6 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
               unload_ms: config.unload_ms,
               budget_kb: config.budget_kb,
               detached_ms: detached_ms,
-              kept_ms: clock.delay_ms(kept_ms),
               state_expiry_seconds: config.state_expiry_seconds,
               expire_states: should_expire,
               now_seconds: now,
