@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import albedo_memory
 import albedo_proc
 
-PS = "/bin/ps"
+PS = "ps"
 DARWIN_VNODE_PATH_INFO = 9
 DARWIN_VNODE_PATH_INFO_SIZE = 2352
 DARWIN_CWD_OFFSET = 152  # past the vnode_info that opens pvi_cdir

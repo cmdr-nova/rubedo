@@ -43,8 +43,8 @@ class Listing(Provider):
     def _get(owner, self):
         owner.asked += 1
         time.sleep(owner.delay)
-        super()._get(self)
         owner.answered_at = time.monotonic()
+        super()._get(self)
 
 
 class StalledEndpointsTests(unittest.TestCase):
@@ -140,7 +140,7 @@ class StalledEndpointsTests(unittest.TestCase):
 
     def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self):
         parent = self.app.session()
-        self.parent.delay = 6
+        self.parent.delay = 3
         began = time.monotonic()
         made = self.spawn(parent, "scout")
         elapsed = time.monotonic() - began
