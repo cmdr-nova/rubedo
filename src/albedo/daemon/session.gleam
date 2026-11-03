@@ -2511,9 +2511,9 @@ fn handle(
               releasing: None,
               context: session_state.unprepared(),
             )
-              |> session_state.emit(view.note(
-                "daemon",
-                session_namespace.released_text(saved, "nothing was attached"),
+              |> session_namespace.noted(session_namespace.released_text(
+                saved,
+                "nothing was attached",
               )),
             reply,
             True,

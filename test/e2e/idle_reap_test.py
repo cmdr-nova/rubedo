@@ -1,4 +1,5 @@
-"""Idle kernel reaping persists Python state and explains restoration to the model."""
+"""Idle kernel reaping persists Python state, and only a restore that lost
+something is told to the model or shown on the stream."""
 
 import sqlite3
 import subprocess
@@ -110,7 +111,7 @@ class IdleReapTests(unittest.TestCase):
         self.app.idle(session)
 
     @exclusive
-    def test_idle_kernel_reaps_and_restores_variables_with_notices(self):
+    def test_idle_kernel_reaps_and_restores_variables_quietly(self):
         app = self.app
         existing = set(kernels(app.home))
         session = app.session()
@@ -129,9 +130,6 @@ class IdleReapTests(unittest.TestCase):
         self.assertEqual(
             set(kernels(app.home)) - existing, set(), "idle kernel outlived its limit"
         )
-        notes = notes_for(app, session, cursor)
-        self.assertIn("released", notes[-1])
-        self.assertIn("2 variables saved to disk", notes[-1])
         self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
 
         self.turn(session, "recall them")
@@ -144,10 +142,10 @@ class IdleReapTests(unittest.TestCase):
                 for item in self.provider.requests[-1]["request"]["input"]
             )
         )
+        # Nor the stream: a release that saved everything and the restore
+        # that brought it back are routine between turns.
         notes = notes_for(app, session, cursor)
-        self.assertTrue(
-            any("restored 2 variables from disk" in note for note in notes), notes
-        )
+        self.assertFalse(any("python kernel" in note for note in notes), notes)
 
     def test_idle_kernel_restores_path_imports_modules_and_job_handles(self):
         app = self.app
@@ -300,9 +298,13 @@ class IdleReapTests(unittest.TestCase):
         # Nothing ran, so the releasing save wrote nothing either.
         self.assertEqual(identity(saved), before)
         self.app.restart(prepare=lambda a: a.env.update(ALBEDO_TEST_TIME_SCALE="1"))
+        cursor = self.app.stream_page(session)
         self.turn(session, "advance the generator")
         prompt = latest_user(self.provider.requests[-1]["request"])
         self.assertIn("These were not restored: pending", prompt)
+        # A restore that lost something still says so on the stream.
+        notes = notes_for(self.app, session, cursor)
+        self.assertTrue(any("1 could not be read" in note for note in notes), notes)
 
     def test_blocked_sweep_admits_one_worker_and_continues_after_owner_death(self):
         app = self.app

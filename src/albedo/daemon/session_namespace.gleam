@@ -10,6 +10,7 @@ import albedo/harness/runtime/state as runtime_state
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/text_scalars
+import gleam/bool
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -292,9 +293,22 @@ fn restored_notice(
   jobs: List(String),
   cells: List(#(String, String)),
 ) -> Option(String) {
+  case lossless(saved, jobs, cells) {
+    True -> None
+    False -> Some(detailed_restored_notice(saved, jobs, cells))
+  }
+}
+
+/// Whether a restore brought everything back: every variable read, nothing
+/// the old kernel ran ended, and its retained output known to have survived.
+fn lossless(
+  saved: python.Saved,
+  jobs: List(String),
+  cells: List(#(String, String)),
+) -> Bool {
   case saved.missed, jobs, cells, saved.output_lost {
-    [], [], [], Some([]) -> None
-    _, _, _, _ -> Some(detailed_restored_notice(saved, jobs, cells))
+    [], [], [], Some([]) -> True
+    _, _, _, _ -> False
   }
 }
 
@@ -398,40 +412,49 @@ fn lost_notice_for(
   }
 }
 
-pub fn restored_text(
+/// The stream note for a restore, only when it lost something: a kernel
+/// coming back whole between turns is routine, and a note each time is noise.
+fn restored_text(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
-) -> String {
-  "python kernel restarted; restored "
-  <> int.to_string(list.length(saved.names))
-  <> " variables from disk"
-  <> case saved.missed {
-    [] -> ""
-    missed -> ", " <> int.to_string(list.length(missed)) <> " could not be read"
-  }
-  <> ended_counts(jobs, cells)
+) -> Option(String) {
+  use <- bool.guard(lossless(saved, jobs, cells), None)
+  Some(
+    "python kernel restarted; restored "
+    <> int.to_string(list.length(saved.names))
+    <> " variables from disk"
+    <> case saved.missed {
+      [] -> ""
+      missed ->
+        ", " <> int.to_string(list.length(missed)) <> " could not be read"
+    }
+    <> ended_counts(jobs, cells),
+  )
 }
 
+/// The stream note for a release, only when the save left something out:
+/// one that saved every variable is routine, like the restore after it.
 pub fn released_text(
   saved: Result(python.Saved, String),
   reason: String,
-) -> String {
+) -> Option(String) {
   let prefix = "python kernel released: " <> reason <> "; "
   case saved {
-    Ok(python.Saved([_, ..] as names, missed, engine, _defs, _largest, _lost)) ->
-      prefix
-      <> int.to_string(list.length(names))
-      <> " variables saved to disk"
-      <> case missed, engine {
-        [], _ -> ""
-        _, "pickle" ->
-          ", "
-          <> int.to_string(list.length(missed))
-          <> " skipped (source definitions are restored when available)"
-        _, _ -> ", " <> int.to_string(list.length(missed)) <> " skipped"
-      }
-    _ -> prefix <> "variables are gone, the transcript is intact"
+    Ok(python.Saved(missed: [], ..)) -> None
+    Ok(python.Saved(names, missed, engine, ..)) ->
+      Some(
+        prefix
+        <> int.to_string(list.length(names))
+        <> " variables saved to disk, "
+        <> int.to_string(list.length(missed))
+        <> case engine {
+          "pickle" ->
+            " skipped (source definitions are restored when available)"
+          _ -> " skipped"
+        },
+      )
+    Error(_) -> Some(prefix <> "variables are gone, the transcript is intact")
   }
 }
 
@@ -460,10 +483,21 @@ fn adopted(
   state: session_state.State(message),
   kernel: runtime.Session,
   notice: Option(String),
-  text: String,
+  text: Option(String),
 ) -> session_state.State(message) {
   session_state.State(..state, kernel: Some(kernel), notice: notice)
-  |> session_state.emit(view.note("daemon", text))
+  |> noted(text)
+}
+
+/// `state` with the kernel note shown on the stream, when there is one.
+pub fn noted(
+  state: session_state.State(message),
+  text: Option(String),
+) -> session_state.State(message) {
+  case text {
+    Some(text) -> session_state.emit(state, view.note("daemon", text))
+    None -> state
+  }
 }
 
 /// Take a kernel the runtime just opened. A session with history had a
@@ -665,7 +699,7 @@ fn upgraded(
     state,
     kernel,
     Some(upgraded_notice(carried, ended)),
-    upgraded_text(carried, ended),
+    Some(upgraded_text(carried, ended)),
   )
 }
 
@@ -783,7 +817,7 @@ fn revive_saved(
         state,
         kernel,
         Some(unreachable_notice(revived, jobs, ended)),
-        unreachable_text,
+        Some(unreachable_text),
       )
     Ok(saved) ->
       adopted(
@@ -797,7 +831,7 @@ fn revive_saved(
         state,
         kernel,
         Some(lost_notice_for(jobs, ended)),
-        lost_text(jobs, ended),
+        Some(lost_text(jobs, ended)),
       )
   }
 }
