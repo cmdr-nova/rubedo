@@ -518,7 +518,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
   assert signature == "sig_1"
 
   let entry =
-    transcript.Entry(types.Replay(item), None, Some("claude"), None, None)
+    transcript.Entry(types.Replay(item), None, Some("claude"), None, None, None)
   let assert Ok([types.Assistant("done"), types.Assistant(summary)]) =
     projection.for_model([entry], "codex", types.Responses)
   assert summary == "weighing options"
@@ -558,7 +558,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
       types.replay_decoder(types.Responses),
     )
   let entry =
-    transcript.Entry(types.Replay(item), None, Some("codex"), None, None)
+    transcript.Entry(types.Replay(item), None, Some("codex"), None, None, None)
   let assert Ok([types.Assistant(summary)]) =
     projection.for_model([entry], "other-codex", types.Responses)
   assert summary == "first\n\nsecond"

@@ -59,6 +59,7 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
     #("timestamp", "INTEGER"),
     #("provider", "TEXT"),
     #("thought_ms", "INTEGER"),
+    #("phase", "TEXT CHECK(phase IN ('commentary','final'))"),
     #("turn_id", "TEXT"),
     #(
       "calls_indexed",

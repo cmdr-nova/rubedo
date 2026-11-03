@@ -38,7 +38,7 @@ func TestReadFlattensHistoryPagesInChronologicalOrder(t *testing.T) {
 				position, text, older = 1, "first", nil
 			}
 			makeEntry := func(id, kind, text string, position int64) map[string]any {
-				return map[string]any{"id": id, "position": position, "kind": kind, "created_at": nil, "input_id": nil, "turn_id": nil, "checkpoint_id": nil, "content_complete": true, "content": []any{map[string]any{"kind": "text", "text": text}}, "tool": nil}
+				return map[string]any{"id": id, "position": position, "kind": kind, "phase": nil, "created_at": nil, "input_id": nil, "turn_id": nil, "checkpoint_id": nil, "content_complete": true, "content": []any{map[string]any{"kind": "text", "text": text}}, "tool": nil}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{makeEntry(text, "user", text, position), makeEntry(text+"-reply", "assistant", text+" reply", position+1)}, "older": older, "newer": nil, "high_water": 6})
 		default:

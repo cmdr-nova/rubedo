@@ -163,7 +163,7 @@ pub fn remember_committed(
   timestamp: Int,
   boundary: conversation.Snapshot,
 ) -> session_state.State(message) {
-  remember_with(state, inputs, timestamp, None, Ok(boundary))
+  remember_with(state, inputs, timestamp, None, None, Ok(boundary))
 }
 
 /// Remembers image fits as `conversation.commit_fits` wrote them: the copies
@@ -203,6 +203,7 @@ pub fn remember_response(
     inputs,
     timestamp,
     thought_ms,
+    None,
     conversation.snapshot(runtime.ledger(state.host), state.info.id),
   )
 }
@@ -214,8 +215,9 @@ pub fn remember_response_committed(
   timestamp: Int,
   thought_ms: Option(Int),
   boundary: conversation.Snapshot,
+  phase: Option(String),
 ) -> session_state.State(message) {
-  remember_with(state, inputs, timestamp, thought_ms, Ok(boundary))
+  remember_with(state, inputs, timestamp, thought_ms, phase, Ok(boundary))
 }
 
 fn remember_with(
@@ -223,14 +225,16 @@ fn remember_with(
   inputs: List(types.Input),
   timestamp: Int,
   thought_ms: Option(Int),
+  phase: Option(String),
   boundary: Result(conversation.Snapshot, String),
 ) -> session_state.State(message) {
   let entries =
-    conversation.entries(
+    conversation.response_entries(
       inputs,
       Some(timestamp),
       Some(state.info.provider),
       thought_ms,
+      phase,
     )
   // Committed rows keep their identities in the live cache too, so reconnects
   // recover the same admission metadata before any eviction or restart.

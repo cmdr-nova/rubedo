@@ -81,6 +81,8 @@ sessions; session selection and live reload never rerun migrations.
 1. `conversation.initialise` creates the core tables, then calls
    `conversation_columns.apply`: the existing session columns first, transcript
    columns second. These columns include root-peer provenance, role, and close state.
+   Nullable `transcript.phase` accepts `commentary` or `final`; older rows stay
+   NULL, without a backfill.
    The same core initialization creates `operations`,
    `pending_inputs`, `submission_events`, and `continuation_markers` through
    `operations.schema`.

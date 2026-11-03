@@ -143,7 +143,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   let assert Ok(_) =
     store.query(ledger, fn(db) {
       sqlight.exec(
-        "ALTER TABLE transcript DROP COLUMN timestamp; ALTER TABLE transcript DROP COLUMN provider; ALTER TABLE transcript DROP COLUMN thought_ms",
+        "ALTER TABLE transcript DROP COLUMN timestamp; ALTER TABLE transcript DROP COLUMN provider; ALTER TABLE transcript DROP COLUMN thought_ms; ALTER TABLE transcript DROP COLUMN phase",
         db,
       )
     })
@@ -157,6 +157,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
         None,
         None,
         Some(transcript.SourceRef("timestamped", 1)),
+        None,
       ),
     ]),
   )
@@ -174,6 +175,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
       None,
       None,
       Some(transcript.SourceRef("timestamped", 1)),
+      None,
     ),
     transcript.Entry(
       types.User("current"),
@@ -181,6 +183,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
       None,
       None,
       Some(transcript.SourceRef("timestamped", 2)),
+      None,
     ),
     transcript.Entry(
       types.Assistant("answer"),
@@ -188,6 +191,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
       None,
       None,
       Some(transcript.SourceRef("timestamped", 3)),
+      None,
     ),
   ])
   conversation.load(ledger, "timestamped")

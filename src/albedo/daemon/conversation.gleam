@@ -723,7 +723,7 @@ fn move_rows_in(
   let keyed = [sqlight.text(session), ..list.map(from, sqlight.int)]
   use rows <- result.try(store.rows(
     db,
-    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed FROM transcript WHERE session=? AND seq IN ("
+    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase FROM transcript WHERE session=? AND seq IN ("
       <> marks
       <> ")",
     keyed,
@@ -736,7 +736,7 @@ fn move_rows_in(
         Ok(#(_, values)) ->
           store.run(
             db,
-            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=? WHERE session=? AND seq=?",
+            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=? WHERE session=? AND seq=?",
             list.append(values, [sqlight.text(session), sqlight.int(move.1)]),
           )
       }
@@ -818,6 +818,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
   use turn_id <- decode.field(6, decode.optional(decode.string))
   use calls_indexed <- decode.field(7, decode.int)
   use summary_indexed <- decode.field(8, decode.int)
+  use phase <- decode.field(9, decode.optional(decode.string))
   decode.success(
     #(seq, [
       sqlight.blob(payload),
@@ -828,6 +829,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
       sqlight.nullable(sqlight.text, turn_id),
       sqlight.int(calls_indexed),
       sqlight.int(summary_indexed),
+      sqlight.nullable(sqlight.text, phase),
     ]),
   )
 }
@@ -903,6 +905,7 @@ fn settle_since_in(
         None,
         None,
         Some(transcript.SourceRef(session, seq)),
+        None,
       )
     })
   case entries {
@@ -1646,7 +1649,7 @@ fn fold_source_pages(
       let read = fn(hash) { images.read(db, hash) }
       use rows <- result.try(store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT 128",
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT 128",
         [sqlight.text(snapshot.session), sqlight.int(after), sqlight.int(upper)],
         source_row(),
       ))
@@ -1755,7 +1758,7 @@ fn load_source_pages(
       let read = fn(hash) { images.read(db, hash) }
       use rows <- result.try(store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
         [
           sqlight.text(id),
           sqlight.int(after),
@@ -1811,23 +1814,31 @@ fn fitted(rows: List(LoadedRow)) -> List(transcript.SourcedEntry) {
 }
 
 /// A transcript row as the reads select it: seq, payload, timestamp,
-/// provider, thought_ms.
+/// provider, thought_ms, phase.
 fn source_row() -> decode.Decoder(
-  #(Int, BitArray, Option(Int), Option(String), Option(Int)),
+  #(Int, BitArray, Option(Int), Option(String), Option(Int), Option(String)),
 ) {
   use seq <- decode.field(0, decode.int)
   use payload <- decode.field(1, decode.bit_array)
   use timestamp <- decode.field(2, decode.optional(decode.int))
   use provider <- decode.field(3, decode.optional(decode.string))
   use thought_ms <- decode.field(4, decode.optional(decode.int))
-  decode.success(#(seq, payload, timestamp, provider, thought_ms))
+  use phase <- decode.field(5, decode.optional(decode.string))
+  decode.success(#(seq, payload, timestamp, provider, thought_ms, phase))
 }
 
 /// One selected transcript row as its entry, keeping the row's source
 /// reference and metadata. An undecodable payload is an invalid saved item.
 fn sourced_entry(
   session: String,
-  row: #(Int, BitArray, Option(Int), Option(String), Option(Int)),
+  row: #(
+    Int,
+    BitArray,
+    Option(Int),
+    Option(String),
+    Option(Int),
+    Option(String),
+  ),
   read: fn(String) -> Result(String, Nil),
 ) -> Result(transcript.SourcedEntry, String) {
   use input <- result.try(
@@ -1842,6 +1853,7 @@ fn sourced_entry(
       row.3,
       row.4,
       Some(transcript.SourceRef(session, row.0)),
+      row.5,
     ),
   ))
 }
@@ -2120,7 +2132,7 @@ pub fn read_range(
     use rows <- result.try(
       store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1) FROM transcript WHERE session=? AND seq<=? AND "
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1) FROM transcript WHERE session=? AND seq<=? AND "
           <> predicate
           <> " ORDER BY seq "
           <> ordering
@@ -2133,9 +2145,9 @@ pub fn read_range(
         ],
         {
           use row <- decode.then(source_row())
-          use turn_id <- decode.field(5, decode.optional(decode.string))
-          use input_id <- decode.field(6, decode.optional(decode.string))
-          use display <- decode.field(7, decode.optional(decode.bit_array))
+          use turn_id <- decode.field(6, decode.optional(decode.string))
+          use input_id <- decode.field(7, decode.optional(decode.string))
+          use display <- decode.field(8, decode.optional(decode.bit_array))
           decode.success(#(
             row,
             TranscriptOwnership(
@@ -2483,9 +2495,27 @@ pub fn entries(
   provider: Option(String),
   thought_ms: Option(Int),
 ) -> List(transcript.Entry) {
+  response_entries(inputs, timestamp, provider, thought_ms, None)
+}
+
+/// Entries from a completed response, with provider phase overriding the fallback.
+pub fn response_entries(
+  inputs: List(types.Input),
+  timestamp: Option(Int),
+  provider: Option(String),
+  thought_ms: Option(Int),
+  phase: Option(String),
+) -> List(transcript.Entry) {
   let #(_, entries) =
     list.map_fold(inputs, thought_ms, fn(thought_ms, input) {
-      let entry = transcript.Entry(input, timestamp, provider, _, None)
+      let entry = transcript.Entry(
+        input,
+        timestamp,
+        provider,
+        _,
+        None,
+        events.assistant_phase(input, phase),
+      )
       case input {
         types.Replay(item) if thought_ms != None ->
           case events.thinking_text(item) {
@@ -2698,10 +2728,14 @@ pub type ToolIdentity {
 /// its first assistant row on the provider request row that produced it, and
 /// the session's latest usage. One commit, so one sync, per model response.
 pub type Follow {
-  Follow(request: Option(Int), usage: Option(usage.Metadata))
+  Follow(
+    request: Option(Int),
+    usage: Option(usage.Metadata),
+    phase: Option(String),
+  )
 }
 
-pub const no_follow = Follow(None, None)
+pub const no_follow = Follow(None, None, None)
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
 /// thought before it, is kept on the first that shows the thinking. Answers
@@ -2819,13 +2853,19 @@ fn commit_with_letters(
       // The first assistant row of the commit, so a caller that recorded the
       // provider call behind it can link to the transcript row it produced.
       use linked <- result.try(
-        entries(inputs, Some(timestamp), provider, thought_ms)
+        response_entries(
+          inputs,
+          Some(timestamp),
+          provider,
+          thought_ms,
+          follow.phase,
+        )
         |> list.try_fold(None, fn(linked, entry) {
           use input <- result.try(images.externalize(db, entry.input, read))
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed) VALUES(?,?,?,?,?,?,?,?,?,?)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
               [
                 sqlight.text(id),
                 sqlight.blob(pack(input)),
@@ -2859,6 +2899,7 @@ fn commit_with_letters(
                     _ -> None
                   },
                 ),
+                sqlight.nullable(sqlight.text, entry.phase),
               ],
             ),
           )

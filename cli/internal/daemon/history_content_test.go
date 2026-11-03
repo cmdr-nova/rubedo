@@ -13,7 +13,7 @@ import (
 // required by the decoder.
 func historyEntryFixture(id, kind string, position int, tool map[string]any, content ...any) map[string]any {
 	return map[string]any{
-		"id": id, "kind": kind, "position": position, "created_at": nil,
+		"id": id, "kind": kind, "phase": nil, "position": position, "created_at": nil,
 		"input_id": nil, "turn_id": nil, "content_complete": false,
 		"content": content, "tool": tool, "checkpoint_id": nil,
 	}

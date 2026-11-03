@@ -14,7 +14,7 @@ type Failure = { text: string; detail: string };
 
 export type Block =
   | { kind: 'user'; key: string; text: string; images: Picture[]; from: string | null; gap: string | null; at: number; state: 'sending' | 'sent' | 'seen' | 'failed'; error?: string; skill?: string }
-  | { kind: 'assistant'; key: string; text: string; plate: boolean }
+  | { kind: 'assistant'; key: string; text: string; plate: boolean; phase: HistoryEntry['phase'] }
   | { kind: 'thinking'; key: string; text: string; ms: number | null }
   | { kind: 'tool'; key: string; name: string; entry: HistoryEntry; done: boolean; trace?: Trace; failed: boolean }
   | { kind: 'note'; key: string; text: string }
@@ -614,7 +614,7 @@ export class Transcript {
         }
         case 'assistant':
           if (!text.trim()) break;
-          blocks.push({ kind: 'assistant', key: entry.id, text, plate: speaker !== 'albedo' });
+          blocks.push({ kind: 'assistant', key: entry.id, text, plate: speaker !== 'albedo', phase: entry.phase ?? null });
           speaker = 'albedo';
           turn.answered = true;
           turn.text = text;
@@ -652,7 +652,7 @@ export class Transcript {
     for (const item of this.live) {
       if (!item.text.trim()) continue;
       if (item.kind === 'thinking') blocks.push({ kind: 'thinking', key: `live:${item.id}`, text: item.text, ms: null });
-      else blocks.push({ kind: 'assistant', key: `live:${item.id}`, text: item.text, plate: speaker !== 'albedo' });
+      else blocks.push({ kind: 'assistant', key: `live:${item.id}`, text: item.text, plate: speaker !== 'albedo', phase: null });
     }
     // A call whose entry has committed already shows as that entry.
     const called = new Set(this.entries.flatMap((entry) => (entry.kind === 'tool_call' && entry.tool ? [entry.tool.tool_call_id] : [])));
@@ -672,13 +672,15 @@ export class Transcript {
 function group(blocks: Block[], collapse: boolean): Group[] {
   const answers = new Set<string>();
   if (collapse) {
-    // A turn's last prose stays out of its work stretch: its answer, or what a
-    // running turn is writing now, until thinking or a tool call follows it.
+    // A row the daemon labelled final stays out of its work stretch and one
+    // labelled commentary folds. An unlabelled row (older, or still streaming)
+    // stays out when it is a turn's last prose: its answer, or what a running
+    // turn is writing now, until thinking or a tool call follows it.
     let ended = true;
     for (const block of blocks.toReversed()) {
       if (block.kind === 'end') ended = true;
-      else if (block.kind === 'assistant' && ended) {
-        answers.add(block.key);
+      else if (block.kind === 'assistant') {
+        if (block.phase === 'final' || (block.phase === null && ended)) answers.add(block.key);
         ended = false;
       } else if (block.kind === 'user' || block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'progress') ended = false;
     }

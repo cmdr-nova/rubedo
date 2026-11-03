@@ -9960,12 +9960,18 @@ components:
             required: [name, tool_call_id, progress_call_id, status]
             additionalProperties: false
           - type: 'null'
+        phase:
+          description: Assistant response phase. Null for legacy rows, unfinished responses, and non-assistant entries.
+          anyOf:
+          - type: string
+            enum: [commentary, final]
+          - type: 'null'
         thinking_duration_ms:
           description: Observed thinking duration, when recorded.
           anyOf:
           - $ref: '#/components/schemas/Counter'
           - type: 'null'
-      required: [id, position, kind, turn_id, input_id, created_at, content, checkpoint_id, content_complete,
+      required: [id, position, kind, phase, turn_id, input_id, created_at, content, checkpoint_id, content_complete,
         tool]
       additionalProperties: false
     HistoryPage:

@@ -329,7 +329,15 @@ fn converse(
     },
     turn.thought_ms,
     None,
-    conversation.Follow(row, Some(completed_usage)),
+    conversation.Follow(
+      row,
+      Some(completed_usage),
+      case turn.finish, turn.tool_calls {
+        types.Complete, [] -> Some("final")
+        types.Complete, _ | types.ToolCalls, _ -> Some("commentary")
+        _, _ -> None
+      },
+    ),
   ))
   let speechless_turn = !state.allow_empty_reply && speechless(turn)
   let state =
@@ -904,7 +912,9 @@ fn prepare(
     fn(rows) {
       rows
       |> list.reverse
-      |> list.map(fn(row) { transcript.Entry(row.1, None, row.0, None, None) })
+      |> list.map(fn(row) {
+        transcript.Entry(row.1, None, row.0, None, None, None)
+      })
       |> projection.for_model(state.profile, state.upstream.protocol)
       // The projection answers newest first, as the session keeps history.
       |> result.map(list.reverse)
@@ -1113,7 +1123,7 @@ fn go_on(
       use kept <- result.try(
         kept
         |> list.reverse
-        |> list.map(transcript.Entry(_, None, None, None, None))
+        |> list.map(transcript.Entry(_, None, None, None, None, None))
         |> projection.for_model(state.profile, state.upstream.protocol),
       )
       run(

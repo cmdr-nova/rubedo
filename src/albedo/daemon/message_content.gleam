@@ -21,6 +21,26 @@ pub fn visible_assistant_text(input: types.Input) -> Option(String) {
   }
 }
 
+/// A completed assistant row's phase; a Responses message's own label wins.
+pub fn assistant_phase(
+  input: types.Input,
+  fallback: Option(String),
+) -> Option(String) {
+  case fallback, visible_assistant_text(input) {
+    None, _ | _, None -> None
+    Some(_), Some(_) ->
+      case input {
+        types.Replay(item) ->
+          case types.replay_protocol(item), optional_text(item, "phase") {
+            types.Responses, Some("commentary") -> Some("commentary")
+            types.Responses, Some("final_answer") -> Some("final")
+            _, _ -> fallback
+          }
+        _ -> fallback
+      }
+  }
+}
+
 /// The fields for `key` when `value` is present: absent optional fields are
 /// omitted from objects, not sent null.
 pub fn opt(

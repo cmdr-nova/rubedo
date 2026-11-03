@@ -767,6 +767,7 @@ fn history_entry(
         None,
         "continue",
         None,
+        None,
       ))
     }
     _ -> {

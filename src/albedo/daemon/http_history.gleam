@@ -46,6 +46,7 @@ pub type Entry {
     thinking_ms: Option(Int),
     turn_type: String,
     letter: Option(mail.Letter),
+    phase: Option(String),
   )
 }
 
@@ -94,6 +95,7 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         None,
         "continue",
         None,
+        None,
       )
     })
   list.append(entries, continuations)
@@ -120,6 +122,7 @@ pub fn shell_entry(
     False,
     None,
     "user",
+    None,
     None,
   )
 }
@@ -160,6 +163,10 @@ fn project_row(
       turn_type,
       case kind {
         "user" -> ownership.letter
+        _ -> None
+      },
+      case kind {
+        "assistant" -> item.phase
         _ -> None
       },
     )
@@ -425,6 +432,7 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
       }),
     ),
     #("thinking_duration_ms", json.nullable(entry.thinking_ms, json.int)),
+    #("phase", json.nullable(entry.phase, json.string)),
   ])
 }
 

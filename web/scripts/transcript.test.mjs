@@ -75,6 +75,15 @@ test('collapsed traces fold prose once work follows it, and keep the newest pros
   assert.equal(transcript.groups[2].text, 'done');
 });
 
+test('collapsed traces follow the daemon labels over position', () => {
+  const transcript = new Transcript('session', () => true);
+  const labelled = (position, text, phase) => ({ ...message('assistant', position, position, text), phase });
+  transcript.entries = [message('user', 1, 1, 'hello'), labelled(2, 'early answer', 'final'), message('thinking', 3, 3, 'hmm'), labelled(4, 'one more look', 'commentary')];
+  assert.deepEqual(transcript.groups.map((g) => g.kind), ['user', 'assistant', 'work', 'end']);
+  assert.equal(transcript.groups[1].text, 'early answer');
+  assert.deepEqual(transcript.groups[2].steps.map((s) => s.text), ['hmm', 'one more look']);
+});
+
 test('a concurrent transient shell does not sign off an active model turn', () => {
   const transcript = new Transcript('session');
   transcript.entries = conversation();

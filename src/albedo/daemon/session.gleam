@@ -2194,7 +2194,16 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
-    Commit(id, [], stage, _, _, conversation.Follow(None, None), answer, ack) -> {
+    Commit(
+      id,
+      [],
+      stage,
+      _,
+      _,
+      conversation.Follow(None, None, None),
+      answer,
+      ack,
+    ) -> {
       // The worker's move to the model after its tools' results saves
       // nothing new: a restart resumes a turn left at Tool or Model alike,
       // so the stage reaches the store with the response's own commit.
@@ -2256,6 +2265,7 @@ fn handle(
                     timestamp,
                     thought_ms,
                     boundary,
+                    follow.phase,
                   )
                   |> remember_usage(follow.usage)
                 Error(_) -> state

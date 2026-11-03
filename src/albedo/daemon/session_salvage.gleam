@@ -108,6 +108,7 @@ pub fn remember(
         timestamp,
         thought_ms,
         boundary,
+        None,
       )
   }
 }

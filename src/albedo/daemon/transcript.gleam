@@ -7,7 +7,7 @@ import gleam/result
 /// A durable transcript item and the daemon time when it was accepted.
 /// Legacy rows have no timestamp; unknown time is never reconstructed.
 /// `thought_ms` is how long the model thought before a response, kept on its
-/// first item that shows the thinking.
+/// first item that shows the thinking. `phase` labels completed assistant text.
 pub type Entry {
   Entry(
     input: types.Input,
@@ -15,6 +15,7 @@ pub type Entry {
     provider: Option(String),
     thought_ms: Option(Int),
     source: Option(SourceRef),
+    phase: Option(String),
   )
 }
 

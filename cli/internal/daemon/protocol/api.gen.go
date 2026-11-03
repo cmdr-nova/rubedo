@@ -1361,11 +1361,14 @@ type HistoryEntry struct {
 	CreatedAt       *Timestamp        `json:"created_at" nullable:"true"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID       ID           `json:"id"`
-	InputID  *ID          `json:"input_id" nullable:"true"`
-	Kind     string       `json:"kind"`
-	Mail     *HistoryMail `json:"mail,omitempty" nullable:"true"`
-	Position Counter      `json:"position"`
+	ID      ID           `json:"id"`
+	InputID *ID          `json:"input_id" nullable:"true"`
+	Kind    string       `json:"kind"`
+	Mail    *HistoryMail `json:"mail,omitempty" nullable:"true"`
+
+	// Phase Assistant response phase. Null for legacy rows, unfinished responses, and non-assistant entries.
+	Phase    *string `json:"phase" nullable:"true"`
+	Position Counter `json:"position"`
 
 	// ThinkingDurationMs Observed thinking duration, when recorded.
 	ThinkingDurationMs *Counter `json:"thinking_duration_ms,omitempty" nullable:"true"`

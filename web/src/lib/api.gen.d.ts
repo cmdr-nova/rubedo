@@ -3460,6 +3460,8 @@ export interface components {
                  */
                 status: "completed" | "failed";
             } | null;
+            /** @description Assistant response phase. Null for legacy rows, unfinished responses, and non-assistant entries. */
+            phase: ("commentary" | "final") | null;
             /** @description Observed thinking duration, when recorded. */
             thinking_duration_ms?: components["schemas"]["Counter"] | null;
         };

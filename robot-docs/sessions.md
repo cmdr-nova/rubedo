@@ -179,6 +179,26 @@ begin with a reset. A second protocol failure ends automatic recovery; reopening
 the session starts a new attachment. Pending submissions and drafts remain
 available, and a stream failure does not claim that model execution finished.
 
+## Assistant row phases
+
+Assistant text entries in the history API carry `phase`: `"commentary"`,
+`"final"`, or `null`. A Responses message's `phase` wins: `commentary` is
+kept, and `final_answer` becomes `final`. Otherwise a completed response with
+any tool calls labels its text `commentary`; one with no tool calls labels
+its text `final`. The loop passes that fallback in `conversation.Follow`,
+and `conversation.response_entries` assigns it to each visible assistant row.
+
+The nullable `transcript.phase` column is added by `conversation_columns`.
+Existing rows are not backfilled. Unfinished responses, salvaged output,
+and non-assistant entries have no phase. Forks and tool-result row moves
+preserve the stored value. `session_history` keeps it in the live cache.
+Canonical `message` events carry the same entry phase as history; provisional
+text deltas do not carry one.
+
+Responses replay keeps the provider's original output object, including
+`phase`, through `types.replay_json` in `openai_api/request`. The display's
+`final` spelling does not replace the provider's `final_answer` on replay.
+
 ## Notes in the transcript
 
 The TUI renders daemon notes as faint plain text, wrapping each line before
