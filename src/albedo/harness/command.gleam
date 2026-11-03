@@ -74,6 +74,8 @@ pub type StateOp {
   KernelReport
   /// Swap a stale kernel now, ending its live jobs as a restart would.
   KernelUpgrade
+  /// Replace the kernel with an empty one, stopping the running turn first.
+  KernelRestart
   /// Project one typed job snapshot outside the actor; the callback is pure.
   KernelJobs(project: fn(List(kernel.Job), Option(Int)) -> json.Json)
   /// Terminate one background job by id.

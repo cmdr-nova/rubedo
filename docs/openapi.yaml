@@ -2538,6 +2538,53 @@ paths:
             schema:
               $ref: '#/components/schemas/EmptyRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /sessions/{session_id}/kernel/restart:
+    post:
+      operationId: restartKernel
+      summary: Replace the session's kernel with an empty one
+      tags:
+      - sessions
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelRestartResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      description: Stop the running turn and cancel queued inputs as an interrupt does, discard the
+        saved variables, and stop the kernel and its jobs. The response waits for the stop; the next
+        turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
   /sessions/{session_id}/compaction:
     post:
       operationId: compactSession
@@ -11088,6 +11135,26 @@ components:
           - $ref: '#/components/schemas/ID'
           - type: 'null'
       required: [old_build, new_build, state, stopped_jobs, warnings, failure, old_kernel_id, new_kernel_id]
+      additionalProperties: false
+    KernelRestartResult:
+      type: object
+      properties:
+        old_kernel_id:
+          description: The kernel the session held when the restart began; null when it held none. A kernel only recorded for the session is stopped too.
+          anyOf:
+          - $ref: '#/components/schemas/ID'
+          - type: 'null'
+        stopped_jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ID'
+          maxItems: 200
+        ended_cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/ID'
+          maxItems: 200
+      required: [old_kernel_id, stopped_jobs, ended_cells]
       additionalProperties: false
     RewindRequest:
       type: object

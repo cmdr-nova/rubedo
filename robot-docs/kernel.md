@@ -733,10 +733,10 @@ Kernels stay resident while their session uses them. A resting session releases 
   and takes the gone path; a stopped (`T`) or zombie (`Z`) one counts as a
   failed try; anything else is busy (a call holding the GIL, say). a busy
   kernel is waited for on that connection without spending tries, looked at
-  again every 2 s: ending it would lose its computation, and reset is what
-  replaces one that never answers. while busy the kernel facts state is
+  again every 2 s: ending it would lose its computation, and `/kernel restart`
+  ([restart](#restart)) is what replaces one that never answers. while busy the kernel facts state is
   `busy`, the session stream gets one note ("the python kernel is busy and
-  has not answered since the daemon restarted; reset replaces it"), a cell
+  has not answered since the daemon restarted; /kernel restart replaces it"), a cell
   whose deadline passes meanwhile is answered as detached with that reason,
   and the model gets no history note, since nothing was lost. a local kernel still unreachable
   after the 40 tries is orphaned (`kernel_unreachable` in the log): its row
@@ -926,6 +926,10 @@ supervised. its outbox is dropped, not replayed; the swap asks for a snapshot
 and a shutdown through the frozen frames, carries nothing if the snapshot
 fails, and the stop's signal ladder ends the recorded process group either
 way.
+
+## restart
+
+`/kernel restart` (`POST /sessions/{id}/kernel/restart`, `session.restart_kernel`) is how a person gets a session out of a kernel that no longer answers: a cell that swallows `KeyboardInterrupt` in a loop, C code that never checks signals, or a kernel the daemon found busy after its own restart, where nothing else replaces it. It needs no answer from the kernel. The session actor first does what esc does: queued inputs are cancelled and the running turn is cancelled, with its run aborted 2.5 s later. A restart that arrives while a boot, release or workspace move is under way waits for it, as an upgrade does. Then it discards the saved variables (`kernels/<id>.state`), journals the session's unfinished cells as interrupted, records a model notice ("The user restarted the python kernel with /kernel restart, so all variables are lost." followed by the jobs it stopped and cells it ended), drops its kernel, and sends the runtime a `Restart` before any later open. The runtime stops the kernel it holds for the session, or else the one recorded for it (`stop_recorded`, as a delete does: a restart right after a daemon restart can come before the recorded kernel is attached again), with the signal ladder on its process group and job groups, keeps the composition, and runs the restart's answer callback with the stop's outcome. The HTTP reply waits for that: `old_kernel_id` (the kernel the session held, null when it held none), `stopped_jobs`, `ended_cells`. A failed stop answers 503 `kernel_restart_failed`, is logged as `kernel restart <id>: <reason>`, and fences the session's boots as any failed stop does, until a later restart, forget or delete supervises the recorded processes. The next turn boots an empty kernel. `revive` leaves it empty instead of restoring from disk, because the notice says the variables are gone.
 
 ## lifetime
 

@@ -750,6 +750,8 @@ fn daemon_route(
     Post, ["sessions", id, "rewind"] -> http_sessions.rewind(registry, id, req)
     Post, ["sessions", id, "kernel", "upgrade"] ->
       http_sessions.upgrade(registry, id, req)
+    Post, ["sessions", id, "kernel", "restart"] ->
+      http_sessions.restart(registry, id, req)
     Post, ["sessions", id, "compaction"] ->
       http_sessions.compaction(registry, id, req)
     Get, ["auth"] -> http_auth.auth(config, registry, req)
@@ -952,6 +954,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["sessions", _, "inputs", _, "cancel"]
     | ["sessions", _, "reload"]
     | ["sessions", _, "kernel", "upgrade"]
+    | ["sessions", _, "kernel", "restart"]
     | ["sessions", _, "compaction"] -> Some("POST")
     ["auth", "logins", _] -> Some("GET, PUT, PATCH, DELETE")
     ["auth", "accounts", _] -> Some("DELETE")

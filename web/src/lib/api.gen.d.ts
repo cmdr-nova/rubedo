@@ -663,6 +663,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/kernel/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the session's kernel with an empty one
+         * @description Stop the running turn and cancel queued inputs as an interrupt does, discard the saved variables, and stop the kernel and its jobs. The response waits for the stop; the next turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+         */
+        post: operations["restartKernel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/compaction": {
         parameters: {
             query?: never;
@@ -3867,6 +3887,12 @@ export interface components {
             old_kernel_id: components["schemas"]["ID"] | null;
             new_kernel_id: components["schemas"]["ID"] | null;
         };
+        KernelRestartResult: {
+            /** @description The kernel the session held when the restart began; null when it held none. A kernel only recorded for the session is stopped too. */
+            old_kernel_id: components["schemas"]["ID"] | null;
+            stopped_jobs: components["schemas"]["ID"][];
+            ended_cells: components["schemas"]["ID"][];
+        };
         RewindRequest: {
             checkpoint_id: components["schemas"]["ID"];
             /** @description Ask for a summary of the removed tail, added to the session as a note. */
@@ -7052,6 +7078,42 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    restartKernel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KernelRestartResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];

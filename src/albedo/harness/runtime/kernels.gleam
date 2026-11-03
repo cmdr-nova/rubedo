@@ -186,7 +186,9 @@ pub fn begin_stop(
       _ -> False
     }
   let close = case action {
-    runtime_state.ResetKernel(_) | runtime_state.RetireKernel -> False
+    runtime_state.ResetKernel(_)
+    | runtime_state.RestartKernel(_)
+    | runtime_state.RetireKernel -> False
     _ -> True
   }
   let run = fn() {
@@ -212,7 +214,10 @@ pub fn begin_stop(
         }
       None ->
         case action {
-          runtime_state.DeleteKernel(_) -> python.stop_recorded(owner, id)
+          // A restart after a daemon restart may come before the recorded
+          // kernel was attached again; it must not come back afterwards.
+          runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
+            python.stop_recorded(owner, id)
           _ if retry -> python.stop_recorded(owner, id)
           _ -> Ok(Nil)
         }
@@ -285,7 +290,9 @@ pub fn stopped(
             _ -> runtime_state.without_session(state, id)
           }
           case action {
-            runtime_state.ResetKernel(_) | runtime_state.RetireKernel -> state
+            runtime_state.ResetKernel(_)
+            | runtime_state.RestartKernel(_)
+            | runtime_state.RetireKernel -> state
             _ ->
               runtime_state.State(
                 ..state,
@@ -310,6 +317,14 @@ pub fn stopped(
             Ok(_) -> Nil
           }
           process.send(reply, Nil)
+        }
+        runtime_state.RestartKernel(answer) -> {
+          case outcome {
+            Error(reason) ->
+              io.println_error("kernel restart " <> id <> ": " <> reason)
+            Ok(_) -> Nil
+          }
+          answer(outcome)
         }
       }
       runtime_state.replay(state, id)

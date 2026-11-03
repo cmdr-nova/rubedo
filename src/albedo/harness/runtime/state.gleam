@@ -215,6 +215,9 @@ pub type BootRequest {
 pub type StopAction {
   RetireKernel
   ResetKernel(Subject(Nil))
+  /// A person's restart: stops what the session holds, or else what is
+  /// recorded for it, keeps the composition, and answers with the outcome.
+  RestartKernel(fn(Result(Nil, String)) -> Nil)
   ForgetKernel(Subject(Nil))
   DeleteKernel(Subject(Result(Nil, String)))
 }
@@ -352,6 +355,7 @@ pub type Message {
   LoadedIDs(Subject(List(String)))
   HeldKernels(Subject(List(#(String, Session))))
   Reset(String, Subject(Nil))
+  Restart(String, fn(Result(Nil, String)) -> Nil)
   Forget(String, Subject(Nil))
   Delete(String, Subject(Result(Nil, String)))
   Stopped(String, Reference, Result(Nil, String))

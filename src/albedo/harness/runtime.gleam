@@ -443,6 +443,18 @@ pub fn reset_session_async(runtime: Runtime, id: String) -> Nil {
   enqueue_lifecycle(runtime, runtime_state.Reset(id, _))
 }
 
+/// Queue a restart before any later open sent by the same session process:
+/// it stops the kernel the runtime holds for the session, or else the one
+/// recorded for it, and keeps the composition. `answer` runs in the runtime
+/// with the stop's outcome.
+pub fn restart_session_async(
+  runtime: Runtime,
+  id: String,
+  answer: fn(Result(Nil, String)) -> Nil,
+) -> Nil {
+  process.send(runtime.subject, runtime_state.Restart(id, answer))
+}
+
 fn enqueue_lifecycle(
   runtime: Runtime,
   message: fn(Subject(Nil)) -> runtime_state.Message,
@@ -723,6 +735,10 @@ fn refuse(
       process.send(reply, Nil)
       True
     }
+    runtime_state.Restart(_, answer) -> {
+      answer(Error(reason))
+      True
+    }
     runtime_state.Delete(_, reply) -> {
       process.send(reply, Error(reason))
       True
@@ -782,6 +798,7 @@ fn settling(
     | runtime_state.Prepare(id, ..)
     | runtime_state.Reattach(id, ..)
     | runtime_state.Reset(id, ..)
+    | runtime_state.Restart(id, ..)
     | runtime_state.Forget(id, ..)
     | runtime_state.Delete(id, ..) ->
       case
@@ -789,6 +806,7 @@ fn settling(
         || dict.has_key(state.deferred, id)
         || case message {
           runtime_state.Reset(..)
+          | runtime_state.Restart(..)
           | runtime_state.Forget(..)
           | runtime_state.Delete(..) -> dict.has_key(state.booting, id)
           _ -> False
@@ -1174,6 +1192,11 @@ fn serve(
     runtime_state.Reset(id, reply) ->
       continue(
         kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
+        |> boot.boot_next,
+      )
+    runtime_state.Restart(id, answer) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.RestartKernel(answer))
         |> boot.boot_next,
       )
     runtime_state.Forget(id, reply) ->

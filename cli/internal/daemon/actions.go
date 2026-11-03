@@ -17,6 +17,7 @@ type ReloadRequest struct{ Target string }
 
 type SessionReloadResult protocol.ReloadResult
 type KernelUpgradeResult protocol.KernelUpgradeResult
+type KernelRestartResult protocol.KernelRestartResult
 type CompactionResult protocol.CompactionResult
 
 func ReloadSession(ctx context.Context, conn *Connection, id string, request ReloadRequest) (SessionReloadResult, error) {
@@ -84,6 +85,20 @@ func (r KernelUpgradeResult) Message() string {
 	}
 	return message.String()
 }
+func RestartKernel(ctx context.Context, conn *Connection, id string) (KernelRestartResult, error) {
+	var w protocol.KernelRestartResult
+	err := executeMutation(ctx, conn, operation{Name: "restart kernel", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewRestartKernelRequestWithBody(base, id, "application/json", body)
+	}, Body: struct{}{}, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
+		return decodeRequired(data, &w)
+	})
+	return KernelRestartResult(w), err
+}
+
+func (r KernelRestartResult) Message() string {
+	return fmt.Sprintf("Kernel restarted; %d background jobs stopped, %d cells ended.", len(r.StoppedJobs), len(r.EndedCells))
+}
+
 func CompactSession(ctx context.Context, conn *Connection, id, strategy string) (CompactionResult, error) {
 	body := protocol.CompactionRequest{Strategy: optionalText(strategy)}
 	var w protocol.CompactionResult

@@ -1780,6 +1780,43 @@ pub fn upgrade(
   http_api.answer(outcome)
 }
 
+/// Replaces the session's kernel with an empty one, stopping the running turn
+/// first; the reply waits until the old kernel has stopped.
+pub fn restart(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
+    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
+    )
+    use _ <- result.try(
+      conversation.get(runtime.ledger(host), id)
+      |> result.map_error(http_api.failure),
+    )
+    use worker <- result.try(
+      registry.lookup(registry, id)
+      |> result.map_error(http_api.failure),
+    )
+    use report <- result.try(
+      session.restart_kernel(worker)
+      |> result.map_error(fn(reason) {
+        http_api.Failure(
+          503,
+          "kernel_restart_failed",
+          http_api.scalar_prefix(reason, 512),
+        )
+      }),
+    )
+    Ok(http_api.reply(200, session.kernel_restart_json(report)))
+  }
+  http_api.answer(outcome)
+}
+
 pub fn compaction(
   registry: Subject(Message),
   id: String,

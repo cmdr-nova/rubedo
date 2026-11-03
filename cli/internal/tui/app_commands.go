@@ -284,9 +284,18 @@ func (m *AppModel) executeCommandCmd(name, args string, gen int) tea.Cmd {
 			reloaded, err = daemon.ReloadSession(context.Background(), conn, sessionID, daemon.ReloadRequest{Target: target})
 			res.Message = reloaded.Message()
 		case "/kernel":
-			var upgraded daemon.KernelUpgradeResult
-			upgraded, err = daemon.UpgradeKernel(context.Background(), conn, sessionID)
-			res.Message = upgraded.Message()
+			switch strings.TrimSpace(args) {
+			case "", "upgrade":
+				var upgraded daemon.KernelUpgradeResult
+				upgraded, err = daemon.UpgradeKernel(context.Background(), conn, sessionID)
+				res.Message = upgraded.Message()
+			case "restart":
+				var restarted daemon.KernelRestartResult
+				restarted, err = daemon.RestartKernel(context.Background(), conn, sessionID)
+				res.Message = restarted.Message()
+			default:
+				err = errors.New("use /kernel [upgrade|restart]")
+			}
 		case "/compact":
 			var compacted daemon.CompactionResult
 			compacted, err = daemon.CompactSession(context.Background(), conn, sessionID, strings.TrimSpace(args))

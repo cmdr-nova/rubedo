@@ -23,6 +23,9 @@ const lost_sentence = "The python kernel got reset and all variables are lost"
 
 pub const lost_notice = "<system-note>" <> lost_sentence <> "</system-note>"
 
+const restarted_notice_head =
+  "<system-note>The user restarted the python kernel with /kernel restart, so all variables are lost."
+
 pub type KernelObservation {
   KernelObservation(
     instance_id: Option(String),
@@ -189,7 +192,7 @@ fn held_observation(
 }
 
 const busy_text =
-  "the python kernel is busy and has not answered since the daemon restarted; reset replaces it"
+  "the python kernel is busy and has not answered since the daemon restarted; /kernel restart replaces it"
 
 fn preparation_stage(workspace: String, preparing: Bool) -> Option(String) {
   case preparing, location.parse(workspace) {
@@ -420,6 +423,26 @@ fn lost_notice_for(
       <> ended_clauses(jobs, cells, "the restart")
       <> "</system-note>"
   }
+}
+
+/// The session after a person restarted its kernel: its started cells are
+/// journaled as ended, and the model's next input says the variables are gone
+/// and names the jobs and cells the restart ended. Returns the ended cells'
+/// ids.
+pub fn restarted(
+  state: session_state.State(message),
+  jobs: List(python.Job),
+) -> #(session_state.State(message), List(String)) {
+  let #(state, ended) = end_unfinished(state)
+  let jobs = list.map(jobs, fn(job) { #(job.id, short(job.command)) }) |> labels
+  let notice =
+    restarted_notice_head
+    <> ended_clauses(jobs, ended, "the restart")
+    <> "</system-note>"
+  let state =
+    session_state.State(..state, notice: Some(notice))
+    |> noted(Some(lost_text(jobs, ended)))
+  #(state, list.map(ended, fn(cell) { cell.0 }))
 }
 
 /// The stream note for a restore, only when it lost something: a kernel
@@ -779,20 +802,25 @@ pub fn upgrade(
 
 /// A kernel that booted where the session had one: its variables come back
 /// from disk when they were saved, and what the old kernel was running is
-/// named as ended, since it is not running anywhere.
+/// named as ended, since it is not running anywhere. A namespace that was
+/// reset or restarted on purpose stays empty, keeping the notice that says so.
 fn revive(
   state: session_state.State(message),
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
   unreachable: Bool,
 ) -> session_state.State(message) {
-  case state.notice, state.history {
-    Some(notice), _ if notice == lost_notice ->
-      session_state.State(..state, kernel: Some(kernel))
+  let cleared = case state.notice {
+    Some(notice) ->
+      notice == lost_notice || string.starts_with(notice, restarted_notice_head)
+    None -> False
+  }
+  case cleared, state.history {
+    True, _ -> session_state.State(..state, kernel: Some(kernel))
     _, None | _, Some([]) -> session_state.State(..state, kernel: Some(kernel))
     // A lazy kernel's first boot comes after its turn is committed: a
     // transcript without a tool result never had a namespace to lose.
-    _, Some(entries) ->
+    False, Some(entries) ->
       case list.any(entries, fn(entry) { is_tool_output(entry.input) }) {
         False -> session_state.State(..state, kernel: Some(kernel))
         True -> revive_saved(state, kernel, lost_jobs, unreachable)

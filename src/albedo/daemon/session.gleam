@@ -170,6 +170,16 @@ pub type Interruption {
   )
 }
 
+/// What `/kernel restart` stopped: the kernel the session held (None when it
+/// held none), its background jobs, and the cells that were still running.
+pub type KernelRestart {
+  KernelRestart(
+    old_kernel_id: Option(String),
+    stopped_jobs: List(String),
+    ended_cells: List(String),
+  )
+}
+
 /// What a sweep needs to decide whether this session's kernel can be released.
 pub type Report {
   Report(
@@ -289,6 +299,14 @@ pub type Message {
   UpgradeCompletion(
     Result(runtime.KernelUpgrade, String),
     Subject(Result(runtime.KernelUpgrade, String)),
+  )
+  /// A person's `/kernel restart`.
+  RestartKernel(Subject(Result(KernelRestart, String)))
+  /// The runtime stopped the old kernel, or says why it could not.
+  KernelRestarted(
+    Result(Nil, String),
+    KernelRestart,
+    Subject(Result(KernelRestart, String)),
   )
   Read(
     Option(Cursor),
@@ -1296,6 +1314,91 @@ fn upgraded_kernel(
   answer(state, reply, outcome)
 }
 
+/// Replace the session's kernel with an empty one, stopping what runs first.
+pub fn restart_kernel(session: Session) -> Result(KernelRestart, String) {
+  actor_call.try_call(session, 185_000, RestartKernel)
+  |> result.replace_error(
+    "kernel restart response unavailable; inspect the session kernel",
+  )
+  |> result.flatten
+}
+
+/// The restart report as the HTTP route and `/kernel restart` return it.
+pub fn kernel_restart_json(report: KernelRestart) -> json.Json {
+  json.object([
+    #("old_kernel_id", json.nullable(report.old_kernel_id, json.string)),
+    #(
+      "stopped_jobs",
+      json.array(list.take(report.stopped_jobs, 200), json.string),
+    ),
+    #(
+      "ended_cells",
+      json.array(list.take(report.ended_cells, 200), json.string),
+    ),
+  ])
+}
+
+/// Stops the running turn and cancels queued inputs as esc does, then
+/// restarts once a boot, release or workspace move under way has settled.
+fn begin_restart(
+  state: State,
+  reply: Subject(Result(KernelRestart, String)),
+) -> actor.Next(State, Message) {
+  use <- bool.lazy_guard(state.closing, fn() {
+    answer(state, reply, Error("session is closing"))
+  })
+  case operations.cancel(runtime.ledger(state.host), state.info.id) {
+    Error(error) -> answer(state, reply, Error(error))
+    Ok(_) -> {
+      let #(state, _) = stop_waiting(state)
+      case replacing_kernel(state) || state.booting != None {
+        True -> actor.continue(park(state, RestartKernel(reply)))
+        False -> restart_now(state, reply)
+      }
+    }
+  }
+}
+
+/// Discards the saved variables and asks the runtime to stop the kernel; the
+/// next turn boots an empty one. The reply waits for the stop.
+fn restart_now(
+  state: State,
+  reply: Subject(Result(KernelRestart, String)),
+) -> actor.Next(State, Message) {
+  let old = state.kernel
+  let observed =
+    option.then(old, fn(kernel) {
+      runtime.kernel_observation(kernel) |> option.from_result
+    })
+  let jobs =
+    option.map(observed, fn(observed) { observed.running_jobs })
+    |> option.unwrap([])
+  let _ = option.map(old, session_namespace.forget)
+  discard_state(state.home, state.info.id)
+  let #(state, cells) = session_namespace.restarted(state, jobs)
+  let report =
+    KernelRestart(
+      option.map(observed, fn(observed) { observed.instance_id }),
+      list.map(jobs, fn(job) { job.id }),
+      cells,
+    )
+  let self = state.self
+  // The restart and any later Open are sent by this actor, in that order.
+  runtime.restart_session_async(state.host, state.info.id, fn(stopped) {
+    process.send(self, KernelRestarted(stopped, report, reply))
+  })
+  actor.continue(
+    session_state.State(
+      ..state,
+      kernel: None,
+      released: None,
+      context: session_state.unprepared(),
+    )
+    |> session_state.announce
+    |> session_state.invalidate("session", "/sessions/" <> state.info.id),
+  )
+}
+
 fn call_submit(
   session: Session,
   submission: Submission,
@@ -1895,6 +1998,9 @@ fn handle(
 
     UpgradeKernel(reply) -> begin_upgrade(state, reply)
     UpgradeCompletion(outcome, reply) -> upgraded_kernel(state, outcome, reply)
+    RestartKernel(reply) -> begin_restart(state, reply)
+    KernelRestarted(stopped, report, reply) ->
+      answer(state, reply, result.replace(stopped, report))
     ReadFast(reply) -> {
       let value = {
         use body <- result.try(session_provider.read_fast(state))
@@ -3224,6 +3330,8 @@ fn command_op(
           #("failure", json.nullable(report.failure, json.string)),
         ])
       })
+    command.KernelRestart ->
+      restart_kernel(session) |> result.map(kernel_restart_json)
     command.KernelJobs(project) ->
       capture(session)
       |> result.try(fn(captured) {
@@ -3833,6 +3941,11 @@ fn kernel_opened(
             }
             UpgradeKernel(reply) -> {
               process.send(reply, Error(why))
+              state
+            }
+            // Nothing booted, so the restart has only saved variables to drop.
+            RestartKernel(_) -> {
+              process.send(state.self, work)
               state
             }
             StartSummary(_, _, _, ack) -> {
@@ -5683,13 +5796,20 @@ fn interrupt_waiting(
   state: State,
   reply: Subject(Bool),
 ) -> actor.Next(State, Message) {
+  let #(state, stopped) = stop_waiting(state)
+  answer(state, reply, stopped)
+}
+
+/// Cancels the running turn, or the one waiting for the kernel, and drops
+/// what was queued behind it; the Bool says whether there was any.
+fn stop_waiting(state: State) -> #(State, Bool) {
   let waiting = state.steering != [] || waiting_turn(state)
   case turn.running(state.activity), waiting {
     None, True -> {
       let state =
         clear_tool_progress(state)
         |> session_submission.refresh_ids(turn.operations(state.steering))
-      answer(
+      #(
         session_state.State(
           ..state,
           steering: [],
@@ -5706,15 +5826,14 @@ fn interrupt_waiting(
           }),
         )
           |> session_state.announce,
-        reply,
         True,
       )
     }
-    None, False -> answer(state, reply, False)
+    None, False -> #(state, False)
     Some(run), _ -> {
       interrupt_kernel(state)
       let _ = clock.send_after(state.self, 2500, Abort(run.id))
-      answer(
+      #(
         session_state.State(
           ..clear_tool_progress(refuse_acquires(state)),
           steering: [],
@@ -5722,7 +5841,6 @@ fn interrupt_waiting(
           activity: cancel_turn(state),
         )
           |> session_state.announce,
-        reply,
         True,
       )
     }

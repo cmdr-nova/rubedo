@@ -1744,6 +1744,15 @@ type KernelJob struct {
 	StartedAt Counter `json:"started_at"`
 }
 
+// KernelRestartResult defines model for KernelRestartResult.
+type KernelRestartResult struct {
+	EndedCells []ID `json:"ended_cells"`
+
+	// OldKernelID The kernel the session held when the restart began; null when it held none. A kernel only recorded for the session is stopped too.
+	OldKernelID *ID  `json:"old_kernel_id" nullable:"true"`
+	StoppedJobs []ID `json:"stopped_jobs"`
+}
+
 // KernelUpgradeResult defines model for KernelUpgradeResult.
 type KernelUpgradeResult struct {
 	Failure     *SafeReason `json:"failure" nullable:"true"`
@@ -4585,6 +4594,9 @@ type CancelInputJSONRequestBody = EmptyRequest
 // InterruptSessionJSONRequestBody defines body for InterruptSession for application/json ContentType.
 type InterruptSessionJSONRequestBody = InterruptRequest
 
+// RestartKernelJSONRequestBody defines body for RestartKernel for application/json ContentType.
+type RestartKernelJSONRequestBody = EmptyRequest
+
 // UpgradeKernelJSONRequestBody defines body for UpgradeKernel for application/json ContentType.
 type UpgradeKernelJSONRequestBody = EmptyRequest
 
@@ -5718,6 +5730,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/interrupt (the `InterruptSession` operationId).
 	InterruptSession(ctx context.Context, sessionID ID, body InterruptSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestartKernelWithBody Replace the session's kernel with an empty one
+	//
+	// Stop the running turn and cancel queued inputs as an interrupt does, discard the saved variables, and stop the kernel and its jobs. The response waits for the stop; the next turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/kernel/restart (the `RestartKernel` operationId).
+	RestartKernelWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestartKernel Replace the session's kernel with an empty one
+	//
+	// Stop the running turn and cancel queued inputs as an interrupt does, discard the saved variables, and stop the kernel and its jobs. The response waits for the stop; the next turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/kernel/restart (the `RestartKernel` operationId).
+	RestartKernel(ctx context.Context, sessionID ID, body RestartKernelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpgradeKernelWithBody Explicitly upgrade an idle kernel
 	//
@@ -8218,6 +8248,44 @@ func (c *Client) InterruptSessionWithBody(ctx context.Context, sessionID ID, con
 // Corresponds with POST /sessions/{session_id}/interrupt (the `InterruptSession` operationId).
 func (c *Client) InterruptSession(ctx context.Context, sessionID ID, body InterruptSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInterruptSessionRequest(c.Server, sessionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestartKernelWithBody Replace the session's kernel with an empty one
+//
+// Stop the running turn and cancel queued inputs as an interrupt does, discard the saved variables, and stop the kernel and its jobs. The response waits for the stop; the next turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/kernel/restart (the `RestartKernel` operationId).
+func (c *Client) RestartKernelWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartKernelRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestartKernel Replace the session's kernel with an empty one
+//
+// Stop the running turn and cancel queued inputs as an interrupt does, discard the saved variables, and stop the kernel and its jobs. The response waits for the stop; the next turn boots an empty kernel. A stop that fails answers 503 kernel_restart_failed.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/kernel/restart (the `RestartKernel` operationId).
+func (c *Client) RestartKernel(ctx context.Context, sessionID ID, body RestartKernelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartKernelRequest(c.Server, sessionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -14196,6 +14264,53 @@ func NewInterruptSessionRequestWithBody(server string, sessionID ID, contentType
 	}
 
 	operationPath := fmt.Sprintf("/sessions/%s/interrupt", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRestartKernelRequest calls the generic RestartKernel builder with application/json body
+func NewRestartKernelRequest(server string, sessionID ID, body RestartKernelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRestartKernelRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewRestartKernelRequestWithBody constructs an http.Request for the RestartKernel method, with any body, and a specified content type
+func NewRestartKernelRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/kernel/restart", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

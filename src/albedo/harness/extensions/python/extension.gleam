@@ -207,27 +207,30 @@ pub fn extension() -> extension.Extension {
             Some(200),
           ),
         ),
+        // `{action}` names the route: kernel/upgrade or kernel/restart.
         client_api.Command(
           "/kernel",
           client_api.Mutation,
-          [],
+          [
+            client_api.Field(
+              ..client_api.choice_field("action", True, kernel_actions),
+              description: kernel_action_description,
+            ),
+          ],
           client_api.Operation(
-            "upgradeKernel",
+            "kernelAction",
             Post,
-            "/sessions/{session_id}/kernel/upgrade",
-            [#("session_id", client_api.Session("/id"))],
+            "/sessions/{session_id}/kernel/{action}",
+            [
+              #("session_id", client_api.Session("/id")),
+              #("action", client_api.Form("/action")),
+            ],
             [],
             [],
             [],
             json.object([
               #("type", json.string("object")),
-              #(
-                "required",
-                json.array(
-                  ["state", "old_kernel_id", "new_kernel_id"],
-                  json.string,
-                ),
-              ),
+              #("required", json.array(["old_kernel_id"], json.string)),
             ]),
             Some(200),
           ),
@@ -259,13 +262,26 @@ pub fn extension() -> extension.Extension {
   )
 }
 
+const kernel_actions = ["upgrade", "restart"]
+
+const kernel_action_description =
+  "upgrade keeps variables on current code; restart starts an empty kernel"
+
 /// `/kernel` shows whether the session's kernel runs older code than the
-/// daemon; `/kernel upgrade` swaps it now, past its live jobs.
+/// daemon; `/kernel upgrade` swaps it now, past its live jobs, and
+/// `/kernel restart` replaces it with an empty one.
 fn kernel_command() -> command.Command {
   command.Command(
     "/kernel",
-    "Show whether this session's python kernel is older than the daemon's bundle or modules, or upgrade it now (user only): the namespace carries over, live jobs stop.",
-    [command.Argument("action", "upgrade, or omit to show", False, ["upgrade"])],
+    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end); both user only.",
+    [
+      command.Argument(
+        "action",
+        kernel_action_description <> ", or omit to show",
+        False,
+        kernel_actions,
+      ),
+    ],
     False,
     False,
     False,
@@ -274,8 +290,14 @@ fn kernel_command() -> command.Command {
       case dict.get(args, "action") {
         Error(_) | Ok("") -> ctx.state(command.KernelReport)
         Ok("upgrade") -> ctx.state(command.KernelUpgrade)
+        Ok("restart") -> ctx.state(command.KernelRestart)
         Ok(other) ->
-          Error("unknown kernel action " <> other <> "; available: upgrade")
+          Error(
+            "unknown kernel action "
+            <> other
+            <> "; available: "
+            <> string.join(kernel_actions, ", "),
+          )
       }
       |> result.map(command.Data)
     },
@@ -412,7 +434,7 @@ fn failure(id: String, message: String) -> json.Json {
 fn reason(error: python.Error, busy: Bool) -> String {
   case error {
     python.Detached if busy ->
-      "the python kernel is busy and has not answered since the daemon restarted, so the cell is still waiting for it; its result is saved when the kernel answers, and reset replaces the kernel. Check await cells.info(id) before rerunning anything"
+      "the python kernel is busy and has not answered since the daemon restarted, so the cell is still waiting for it; its result is saved when the kernel answers, and the user can replace the kernel with /kernel restart. Check await cells.info(id) before rerunning anything"
     python.Busy -> "session is already executing a cell"
     python.Lost ->
       "kernel lost: the python kernel restarted or disconnected, so earlier variables are no longer in memory; check any side effects before re-running code"

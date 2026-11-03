@@ -98,6 +98,7 @@ own section. An omitted method is unsupported. `GET` defaults to JSON.
 | `/sessions/{session_id}/files` | GET | Read one UTF-8 text file in the session's workspace, on its host |
 | `/sessions/{session_id}/reload` | POST | Reload session composition, model catalogs, or both |
 | `/sessions/{session_id}/kernel/upgrade` | POST | Explicitly replace this session's Python kernel |
+| `/sessions/{session_id}/kernel/restart` | POST | Replace this session's Python kernel with an empty one |
 | `/sessions/{session_id}/compaction` | POST | Compact the model-facing conversation |
 | `/sessions/{session_id}/rewind` | POST | Cut an idle session back to before a user message, archiving the removed tail |
 | `/models` | GET | Provider model metadata, effort choices, context limits, cache policy |
@@ -1021,6 +1022,13 @@ namespace state, and swaps only after validation. Failure keeps the previous
 kernel usable where the existing upgrade boundary permits it; stopped external
 jobs are reported as stopped and cannot be claimed restored. The response
 contains old and new identities, upgrade state, stopped jobs, and warnings.
+
+`POST /sessions/{session_id}/kernel/restart` accepts an empty object and does
+not require idle: it cancels queued inputs and the running turn as an interrupt
+does, discards the saved variables, and stops the kernel and its jobs without
+asking the kernel anything. The response waits for the stop and reports the
+old kernel id (null when none ran), the stopped jobs, and the cells that ended.
+A stop that fails answers 503 `kernel_restart_failed`.
 
 `POST /sessions/{session_id}/compaction` accepts an optional `strategy`. It
 requires idle and compacts the model-facing projection without deleting
