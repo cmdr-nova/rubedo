@@ -10,3 +10,4 @@
 
 disk_written_boot.b3459abb4f0e838f9a0744d0a77da4fe45a80703 = { value = 1662976, reason = "honest boot measurement again: the scaled-age fix (61c93279, 393c723e) put boot's WAL backfill back in its window; 929,792 had left it out" }
 request_bytes_per_turn.b3459abb4f0e838f9a0744d0a77da4fe45a80703 = { value = 49956.1, reason = "prompt text: agents resources docs (09f5f5e4, +1,006 B) and softened tool and compaction phrasing (a49b933b, be373e31, +246 B)" }
+attach_bytes.be67d86105d1557112f8d7cbeca207319328ee54 = { value = 75578, reason = "history entries carry the assistant phase label (3d3a4d9e): \"phase\" on every entry, commentary, final or null, about 13 B each" }
