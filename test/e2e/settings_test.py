@@ -826,6 +826,30 @@ class SettingsTest(unittest.TestCase):
             json.loads((self.app.home / "creds.json").read_text())["mcp"],
         )
 
+    # exclusive: validates global MCP candidates against a running server
+    @exclusive
+    def test_mcp_tool_class_is_saved_shown_and_checked(self):
+        self.change({"selection": {"extensions": {"mcp": True}}})
+        server = {
+            "enabled": True,
+            "transport": "stdio",
+            "command": sys.executable,
+            "arguments": [str(SERVER)],
+        }
+        self.patch("mcp", {"definitions": {"classed": server}})
+        self.assertEqual(self.group("mcp")["definitions"]["classed"]["tools"], "auto")
+        self.patch("mcp", {"definitions": {"classed": {"tools": "disclosed"}}})
+        self.assertEqual(
+            self.group("mcp")["definitions"]["classed"]["tools"], "disclosed"
+        )
+        saved = json.loads((self.app.home / "extensions.json").read_text())
+        self.assertEqual(saved["mcp"]["servers"]["classed"]["tools"], "disclosed")
+        with self.assertRaises(urllib.error.HTTPError):
+            self.patch("mcp", {"definitions": {"classed": {"tools": "sometimes"}}})
+        self.assertEqual(
+            self.group("mcp")["definitions"]["classed"]["tools"], "disclosed"
+        )
+
     # exclusive: malformed persistent documents must never be overwritten
     @exclusive
     def test_malformed_documents_reject_saves_without_overwriting(self):

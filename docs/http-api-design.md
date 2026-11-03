@@ -417,7 +417,9 @@ For example, a provider-group patch selects a profile explicitly:
 
 An MCP definition has `enabled`, `transport: "stdio"|"http"`, `command`,
 `arguments`, `cwd`, `url`, `environment`, `headers`, `bearer_token_env_var`,
-`enabled_tools`, `disabled_tools`, `startup_timeout_ms`, and `call_timeout_ms`.
+`enabled_tools`, `disabled_tools`, `startup_timeout_ms`, `call_timeout_ms`, and
+`tools: "native"|"disclosed"|"auto"` (default `auto`, decided by the size of
+the server's tool definitions; see robot-docs/mcp.md).
 Transport selects the applicable command or URL fields. Environment and header
 values are tagged `{ "source": "literal"|"env", "value": ... }`. Environment
 references resolve on the daemon host. Tool filters preserve the current MCP
