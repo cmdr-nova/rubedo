@@ -13,7 +13,8 @@ import sqlight
 /// turn rewrites is copied into the database once per many turns.
 const backfill_bytes = 4_194_304
 
-/// Backfill commits at the latest this long after the first of them.
+/// Backfill commits at the latest this long after the first of them, divided
+/// by `ALBEDO_TEST_TIME_SCALE` like the tick that checks it.
 const backfill_age_ms = 30_000
 
 const tick_ms = 1000
@@ -137,7 +138,7 @@ fn tick(state: State) -> State {
   }
   let due = case pending_since {
     Error(Nil) -> False
-    Ok(since) -> at - since >= backfill_age_ms || over
+    Ok(since) -> at - since >= clock.delay_ms(backfill_age_ms) || over
   }
   case due {
     False -> State(..state, version:, pending_since:)
