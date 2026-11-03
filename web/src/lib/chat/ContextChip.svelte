@@ -80,7 +80,7 @@
     inline?: boolean;
   } = $props();
 
-  const DEFAULT_STRATEGIES = ['rolling', 'lcm', 'snapcompact'];
+  const DEFAULT_STRATEGIES = ['rolling', 'coding-lcm', 'persistent-agent', 'snapcompact'];
 
   let open = $state(false);
   let hoveredSeg = $state<SegmentKey | null>(null);

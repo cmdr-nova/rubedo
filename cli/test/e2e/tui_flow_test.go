@@ -202,7 +202,7 @@ func TestTUIExtensionPickerSwitchesCompactionStrategies(t *testing.T) {
 	session := daemonSession(t, newSession(t, t.TempDir()))
 	d := driveTUI(t, &session)
 	defer d.App.Chat.Close()
-	for turn, name := range []string{"lcm", "rolling", "lcm"} {
+	for turn, name := range []string{"coding-lcm", "rolling", "coding-lcm"} {
 		d.Dispatch(tui.ChatExecuteCommandMsg{Name: "/extensions"})
 		picker := d.App.ExtensionPicker
 		index := -1
@@ -232,7 +232,7 @@ func TestTUIExtensionPickerSwitchesCompactionStrategies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, strategy := range []string{"lcm", "rolling"} {
+		for _, strategy := range []string{"coding-lcm", "rolling"} {
 			chosen := configuration.Value.Selection.Extensions[strategy]
 			if enabled := chosen != nil && *chosen; enabled != (strategy == name) {
 				t.Fatalf("single %s toggle left competing selection %+v", name, configuration.Value.Selection.Extensions)
