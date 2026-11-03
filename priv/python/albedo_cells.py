@@ -1541,11 +1541,10 @@ async def announce_cells() -> None:
             for id, result in batch.items()
         )
         text = (
-            "<system-note>background python cells finished with results unread: "
+            "<system-note>background python cells finished: "
             + listed
-            + ". output.read(id) reads retained output; await cells.info(id) reads "
-            "the final status. no user sent this message; use the results if needed, "
-            "otherwise acknowledge briefly and stay idle.</system-note>"
+            + ". output.read(id) reads the output and await cells.info(id) reads "
+            "the status; if nothing else is needed, reply briefly and stay idle.</system-note>"
         )
         try:
             await host("cells.completed", {"display": display, "text": text})
@@ -1842,10 +1841,9 @@ def background_reply(capture: Capture) -> dict[str, object]:
         + capture.spill_note()
         + (
             f"\n[cell {capture.id} is still running in the background. "
-            "the session will wake automatically when it finishes; do NOT poll "
-            "or sleep. meanwhile do other useful work, or give the user a short "
-            "status report and end your turn. the original timeout_ms deadline "
-            "still applies. avoid changing variables this cell is using.]\n"
+            "the session will wake automatically when it finishes; give the user a "
+            "short status report and end your turn instead of polling or sleeping, "
+            "or do other work without changing variables this cell uses.]\n"
         ),
         "value": "",
         "truncated": capture.seen > PREVIEW,

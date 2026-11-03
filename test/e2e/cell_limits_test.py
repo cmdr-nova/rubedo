@@ -51,11 +51,16 @@ with open(small, "w") as f:
 print("small", open(small).read())
 """
 
-# A job and a subprocess a cell starts are not the kernel: the limit is not theirs.
+# A job and a library subprocess a cell starts are not the kernel: the limit is not theirs.
 CHILDREN = f"""
-import subprocess, sys
+import pathlib, sys
+pathlib.Path("_lib_spawn.py").write_text(
+    "import subprocess, sys\\n"
+    "def spawn(code): return subprocess.run([sys.executable, '-c', code], capture_output=True, text=True).stdout.strip()\\n"
+)
+import _lib_spawn
 code = "x = bytearray({4 * CAP}); x[::4096] = bytes(len(x[::4096])); print('child', len(x))"
-print(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip())
+print(_lib_spawn.spawn(code))
 job = await run(sys.executable, "-c", code)
 print(job.tail().strip())
 """

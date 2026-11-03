@@ -1429,13 +1429,10 @@ class FallbackJob(JobOutput):
             f"job finished on {self._connection.host} ({outcome}, {seconds}): {command}"
         )
         text = (
-            "<system-note>a background command finished with its result unread on"
-            f" {self._connection.host} (ssh command mode): {outcome}, {seconds},"
-            f" command: {command}."
-            " its handle is the job rem.run returned; its .tail() or"
-            f" output.read({self.id!r}) reads its output."
-            " no user sent this message; use the result if the session's work needs"
-            " it, otherwise acknowledge briefly and stay idle.</system-note>"
+            f"<system-note>a background command finished on {self._connection.host}"
+            f" (ssh command mode, {outcome}, {seconds}): {command}."
+            f" read its output with .tail() or output.read({self.id!r});"
+            " if nothing else is needed, reply briefly and stay idle.</system-note>"
         )
         return {
             "display": display,

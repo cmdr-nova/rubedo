@@ -758,3 +758,21 @@ class PythonToolsTests(unittest.TestCase):
         items = self.app.history(session)["items"]
         tool_call_g = [e for e in items if e["kind"] == "tool_call"][-1]
         self.assertEqual(tool_call_g["tool"].get("title"), "early title")
+
+    def test_cell_subprocess_and_blocking_sleep_translate_to_run(self):
+        session = self.app.session()
+        sub = self.call(
+            {
+                "code": "import subprocess\nsubprocess.check_output(['sh', '-c', 'git status | head -n 5'])"
+            },
+            session,
+        )
+        self.assertEqual(sub["status"], "error")
+        self.assertIn("use run() instead of subprocess:", sub["output"])
+        self.assertIn("run('git', 'status')", sub["output"])
+        slp = self.call({"code": "import time\ntime.sleep(1.5)"}, session)
+        self.assertEqual(slp["status"], "error")
+        self.assertIn(
+            "time.sleep(1.5) blocks the kernel; use run() for programs or `await asyncio.sleep(1.5)`.",
+            slp["output"],
+        )

@@ -28,11 +28,6 @@ SPAWN_EVENTS = {
 }
 # stdlib frames sit between a cell and the spawn it asked for; site-packages do not
 STDLIB = tuple({sysconfig.get_paths()[key] for key in ("stdlib", "platstdlib")})
-HINTS = (
-    "cd dir && … → cwd=, NAME=value → env=, a | b → run(a…).pipe(b…), "
-    "| tail -n N → .tail(lines=N), | head -n N → .head(lines=N), 2>&1 is implied, "
-    "and chains, loops, and globs are Python over the job's output."
-)
 
 
 class Refused(PermissionError):
@@ -193,12 +188,11 @@ def refusal(
     )
     if suggestion:
         return Refused(
-            f"{what} is refused here; run() starts programs without a shell. this one is:\n"
+            f"use run() instead of {what}:\n"
             + "".join(f"    {line}\n" for line in suggestion.splitlines())
         )
     return Refused(
-        f"{what} is refused here; run() starts one program without a shell: "
-        f"run('git', 'status', cwd='cli'). {HINTS}"
+        f"use run(program, *args, cwd=, env=) instead of {what}; pipe with .pipe(), preview with .tail()/.head()."
     )
 
 
@@ -217,8 +211,10 @@ def _from_cell(skip: int) -> bool:
         name = frame.f_code.co_filename
         if name.startswith(CELL_PREFIX):
             return True
-        stdlib = name.startswith("<frozen") or (
-            name.startswith(STDLIB) and "-packages" not in name
+        stdlib = (
+            name.startswith("<frozen")
+            or (name.startswith(STDLIB) and "-packages" not in name)
+            or name.endswith("/albedo_memory.py")
         )
         if not stdlib:
             return False
@@ -240,26 +236,12 @@ def _strings(args: object) -> list[str]:
 def sleep_refusal(seconds: float) -> Refused:
     """Why a cell may not block the kernel with time.sleep."""
     return Refused(
-        f"time.sleep({seconds:g}) is refused here: it blocks the whole kernel, so nothing "
-        "else in this session runs while it waits. Start the work with run() and do other "
-        "useful work while it runs; its completion wakes you. If there is nothing else to "
-        "do, give the user a status report first, then wait with "
-        f"`await asyncio.sleep({seconds:g})`."
+        f"time.sleep({seconds:g}) blocks the kernel; use run() for programs or `await asyncio.sleep({seconds:g})`."
     )
 
 
 def guard(event: str, args: tuple[object, ...]) -> None:
-    """Audit hook: a cell that spawns through subprocess or os gets run() instead,
-    and one that sleeps the kernel is told to run async work or wait explicitly."""
-    if event == "time.sleep":
-        seconds = args[0]
-        if (
-            isinstance(seconds, (int, float))
-            and seconds >= BLOCKING_SLEEP
-            and _from_cell(skip=2)
-        ):
-            raise sleep_refusal(seconds)
-        return
+    """Audit hook: a cell that spawns through subprocess or os gets run() instead."""
     if event not in SPAWN_EVENTS or not _from_cell(skip=2):
         return
     if event == "os.system":
@@ -283,4 +265,18 @@ def install() -> None:
     global installed
     if not installed:
         installed = True
+        import time as _time
+
+        _real_sleep = _time.sleep
+
+        def _guarded_sleep(seconds: float) -> None:
+            if (
+                isinstance(seconds, (int, float))
+                and seconds >= BLOCKING_SLEEP
+                and _from_cell(skip=2)
+            ):
+                raise sleep_refusal(seconds)
+            _real_sleep(seconds)
+
+        setattr(_time, "sleep", _guarded_sleep)
         sys.addaudithook(guard)

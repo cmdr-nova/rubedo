@@ -991,35 +991,29 @@ def _name(job: dict[str, object]) -> str:
 
 def notice(facts: list[dict[str, object]]) -> dict[str, object]:
     """The wake turn's display text, model text, and the facts behind both."""
-    advice = (
-        " no user sent this message; use the result if the session's work needs"
-        " it, otherwise acknowledge briefly and stay idle.</system-note>"
-    )
+    advice = " if nothing else is needed, reply briefly and stay idle.</system-note>"
     if len(facts) == 1:
         [job] = facts
         reading = (
-            " its handle is the reference rem.run returned; its .tail() or"
-            f" await rem.output.read({job['id']!r}) on that connection reads its output."
+            f" read its output with .tail() or await rem.output.read({job['id']!r})."
             if job["host"]
-            else f" its handle is jobs[{job['id']!r}] in python; jobs[{job['id']!r}].tail() or"
-            f" output.read({job['id']!r}) reads its output."
+            else f" read its output with jobs[{job['id']!r}].tail() or output.read({job['id']!r})."
         )
         text = (
-            "<system-note>a background job finished with its result unread"
-            f"{job['where']}: {job['summary']}, command: {job['command']}."
-            + reading
-            + advice
+            "<system-note>a background job finished"
+            f"{job['where']} ({job['summary']}): {job['command']}." + reading + advice
         )
     else:
         listed = "; ".join(
-            f"{_name(job)}{job['where']}: {job['summary']}, command: {job['command']}"
+            f"{_name(job)}{job['where']} ({job['summary']}): {job['command']}"
             for job in facts
         )
         remote = any(job["host"] for job in facts)
         text = (
-            f"<system-note>{len(facts)} background jobs finished with their results"
-            f" unread: {listed}. jobs[id].tail() or output.read(id) reads one's"
-            " output." + (REMOTE_READING if remote else "") + advice
+            f"<system-note>{len(facts)} background jobs finished: {listed}."
+            " read output with jobs[id].tail() or output.read(id)."
+            + (REMOTE_READING if remote else "")
+            + advice
         )
     display = "\n".join(
         f"job finished{job['where']} ({job['summary']}): {job['command']}"
