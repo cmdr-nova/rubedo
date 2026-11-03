@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -215,6 +216,73 @@ func TestTUILoginSavesCloudProviderProfiles(t *testing.T) {
 	got = finish("glm-5.3-flash-free")
 	if got.Extension != "opencode-zen" || got.BaseURL != "https://opencode.ai/zen/v1" || got.Protocol != "chat_completions" || got.HasKey || got.Model != "glm-5.3-flash-free" {
 		t.Fatalf("config.json kept %+v", got)
+	}
+}
+
+// A profile can pin a key after /login read its list. The daemon then refuses
+// the removal, and the account must stay on screen as the daemon still holds
+// it; asked again, the screen names the profile instead of asking.
+func TestTUILoginRefusedRemovalKeepsThePinnedAccount(t *testing.T) {
+	name := "pins-the-key"
+	providerRoute(t, echoReply)
+	t.Setenv("ALBEDO_HOME", suite.home)
+	connection := conn(t)
+	account, err := daemon.PutKeyAccount(t.Context(), connection, "openai", "https://refused.example/v1", "sk-refused-fixture", "refused fixture")
+	if err != nil {
+		t.Fatalf("save the key account: %v", err)
+	}
+	t.Cleanup(func() {
+		if removeErr := daemon.RemoveAccount(context.Background(), connection, account.ID); removeErr != nil {
+			t.Errorf("remove the fixture account: %v", removeErr)
+		}
+	})
+	preserveLoginState(t, name)
+	d := newTUIDriver(t)
+	d.App.Chat.TextArea.SetValue("/login")
+	d.Dispatch(d.Key(tea.KeyEnter))
+	row := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
+	if d.App.Login.Step != tui.StepChoose || row < 0 {
+		t.Fatalf("/login does not list the fixture account: step %v\n%s", d.App.Login.Step, d.View())
+	}
+	// focus moves the cursor onto the fixture account's row.
+	focus := func() {
+		t.Helper()
+		row := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
+		d.Type("refused fixture")
+		if item, ok := d.App.Login.ChoosePicker.Highlighted(); !ok || item.ID != "account:"+strconv.Itoa(row) {
+			t.Fatalf("filtering did not reach the fixture account\n%s", d.View())
+		}
+	}
+	focus()
+
+	profiles, err := daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := config.Settings{Extension: "openai", BaseURL: "https://refused.example/v1", Model: "fixture", Protocol: "chat_completions", AccountID: &account.ID}
+	if err := daemon.SaveProvider(t.Context(), connection, name, pinned, profiles.ETag); err != nil {
+		t.Fatalf("pin the account: %v", err)
+	}
+	ctrlD := tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
+	d.Dispatch(ctrlD)
+	if d.App.Login.Step != tui.StepRemove {
+		t.Fatalf("ctrl+d on the stale row did not ask: step %v\n%s", d.App.Login.Step, d.View())
+	}
+	d.Dispatch(d.Key(tea.KeyEnter))
+	if login := d.App.Login; login.Step != tui.StepChoose || !strings.Contains(login.Error, "still used by "+name) {
+		t.Fatalf("the refusal is not shown: step %v error %q\n%s", login.Step, login.Error, d.View())
+	}
+	i := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
+	if i < 0 || !slices.Contains(d.App.Login.Accounts[i].SelectedByProfiles, name) {
+		t.Fatalf("the refused account is not listed as pinned by %s: %+v", name, d.App.Login.Accounts)
+	}
+	focus()
+	if !strings.Contains(d.View(), "refused fixture") {
+		t.Fatalf("the refused account's row is not drawn:\n%s", d.View())
+	}
+	d.Dispatch(ctrlD)
+	if login := d.App.Login; login.Step != tui.StepChoose || !strings.Contains(login.Status, name) {
+		t.Fatalf("ctrl+d on a pinned account did not say who pins it: step %v status %q", login.Step, login.Status)
 	}
 }
 

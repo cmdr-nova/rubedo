@@ -168,6 +168,23 @@ func init() {
 			focusLoginRow(m, "account:1")
 			*m, _ = pressCtrl(*m, 'd')
 		})},
+		shotState{"account-pinned", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.Accounts[1].SelectedByProfiles = []string{"work"}
+			m.buildChoosePicker()
+			focusLoginRow(m, "account:1")
+			*m, _ = pressCtrl(*m, 'd')
+		})},
+		shotState{"remove-refused", loginShot(func(m *LoginModel) {
+			loginKeyAccounts(m)
+			m.Accounts[1].SelectedByProfiles = []string{"work"}
+			listed := daemon.SignIns{Logins: m.SignIns, Accounts: m.Accounts}
+			m.Removing = removal{Kind: "account", Provider: "openai", ID: "key-1", Label: "team"}
+			m.enterStep(StepSaving)
+			refused := &daemon.APIError{StatusCode: 409, Code: "account_in_use", Message: "Provider account is referenced by a saved profile."}
+			*m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Mutation: true, Loaded: true, Listed: listed, Err: refused})
+			focusLoginRow(m, "account:1")
+		})},
 		shotState{"profile-pane-rotating", loginShot(func(m *LoginModel) {
 			loginKeyAccounts(m)
 			s := m.Profiles.Providers["work"]
@@ -213,7 +230,7 @@ func loginModel(width, height int) LoginModel {
 		},
 		Accounts: []daemon.Account{{Provider: "claude", ID: "acc-1", Label: "mayer@chernobog", Detail: "Max plan"}},
 	}
-	m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Listed: listed, Profiles: &profiles})
+	m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: listed, Profiles: &profiles})
 	return m
 }
 
@@ -222,7 +239,7 @@ func loginEmpty(setup func(*LoginModel)) func(width, height int) string {
 	return func(width, height int) string {
 		m := NewLoginModel(&daemon.Connection{}, "", nil)
 		m.SetSize(width, height)
-		m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Listed: daemon.SignIns{Logins: []daemon.SignIn{{Provider: "claude", Label: "Claude"}}}, Profiles: &config.Profiles{}})
+		m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: daemon.SignIns{Logins: []daemon.SignIn{{Provider: "claude", Label: "Claude"}}}, Profiles: &config.Profiles{}})
 		if setup != nil {
 			setup(&m)
 		}

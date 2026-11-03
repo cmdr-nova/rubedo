@@ -21,9 +21,11 @@ type loginModelsLoadedMsg struct {
 }
 
 // signInsLoadedMsg carries the daemon's sign-ins and accounts, after the first
-// read and after every change. Profiles comes from the same settings snapshot.
+// read and after every change. Listed holds them only when Loaded; a read that
+// failed leaves the rows on screen. Profiles is nil when it was not read.
 type signInsLoadedMsg struct {
 	Mutation bool
+	Loaded   bool
 	Err      error
 	Profiles *config.Profiles
 	Listed   daemon.SignIns

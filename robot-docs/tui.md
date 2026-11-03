@@ -59,14 +59,14 @@ known exceptions to the table: on `/sessions` and on `/login`'s profile rows `ct
 
 ## confirms
 
-`confirm` is the only way a screen asks. enter does it, esc or ctrl+c cancels, every other key is ignored, so a stray press while you read the question changes nothing. never "any other key cancels" and never `y`. a confirm is for destructive or far-reaching actions (delete, a new secret, enabling something that reloads the session); toggles that are cheap to undo act directly. a failed attempt keeps the question open with enter as retry.
+`confirm` is the only way a screen asks. enter does it, esc or ctrl+c cancels, every other key is ignored, so a stray press while you read the question changes nothing. never "any other key cancels" and never `y`. a confirm is for destructive or far-reaching actions (delete, a new secret, enabling something that reloads the session); toggles that are cheap to undo act directly. a failed attempt keeps the question open with enter as retry. when the screen already knows the answer is no (a `/login` account a profile still pins), it says why and what to do instead rather than asking.
 
 the one question a letter answers is the chat's direnv question above an empty composer (`y`, `n`); it holds back every other letter instead, so typing past it never answers it ([direnv](direnv.md#in-the-tui)).
 
 ## adding a screen
 
 1. embed `pageStatus`, `listView` and `confirm`; rebuild rows with `setRows`.
-2. ask the confirm first with `confirm.ask(what, target, verb, prompt)`, act on `confirm.key`.
+2. ask the confirm first with `confirm.ask(what, target, verb, prompt)`, act on `confirm.key`. re-read the list after every change, refused ones too, and keep the rows a failed read would otherwise clear: a reply with no listing is not an empty listing (`settle` does this).
 3. draw with `listView.frame(title, right, footer).view(w, h)`. build the footer with `footerLine`, or `confirm.footer` while asking.
 4. call `listView.update` for movement and typing and compute its command before returning the model (`cmd := m.listView.update(msg); return m, cmd`). go does not promise the order in which `return m, m.listView.update(msg)` reads `m` and runs the call, and the returned model can miss the filter change.
 5. register the screen's states for the gallery (below).
