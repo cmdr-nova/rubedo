@@ -60,6 +60,7 @@
   import type { Attached } from './attachments';
   import { stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
+  import { prefs } from '../prefs.svelte';
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
@@ -161,7 +162,7 @@
   });
 
   // svelte-ignore state_referenced_locally
-  const transcript = new Transcript(sessionId);
+  const transcript = new Transcript(sessionId, () => prefs.collapseTraces);
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
   const view = $derived(session && transcript.phase ? { ...session, status: { ...session.status!, phase: transcript.phase } } : session);
   const running = $derived(busy(view));
@@ -660,7 +661,7 @@
         {/if}
       {/each}
 
-      {#if running}
+      {#if running && !(prefs.collapseTraces && last?.kind === 'work')}
         <p class="live"><LiveFace session={view} label />{#if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
       {/if}
     </div>

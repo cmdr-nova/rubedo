@@ -248,7 +248,9 @@ export class Transcript {
   usage = $state.raw<Usage | null>(null);
 
   blocks = $derived(this.#blocks());
-  groups = $derived(group(this.blocks));
+  /** Whether mid-turn prose folds into the work around it. */
+  #collapse = () => false;
+  groups = $derived(group(this.blocks, this.#collapse()));
   /** Your newest message, until a reply follows it, so the chat can say whether the model has it. */
   receipt = $derived(this.#receipt());
 
@@ -256,7 +258,12 @@ export class Transcript {
   #polling = false;
   #shellRefresh: AbortController | undefined;
 
-  constructor(readonly sessionId: string) {}
+  constructor(
+    readonly sessionId: string,
+    collapse: () => boolean = () => false,
+  ) {
+    this.#collapse = collapse;
+  }
 
   trackShell(command: ShellCommand) {
     const previous = this.shellCommands.find((item) => item.id === command.id);
@@ -662,11 +669,24 @@ export class Transcript {
   }
 }
 
-function group(blocks: Block[]): Group[] {
+function group(blocks: Block[], collapse: boolean): Group[] {
+  const answers = new Set<string>();
+  if (collapse) {
+    // A turn's last prose stays out of its work stretch: its answer, or what a
+    // running turn is writing now, until thinking or a tool call follows it.
+    let ended = true;
+    for (const block of blocks.toReversed()) {
+      if (block.kind === 'end') ended = true;
+      else if (block.kind === 'assistant' && ended) {
+        answers.add(block.key);
+        ended = false;
+      } else if (block.kind === 'user' || block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'progress') ended = false;
+    }
+  }
   const groups: Group[] = [];
   for (const block of blocks) {
     const last = groups.at(-1);
-    if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'progress') {
+    if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'progress' || (collapse && block.kind === 'assistant' && !answers.has(block.key))) {
       if (last?.kind === 'work') last.steps.push(block);
       else groups.push({ kind: 'work', key: last ? `work:${last.key}` : 'work:root', steps: [block] });
     } else groups.push(block);

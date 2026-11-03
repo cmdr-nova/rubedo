@@ -306,6 +306,13 @@
     </label>
     <label class="toggle">
       <span>
+        <span class="label">collapse traces</span>
+        <span class="note">thinking, reads, edits and the progress of a running turn stay folded into one line. click a line to open it.</span>
+      </span>
+      <input type="checkbox" role="switch" bind:checked={prefs.collapseTraces} />
+    </label>
+    <label class="toggle">
+      <span>
         <span class="label">compact title bars</span>
         <span class="note">windows get a thin bar with just the title. a chat's model, artifacts, jobs and the rest move under its composer.</span>
       </span>

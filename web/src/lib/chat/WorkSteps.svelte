@@ -3,13 +3,15 @@
   import { summarize, type Step } from '../burst';
   import { jsonField, loadedIn, madeIn, type Block, type Made, type Transcript } from '../transcript.svelte';
   import Markdown from './Markdown.svelte';
+  import LiveFace from '../LiveFace.svelte';
+  import { prefs } from '../prefs.svelte';
   import ToolStep from './ToolStep.svelte';
   import { traceLink } from '../tracelink.svelte';
   import { scrollToShow } from '../anchors';
 
-  // A turn's thinking and tool use between two messages, read as one line of
-  // what it did, the way the terminal writes it. The run still going stays
-  // open, with albedo's face, so it can be watched.
+  // A turn's thinking and tool use between two messages (and its mid-turn prose
+  // when traces collapse), read as one line of what it did. The run still going
+  // stays open so it can be watched; collapsed, its line shows the newest step.
   let {
     block,
     steps,
@@ -34,10 +36,19 @@
   // Thoughts show their first lines; a click shows the rest, and keeps this
   // stretch open when a tool call or prose follows.
   let whole = $state(new Set<number>());
-  const open = $derived(chosen ?? (live || whole.size > 0));
+  const open = $derived(chosen ?? (!prefs.collapseTraces && (live || whole.size > 0)));
   const keyed = $derived.by(() => {
     let thoughts = 0;
     return steps.map((step) => (step.kind === 'thinking' ? { step, key: `thought:${thoughts}`, thought: thoughts++ } : { step, key: step.key, thought: -1 }));
+  });
+  const latest = $derived(steps.at(-1));
+  const current = $derived.by(() => {
+    if (!latest) return 'working';
+    if (latest.kind === 'progress') return progressLabel(latest) || latest.name;
+    if (latest.kind === 'tool') return latest.entry.tool?.title || latest.name;
+    if (latest.kind === 'thinking') return 'thinking';
+    if (latest.kind === 'assistant') return latest.text.split('\n').find((line) => line.trim())?.trim() || 'responding';
+    return 'working';
   });
   const tools = $derived(steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])));
   const summary = $derived(
@@ -106,9 +117,11 @@
 
 <div class="work" bind:this={element} data-block={block} data-tools={tools.map((tool) => tool.id).join(' ')}>
   <div class="head">
-  <button class="summary" onclick={() => (chosen = !open)} aria-expanded={open} title={summary.text}>
+  <button class="summary" onclick={() => (chosen = !open)} aria-expanded={open} title={live && !open ? current : summary.text}>
     <svg class="chevron" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-    <span class="line">{summary.text || 'worked'}</span>
+    {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
+    {#if live && !open}<span class="line">{current}</span>
+    {:else}<span class="line">{summary.text || 'worked'}</span>{/if}
     {#if summary.failed}<span class="failed">{summary.failed} failed</span>{/if}
   </button>
   {#if summary.added || summary.removed}
@@ -131,6 +144,8 @@
       {#each keyed as { step, key, thought } (key)}
         {#if step.kind === 'thinking'}
           <button class="thought" data-entry={step.key} class:whole={whole.has(thought)} onclick={() => toggle(thought)}><Markdown text={step.text} /></button>
+        {:else if step.kind === 'assistant'}
+          <div data-entry={step.key}><Markdown text={step.text} /></div>
         {:else if step.kind === 'tool'}
           <ToolStep entry={step.entry} name={step.name} done={step.done} {transcript} />
         {:else if step.kind === 'progress'}

@@ -59,6 +59,22 @@ test('idle shell commands follow one model sign-off without extending its durati
   assert.equal(ends[0].text, 'ready');
 });
 
+test('collapsed traces fold prose once work follows it, and keep the newest prose out while it streams', () => {
+  const transcript = new Transcript('session', () => true);
+  const steps = [message('user', 1, 1, 'hello'), message('assistant', 2, 2, 'looking'), message('thinking', 3, 3, 'hmm'), message('assistant', 4, 4, 'done')];
+  transcript.entries = steps;
+  transcript.running = true;
+  assert.deepEqual(transcript.groups.map((g) => g.kind), ['user', 'work', 'assistant']);
+  assert.deepEqual(transcript.groups[1].steps.map((s) => s.text), ['looking', 'hmm']);
+  transcript.entries = [...steps, message('thinking', 5, 5, 'more')];
+  assert.deepEqual(transcript.groups.map((g) => g.kind), ['user', 'work']);
+  assert.deepEqual(transcript.groups[1].steps.map((s) => s.text), ['looking', 'hmm', 'done', 'more']);
+  transcript.entries = steps;
+  transcript.running = false;
+  assert.deepEqual(transcript.groups.map((g) => g.kind), ['user', 'work', 'assistant', 'end']);
+  assert.equal(transcript.groups[2].text, 'done');
+});
+
 test('a concurrent transient shell does not sign off an active model turn', () => {
   const transcript = new Transcript('session');
   transcript.entries = conversation();

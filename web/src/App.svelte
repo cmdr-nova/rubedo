@@ -240,9 +240,10 @@
         detail: `${place(session.workspace)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
+    const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? option(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
     const reopen = boards.closed.map((entry) => ({ category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
-    const actions = rank([...offered, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
+    const actions = rank([...offered, ...jump, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
     return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
   }
 
@@ -466,6 +467,19 @@
     return true;
   }
 
+  // Alt+1–9 shows that board, even from a text field, where it would type a digit or a US Mac's
+  // ¡™£¢∞§¶•ª. A field keeps other layouts' characters (⌥8 is { and ⌥2 is “ on a German Mac),
+  // and a terminal keeps every alt key for its shell.
+  function boardKey(event: KeyboardEvent) {
+    if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
+    if ((event.target as Element | null)?.closest('.pty-view')) return;
+    if (typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const tab = boards.tabs[Number(event.code.at(-1)) - 1];
+    if (tab) boards.show(tab.id);
+  }
+
   function keydown(event: KeyboardEvent) {
     if ((event.metaKey || event.ctrlKey) && event.key === ',') {
       event.preventDefault();
@@ -524,7 +538,7 @@
   const linkLabel = { connecting: 'connecting', online: 'connected', offline: 'daemon unreachable', unauthorized: 'signed out: open the link albedo web printed' };
 </script>
 
-<svelte:window onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
+<svelte:window onkeydowncapture={boardKey} onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
 
 {#if layout.phone}
   <Phone onsettings={() => (settingsOpen = !settingsOpen)} onnew={() => (newOpen = true)} />

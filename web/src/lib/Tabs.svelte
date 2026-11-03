@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { option } from './keys';
   import { boards } from './boards.svelte';
 
   let dragging = $state<string | null>(null);
@@ -14,7 +15,7 @@
 </script>
 
 <div class="tabs" role="tablist" aria-label="Boards">
-  {#each boards.tabs as tab (tab.id)}
+  {#each boards.tabs as tab, index (tab.id)}
     <div
       class="tab"
       class:active={tab.id === boards.active}
@@ -22,7 +23,7 @@
       role="tab"
       tabindex={tab.id === boards.active ? 0 : -1}
       aria-selected={tab.id === boards.active}
-      title="{tab.name} · double-click to rename"
+      title="{tab.name}{index < 9 ? ` · ${option(String(index + 1))}` : ''} · double-click to rename"
       draggable={boards.renaming !== tab.id}
       ondragstart={(event) => {
         dragging = tab.id;

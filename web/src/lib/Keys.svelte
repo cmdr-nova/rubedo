@@ -43,6 +43,7 @@
       name: 'boards',
       keys: [
         [['{', '}'], 'previous, next board'],
+        [[option('1'), '…', '9'], 'jump to that board'],
         [['F2'], 'rename it'],
         [['⇧W'], 'close its tab'],
         [[shortcut('Z'), redo], 'undo, redo a layout change'],
