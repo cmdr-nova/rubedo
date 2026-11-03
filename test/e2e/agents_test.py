@@ -17,6 +17,7 @@ from harness import (
     Albedo,
     Provider,
     Reply,
+    error,
     exclusive,
     latest_user,
     prompt_text,
@@ -593,6 +594,47 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             ],
             ["coder"],
         )
+
+    def test_children_stopped_by_a_rate_limit_reach_the_parent_in_plain_words(self):
+        answer = self.provider.script
+
+        def limited(request):
+            if "hit the limit" in latest_user(request):
+                return error(
+                    429,
+                    json.dumps(
+                        {
+                            "error": {
+                                "type": "insufficient_quota",
+                                "message": "You exceeded your current quota "
+                                + operation_id(),
+                            }
+                        }
+                    ),
+                )
+            return answer(request)
+
+        self.provider.script = limited
+        parent = self.app.session()
+        names = ["limited-a", "limited-b", "limited-c"]
+        for name in names:
+            self.spawn(parent, name, task="hit the limit")
+        wait_for(
+            lambda: all(
+                any(name in message for message in self.asked('kind="unreviewed"'))
+                for name in names
+            )
+        )
+        reports = "\n".join(self.asked('kind="unreviewed"'))
+        self.assertIn("quota", reports)
+        for raw in (
+            "run failed",
+            "HttpError",
+            "insufficient_quota",
+            "exceeded your current quota",
+        ):
+            self.assertNotIn(raw, reports)
+        self.app.idle(parent)
 
     # exclusive: saves extensions.json
     @exclusive

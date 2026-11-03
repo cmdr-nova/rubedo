@@ -11,6 +11,7 @@
 //// raw body); this table owns only delivery.
 
 import albedo/daemon/bus
+import albedo/daemon/child_failure
 import albedo/daemon/family
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/store
@@ -488,9 +489,13 @@ pub fn display(letter: Letter) -> String {
     Webhook -> "webhook " <> letter.sender_name <> " #" <> letter.id
     Event(_) -> letter.body
     Answer(True) ->
-      letter.sender_name
-      <> " finished without replying; its last message:\n"
-      <> letter.body
+      case child_failure.is_failure(letter.body) {
+        True -> letter.sender_name <> ": " <> letter.body
+        False ->
+          letter.sender_name
+          <> " finished without replying; its last message:\n"
+          <> letter.body
+      }
     kind ->
       letter.sender_name <> " · " <> kind_name(kind) <> "\n" <> letter.body
   }

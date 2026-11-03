@@ -1,6 +1,8 @@
 //// One submission's model input and its durable user-visible event.
 
+import albedo/daemon/child_failure
 import albedo/daemon/events as view
+import albedo/daemon/mail
 import albedo/daemon/note
 import albedo/daemon/operations
 import albedo/daemon/session_state
@@ -9,6 +11,7 @@ import albedo/harness/runtime
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 
 pub fn input(submission: Submission) -> types.Input {
   let text = case submission.source {
@@ -77,34 +80,82 @@ pub fn encode(submission: Submission) -> BitArray
 @external(erlang, "albedo_session", "decode_submission")
 pub fn decode(payload: BitArray) -> Submission
 
+/// The child a failure letter reports, when `submission` is one.
+pub fn failed_child(
+  submission: Submission,
+) -> Result(child_failure.Entry, Nil) {
+  case submission.source {
+    turn.Mail(_, mail.Answer(unreviewed: True)) ->
+      child_failure.parse_letter(submission.text)
+    _ -> Error(Nil)
+  }
+}
+
+/// The submissions that share one transcript row. Failure letters from two or
+/// more children collapse into the row of the first, so the parent reads one
+/// summary instead of being interrupted once per child.
+fn rows(submissions: List(Submission)) -> List(List(Submission)) {
+  let failed =
+    list.filter(submissions, fn(submission) {
+      result.is_ok(failed_child(submission))
+    })
+  case failed {
+    [first, _, ..] ->
+      list.filter_map(submissions, fn(submission) {
+        case result.is_ok(failed_child(submission)), submission == first {
+          False, _ -> Ok([submission])
+          True, True -> Ok(failed)
+          True, False -> Error(Nil)
+        }
+      })
+    _ -> list.map(submissions, fn(submission) { [submission] })
+  }
+}
+
+fn row_input(row: List(Submission)) -> types.Input {
+  case row {
+    [first, _, ..] ->
+      case first.source {
+        turn.Mail(id, _) ->
+          types.User(child_failure.batch(id, list.filter_map(row, failed_child)))
+        _ -> input(first)
+      }
+    [only] -> input(only)
+    [] -> types.User("")
+  }
+}
+
+/// Where each submission's event lands: members of a row share its position.
 pub fn commits(
   submissions: List(Submission),
   offset: Int,
 ) -> List(operations.Commit) {
-  let #(_, reversed_commits) =
-    list.fold(submissions, #(offset, []), fn(acc, submission) {
-      // A continuation's row is its prompt; its marker, not a submission
-      // event, says where the user asked for it.
-      let position = case submission.source {
-        turn.Continue -> None
-        _ -> Some(acc.0)
+  rows(submissions)
+  |> list.index_map(fn(row, index) {
+    list.filter_map(row, committed(_, offset + index))
+  })
+  |> list.flatten
+}
+
+fn committed(
+  submission: Submission,
+  row_position: Int,
+) -> Result(operations.Commit, Nil) {
+  // A continuation's row is its prompt; its marker, not a submission
+  // event, says where the user asked for it.
+  let position = case submission.source {
+    turn.Continue -> None
+    _ -> Some(row_position)
+  }
+  case submission.operation_id {
+    None ->
+      case submission.source, submission.submission_id {
+        turn.Mail(id, _), _ | turn.JobWake, Some(id) ->
+          Ok(operations.Commit(id, position, display(submission)))
+        _, _ -> Error(Nil)
       }
-      #(acc.0 + 1, case submission.operation_id {
-        None ->
-          case submission.source, submission.submission_id {
-            turn.Mail(id, _), _ | turn.JobWake, Some(id) -> [
-              operations.Commit(id, position, display(submission)),
-              ..acc.1
-            ]
-            _, _ -> acc.1
-          }
-        Some(id) -> [
-          operations.Commit(id, position, display(submission)),
-          ..acc.1
-        ]
-      })
-    })
-  list.reverse(reversed_commits)
+    Some(id) -> Ok(operations.Commit(id, position, display(submission)))
+  }
 }
 
 /// Shell rows share the steering transaction without claiming ordinary input identities.
@@ -112,20 +163,22 @@ pub fn shells(
   submissions: List(Submission),
   offset: Int,
 ) -> List(#(Int, String)) {
-  let #(_, shells) =
-    list.fold(submissions, #(offset, []), fn(acc, submission) {
-      #(acc.0 + 1, case submission.source {
-        turn.Shell(id) -> [#(acc.0, id), ..acc.1]
-        _ -> acc.1
-      })
+  rows(submissions)
+  |> list.index_map(fn(row, index) {
+    list.filter_map(row, fn(submission) {
+      case submission.source {
+        turn.Shell(id) -> Ok(#(offset + index, id))
+        _ -> Error(Nil)
+      }
     })
-  list.reverse(shells)
+  })
+  |> list.flatten
 }
 
 /// What `submissions` commit, one row each. A continuation commits its prompt
 /// too: the model read it, so every later request must carry it in place.
 pub fn inputs(submissions: List(Submission)) -> List(types.Input) {
-  list.map(submissions, input)
+  list.map(rows(submissions), row_input)
 }
 
 pub fn membership(

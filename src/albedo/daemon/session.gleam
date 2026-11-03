@@ -8,6 +8,7 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/active_output
 import albedo/daemon/bus
+import albedo/daemon/child_failure
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/event_buffer
@@ -3750,8 +3751,7 @@ fn answer_parent(state: State, outcome: Result(Nil, String)) -> State {
       let body = case outcome, words {
         Ok(_), Some(text) -> text
         Ok(_), None -> "(finished without writing anything)"
-        Error(error), Some(text) -> "run failed: " <> error <> "\n\n" <> text
-        Error(error), None -> "run failed: " <> error
+        Error(error), _ -> child_failure.format(error, words)
       }
       list.fold(requesters, state, fn(state, requester) {
         case
@@ -3907,11 +3907,15 @@ fn cached_workspace_error(state: State) -> Option(SubmissionError) {
   }
 }
 
+/// How long an idle parent waits for more of its children to report failure.
+const failure_hold_ms = 400
+
 fn admit_within_limits(
   state: State,
   submission: Submission,
   reply: Subject(Result(Bool, SubmissionError)),
 ) -> actor.Next(State, Message) {
+  let failed_child = result.is_ok(session_submission.failed_child(submission))
   case turn.admit(state.activity, submission, list.length(state.steering)) {
     turn.Reject(turn.Busy) -> answer(state, reply, Error(Busy))
     turn.Reject(turn.Oversized) ->
@@ -3929,6 +3933,19 @@ fn admit_within_limits(
         reply,
         Ok(True),
       )
+    // Children that fail together land in one turn: the first waits briefly
+    // so its siblings join it.
+    turn.Start if failed_child -> {
+      let _ = clock.send_after(state.self, failure_hold_ms, StartQueued)
+      answer(
+        session_state.State(
+          ..state,
+          steering: list.append(state.steering, [submission]),
+        ),
+        reply,
+        Ok(True),
+      )
+    }
     turn.Start ->
       case turn_ready(state) {
         // It starts once the kernel boots, not behind another turn, so to
