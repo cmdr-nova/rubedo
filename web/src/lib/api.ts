@@ -526,6 +526,57 @@ export async function setHookPermission(session: string, etag: string, agentMana
   await request('PATCH', `/extensions/webhooks/permissions/${encodeURIComponent(session)}`, { body: { agent_manage: agentManage }, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
 }
 
+// Discord bots (the TUI's /discord), one per session, served while the
+// discord extension is on; a 404 from the list means it is off. Tokens go in
+// and never come back.
+export type DiscordBot = components['schemas']['DiscordBot'];
+export type DiscordGuild = components['schemas']['DiscordGuild'];
+export type DiscordChannel = components['schemas']['DiscordChannel'];
+export type DiscordDelivery = components['schemas']['DiscordDelivery'];
+export type DiscordDMs = components['schemas']['DiscordDMs'];
+
+export async function listDiscordBots(signal?: AbortSignal): Promise<DiscordBot[]> {
+  return (await get<components['schemas']['DiscordBotPage']>('/extensions/discord/bots', signal)).items;
+}
+
+export function createDiscordBot(bot: components['schemas']['DiscordBotCreate']): Promise<DiscordBot> {
+  return request('POST', '/extensions/discord/bots', { body: bot });
+}
+
+export function editDiscordBot(id: string, patch: components['schemas']['DiscordBotPatch']): Promise<DiscordBot> {
+  return request('PATCH', `/extensions/discord/bots/${encodeURIComponent(id)}`, { body: patch, headers: { 'content-type': 'application/merge-patch+json' } });
+}
+
+export function deleteDiscordBot(id: string, revision: number): Promise<unknown> {
+  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}?revision=${revision}`);
+}
+
+export async function discordGuilds(id: string, signal?: AbortSignal): Promise<DiscordGuild[]> {
+  return (await get<components['schemas']['DiscordGuildList']>(`/extensions/discord/bots/${encodeURIComponent(id)}/guilds`, signal)).guilds;
+}
+
+export function setDiscordChannel(id: string, guild: DiscordGuild, channel: DiscordChannel, delivery: DiscordDelivery, mentionsOnly: boolean): Promise<unknown> {
+  return request('PUT', `/extensions/discord/bots/${encodeURIComponent(id)}/channels/${encodeURIComponent(channel.id)}`, {
+    body: { delivery, mentions_only: mentionsOnly, guild_id: guild.id, guild_name: guild.name, channel_name: channel.name },
+  });
+}
+
+export function discordDMs(id: string, signal?: AbortSignal): Promise<DiscordDMs> {
+  return get(`/extensions/discord/bots/${encodeURIComponent(id)}/dms`, signal);
+}
+
+export function allowDiscordUser(id: string, user: string, name: string | null): Promise<unknown> {
+  return request('PUT', `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`, { body: { name } });
+}
+
+export function removeDiscordUser(id: string, user: string): Promise<unknown> {
+  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`);
+}
+
+export function dismissDiscordRequest(id: string, user: string): Promise<unknown> {
+  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}/requests/${encodeURIComponent(user)}`);
+}
+
 export function readLogin(id: string, signal?: AbortSignal): Promise<Login> {
   return get(`/auth/logins/${id}`, signal);
 }

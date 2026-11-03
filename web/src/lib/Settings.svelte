@@ -5,12 +5,14 @@
   import ExtensionsSettings from './settings/ExtensionsSettings.svelte';
   import WebSearchSettings from './settings/WebSearchSettings.svelte';
   import WebhooksSettings from './settings/WebhooksSettings.svelte';
+  import DiscordSettings from './settings/DiscordSettings.svelte';
 
   let { onclose, showHeader = false }: { onclose: () => void; showHeader?: boolean } = $props();
   const sections = [
     { id: 'appearance', label: 'appearance', detail: 'Colours, fonts and text size', scope: 'this browser' },
     { id: 'layout', label: 'layout', detail: 'Make room for the way you work', scope: 'this browser' },
     { id: 'notifications', label: 'notifications', detail: 'Know when your sessions need you', scope: 'this browser' },
+    { id: 'discord', label: 'discord', detail: 'Bring Discord channels into a session', scope: 'shared daemon' },
     { id: 'configuration', label: 'extension config', detail: 'Tools, context and agent limits', scope: 'shared daemon' },
     { id: 'extensions', label: 'extensions', detail: 'Enable or disable extensions globally', scope: 'shared daemon' },
     { id: 'mcp', label: 'MCP sign-ins', detail: 'Connect your tools and services', scope: 'shared daemon' },
@@ -115,6 +117,9 @@
       {/if}
       {#if visited.includes('webhooks')}
         <section hidden={selected !== 'webhooks'} aria-label="Webhooks"><WebhooksSettings active={selected === 'webhooks'} onopen={choose} /></section>
+      {/if}
+      {#if visited.includes('discord')}
+        <section hidden={selected !== 'discord'} aria-label="Discord bots"><DiscordSettings active={selected === 'discord'} onopen={choose} /></section>
       {/if}
       {#if visited.includes('mcp')}
         <section hidden={selected !== 'mcp'} aria-label="MCP sign-ins"><McpServers /></section>
