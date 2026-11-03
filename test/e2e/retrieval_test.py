@@ -209,7 +209,7 @@ print('RETRIEVAL_BOUNDS_OK')
             self.turn(self.session, prompt)
         with self.app.api(
             f"/sessions/{self.session}/compaction",
-            {"strategy": "lcm"},
+            {"strategy": "coding-lcm"},
         ) as response:
             result = json.load(response)
         self.assertEqual(result["state"], "compacted")

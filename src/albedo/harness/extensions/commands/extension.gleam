@@ -321,7 +321,7 @@ fn compact() -> Command {
         "strategy",
         "compaction strategy to switch this session to; omit to keep the active one",
         False,
-        ["snapcompact", "rolling", "lcm"],
+        ["snapcompact", "rolling", "coding-lcm"],
       ),
     ],
     False,

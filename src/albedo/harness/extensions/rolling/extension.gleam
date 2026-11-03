@@ -159,6 +159,7 @@ fn strategy(resolve: fn() -> Result(Config, String)) -> compaction.Strategy {
       use config <- result.try(resolve())
       compact(config, context, history)
     },
+    True,
   )
 }
 
@@ -210,6 +211,8 @@ fn project(
         list.length(current.inputs),
       )),
       due,
+      // Its summary is rewritten at every compaction, so notes stay first.
+      0,
     )
   }
   case

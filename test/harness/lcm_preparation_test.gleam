@@ -28,7 +28,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   let assert Ok(host) =
     runtime.start_with_config(
       ":memory:",
-      extensions.Config(installed, ["lcm-memory", "lcm"]),
+      extensions.Config(installed, ["lcm-memory", "coding-lcm"]),
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -126,7 +126,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
         next,
       )
     })
-  failed |> should.equal(Error("compaction lcm: summary unavailable"))
+  failed |> should.equal(Error("compaction coding-lcm: summary unavailable"))
   // Only the uncovered rows, the newest turn included to size the tail.
   decodes |> should.equal(3)
   graph.last_seq(ledger, "preparation") |> should.equal(Ok(last.source.seq))

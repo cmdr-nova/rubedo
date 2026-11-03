@@ -1,6 +1,7 @@
 -module(albedo_extension_settings).
 -include_lib("kernel/include/file.hrl").
--export([home/0, read/1, set_enabled/3, set_enabled_many/2, set_entry/4, remove_entry/3]).
+-export([home/0, read/1, set_enabled/3, set_enabled_many/2, set_entry/4, remove_entry/3,
+         rename_key/4]).
 
 -define(MAX_BYTES, 1048576).
 
@@ -80,3 +81,35 @@ set_entry_locked(Home, Section, Key, Value) ->
     catch
         _:_ -> {error, <<"extensions.json is not a valid settings object">>}
     end.
+
+%% Moves `Old` to `New` in the top-level object (`root`) or in one section
+%% (`{section, Name}`), when `Old` is there and `New` is not, so a renamed
+%% extension keeps its settings and its global default. Answers whether it
+%% moved.
+rename_key(Home, Scope, Old, New) ->
+    albedo_settings_lock:with_lock(Home, fun() ->
+        try
+            {ok, Bytes} = read_locked(Home),
+            Sections = case Bytes of <<>> -> #{}; _ -> json:decode(Bytes) end,
+            true = is_map(Sections),
+            Entries = case Scope of
+                root -> Sections;
+                {section, Name} ->
+                    case maps:get(Name, Sections, #{}) of Map when is_map(Map) -> Map; _ -> #{} end
+            end,
+            case {maps:find(Old, Entries), maps:is_key(New, Entries)} of
+                {{ok, Value}, false} ->
+                    Moved = maps:put(New, Value, maps:remove(Old, Entries)),
+                    Updated = case Scope of
+                        root -> Moved;
+                        {section, Section} -> Sections#{Section => Moved}
+                    end,
+                    case albedo_credentials:write(filename:join(Home, <<"extensions.json">>), Updated) of
+                        ok -> {ok, true};
+                        _ -> {error, <<"could not save extensions.json">>}
+                    end;
+                _ -> {ok, false}
+            end
+        catch _:_ -> {error, <<"extensions.json is not a valid settings object">>}
+        end
+    end, fun() -> {error, <<"settings store is busy">>} end).

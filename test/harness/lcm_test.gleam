@@ -38,7 +38,7 @@ fn host_with(
       ":memory:",
       extensions.Config(installed, [
         "lcm-memory",
-        "lcm",
+        "coding-lcm",
         ..list.map(others, fn(other) { other.name })
       ]),
     )
@@ -564,7 +564,7 @@ fn archive() -> extension.Extension {
     [],
     [
       extension.FoldPlugin(
-        compaction.Folds("archive", "archive", fn(_, _, _, history) {
+        compaction.Folds("archive", ["archive"], fn(_, _, _, history) {
           let assert Ok(#(_, rest)) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
           Ok(compaction.Prior([types.User("[archive pages]")], rest))
@@ -626,7 +626,7 @@ fn mismatched_archive() -> extension.Extension {
     [],
     [
       extension.FoldPlugin(
-        compaction.Folds("archive", "archive", fn(_, _, _, history) {
+        compaction.Folds("archive", ["archive"], fn(_, _, _, history) {
           let assert Ok(#(_, [_, ..rest])) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
           Ok(
@@ -725,7 +725,7 @@ fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
   let assert Ok(host) =
     runtime.start_with_config(
       ":memory:",
-      extensions.Config(installed, ["lcm-memory", "lcm"]),
+      extensions.Config(installed, ["lcm-memory", "coding-lcm"]),
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)

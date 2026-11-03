@@ -18,8 +18,13 @@ pub fn extension() -> extension.Extension {
         [],
         [],
       ),
-      // Other strategies see stored folds through their compaction context.
-      extension.FoldPlugin(compaction.Folds("lcm", "lcm", lcm.stored_prior)),
+      // Other strategies see stored folds through their compaction context;
+      // the strategies that write the graph read it themselves.
+      extension.FoldPlugin(compaction.Folds(
+        "lcm",
+        lcm.writers,
+        lcm.stored_prior,
+      )),
     ],
     graph.initialise,
   )

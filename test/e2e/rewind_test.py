@@ -279,7 +279,7 @@ class RewindStoredStateTest(IntegrationScenario):
             app.prompt(session, prompt + " " + "x" * 6000).close()
             app.idle(session)
         with app.api(
-            f"/sessions/{session}/compaction", {"strategy": "lcm"}, method="POST"
+            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}, method="POST"
         ) as response:
             self.assertEqual(json.load(response)["state"], "compacted")
         app.idle(session)

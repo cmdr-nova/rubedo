@@ -27,7 +27,7 @@ class LcmPreparationTests(unittest.TestCase):
                 app.idle(session)
             with app.api(
                 f"/sessions/{session}/compaction",
-                {"strategy": "lcm"},
+                {"strategy": "coding-lcm"},
             ) as response:
                 result = json.load(response)
             self.assertEqual(result["state"], "compacted")
@@ -49,7 +49,7 @@ class LcmPreparationTests(unittest.TestCase):
             self.assertEqual(calls, outputs)
             with app.api(f"/sessions/{session}/context") as response:
                 observation = json.load(response)["compaction"]
-            self.assertEqual(observation["strategy"], "lcm")
+            self.assertEqual(observation["strategy"], "coding-lcm")
 
     def test_summarizer_reads_the_evicted_turns_as_their_own_conversation(self):
         sealed = "SEALED-REASONING-BLOB"
@@ -103,7 +103,7 @@ class LcmPreparationTests(unittest.TestCase):
                 app.idle(session)
             with app.api(
                 f"/sessions/{session}/compaction",
-                {"strategy": "lcm"},
+                {"strategy": "coding-lcm"},
             ) as response:
                 self.assertEqual(json.load(response)["state"], "compacted")
             summarizer = next(

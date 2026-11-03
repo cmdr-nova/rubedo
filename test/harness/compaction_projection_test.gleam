@@ -35,7 +35,7 @@ pub fn lcm_projection_writes_nothing_test() -> Nil {
       memory.extension(),
       lcm.configured_extension(lcm.Config(Some(100_000), Some(90), 1)),
     ],
-    ["lcm-memory", "lcm"],
+    ["lcm-memory", "coding-lcm"],
   )
 }
 

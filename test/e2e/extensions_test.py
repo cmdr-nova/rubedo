@@ -904,8 +904,8 @@ class ExtensionTests(unittest.TestCase):
     def test_compacting_a_session_that_never_ran_a_cell_opens_no_kernel(self):
         self.turn("first turn")
         self.turn("second turn")
-        self.change({"selection": {"extensions": {"lcm": True}}})
-        report = self.compact("lcm")
+        self.change({"selection": {"extensions": {"coding-lcm": True}}})
+        report = self.compact("coding-lcm")
         self.assertEqual(report["state"], "compacted", report)
         self.assertEqual(self.snapshot()["kernel"]["state"], "none")
 
@@ -915,12 +915,12 @@ class ExtensionTests(unittest.TestCase):
         # A cell opens the kernel the compaction must keep.
         self.turn("hot probe before reload", expected=2)
         before = self.snapshot()["kernel"]["instance_id"]
-        self.change({"selection": {"extensions": {"lcm": True}}})
+        self.change({"selection": {"extensions": {"coding-lcm": True}}})
         # Saving is separate from applying. Named compaction must compare with
         # the loaded strategy, even when the desired choice already matches.
-        report = self.compact("lcm")
+        report = self.compact("coding-lcm")
         self.assertTrue(report["selection_applied"], report)
-        self.assertEqual(report["effective_strategy"], "lcm", report)
+        self.assertEqual(report["effective_strategy"], "coding-lcm", report)
         self.assertEqual(report["state"], "compacted", report)
         after = self.snapshot()["kernel"]["instance_id"]
         self.assertEqual(after, before)
@@ -1005,19 +1005,19 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(refused["state"], "failed")
         self.assertFalse(refused["selection_applied"])
         self.assertIsNotNone(refused["failure"])
-        self.assertFalse(self.extensions()["lcm"])
-        result = self.compact("lcm")
+        self.assertFalse(self.extensions()["coding-lcm"])
+        result = self.compact("coding-lcm")
         self.assertEqual(
-            (result["effective_strategy"], result["state"]), ("lcm", "compacted")
+            (result["effective_strategy"], result["state"]), ("coding-lcm", "compacted")
         )
         self.assertTrue(result["selection_applied"])
         self.assertIsNone(result["failure"])
-        self.assertEqual(result["observation"]["strategy"], "lcm")
-        self.assertTrue(self.extensions()["lcm"])
+        self.assertEqual(result["observation"]["strategy"], "coding-lcm")
+        self.assertTrue(self.extensions()["coding-lcm"])
         self.assertFalse(self.extensions()["rolling"])
-        self.change({"selection": {"extensions": {"lcm": False}}})
+        self.change({"selection": {"extensions": {"coding-lcm": False}}})
         configured = self.get(f"/sessions/{self.sid}?view=configuration")
-        self.assertFalse(configured["selection"]["extensions"]["lcm"])
+        self.assertFalse(configured["selection"]["extensions"]["coding-lcm"])
         refused_reload = self.reload()
         self.assertEqual(refused_reload["session"]["state"], "failed")
         self.assertIsNotNone(refused_reload["session"]["failure"])
@@ -1030,19 +1030,21 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("LCM summary node #", json.dumps(requests[0]["input"]))
         self.assertIn("source_count", self.output(requests[-1]))
         self.assertIn("first turn", self.output(requests[-1]))
-        self.change({"selection": {"extensions": {"lcm": True}}})
+        self.change({"selection": {"extensions": {"coding-lcm": True}}})
         self.assertEqual(self.reload()["session"]["state"], "applied")
         configuration_url = f"/sessions/{self.sid}?view=configuration"
         before_conflict = self.get(configuration_url)
         with self.assertRaises(urllib.error.HTTPError) as conflict:
-            self.change({"selection": {"extensions": {"lcm": True, "rolling": True}}})
+            self.change(
+                {"selection": {"extensions": {"coding-lcm": True, "rolling": True}}}
+            )
         self.assertEqual(conflict.exception.code, 400)
         self.assertEqual(json.load(conflict.exception)["code"], "selection_conflict")
         self.assertEqual(self.get(configuration_url), before_conflict)
         self.change({"selection": {"extensions": {"rolling": True}}})
         self.assertEqual(self.reload()["session"]["state"], "applied")
         self.assertTrue(self.extensions()["rolling"])
-        self.assertFalse(self.extensions()["lcm"])
+        self.assertFalse(self.extensions()["coding-lcm"])
         (request,) = self.turn("folded under rolling")
         self.assertIn("LCM summary node #", json.dumps(request["input"]))
         requests = self.turn("fold list probe", expected=2)
@@ -1053,7 +1055,7 @@ class ExtensionTests(unittest.TestCase):
         )
         self.restart()
         self.assertTrue(self.extensions()["rolling"])
-        self.assertFalse(self.extensions()["lcm"])
+        self.assertFalse(self.extensions()["coding-lcm"])
         (request,) = self.turn("folded after restart")
         self.assertIn("LCM summary node #", json.dumps(request["input"]))
 

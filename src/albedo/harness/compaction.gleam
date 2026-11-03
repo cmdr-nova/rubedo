@@ -37,6 +37,43 @@ pub const summary_instructions =
 /// fail the compaction with it.
 pub const empty_summary = "summarizer provider returned no text"
 
+/// How a summarizer error begins when the provider stopped the reply before
+/// it finished (a refusal, a content filter, or an output limit reached
+/// before any usable text), so the partial text is never kept as a summary.
+pub const incomplete_summary = "summarizer reply stopped before it finished"
+
+/// Whether `reason` is a summarizer error a strategy can recover from the
+/// way it recovers from an empty reply.
+pub fn unfinished_summary(reason: String) -> Bool {
+  reason == empty_summary || string.starts_with(reason, incomplete_summary)
+}
+
+/// A reply's text as a summary may keep it. A refusal or a filter keeps
+/// none, and neither does an output limit reached before much text, which is
+/// how a reply whose thinking spent its whole budget ends; a long reply cut
+/// at the limit keeps what it wrote and says where it stopped.
+pub fn reply_text(
+  text: String,
+  finish: types.Finish,
+) -> Result(String, String) {
+  let text = string.trim(text)
+  case text, finish {
+    "", _ -> Error(empty_summary)
+    _, types.Complete | _, types.ToolCalls -> Ok(text)
+    _, types.LengthLimit ->
+      case text_scalars.length(text) >= kept_cut_off_chars {
+        True -> Ok(text <> "\n\n[the reply reached its output limit here]")
+        False -> Error(incomplete_summary <> ": its output limit came first")
+      }
+    _, types.ContentFiltered ->
+      Error(incomplete_summary <> ": a content filter stopped it")
+    _, types.OtherFinish(reason) -> Error(incomplete_summary <> ": " <> reason)
+  }
+}
+
+/// The shortest reply cut at its output limit that is still kept.
+const kept_cut_off_chars = 2000
+
 /// A context window a catalog or configuration actually reported, with the
 /// provenance a strategy must show rather than an assumed model limit.
 pub type Capacity {
@@ -110,9 +147,10 @@ pub type Prior {
 pub type Folds {
   Folds(
     name: String,
-    /// The strategy that writes these folds. It reads its own state directly,
-    /// so the runtime leaves this provider out while that strategy is active.
-    owner: String,
+    /// The strategies that write these folds. They read their own state
+    /// directly, so the runtime leaves this provider out while one of them
+    /// is active.
+    owners: List(String),
     apply: fn(store.Store, String, Project, List(types.Input)) ->
       Result(Prior, String),
   )
@@ -405,6 +443,10 @@ pub type Prepared {
     /// True only when this preparation committed a new compaction, not when
     /// it reused a saved projection. Triggers post-compaction cleanup.
     compacted: Bool,
+    /// How many leading inputs are the strategy's stored folds. They change
+    /// only when it compacts, so a layer puts what it adds after them and a
+    /// compaction rewrites the provider's cache from there, not from the top.
+    folds: Int,
   )
 }
 
@@ -500,7 +542,13 @@ pub type Notes {
 /// What a strategy would send for one request from its saved state, and
 /// whether that request reached its trigger.
 pub type View {
-  View(inputs: List(types.Input), observation: Option(Observation), due: Bool)
+  View(
+    inputs: List(types.Input),
+    observation: Option(Observation),
+    due: Bool,
+    /// How many leading inputs are stored folds; see `Prepared`.
+    folds: Int,
+  )
 }
 
 /// Receives chronological history before each model request. Implementations
@@ -515,6 +563,9 @@ pub type Strategy {
     /// Folds history into the saved state now, because a projection was due
     /// or `context.force` asks; answers whether the saved state changed.
     compact: fn(Context, List(types.Input)) -> Result(Bool, String),
+    /// Whether notes layers run over this strategy. One that keeps its own
+    /// working notes in what it folds turns them off.
+    notes: Bool,
   )
 }
 
@@ -535,7 +586,7 @@ pub fn prepare(
       Context(..viewing, reported: None),
       history,
     ))
-    Ok(Prepared(view.inputs, view.observation, changed))
+    Ok(Prepared(view.inputs, view.observation, changed, view.folds))
   }
   case context.force {
     True -> compacted()
@@ -543,7 +594,7 @@ pub fn prepare(
       use view <- result.try(strategy.project(viewing, history))
       case view.due {
         True -> compacted()
-        False -> Ok(Prepared(view.inputs, view.observation, False))
+        False -> Ok(Prepared(view.inputs, view.observation, False, view.folds))
       }
     }
   }
@@ -561,7 +612,7 @@ pub fn project(
     Context(..context, force: False),
     history,
   ))
-  Prepared(view.inputs, view.observation, False)
+  Prepared(view.inputs, view.observation, False, view.folds)
 }
 
 /// A deliberately approximate request-size estimate. It is used only when a
@@ -638,6 +689,32 @@ fn estimate_tools(tools: List(types.Tool)) -> Int {
 
 pub fn estimate_pinned(instructions: String, tools: List(types.Tool)) -> Int {
   16 + estimate_text(instructions) + estimate_tools(tools)
+}
+
+/// Provider tokens per thousand estimated ones: the provider's count for the
+/// previous request over the estimate of the request now, which differs from
+/// it only by what arrived since. Byte estimates miss dense tool schemas,
+/// replayed reasoning and images, so a budget measured in them alone can sit
+/// far below what the provider counts. A thousand, meaning no correction,
+/// until a run has a count, and never less: a count under the estimate keeps
+/// the estimate, since an undercount is the case that overfills a window.
+/// Bounded above so one odd report cannot run away.
+pub fn scale(reported: Option(Int), estimated: Int) -> Int {
+  case reported {
+    Some(tokens) if estimated > 0 ->
+      int.clamp(tokens * 1000 / estimated, min: 1000, max: 4000)
+    _ -> 1000
+  }
+}
+
+/// An estimate in provider tokens, at `scale` per thousand.
+pub fn scaled(estimated: Int, scale: Int) -> Int {
+  estimated * scale / 1000
+}
+
+/// Provider tokens as the estimate that measures them, at `scale`.
+pub fn unscaled(tokens: Int, scale: Int) -> Int {
+  tokens * 1000 / int.max(scale, 1)
 }
 
 /// Where a saved compaction splits history: after `users` user messages. Each

@@ -194,8 +194,8 @@ class SessionDeleteTests(unittest.TestCase):
     def test_deletion_clears_compaction_work_and_schedule_rows(self):
         for strategy, table, then in (
             ("rolling", "compaction_notes", None),
-            ("lcm", "lcm_compaction_node", None),
-            ("lcm", "lcm_compaction_node", "rolling"),
+            ("coding-lcm", "lcm_compaction_node", None),
+            ("coding-lcm", "lcm_compaction_node", "rolling"),
             ("snapcompact", "snapcompact_archive", None),
         ):
             with self.subTest(strategy=strategy, then=then):

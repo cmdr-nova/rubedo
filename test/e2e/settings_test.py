@@ -487,14 +487,19 @@ class SettingsTest(unittest.TestCase):
             before_settings = json.load(response)
             before_etag = response.headers["ETag"]
         with self.assertRaises(urllib.error.HTTPError) as conflict:
-            self.patch("extensions", {"defaults": {"lcm": True, "rolling": True}})
+            self.patch(
+                "extensions", {"defaults": {"coding-lcm": True, "rolling": True}}
+            )
         self.assertEqual(conflict.exception.code, 400)
         self.assertEqual(json.load(conflict.exception)["code"], "selection_conflict")
         self.assertEqual(extension_file.read_bytes(), before_bytes)
         with self.app.api("/settings?group=extensions") as response:
             self.assertEqual(json.load(response), before_settings)
             self.assertEqual(response.headers["ETag"], before_etag)
-        for selected, displaced in [("lcm", "rolling"), ("rolling", "lcm")]:
+        for selected, displaced in [
+            ("coding-lcm", "rolling"),
+            ("rolling", "coding-lcm"),
+        ]:
             self.patch("extensions", {"defaults": {selected: True}})
             session = self.app.session()
             effective = self.read(f"/sessions/{session}?tail=0")["selection"][

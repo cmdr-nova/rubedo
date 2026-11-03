@@ -1,8 +1,9 @@
 //// Notes the model writes for itself at every compaction, over whichever
 //// strategy is active. The strategy decides what leaves the request; this
 //// layer asks the model what from that history it still needs, and keeps the
-//// answer as plain text at the head of every later request. The durable
-//// transcript is an input only: the notes live in their own table.
+//// answer as plain text right after the strategy's stored folds in every
+//// later request. The durable transcript is an input only: the notes live in
+//// their own table.
 
 import albedo/daemon/note
 import albedo/daemon/store
@@ -95,9 +96,11 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) { store.exec(db, schema) })
 }
 
-/// Rewrites the notes when the strategy just compacted, then puts them ahead
-/// of everything it prepared. A failed rewrite keeps the old notes and says
-/// so in the observation, so a compaction already committed never fails.
+/// Rewrites the notes when the strategy just compacted, then puts them right
+/// after the strategy's stored folds: those change only when it compacts, so
+/// rewritten notes leave the provider's cache of the folds before them. A
+/// failed rewrite keeps the old notes and says so in the observation, so a
+/// compaction already committed never fails.
 fn apply(
   context: compaction.Context,
   history: List(types.Input),
@@ -111,7 +114,10 @@ fn apply(
     False -> Ok(#(saved, None))
   })
   let inputs = case saved {
-    Some(Saved(_, text)) -> [handoff(text), ..prepared.inputs]
+    Some(Saved(_, text)) -> {
+      let #(folds, rest) = list.split(prepared.inputs, prepared.folds)
+      list.flatten([folds, [handoff(text)], rest])
+    }
     None -> prepared.inputs
   }
   Ok(

@@ -1821,7 +1821,7 @@ fn view_scoped(
   ))
   case extension.compaction(enabled) {
     None if force -> Error("no compaction strategy is enabled")
-    None -> Ok(compaction.Prepared(history, None, False))
+    None -> Ok(compaction.Prepared(history, None, False, 0))
     Some(strategy) -> {
       let context =
         compaction.Context(
@@ -1836,7 +1836,7 @@ fn view_scoped(
           summarize,
           compaction.compose_prior(
             list.filter(extension.folds(enabled), fn(folds) {
-              folds.owner != strategy.name
+              !list.contains(folds.owners, strategy.name)
             }),
             runtime.ledger,
             prepared.id,
@@ -1852,7 +1852,11 @@ fn view_scoped(
       // does, naming itself, rather than killing the turn's process.
       protect.guarded(fn() {
         use prepared <- result.try(view(strategy, context, history))
-        list.try_fold(extension.notes(enabled), prepared, fn(prepared, layer) {
+        let layers = case strategy.notes {
+          True -> extension.notes(enabled)
+          False -> []
+        }
+        list.try_fold(layers, prepared, fn(prepared, layer) {
           case prepared.compacted {
             True -> layer.compact(context, history, prepared)
             False -> layer.project(context, history, prepared)

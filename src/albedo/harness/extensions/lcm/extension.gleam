@@ -1,5 +1,7 @@
-//// Lossless context management: source-backed summaries plus a verbatim tail.
-//// All summary nodes are derived views over immutable transcript rows.
+//// Lossless context management for coding work (`coding-lcm`): source-backed
+//// summaries written as specs, plus a verbatim tail. All summary nodes are
+//// derived views over immutable transcript rows; the graph they form is
+//// shared with `persistent-agent`, which writes the same nodes as memories.
 
 import albedo/daemon/conversation
 import albedo/daemon/message_content
@@ -17,6 +19,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 /// Room for a summary of any length: a guard against a runaway reply, not a
 /// budget the summary is squeezed into.
@@ -35,6 +38,16 @@ pub type Config {
   )
 }
 
+/// This strategy's name. It was `lcm` before `persistent-agent` shared its
+/// graph; a session or default that still names `lcm` is renamed at startup.
+pub const name = "coding-lcm"
+
+/// The name sessions and settings used before the rename.
+pub const former_name = "lcm"
+
+/// The strategies that write the LCM graph and read it themselves.
+pub const writers = [name, "persistent-agent"]
+
 pub fn configured_extension(config: Config) -> harness_extension.Extension {
   bundle(fn() { validate(config) })
 }
@@ -51,28 +64,70 @@ fn bundle(
   resolve: fn() -> Result(Config, String),
 ) -> harness_extension.Extension {
   harness_extension.Extension(
-    "lcm",
-    "Source-backed hierarchical summaries with bounded history retrieval",
+    name,
+    "Source-backed hierarchical summaries for coding work, with bounded history retrieval",
     ["lcm-memory"],
     [
-      harness_extension.CompactionPlugin(
-        compaction.Strategy(
-          "lcm",
-          fn(context, history) {
-            use config <- result.try(resolve())
-            project(config, context, history)
-          },
-          fn(context, history) {
-            use config <- result.try(resolve())
-            compact(config, context, history)
-          },
-        ),
-      ),
+      harness_extension.CompactionPlugin(compaction.Strategy(
+        name,
+        fn(context, history) {
+          use config <- result.try(resolve())
+          project(config, context, history)
+        },
+        fn(context, history) {
+          use config <- result.try(resolve())
+          compact(config, context, history)
+        },
+        True,
+      )),
       harness_extension.CleanPlugin(graph.forget_session),
+      harness_extension.MigrationPlugin(harness_extension.DataMigration(
+        "coding_lcm_name",
+        rename_former,
+      )),
     ],
     graph.initialise,
   )
 }
+
+/// Sessions, the global default, and the settings section that still name
+/// `lcm` take the new name. Idempotent: once renamed, nothing matches.
+fn rename_former(ledger: store.Store, _backup: String) -> Result(Int, String) {
+  let home = settings.home()
+  use _ <- result.try(rename_key(home, Root, former_name, name))
+  use _ <- result.try(rename_key(home, Section("enabled"), former_name, name))
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use renamed <- result.try(store.rows(
+        db,
+        "UPDATE OR IGNORE session_extensions SET name=?2 WHERE name=?1 RETURNING session",
+        [sqlight.text(former_name), sqlight.text(name)],
+        decode.field(0, decode.string, decode.success),
+      ))
+      // A session that already chose the new name keeps its own choice.
+      use _ <- result.try(
+        store.run(db, "DELETE FROM session_extensions WHERE name=?", [
+          sqlight.text(former_name),
+        ]),
+      )
+      Ok(list.length(renamed))
+    })
+  })
+}
+
+/// Where `rename_key` looks: the top level of extensions.json, or one section.
+type Scope {
+  Root
+  Section(String)
+}
+
+@external(erlang, "albedo_extension_settings", "rename_key")
+fn rename_key(
+  home: String,
+  scope: Scope,
+  old: String,
+  new: String,
+) -> Result(Bool, String)
 
 /// Stored LCM folds for another strategy's source history after a strategy
 /// change. The graph stays fixed while LCM is inactive, so a strategy's source
@@ -145,8 +200,8 @@ fn tail() -> settings.Setting(Int) {
 
 fn config_section() -> settings.Section(Config) {
   settings.section(
-    "lcm",
-    "Lossless context compaction (LCM)",
+    name,
+    "Coding context compaction (LCM)",
     settings.Context,
     [
       settings.field(window()),
@@ -165,7 +220,7 @@ fn config_section() -> settings.Section(Config) {
 
 fn validate(config: Config) -> Result(Config, String) {
   compaction.validate_window(
-    "lcm",
+    name,
     config.context_window_tokens,
     option.unwrap(config.trigger_percent, small_window_trigger),
     config.tail_percent,
@@ -189,11 +244,11 @@ const small_window_trigger = 75
 
 /// Why a request over the trigger is sent without folding.
 pub const window_too_small =
-  "the window is too small for this model's prompt and verbatim tail: a fold would evict less than the tail it keeps, so it cannot make room; raise the session's context window or lower lcm tailPercent"
+  "the window is too small for this model's prompt and verbatim tail: a fold would evict less than the tail it keeps, so it cannot make room; raise the session's context window or lower coding-lcm tailPercent"
 
-/// Tokens of the steps in `inputs` that a fold with a `budget`-token tail
-/// would evict.
-fn foldable_tokens(inputs: List(types.Input), budget: Int) -> Int {
+/// Estimated tokens of the steps in `inputs` that a fold with a tail of
+/// `budget` estimated tokens would evict.
+pub fn foldable_tokens(inputs: List(types.Input), budget: Int) -> Int {
   let steps = compaction.split_steps(inputs, fn(input) { input })
   let kept =
     steps
@@ -219,24 +274,23 @@ fn project(
   // Until the first compaction seeds the graph, the request is what the
   // previous strategy's stored folds already made of this history.
   // `rows` is the part of it a fold could take: everything but summaries.
-  use #(current, rows) <- result.try(case frontier {
+  use #(prior, rows) <- result.try(case frontier {
     [] ->
       context.prior(history)
-      |> result.map(fn(prior) {
-        #(list.append(prior.folds, prior.rest), prior.rest)
-      })
-    _ -> Ok(#(projection(frontier, history, uncovered), uncovered.tail))
+      |> result.map(fn(prior) { #(prior, prior.rest) })
+    _ -> Ok(#(split(frontier, history, uncovered), uncovered.tail))
   })
+  let current = list.append(prior.folds, prior.rest)
+  let folds = list.length(prior.folds)
+  let estimated = context.pinned_tokens + compaction.estimate_inputs(current)
+  let scale = compaction.scale(context.reported, estimated)
   // The provider's count for the previous request, once this run has one.
   let #(measured, measure) = case context.reported {
     Some(tokens) -> #(
       tokens,
       "reported by the provider for the previous request",
     )
-    None -> #(
-      context.pinned_tokens + compaction.estimate_inputs(current),
-      "estimated from current request projection",
-    )
+    None -> #(estimated, "estimated from current request projection")
   }
   case window {
     None ->
@@ -251,6 +305,7 @@ fn project(
         history,
         False,
         option.is_some(context.reported),
+        folds,
       ))
     Some(compaction.Capacity(tokens: capacity, source: capacity_source)) -> {
       use _ <- result.try(compaction.fits_pinned(context, capacity))
@@ -260,8 +315,10 @@ fn project(
       // the pinned prompt and the tail already fill the window below the
       // trigger. Folding again every turn would only cost a summarizer call,
       // so the request goes out as it is until there is that much to fold or
-      // the window itself is reached.
-      let budget = capacity * config.tail_percent / 100
+      // the window itself is reached. The tail's share is of provider
+      // tokens, so it is measured in estimates at this session's scale.
+      let budget =
+        compaction.unscaled(capacity * config.tail_percent / 100, scale)
       let helps =
         foldable_tokens(rows, budget) >= budget || measured >= capacity
       Ok(view(
@@ -287,6 +344,7 @@ fn project(
         history,
         over && helps,
         option.is_some(context.reported),
+        folds,
       ))
     }
   }
@@ -309,6 +367,18 @@ fn compact(
     "no configured or catalogued context window to compact against",
   ))
   use _ <- result.try(compaction.fits_pinned(context, capacity))
+  // The provider's count for the request this compaction replaces, over
+  // its estimate: every budget below is in provider tokens.
+  use scale <- result.try(case context.reported {
+    None -> Ok(1000)
+    Some(_) -> {
+      use before <- result.try(current_request(context, history))
+      Ok(compaction.scale(
+        context.reported,
+        context.pinned_tokens + compaction.estimate_inputs(before),
+      ))
+    }
+  })
   use _ <- result.try(case previous {
     [] -> seed(context, history, snapshot)
     _ -> Ok(False)
@@ -334,7 +404,10 @@ fn compact(
     || option.is_some(context.capacity)
   let eligible = case
     known,
-    before_tail(uncovered, capacity * config.tail_percent / 100)
+    before_tail(
+      uncovered,
+      compaction.unscaled(capacity * config.tail_percent / 100, scale),
+    )
   {
     True, [_, ..] as rows -> rows
     _, _ if context.force -> before_newest_turn(uncovered)
@@ -350,26 +423,67 @@ fn compact(
   })
   use Saved(frontier:, ..) as state <- result.try(saved(context))
   use uncovered <- result.try(shown(context, state))
+  let pressure = Pressure(context, history, uncovered, scale)
   use frontier <- result.try(
-    case landing(frontier, history, uncovered, context, capacity, config) {
-      Some(landing) ->
-        relieve(context, frontier, history, uncovered, landing, pressure_passes)
+    case landing(pressure, frontier, capacity, config) {
+      Some(landing) -> relieve(pressure, frontier, landing, pressure_passes)
       None -> Ok(frontier)
     },
   )
-  let next = projection(frontier, history, uncovered)
   use _ <- result.try(compaction.require(
-    context.pinned_tokens + compaction.estimate_inputs(next) < capacity
-      || context.force,
+    requested(pressure, frontier) < capacity || context.force,
     "LCM summaries and the newest conversation/tool unit do not fit the context window",
   ))
   Ok(frontier != previous)
 }
 
+/// What relief measures a frontier against: the history it projects, the
+/// rows after the leaf cursor, and the session's provider tokens per
+/// thousand estimated ones.
+type Pressure {
+  Pressure(
+    context: compaction.Context,
+    history: List(types.Input),
+    uncovered: Uncovered,
+    scale: Int,
+  )
+}
+
+/// The request `frontier` makes, in provider tokens.
+fn requested(pressure: Pressure, frontier: List(graph.Node)) -> Int {
+  compaction.scaled(
+    pressure.context.pinned_tokens
+      + compaction.estimate_inputs(projection(
+      frontier,
+      pressure.history,
+      pressure.uncovered,
+    )),
+    pressure.scale,
+  )
+}
+
+/// The request the saved state makes now, before this compaction changes
+/// it: what the previous request sent, plus what arrived since.
+fn current_request(
+  context: compaction.Context,
+  history: List(types.Input),
+) -> Result(List(types.Input), String) {
+  use Saved(frontier:, ..) as state <- result.try(saved(context))
+  case frontier {
+    [] ->
+      context.prior(history)
+      |> result.map(fn(prior) { list.append(prior.folds, prior.rest) })
+    _ -> {
+      use uncovered <- result.try(shown(context, state))
+      Ok(projection(frontier, history, uncovered))
+    }
+  }
+}
+
 /// The rows before the verbatim tail: the newest steps that fit `budget`
 /// tokens, and at least the newest step, stay out of the fold. Steps cut
 /// inside a turn too, so one long agentic turn still folds its older work.
-fn before_tail(
+pub fn before_tail(
   rows: List(transcript.SourcedEntry),
   budget: Int,
 ) -> List(transcript.SourcedEntry) {
@@ -388,7 +502,7 @@ fn before_tail(
 /// The rows before the newest user message, for a forced compaction that
 /// keeps the newest turn whole; inside a session that is a single turn, the
 /// rows before its newest step.
-fn before_newest_turn(
+pub fn before_newest_turn(
   rows: List(transcript.SourcedEntry),
 ) -> List(transcript.SourcedEntry) {
   let turns =
@@ -401,22 +515,23 @@ fn before_newest_turn(
   }
 }
 
-/// Where relief aims: half the trigger, or the trigger itself when the
-/// request without its summaries already reaches half. Merging cannot get
-/// below that floor, so with the floor at the trigger there is no relief.
+/// Where relief aims, in provider tokens: half the trigger, or the trigger
+/// itself when the request without its summaries already reaches half.
+/// Merging cannot get below that floor, so with the floor at the trigger
+/// there is no relief.
 fn landing(
+  pressure: Pressure,
   frontier: List(graph.Node),
-  history: List(types.Input),
-  uncovered: Uncovered,
-  context: compaction.Context,
   capacity: Int,
   config: Config,
 ) -> Option(Int) {
   let trigger = capacity * trigger_percent(config, capacity) / 100
   let floor =
-    context.pinned_tokens
-    + compaction.estimate_inputs(projection(frontier, history, uncovered))
-    - compaction.estimate_inputs(list.map(frontier, node_input))
+    requested(pressure, frontier)
+    - compaction.scaled(
+      compaction.estimate_inputs(list.map(frontier, node_input)),
+      pressure.scale,
+    )
   case floor < trigger / 2, floor < trigger {
     True, _ -> Some(trigger / 2)
     False, True -> Some(trigger)
@@ -430,18 +545,16 @@ fn landing(
 /// replaces by a tenth; one that does not, a frontier with nothing left to
 /// merge, or a lone node already recompressed once, ends it.
 fn relieve(
-  context: compaction.Context,
+  pressure: Pressure,
   frontier: List(graph.Node),
-  history: List(types.Input),
-  uncovered: Uncovered,
   landing: Int,
   passes: Int,
 ) -> Result(List(graph.Node), String) {
-  let estimated =
-    context.pinned_tokens
-    + compaction.estimate_inputs(projection(frontier, history, uncovered))
-  use <- bool.guard(estimated <= landing || passes == 0, Ok(frontier))
-  case oldest_batch(frontier, estimated - landing, 0, []) {
+  let context = pressure.context
+  let requested = requested(pressure, frontier)
+  use <- bool.guard(requested <= landing || passes == 0, Ok(frontier))
+  let excess = compaction.unscaled(requested - landing, pressure.scale)
+  case oldest_batch(frontier, excess, 0, []) {
     [] -> Ok(frontier)
     batch -> {
       let inputs = list.map(batch, node_input)
@@ -469,7 +582,7 @@ fn relieve(
       use next <- result.try(graph.frontier(context.store, context.session))
       case batch {
         [_] -> Ok(next)
-        _ -> relieve(context, next, history, uncovered, landing, passes - 1)
+        _ -> relieve(pressure, next, landing, passes - 1)
       }
     }
   }
@@ -505,7 +618,7 @@ fn oldest_batch(
 /// summarizer call, and the compaction that seeded it folds the rows that
 /// were live after them like any other. Answers whether it seeded: only an
 /// empty graph with another strategy's folds over a prefix of `history` does.
-fn seed(
+pub fn seed(
   context: compaction.Context,
   history: List(types.Input),
   snapshot: conversation.Snapshot,
@@ -559,12 +672,12 @@ fn seed(
   }
 }
 
-const archived_pointer =
+pub const archived_pointer =
   "Earlier history, archived by the compaction strategy this session used before LCM and not summarized here. lcm_grep and lcm_expand on this node, or transcript_grep and transcript_read, reach the original rows."
 
 /// The session's saved graph against its transcript: the append boundary,
 /// the last row the graph covers, its frontier, and the rows after it.
-type Saved {
+pub type Saved {
   Saved(
     snapshot: conversation.Snapshot,
     covered: Int,
@@ -576,11 +689,11 @@ type Saved {
 /// What a request shows of the rows the frontier does not cover: those rows
 /// as the request's provider reads them, and the newest user message when
 /// the frontier has folded it.
-type Uncovered {
+pub type Uncovered {
   Uncovered(tail: List(types.Input), task: Option(#(Int, types.Input)))
 }
 
-fn saved(context: compaction.Context) -> Result(Saved, String) {
+pub fn saved(context: compaction.Context) -> Result(Saved, String) {
   use snapshot <- result.try(conversation.snapshot(
     context.store,
     context.session,
@@ -597,7 +710,7 @@ fn saved(context: compaction.Context) -> Result(Saved, String) {
 
 /// What a request built on `saved` shows of the rows its frontier does not
 /// cover; nothing to read while the frontier is empty.
-fn shown(
+pub fn shown(
   context: compaction.Context,
   saved: Saved,
 ) -> Result(Uncovered, String) {
@@ -656,10 +769,11 @@ fn view(
   original: List(types.Input),
   due: Bool,
   reported: Bool,
+  folds: Int,
 ) -> compaction.View {
   let observation =
     compaction.observation(
-      "lcm",
+      name,
       status,
       source,
       case frontier {
@@ -683,7 +797,7 @@ fn view(
       )
     False -> observation
   }
-  compaction.View(inputs, Some(observation), due)
+  compaction.View(inputs, Some(observation), due, folds)
 }
 
 fn projection(
@@ -809,6 +923,26 @@ fn summary(
   instructions: String,
   render: fn(types.Input) -> Result(String, Nil),
 ) -> Result(String, String) {
+  summary_with(
+    context,
+    previous,
+    inputs,
+    instructions,
+    parts_instructions,
+    render,
+  )
+}
+
+/// `summary`, with `combine` the instructions that join a large source's
+/// part summaries into one.
+pub fn summary_with(
+  context: compaction.Context,
+  previous: Option(String),
+  inputs: List(types.Input),
+  instructions: String,
+  combine: String,
+  render: fn(types.Input) -> Result(String, Nil),
+) -> Result(String, String) {
   let parts =
     compaction.split_steps(inputs, fn(input) { input })
     |> list.map(fn(step) { #(step, summary_cost(step)) })
@@ -838,7 +972,7 @@ fn summary(
         summary_cost(partials) >= summary_cost(inputs),
         Error("the summaries of its parts did not reduce the source"),
       )
-      summary(context, None, partials, parts_instructions, node_text)
+      summary_with(context, None, partials, combine, combine, node_text)
     }
   }
 }
@@ -905,8 +1039,11 @@ fn attempt_summary(
     ))
   {
     Ok(summary) -> Ok(string.trim(summary))
-    Error(reason) if reason == compaction.empty_summary -> Ok("")
-    Error(reason) -> Error(reason)
+    Error(reason) ->
+      case compaction.unfinished_summary(reason) {
+        True -> Ok("")
+        False -> Error(reason)
+      }
   }
 }
 
@@ -925,7 +1062,7 @@ fn kept_verbatim(
 }
 
 /// A transcript row as the conversation shows it.
-fn source_text(input: types.Input) -> Result(String, Nil) {
+pub fn source_text(input: types.Input) -> Result(String, Nil) {
   case input {
     types.User(text) | types.UserImage(text, _) -> Ok("[user] " <> text)
     types.ToolOutput(id, output, _) ->
@@ -938,7 +1075,7 @@ fn source_text(input: types.Input) -> Result(String, Nil) {
 }
 
 /// A child node's summary, already labelled by `node_input`.
-fn node_text(input: types.Input) -> Result(String, Nil) {
+pub fn node_text(input: types.Input) -> Result(String, Nil) {
   case input {
     types.User(text) -> Ok(text)
     _ -> Error(Nil)

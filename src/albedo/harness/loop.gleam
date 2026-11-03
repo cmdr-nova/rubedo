@@ -1565,18 +1565,17 @@ fn summarize(
       <> describe(state.upstream, model, error)
     }),
   )
-  let text =
-    turn.output
-    |> list.filter_map(fn(item) {
-      message_content.visible_assistant_text(types.Replay(item))
-      |> option.to_result(Nil)
-    })
-    |> string.join("")
-    |> string.trim
-  case text {
-    "" -> Error(compaction.empty_summary)
-    value -> Ok(value)
-  }
+  compaction.reply_text(visible_text(turn), turn.finish)
+}
+
+/// What a reply shows a reader: its visible text, without reasoning.
+fn visible_text(turn: types.Turn) -> String {
+  turn.output
+  |> list.filter_map(fn(item) {
+    message_content.visible_assistant_text(types.Replay(item))
+    |> option.to_result(Nil)
+  })
+  |> string.join("")
 }
 
 /// The turn that closes a summarizer request: everything before it is the

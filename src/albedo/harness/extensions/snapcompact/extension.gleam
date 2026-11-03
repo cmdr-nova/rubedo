@@ -286,7 +286,7 @@ pub fn memory() -> extension.Extension {
       ),
       extension.FoldPlugin(compaction.Folds(
         "snapcompact",
-        "snapcompact",
+        ["snapcompact"],
         // The archive cut is counted in user messages, which no provider's
         // conversion changes.
         fn(ledger, session, _, history) {
@@ -362,6 +362,7 @@ fn strategy_with(
         _ -> visual_compact(valid, context, history)
       }
     },
+    True,
   )
 }
 
@@ -512,6 +513,7 @@ fn visual_project(
       survey.current,
     ),
     survey.triggered && newly_evicted != [],
+    0,
   ))
 }
 
