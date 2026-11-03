@@ -109,7 +109,13 @@ pub type Message {
   AgentOp(
     agents.Op,
     Option(child_models.Choice),
-    Subject(Result(agents.Reply, String)),
+    Subject(Result(AgentPlan, String)),
+  )
+  /// An agent's creator committed it; hold and start the new session.
+  HoldAgent(
+    conversation.Info,
+    Option(family.Member),
+    Subject(Result(Nil, String)),
   )
   Host(Subject(Result(runtime.Runtime, String)))
   WorkerDown(process.Down)
@@ -240,6 +246,13 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     AgentOp(op, choice, reply) -> {
       let #(state, answer) = agent_op(state, op, choice)
       process.send(reply, answer)
+      actor.continue(state)
+    }
+    HoldAgent(info, member, reply) -> {
+      let _ = option.map(member, bus.spawned)
+      let state = holding(state, info.id, #(info, None))
+      let #(state, _) = activate(state, info.id)
+      process.send(reply, Ok(Nil))
       actor.continue(state)
     }
     Lookup(id, reply) -> {
@@ -449,6 +462,7 @@ fn refuse(state: State, message: Message) -> Nil {
     Adopt(_) | Rewarm(_) | RenameProfiles(_) -> Nil
     Existing(_, reply) -> process.send(reply, Error(closed))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
+    HoldAgent(_, _, reply) -> process.send(reply, Error(closed))
     Host(reply) -> process.send(reply, Error(closed))
     WorkerDown(_)
     | SessionDeleted(_)
@@ -682,13 +696,17 @@ pub fn start(
                 Some(resolve(parent, model)),
                 _,
               ))
+              |> result.try(run_agent_plan(self, _))
             agents.Start(caller, _, _, model, _, _) ->
               actor.call(self, 60_000, AgentOp(
                 op,
                 Some(resolve(caller, model)),
                 _,
               ))
-            _ -> actor.call(self, 60_000, AgentOp(op, None, _))
+              |> result.try(run_agent_plan(self, _))
+            _ ->
+              actor.call(self, 60_000, AgentOp(op, None, _))
+              |> result.try(run_agent_plan(self, _))
           }
         })
         mail.on_waiting(fn() { process.send(self, MailWaiting) })
@@ -918,82 +936,59 @@ fn create_peer(
   choice: child_models.Choice,
   cwd: String,
   role: String,
-) -> #(State, Result(conversation.Info, String)) {
+) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
-  let created = {
-    use #(cached, _) <- result.try(
-      dict.get(state.sessions, caller)
-      |> result.replace_error("session not found"),
+  use #(cached, _) <- result.try(
+    dict.get(state.sessions, caller)
+    |> result.replace_error("session not found"),
+  )
+  let requested_cwd = case string.trim(cwd) {
+    "" -> cached.cwd
+    _ -> cwd
+  }
+  use workspace <- result.try(
+    location.workspace(requested_cwd)
+    |> result.map_error(fn(failure) { failure.detail }),
+  )
+  use #(provider, selected_model) <- result.try(choice)
+  let info =
+    conversation.Info(
+      id: new_id(),
+      title: name,
+      cwd: location.to_string(workspace),
+      provider: provider.name,
+      model: selected_model,
+      protocol: provider.protocol,
+      stage: conversation.Idle,
+      last_assistant_at: None,
+      effort: extension.default_effort(session_provider.model_efforts(
+        state.host,
+        state.config.home,
+        provider.name,
+        selected_model,
+      )),
+      fast: False,
     )
-    let requested_cwd = case string.trim(cwd) {
-      "" -> cached.cwd
-      _ -> cwd
-    }
-    use workspace <- result.try(
-      location.workspace(requested_cwd)
-      |> result.map_error(fn(failure) { failure.detail }),
-    )
-    use #(provider, selected_model) <- result.try(choice)
-    let info =
-      conversation.Info(
-        id: new_id(),
-        title: name,
-        cwd: location.to_string(workspace),
-        provider: provider.name,
-        model: selected_model,
-        protocol: provider.protocol,
-        stage: conversation.Idle,
-        last_assistant_at: None,
-        effort: extension.default_effort(session_provider.model_efforts(
-          state.host,
-          state.config.home,
-          provider.name,
-          selected_model,
-        )),
-        fast: False,
+  let role = string.trim(role)
+  Ok(CreateAgent(
+    commit: fn() {
+      use _ <- result.try(conversation.create(db, info))
+      use _ <- result.try(
+        store.write(db, "UPDATE sessions SET role=?,started_by=? WHERE id=?", [
+          sqlight.text(role),
+          sqlight.text(caller),
+          sqlight.text(info.id),
+        ]),
       )
-    use _ <- result.try(conversation.create(db, info))
-    use _ <- result.try(
-      store.write(db, "UPDATE sessions SET role=?,started_by=? WHERE id=?", [
-        sqlight.text(string.trim(role)),
-        sqlight.text(caller),
-        sqlight.text(info.id),
-      ]),
-    )
-    Ok(info)
-  }
-  case created {
-    Error(error) -> #(state, Error(error))
-    Ok(info) -> {
-      let state = holding(state, info.id, #(info, None))
-      let #(state, worker) = activate(state, info.id)
-      let _ = case
-        mail.post(
-          db,
-          mail.new_id(),
-          info.id,
-          Some(caller),
-          family.name_of(db, caller),
-          mail.RequestLetter,
-          task,
-        )
-      {
-        Ok(letter) ->
-          case worker {
-            Ok(active) -> {
-              let _ =
-                process.spawn_unlinked(fn() {
-                  session.submit_mail(active, letter)
-                })
-              Nil
-            }
-            Error(_) -> Nil
-          }
-        Error(_) -> Nil
-      }
-      #(state, Ok(info))
-    }
-  }
+      Ok(#(info, None))
+    },
+    // A peer's letter that cannot be posted leaves it started and idle.
+    letter: fn(_) {
+      let _ = post_task(db, info.id, caller, mail.RequestLetter, task)
+      Ok(Nil)
+    },
+    reply: fn(_) { agents.Started(info) },
+  ))
 }
 
 /// A child of `parent`, linked, running, and handed its task.
@@ -1003,73 +998,109 @@ fn create_child(
   name: String,
   task: String,
   choice: child_models.Choice,
-) -> #(State, Result(#(conversation.Info, family.Member), String)) {
+) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
-  let created = {
-    use #(cached, _) <- result.try(
-      dict.get(state.sessions, parent)
-      |> result.replace_error("session not found"),
-    )
-    // A parent that followed its own parent after a turn moved only its row.
-    let above = case conversation.get(db, parent) {
-      Ok(row) -> conversation.Info(..cached, cwd: row.cwd)
-      Error(_) -> cached
-    }
-    use _ <- result.try(family.valid_name(name))
-    use #(provider, selected_model) <- result.try(choice)
-    let efforts =
-      session_provider.model_efforts(
-        state.host,
-        state.config.home,
-        provider.name,
-        selected_model,
-      )
-    let info =
-      conversation.Info(
-        ..above,
-        id: new_id(),
-        title: name,
-        stage: conversation.Idle,
-        last_assistant_at: None,
-        provider: provider.name,
-        model: selected_model,
-        protocol: provider.protocol,
-        effort: extension.default_effort(efforts),
-        fast: False,
-      )
-    conversation.create_child(db, info, parent, name)
+  use #(cached, _) <- result.try(
+    dict.get(state.sessions, parent)
+    |> result.replace_error("session not found"),
+  )
+  // A parent that followed its own parent after a turn moved only its row.
+  let above = case conversation.get(db, parent) {
+    Ok(row) -> conversation.Info(..cached, cwd: row.cwd)
+    Error(_) -> cached
   }
-  case created {
-    Error(error) -> #(state, Error(error))
-    Ok(#(info, member)) -> {
-      bus.spawned(member)
-      let state =
-        State(
-          ..state,
-          sessions: dict.insert(state.sessions, info.id, #(info, None)),
-        )
-      let #(state, worker) = activate(state, info.id)
-      let sent = {
-        use letter <- result.try(mail.post(
-          db,
-          mail.new_id(),
-          info.id,
-          Some(parent),
-          family.name_of(db, parent),
-          mail.Task,
-          task,
-        ))
-        // Off the registry: admitting the task may boot the child's kernel.
-        // The letter is durable, so a failed hand-off is the dispatcher's.
-        case worker {
-          Ok(worker) -> {
-            process.spawn_unlinked(fn() { session.submit_mail(worker, letter) })
-            Ok(Nil)
-          }
-          Error(_) -> Ok(Nil)
-        }
+  use _ <- result.try(family.valid_name(name))
+  use #(provider, selected_model) <- result.try(choice)
+  let efforts =
+    session_provider.model_efforts(
+      state.host,
+      state.config.home,
+      provider.name,
+      selected_model,
+    )
+  let info =
+    conversation.Info(
+      ..above,
+      id: new_id(),
+      title: name,
+      stage: conversation.Idle,
+      last_assistant_at: None,
+      provider: provider.name,
+      model: selected_model,
+      protocol: provider.protocol,
+      effort: extension.default_effort(efforts),
+      fast: False,
+    )
+  Ok(CreateAgent(
+    commit: fn() {
+      conversation.create_child(db, info, parent, name)
+      |> result.map(fn(created) { #(created.0, Some(created.1)) })
+    },
+    // The letter is durable, so a failed hand-off is the dispatcher's.
+    letter: fn(_) { post_task(db, info.id, parent, mail.Task, task) },
+    reply: fn(member) {
+      case member {
+        Some(member) -> agents.Spawned(member)
+        None -> agents.Started(info)
       }
-      #(state, sent |> result.replace(#(info, member)))
+    },
+  ))
+}
+
+/// What the registry decided about an agent request. A creation commits in
+/// the requesting process, so the registry never waits on the disk for it.
+pub opaque type AgentPlan {
+  Answered(agents.Reply)
+  CreateAgent(
+    commit: fn() -> Result(#(conversation.Info, Option(family.Member)), String),
+    letter: fn(conversation.Info) -> Result(Nil, String),
+    reply: fn(Option(family.Member)) -> agents.Reply,
+  )
+}
+
+/// Posts an agent's first letter; the session it went to admits it.
+fn post_task(
+  db: store.Store,
+  recipient: String,
+  sender: String,
+  kind: mail.Kind,
+  task: String,
+) -> Result(Nil, String) {
+  use letter <- result.try(mail.post(
+    db,
+    mail.new_id(),
+    recipient,
+    Some(sender),
+    family.name_of(db, sender),
+    kind,
+    task,
+  ))
+  // Off the registry and its caller: admitting the task may boot a kernel.
+  let _ =
+    process.spawn_unlinked(fn() {
+      case session.live(recipient) {
+        Some(worker) -> {
+          let _ = session.submit_mail(worker, letter)
+          Nil
+        }
+        None -> Nil
+      }
+    })
+  Ok(Nil)
+}
+
+/// Runs what the registry decided about an agent request, in the caller.
+fn run_agent_plan(
+  registry: Subject(Message),
+  plan: AgentPlan,
+) -> Result(agents.Reply, String) {
+  case plan {
+    Answered(reply) -> Ok(reply)
+    CreateAgent(commit, letter, reply) -> {
+      use #(info, member) <- result.try(commit())
+      use _ <- result.try(call(registry, HoldAgent(info, member, _)))
+      use _ <- result.try(letter(info))
+      Ok(reply(member))
     }
   }
 }
@@ -1078,7 +1109,7 @@ fn agent_op(
   state: State,
   op: agents.Op,
   choice: Option(child_models.Choice),
-) -> #(State, Result(agents.Reply, String)) {
+) -> #(State, Result(AgentPlan, String)) {
   let choice = option.unwrap(choice, Error("the model choice was not resolved"))
   let worker = fn(id) {
     case dict.get(state.sessions, id) {
@@ -1087,16 +1118,18 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _) -> {
-      let #(state, created) = create_child(state, parent, name, task, choice)
-      #(state, result.map(created, fn(pair) { agents.Spawned(pair.1) }))
-    }
-    agents.Start(caller, task, name, _, cwd, role) -> {
-      let #(state, created) =
-        create_peer(state, caller, task, name, choice, cwd, role)
-      #(state, result.map(created, agents.Started))
-    }
-    agents.Running(id) -> #(state, Ok(agents.RunningState(bus.is_running(id))))
+    agents.Spawn(parent, name, task, _) -> #(
+      state,
+      create_child(state, parent, name, task, choice),
+    )
+    agents.Start(caller, task, name, _, cwd, role) -> #(
+      state,
+      create_peer(state, caller, task, name, choice, cwd, role),
+    )
+    agents.Running(id) -> #(
+      state,
+      Ok(Answered(agents.RunningState(bus.is_running(id)))),
+    )
     // The registry never waits on a session: interrupts and releases run in
     // their own processes, and running state comes from the status cache.
     agents.Stop(id) -> {
@@ -1108,7 +1141,7 @@ fn agent_op(
         }
         _, _ -> Nil
       }
-      #(state, Ok(agents.Stopped(running)))
+      #(state, Ok(Answered(agents.Stopped(running))))
     }
     agents.Close(id) -> {
       // Close the durable family row before the asynchronous kernel cleanup.
@@ -1131,7 +1164,7 @@ fn agent_op(
         }
         Error(_) -> Nil
       }
-      #(state, closed |> result.replace(agents.Closed))
+      #(state, closed |> result.replace(Answered(agents.Closed)))
     }
     // The agents seam answers this itself; listing can wait on endpoints.
     agents.Models(_) | agents.Switch(..) -> #(
