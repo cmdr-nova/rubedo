@@ -1,6 +1,7 @@
 <script lang="ts">
   import { providerModels, saveKeyAccount, type Account, type LoginProvider, type Model, type ProviderSettings, type ProviderSettingsPatch } from '../api';
   import SignIn from './SignIn.svelte';
+  import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import { connectOptions, freeName, keyAccountExtensions, providerLabel, validName, type ConnectOption } from './providers';
 
   // Connecting a provider: choose it, sign in or give a key, choose the
@@ -113,7 +114,7 @@
   {#if step === 'choose'}
     <ul class="options">
       {#each options as item (item.id)}
-        <li><button class="option" onclick={() => choose(item)}><strong>{item.label}</strong><span>{item.detail}</span></button></li>
+        <li><button class="option" onclick={() => choose(item)}><ProviderIcon name={iconFor({ option: item.id, extension: item.extension })} label={item.label} size={16} /><span class="text"><strong>{item.label}</strong><span>{item.detail}</span></span></button></li>
       {/each}
     </ul>
   {:else if step === 'credentials' && option}
@@ -162,8 +163,8 @@
   .connect { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--surface); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; } h3 { margin: 0; font-size: 1.02em; }
   .options { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-  .option { width: 100%; height: 100%; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; text-align: left; border-radius: 8px; }
-  .option span { color: var(--muted); font-size: .88em; } .option:hover { border-color: var(--accent); }
+  .option { width: 100%; height: 100%; align-items: flex-start; gap: 10px; padding: 10px 12px; text-align: left; border-radius: 8px; }
+  .text { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .text > span { color: var(--muted); font-size: .88em; } .option:hover { border-color: var(--accent); }
   .grid { display: grid; gap: 10px; } .row { display: flex; flex-wrap: wrap; gap: 10px; } .grow { flex: 1 1 220px; }
   label { display: flex; flex-direction: column; gap: 4px; min-width: 0; } label > span { color: var(--muted); font-size: .9em; } label em { color: var(--faint); font-style: normal; }
   .check { flex-direction: row; align-items: center; gap: 8px; } .check input { padding: 0; }

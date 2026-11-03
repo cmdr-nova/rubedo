@@ -2,6 +2,7 @@
   import { removeAccount, renameAccount, saveKeyAccount, type Account, type LoginProvider, type Model, type ProviderSettings, type ProviderSettingsPatch } from '../api';
   import { nextModelEffort } from '../modelEffort';
   import SignIn from './SignIn.svelte';
+  import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import { accountsFor, accountUse, automatic, freeName, generic, keyAccountExtensions, providerLabel, validName, type Profile } from './providers';
 
   // One provider: its setups (daemon profiles) and its accounts. A provider
@@ -160,6 +161,7 @@
 
 <section class="card" class:open aria-label={`Provider ${label}`}>
   <button class="summary" aria-expanded={open} onclick={ontoggle}>
+    <span class="logo"><ProviderIcon name={iconFor({ extension, endpoint: setups.length === 1 && generic(extension) ? profile(setups[0]).endpoint : null })} {label} /></span>
     <span class="title">{label}</span>
     {#if !named && setups.length === 1}
       {@const name = setups[0]}
@@ -195,7 +197,7 @@
                   <button type="button" onclick={() => (renaming = null)}>Cancel</button>
                 </form>
               {:else}
-                <strong>{name}</strong>{#if p.endpoint}<span class="faint">{new URL(p.endpoint).host}</span>{/if}
+                {#if generic(extension)}<ProviderIcon name={iconFor({ extension, endpoint: p.endpoint })} label={name} size={14} />{/if}<strong>{name}</strong>{#if p.endpoint}<span class="faint">{new URL(p.endpoint).host}</span>{/if}
                 {#if settings.default_profile === name}<span class="star">★ new sessions</span>{/if}
               {/if}
             </div>
@@ -338,7 +340,8 @@
 <style>
   .card { border: 1px solid var(--selected); border-radius: 10px; background: var(--surface); min-width: 0; overflow-wrap: anywhere; }
   .card.open { border-color: color-mix(in oklab, var(--accent) 40%, var(--selected)); }
-  .summary { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'title chips caret' 'line line line' 'warn warn warn'; gap: 4px 10px; padding: 12px 14px; cursor: pointer; border-radius: 10px; }
+  .summary { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'logo title chips caret' 'logo line line line' 'logo warn warn warn'; align-items: center; gap: 2px 10px; padding: 12px 14px; cursor: pointer; border-radius: 10px; }
+  .logo { grid-area: logo; align-self: start; padding-top: 1px; }
   .summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .title { grid-area: title; font-weight: 600; } .chips { grid-area: chips; display: flex; gap: 6px; align-items: center; } .caret { grid-area: caret; color: var(--muted); }
   .line { grid-area: line; color: var(--muted); font-size: .92em; } .summary .warn { grid-area: warn; }

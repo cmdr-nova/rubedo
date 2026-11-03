@@ -3,6 +3,7 @@
   import ConnectProvider from './ConnectProvider.svelte';
   import ProviderCard from './ProviderCard.svelte';
   import SignIn from './SignIn.svelte';
+  import ProviderIcon from './ProviderIcon.svelte';
   import { generic, providerLabel } from './providers';
 
   // Providers, not profiles: one card per provider holds its setups (daemon
@@ -136,7 +137,7 @@
         <h4>Other accounts</h4>
         <p class="muted small">Accounts extensions use for things other than answering, such as Colab runtimes.</p>
         {#each services as account (account.id)}
-          <div class="other"><span><strong>{account.label}</strong> <span class="faint">{account.detail}</span></span>{#if account.source !== 'env'}<button onclick={async () => { try { await removeAccount(account.id); } catch (error) { problem = message(error); } await reloadAuth(); }}>Remove</button>{/if}</div>
+          <div class="other"><ProviderIcon name={account.provider} label={account.label} size={14} /><span class="grow"><strong>{account.label}</strong> <span class="faint">{account.detail}</span></span>{#if account.source !== 'env'}<button onclick={async () => { try { await removeAccount(account.id); } catch (error) { problem = message(error); } await reloadAuth(); }}>Remove</button>{/if}</div>
         {/each}
         {#if serviceSignIn}
           {@const provider = serviceLogins.find((item) => item.id === serviceSignIn)}
@@ -157,7 +158,7 @@
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .others { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
   h4 { margin: 0; color: var(--muted); font-size: .8em; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
-  .other { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--selected); border-radius: 8px; background: var(--surface); }
+  .grow { flex: 1; min-width: 0; } .other { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--selected); border-radius: 8px; background: var(--surface); }
   .banner { padding: 12px; border: 1px solid var(--selected); border-radius: 8px; } .bad { border-color: var(--danger); }
   .empty { color: var(--muted); padding: 14px 16px; border: 1px dashed var(--selected); border-radius: 8px; }
   button, select { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--selected); border-radius: 6px; padding: 5px 10px; min-width: 0; }
