@@ -1444,19 +1444,41 @@ pub type Snapshot {
   Snapshot(session: String, upper: Int, continuation_upper: Int)
 }
 
+/// The history's boundary as the writer sees it: inside a run `query_then`
+/// queued, right after that run's own commit and before any queued later.
+pub fn committed_snapshot(
+  ledger: store.Store,
+  session: String,
+) -> Result(Snapshot, String) {
+  store.query(ledger, fn(db) {
+    store.one(
+      db,
+      snapshot_sql,
+      [sqlight.text(session), sqlight.text(session)],
+      snapshot_decoder(session),
+      "could not capture history boundary",
+    )
+  })
+}
+
+const snapshot_sql =
+  "SELECT COALESCE((SELECT MAX(seq) FROM transcript WHERE session=?),0),COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=?),0)"
+
+fn snapshot_decoder(session: String) -> decode.Decoder(Snapshot) {
+  use upper <- decode.field(0, decode.int)
+  use continuation_upper <- decode.field(1, decode.int)
+  decode.success(Snapshot(session, upper, continuation_upper))
+}
+
 pub fn snapshot(
   ledger: store.Store,
   session: String,
 ) -> Result(Snapshot, String) {
   store.read(
     ledger,
-    "SELECT COALESCE((SELECT MAX(seq) FROM transcript WHERE session=?),0),COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=?),0)",
+    snapshot_sql,
     [sqlight.text(session), sqlight.text(session)],
-    {
-      use upper <- decode.field(0, decode.int)
-      use continuation_upper <- decode.field(1, decode.int)
-      decode.success(Snapshot(session, upper, continuation_upper))
-    },
+    snapshot_decoder(session),
   )
   |> result.try(fn(rows) {
     list.first(rows)
@@ -1827,13 +1849,14 @@ fn sourced_entry(
 /// Decode a packed transcript row with lazy image payload reads.
 /// The calls run `run_id` made that none of its rows answers, oldest first.
 /// Results follow their calls, so the run's newest 200 rows hold every call
-/// still open.
+/// still open. Read on the writer: a salvage reads it in its own write, after
+/// the run's commits queued before it.
 pub fn unanswered_calls(
   ledger: store.Store,
   session: String,
   run_id: String,
 ) -> Result(List(types.ToolCall), String) {
-  store.snapshot(ledger, fn(db) {
+  store.query(ledger, fn(db) {
     use rows <- result.try(store.rows(
       db,
       "SELECT payload FROM transcript WHERE session=? AND turn_id=? ORDER BY seq DESC LIMIT 200",
@@ -2275,18 +2298,6 @@ pub fn read_range(
 }
 
 /// The session's newest transcript sequence, or 0 when it has none.
-pub fn last_seq(store: store.Store, id: String) -> Result(Int, String) {
-  store.snapshot(store, fn(db) {
-    store.one(
-      db,
-      "SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?",
-      [sqlight.text(id)],
-      decode.field(0, decode.int, decode.success),
-      "session not found",
-    )
-  })
-}
-
 pub fn load(
   store: store.Store,
   id: String,

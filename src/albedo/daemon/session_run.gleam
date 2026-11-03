@@ -7,6 +7,7 @@ import albedo/daemon/events
 import albedo/daemon/requests
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
+import albedo/daemon/store
 import albedo/daemon/transcript
 import albedo/daemon/turn
 import albedo/daemon/usage
@@ -53,14 +54,24 @@ pub type Messages(message) {
       Option(conversation.ToolIdentity),
       conversation.Follow,
       Subject(Result(#(Int, Option(Int)), String)),
+      Subject(Nil),
     ) -> message,
-    fits: fn(String, List(transcript.ImageFit), Subject(Result(Nil, String))) ->
-      message,
-    salvage: fn(String, String, Subject(Result(List(types.Input), String))) ->
-      message,
+    fits: fn(
+      String,
+      List(transcript.ImageFit),
+      Subject(Result(Nil, String)),
+      Subject(Nil),
+    ) -> message,
+    salvage: fn(
+      String,
+      String,
+      Subject(Result(List(types.Input), String)),
+      Subject(Nil),
+    ) -> message,
     context: fn(String, context_snapshot.Snapshot, Bool, Subject(Nil)) ->
       message,
-    drain: fn(String, Subject(Result(List(types.Input), String))) -> message,
+    drain: fn(String, Subject(Result(List(types.Input), String)), Subject(Nil)) ->
+      message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
@@ -209,10 +220,42 @@ fn confirm(
   }
 }
 
+/// A call whose answer waits for a commit. The session acknowledges it at
+/// once, so a stalled session still ends the turn after `timeout`; the answer
+/// follows on its own subject once the store has committed, for as long as
+/// the session and the store live, since a slow disk is not a stall.
+fn confirm_committed(
+  owner: Subject(message),
+  ledger: store.Store,
+  what: String,
+  waiting timeout: Int,
+  sending make_request: fn(Subject(Result(reply, String)), Subject(Nil)) ->
+    message,
+) -> Result(reply, String) {
+  let answer = process.new_subject()
+  case
+    actor_call.try_call(owner, waiting: timeout, sending: make_request(
+      answer,
+      _,
+    ))
+  {
+    Error(TimedOut) ->
+      Error(what <> " unconfirmed after a session stall; it may still be saved")
+    Error(CalleeDown) -> Error(what <> " unconfirmed: the session stopped")
+    Ok(Nil) -> {
+      let assert Ok(session) = process.subject_owner(owner)
+      store.await_delivery(ledger, answer, session)
+      |> result.replace_error(what <> " unconfirmed: the session stopped")
+      |> result.flatten
+    }
+  }
+}
+
 /// The worker's commit answers the daemon time and the seq of the commit's
 /// first assistant row, or the tool result when identity accompanies it.
 pub fn commit_fn(
   owner: Subject(message),
+  ledger: store.Store,
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
@@ -224,59 +267,78 @@ pub fn commit_fn(
   conversation.Follow,
 ) -> Result(#(Int, Option(Int)), String) {
   fn(inputs, stage, thought_ms, tool, follow) {
-    confirm(owner, "commit", waiting: timeout, sending: messages.commit(
-      run_id,
-      inputs,
-      stage,
-      thought_ms,
-      tool,
-      follow,
-      _,
-    ))
+    confirm_committed(
+      owner,
+      ledger,
+      "commit",
+      waiting: timeout,
+      sending: fn(answer, ack) {
+        messages.commit(
+          run_id,
+          inputs,
+          stage,
+          thought_ms,
+          tool,
+          follow,
+          answer,
+          ack,
+        )
+      },
+    )
   }
 }
 
 fn salvage_fn(
   owner: Subject(message),
+  ledger: store.Store,
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
 ) -> fn(String) -> Result(List(types.Input), String) {
   fn(reason) {
-    confirm(owner, "salvage", waiting: timeout, sending: messages.salvage(
-      run_id,
-      reason,
-      _,
-    ))
+    confirm_committed(
+      owner,
+      ledger,
+      "salvage",
+      waiting: timeout,
+      sending: fn(answer, ack) { messages.salvage(run_id, reason, answer, ack) },
+    )
   }
 }
 
 fn fits_fn(
   owner: Subject(message),
+  ledger: store.Store,
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
 ) -> fn(List(transcript.ImageFit)) -> Result(Nil, String) {
   fn(fits) {
-    confirm(owner, "image fit", waiting: timeout, sending: messages.fits(
-      run_id,
-      fits,
-      _,
-    ))
+    confirm_committed(
+      owner,
+      ledger,
+      "image fit",
+      waiting: timeout,
+      sending: fn(answer, ack) { messages.fits(run_id, fits, answer, ack) },
+    )
   }
 }
 
 pub fn drain_fn(
   owner: Subject(message),
+  ledger: store.Store,
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
 ) -> fn() -> Result(List(types.Input), String) {
   fn() {
-    confirm(owner, "steering", waiting: timeout, sending: messages.drain(
-      run_id,
-      _,
-    ))
+    confirm_committed(
+      owner,
+      ledger,
+      "steering",
+      waiting: timeout,
+      sending: fn(answer, ack) { messages.drain(run_id, answer, ack) },
+    )
   }
 }
 
@@ -461,6 +523,7 @@ pub fn start(
     _ -> state
   }
   let owner = state.self
+  let ledger = runtime.ledger(state.host)
   let stop = turn.latch()
   let client = case work {
     turn.Turn(..) -> delivery_client(client, owner, run_id, messages)
@@ -485,8 +548,8 @@ pub fn start(
       tool_progress_running_fn(owner, run_id, messages, stop, waiting: 30_000),
       tool_progress_reset_fn(owner, run_id, messages),
       tool_progress_finish_fn(owner, run_id, messages),
-      commit_fn(owner, run_id, messages, waiting: 10_000),
-      fits_fn(owner, run_id, messages, waiting: 10_000),
+      commit_fn(owner, ledger, run_id, messages, waiting: 10_000),
+      fits_fn(owner, ledger, run_id, messages, waiting: 10_000),
       fn(provider, protocol, request, observation, compacted) {
         let snapshot =
           context_snapshot.from_request(
@@ -501,7 +564,7 @@ pub fn start(
         // the session actor stalls; leave the message queued after the bound.
         report(owner, messages.context(run_id, snapshot, compacted, _))
       },
-      drain_fn(owner, run_id, messages, waiting: 10_000),
+      drain_fn(owner, ledger, run_id, messages, waiting: 10_000),
       fn(head) { report(owner, messages.pin(run_id, head, _)) },
       fn(call) { report(owner, messages.sent(run_id, call, _)) },
       // Who this session's provider requests are recorded under.
@@ -513,7 +576,7 @@ pub fn start(
       fn() { report(owner, messages.compacting(run_id, _)) },
       False,
       0,
-      salvage_fn(owner, run_id, messages, waiting: 10_000),
+      salvage_fn(owner, ledger, run_id, messages, waiting: 10_000),
       0,
       fn() {
         confirm(
@@ -541,7 +604,12 @@ pub fn start(
         owner,
         messages.finished(run_id, case work {
           turn.Compaction(..) -> loop.compact(worker, model_history)
-          turn.Turn(..) -> loop.run(worker, run_id, model_history, 0)
+          // The session opens the turn once its inputs are committed.
+          turn.Turn(..) ->
+            case turn.await_open(stop) {
+              True -> loop.run(worker, run_id, model_history, 0)
+              False -> Error("cancelled before the turn began")
+            }
           // A background call never starts here; start_background owns it.
           turn.Background(_) ->
             Error("background calls run through start_background")

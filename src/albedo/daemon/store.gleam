@@ -59,6 +59,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
     label("albedo_store", path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
+    hold_connection(db)
     let prepared = {
       use _ <- result.try(exec(db, schema))
       open_connections(db)
@@ -372,6 +373,7 @@ pub fn query(store: Store, run: fn(sqlight.Connection) -> a) -> a {
 /// Queues `run` on the writer and returns at once. `delivered` gets the result
 /// in the writer's process after the commit, or never if the store stops
 /// first: for an actor that must not wait for a commit before its next message.
+/// `run` may call `query` on this store, which then runs inline in its batch.
 pub fn query_then(
   store: Store,
   run: fn(sqlight.Connection) -> a,
@@ -379,6 +381,30 @@ pub fn query_then(
 ) -> Nil {
   let Store(writer, _, _) = store
   process.send(writer, run_message(False, run, delivered))
+}
+
+/// What `subject` receives from a run the actor `owner` queued with
+/// `query_then`, waiting as long as both it and the store live; `Error(Nil)`
+/// once either stops.
+pub fn await_delivery(
+  store: Store,
+  subject: Subject(a),
+  owner: process.Pid,
+) -> Result(a, Nil) {
+  let Store(writer, _, _) = store
+  let assert Ok(writer) = process.subject_owner(writer)
+  let watching = [process.monitor(owner), process.monitor(writer)]
+  let answer =
+    list.fold(
+      watching,
+      process.new_selector() |> process.select_map(subject, Ok),
+      fn(selector, monitor) {
+        process.select_specific_monitor(selector, monitor, fn(_) { Error(Nil) })
+      },
+    )
+    |> process.selector_receive_forever
+  list.each(watching, process.demonitor_process)
+  answer
 }
 
 /// `query` for a run that opens or closes a transaction it leaves to a later
@@ -399,9 +425,15 @@ fn try_submit(
   run: fn(sqlight.Connection) -> a,
 ) -> Result(a, Nil) {
   let Store(writer, _, _) = store
-  call_subject(writer, fn(reply) {
-    run_message(alone, run, process.send(reply, _))
-  })
+  // A run already on this store's writer (one `query_then` queued) runs
+  // inline, inside the batch it belongs to.
+  case process.subject_owner(writer) == Ok(process.self()), held_connection() {
+    True, Ok(db) -> Ok(run(db))
+    _, _ ->
+      call_subject(writer, fn(reply) {
+        run_message(alone, run, process.send(reply, _))
+      })
+  }
 }
 
 fn run_message(
@@ -653,6 +685,12 @@ fn collect_over(words: Int) -> Nil
 
 @external(erlang, "albedo_inspect", "callback_name")
 fn callback_name(callback: fn(sqlight.Connection) -> a) -> String
+
+@external(erlang, "albedo_store", "hold")
+fn hold_connection(db: sqlight.Connection) -> Nil
+
+@external(erlang, "albedo_store", "held")
+fn held_connection() -> Result(sqlight.Connection, Nil)
 
 @external(erlang, "proc_lib", "get_label")
 fn caller_label(pid: process.Pid) -> dynamic.Dynamic

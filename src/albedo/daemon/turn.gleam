@@ -159,6 +159,28 @@ pub fn select_stop(
   )
 }
 
+/// Lets a turn's worker begin: the inputs it answers are committed.
+pub fn open(run: Run) -> Nil {
+  open_run(run.pid)
+}
+
+@external(erlang, "albedo_session", "open_run")
+fn open_run(worker: process.Pid) -> Nil
+
+/// Whether the session opened this worker's turn; False once its latch went up
+/// first.
+pub fn await_open(stop: Latch) -> Bool {
+  process.new_selector()
+  |> process.select_record(
+    tag: atom.create("albedo_run_open"),
+    fields: 0,
+    mapping: fn(_) { True },
+  )
+  |> select_stop(False)
+  |> process.selector_receive_forever
+  && !raised(stop)
+}
+
 pub type Activity {
   Resting
   /// Idle after a restart that found an unfinished turn it did not resume.

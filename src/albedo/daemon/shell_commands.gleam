@@ -765,12 +765,12 @@ pub fn copy_in(
 }
 
 /// A newly loaded actor has no live helper handle. Never rerun an orphan.
-pub fn interrupt_orphans(
-  ledger: store.Store,
+pub fn interrupt_orphans_in(
+  db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  store.write(
-    ledger,
+  store.run(
+    db,
     "UPDATE shell_commands SET status='interrupted',error='session owner stopped before command completion' WHERE session=? AND status='running'",
     [sqlight.text(session)],
   )

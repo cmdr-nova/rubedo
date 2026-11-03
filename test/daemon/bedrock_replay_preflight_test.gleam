@@ -167,6 +167,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     pending_switch: None,
     steering: [],
     admitting: 0,
+    finishing: False,
     active_submissions: [],
     sequence: 0,
     events: event_buffer.new(),
@@ -198,6 +199,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     output_timer: None,
     output_published_at: 0,
     publish_output: Nil,
+    landed: fn(_) { Nil },
   )
 }
 

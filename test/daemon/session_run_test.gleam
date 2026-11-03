@@ -4,6 +4,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/session_run
+import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/harness/extension
 import albedo/openai_api/types
@@ -25,7 +26,10 @@ fn server(mode: fn(message) -> actor.Next(Nil, message)) -> Subject(message) {
 type Owner {
   Publish(reply: Subject(Bool))
   Progress(reply: Subject(Bool))
-  Commit(reply: Subject(Result(#(Int, option.Option(Int)), String)))
+  Commit(
+    answer: Subject(Result(#(Int, option.Option(Int)), String)),
+    ack: Subject(Nil),
+  )
   Commits(reply: Subject(Int))
   Unused
 }
@@ -37,11 +41,11 @@ fn messages() -> session_run.Messages(Owner) {
     tool_progress_running: fn(_, _, _, _, _, _, reply) { Progress(reply) },
     tool_progress_reset: fn(_, _, _) { Unused },
     tool_progress_finish: fn(_, _, _) { Unused },
-    commit: fn(_, _, _, _, _, _, reply) { Commit(reply) },
-    fits: fn(_, _, _) { Unused },
-    salvage: fn(_, _, _) { Unused },
+    commit: fn(_, _, _, _, _, _, answer, ack) { Commit(answer, ack) },
+    fits: fn(_, _, _, _) { Unused },
+    salvage: fn(_, _, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
-    drain: fn(_, _) { Unused },
+    drain: fn(_, _, _) { Unused },
     pin: fn(_, _, _) { Unused },
     sent: fn(_, _, _) { Unused },
     shell_delivery: fn(_, _, _) { Unused },
@@ -115,8 +119,13 @@ pub fn publish_stops_the_stream_when_the_owner_dies_test() -> Nil {
   |> should.be_false
 }
 
+fn ledger() -> store.Store {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  ledger
+}
+
 fn commit(owner: Subject(Owner)) -> Result(#(Int, option.Option(Int)), String) {
-  session_run.commit_fn(owner, "run", messages(), waiting: 20)(
+  session_run.commit_fn(owner, ledger(), "run", messages(), waiting: 20)(
     [],
     conversation.Tool,
     None,
@@ -129,7 +138,7 @@ pub fn a_dead_owner_ends_the_turn_instead_of_the_worker_test() -> Nil {
   let dies = fn() { server(fn(_) { actor.stop() }) }
   commit(dies())
   |> should.equal(Error("commit unconfirmed: the session stopped"))
-  session_run.drain_fn(dies(), "run", messages(), waiting: 20)()
+  session_run.drain_fn(dies(), ledger(), "run", messages(), waiting: 20)()
   |> should.equal(Error("steering unconfirmed: the session stopped"))
 }
 
@@ -139,7 +148,7 @@ pub fn a_stalled_commit_ends_the_turn_without_a_retry_test() -> Nil {
     actor.new(0)
     |> actor.on_message(fn(commits, message) {
       case message {
-        Commit(_) -> actor.continue(commits + 1)
+        Commit(..) -> actor.continue(commits + 1)
         Commits(reply) -> {
           process.send(reply, commits)
           actor.continue(commits)
@@ -153,6 +162,42 @@ pub fn a_stalled_commit_ends_the_turn_without_a_retry_test() -> Nil {
     "commit unconfirmed after a session stall; it may still be saved",
   ))
   actor.call(started.data, 1000, Commits) |> should.equal(1)
+}
+
+/// A commit the session took waits for the store, however slow: only the
+/// acknowledgment has a deadline.
+pub fn an_acknowledged_commit_waits_for_its_answer_test() -> Nil {
+  let owner =
+    server(fn(message) {
+      case message {
+        Commit(answer, ack) -> {
+          process.send(ack, Nil)
+          process.spawn(fn() {
+            process.sleep(100)
+            process.send(answer, Ok(#(7, None)))
+          })
+          Nil
+        }
+        _ -> Nil
+      }
+      actor.continue(Nil)
+    })
+  commit(owner) |> should.equal(Ok(#(7, None)))
+}
+
+pub fn a_session_that_stops_after_acknowledging_ends_the_turn_test() -> Nil {
+  let owner =
+    server(fn(message) {
+      case message {
+        Commit(_, ack) -> {
+          process.send(ack, Nil)
+          actor.stop()
+        }
+        _ -> actor.continue(Nil)
+      }
+    })
+  commit(owner)
+  |> should.equal(Error("commit unconfirmed: the session stopped"))
 }
 
 fn cancel(stop: turn.Latch) -> Nil {

@@ -170,22 +170,25 @@ pub fn remember_prompt(
     session_state.composition(state),
     runtime.peek_prompt(state.host, state.info.id)
   {
-    Some(kernel), Some(#(instructions, context)) ->
-      case
-        conversation.remember_prompt(
-          runtime.ledger(state.host),
-          state.info.id,
-          conversation.PinnedPrompt(instructions, context),
-          requests.tools_hash(runtime.tools(kernel)),
-        )
-      {
-        Ok(_) -> state
-        Error(error) ->
-          session_state.emit(
-            state,
-            view.error("the session prompt could not be saved: " <> error),
-          )
-      }
+    Some(kernel), Some(#(instructions, context)) -> {
+      let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
+      let prompt = conversation.PinnedPrompt(instructions, context)
+      let tools = requests.tools_hash(runtime.tools(kernel))
+      session_state.write_then(
+        state,
+        fn() { conversation.remember_prompt(ledger, session, prompt, tools) },
+        fn(state, saved) {
+          case saved {
+            Ok(_) -> state
+            Error(error) ->
+              session_state.emit(
+                state,
+                view.error("the session prompt could not be saved: " <> error),
+              )
+          }
+        },
+      )
+    }
     _, _ -> state
   }
 }

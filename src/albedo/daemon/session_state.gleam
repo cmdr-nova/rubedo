@@ -69,6 +69,9 @@ pub type State(message) {
     /// Admitted inputs whose receipts the store has not committed yet; each
     /// joins `steering` once it has.
     admitting: Int,
+    /// The run ended and its end is being committed; it holds the session
+    /// until then.
+    finishing: Bool,
     active_submissions: List(Submission),
     sequence: Int,
     events: event_buffer.Buffer,
@@ -117,7 +120,25 @@ pub type State(message) {
     output_timer: Option(process.Timer),
     output_published_at: Int,
     publish_output: message,
+    /// Wraps what goes on after a write `write_then` queued.
+    landed: fn(fn(State(message)) -> State(message)) -> message,
   )
+}
+
+/// Queues `write` on the store's writer and goes on; `landed` takes the
+/// session up again with its result once the store has committed it, in the
+/// order the writes were queued. Neither closure may capture the state: both
+/// cross to the writer's process.
+pub fn write_then(
+  state: State(message),
+  write: fn() -> a,
+  landed: fn(State(message), a) -> State(message),
+) -> State(message) {
+  let #(self, wrap) = #(state.self, state.landed)
+  store.query_then(runtime.ledger(state.host), fn(_) { write() }, fn(value) {
+    process.send(self, wrap(landed(_, value)))
+  })
+  state
 }
 
 /// Deltas reach a client at most once a frame; a terminal draws no faster.

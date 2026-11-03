@@ -314,11 +314,24 @@ pub type Message {
     Option(conversation.ToolIdentity),
     conversation.Follow,
     Subject(Result(#(Int, Option(Int)), String)),
+    Subject(Nil),
   )
-  CommitFits(String, List(transcript.ImageFit), Subject(Result(Nil, String)))
+  CommitFits(
+    String,
+    List(transcript.ImageFit),
+    Subject(Result(Nil, String)),
+    Subject(Nil),
+  )
   /// The worker's stream broke for this reason after it showed output, and
   /// the turn goes on from that output.
-  Salvage(String, String, Subject(Result(List(types.Input), String)))
+  Salvage(
+    String,
+    String,
+    Subject(Result(List(types.Input), String)),
+    Subject(Nil),
+  )
+  /// A write `write_then` queued has committed; this goes on from it.
+  Landed(fn(State) -> State)
   RecordContext(String, context_snapshot.Snapshot, Bool, Subject(Nil))
   ReportPin(String, Option(Int), Subject(Nil))
   /// The worker's turn call succeeded; the session's extensions hear it.
@@ -341,7 +354,11 @@ pub type Message {
   /// An extension asks for a refresh and gives its reason; see
   /// `extension.Session`.
   RefreshRequested(String)
-  DrainSteering(String, Subject(Result(List(types.Input), String)))
+  DrainSteering(
+    String,
+    Subject(Result(List(types.Input), String)),
+    Subject(Nil),
+  )
   ReadContext(Subject(context_snapshot.Snapshot))
   Finished(String, Result(Nil, String))
   Down(process.Down)
@@ -459,11 +476,13 @@ pub fn start(
 ) -> Result(Session, actor.StartError) {
   actor.new_with_initialiser(10_000, fn(self) {
     label("albedo_session", info.id)
+    // The one write a start waits for: registration is ordered with deletion
+    // claims on the writer. Orphaned shell commands end in the same turn.
     use _ <- result.try(
       store.query(runtime.ledger(host), fn(db) {
         use _ <- result.try(family.available_in(db, info.id))
         live_register(info.id, self)
-        Ok(Nil)
+        shell_commands.interrupt_orphans_in(db, info.id)
       }),
     )
     use latest_usage <- result.try(conversation.load_usage(
@@ -483,10 +502,6 @@ pub fn start(
       info.id,
     ))
     use prepared_head <- result.try(conversation.prepared_head(
-      runtime.ledger(host),
-      info.id,
-    ))
-    use _ <- result.try(shell_commands.interrupt_orphans(
       runtime.ledger(host),
       info.id,
     ))
@@ -531,6 +546,7 @@ pub fn start(
         pending_switch: None,
         steering: steering,
         admitting: 0,
+        finishing: False,
         active_submissions: [],
         sequence: 0,
         events: event_buffer.new(),
@@ -568,6 +584,7 @@ pub fn start(
         output_timer: None,
         output_published_at: clock.monotonic_ms(),
         publish_output: PublishOutput,
+        landed: Landed,
       )
     // Background jobs and cells wake through their kernel host routes; the
     // registered closure lands a completion notice as an ordinary submit, so
@@ -1001,6 +1018,21 @@ pub fn summarize_tail(
 /// cursor or durable requests. Active runs always retain their prepared history.
 pub fn evict_history(session: Session) -> Bool {
   actor.call(session, 5000, EvictHistory)
+}
+
+/// `write` for `write_then`, answering also the history's boundary right
+/// after it: the session publishes the rows that commit wrote, not ones a
+/// commit queued after it already added.
+fn with_boundary(
+  state: State,
+  write: fn() -> Result(a, String),
+) -> fn() -> Result(#(a, conversation.Snapshot), String) {
+  let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
+  fn() {
+    use value <- result.try(write())
+    use boundary <- result.try(conversation.committed_snapshot(ledger, session))
+    Ok(#(value, boundary))
+  }
 }
 
 fn answer(
@@ -1719,8 +1751,12 @@ fn handle(
     // The dispatcher retries letters it cannot see were admitted; one already
     // queued or committed here is accepted again without a second copy.
     Submit(Submission(source: turn.Mail(id, _), ..) as submission, reply) ->
+      // A letter in a turn whose commit is still queued is held too.
       case
-        turn.holds_letter(state.steering, id),
+        turn.holds_letter(
+          list.append(state.steering, state.active_submissions),
+          id,
+        ),
         mail.undelivered(runtime.ledger(state.host), id)
       {
         True, _ -> answer(state, reply, Ok(True))
@@ -2158,93 +2194,147 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
-    Commit(id, [], stage, _, _, conversation.Follow(None, None), reply) ->
+    Commit(id, [], stage, _, _, conversation.Follow(None, None), answer, ack) -> {
       // The worker's move to the model after its tools' results saves
       // nothing new: a restart resumes a turn left at Tool or Model alike,
       // so the stage reaches the store with the response's own commit.
+      process.send(ack, Nil)
       case turn.owner(state.activity, id) {
-        Some(_) ->
-          answer(
+        Some(_) -> {
+          process.send(answer, Ok(#(usage.now(), None)))
+          actor.continue(
             session_state.State(
               ..state,
               activity: turn.committed(state.activity, id, stage),
             ),
-            reply,
-            Ok(#(usage.now(), None)),
           )
-        _ -> answer(state, reply, Error("stale run"))
+        }
+        _ -> {
+          process.send(answer, Error("stale run"))
+          actor.continue(state)
+        }
       }
-    Commit(id, inputs, stage, thought_ms, tool, follow, reply) ->
+    }
+    Commit(id, inputs, stage, thought_ms, tool, follow, answer, ack) -> {
+      process.send(ack, Nil)
       case turn.owner(state.activity, id) {
         Some(_) -> {
           // Completed tool results are saved even when cancellation was requested.
-          let written =
-            conversation.commit_response(
-              runtime.ledger(state.host),
-              state.info.id,
-              inputs,
-              stage,
-              Some(state.info.provider),
-              thought_ms,
-              id,
-              tool,
-              follow,
-            )
-          case written {
-            Ok(#(timestamp, _)) ->
-              answer(
-                session_history.remember_response(
-                  session_state.State(
-                    ..state,
-                    activity: turn.committed(state.activity, id, stage),
-                  ),
-                  inputs,
-                  timestamp,
-                  thought_ms,
-                )
-                  |> remember_usage(follow.usage),
-                reply,
-                written,
+          let #(ledger, session, provider) = #(
+            runtime.ledger(state.host),
+            state.info.id,
+            Some(state.info.provider),
+          )
+          session_state.write_then(
+            state,
+            with_boundary(state, fn() {
+              conversation.commit_response(
+                ledger,
+                session,
+                inputs,
+                stage,
+                provider,
+                thought_ms,
+                id,
+                tool,
+                follow,
               )
-            Error(_) -> answer(state, reply, written)
-          }
+            }),
+            fn(state, written) {
+              process.send(
+                answer,
+                result.map(written, fn(written) { written.0 }),
+              )
+              case written {
+                Ok(#(#(timestamp, _), boundary)) ->
+                  session_history.remember_response_committed(
+                    session_state.State(
+                      ..state,
+                      activity: turn.committed(state.activity, id, stage),
+                    ),
+                    inputs,
+                    timestamp,
+                    thought_ms,
+                    boundary,
+                  )
+                  |> remember_usage(follow.usage)
+                Error(_) -> state
+              }
+            },
+          )
+          |> actor.continue
         }
-        _ -> answer(state, reply, Error("stale run"))
+        _ -> {
+          process.send(answer, Error("stale run"))
+          actor.continue(state)
+        }
       }
-    Salvage(id, reason, reply) ->
+    }
+    Salvage(id, reason, answer, ack) -> {
+      process.send(ack, Nil)
       case turn.owner(state.activity, id) {
         Some(run) if !run.cancelled -> {
-          let #(state, written) =
-            session_salvage.commit(state, run, session_salvage.CutOff(reason))
-          answer(state, reply, written)
-        }
-        _ -> answer(state, reply, Ok([]))
-      }
-    CommitFits(id, fits, reply) ->
-      case turn.owner(state.activity, id) {
-        Some(_) ->
-          case
-            conversation.commit_fits(
-              runtime.ledger(state.host),
-              state.info.id,
-              fits,
-              state.info.provider,
+          let #(state, write) =
+            session_salvage.gather(state, run, session_salvage.CutOff(reason))
+          session_state.write_then(state, write, fn(state, written) {
+            process.send(
+              answer,
+              result.map(written, fn(salvaged) {
+                option.map(salvaged, fn(salvaged) { salvaged.inputs })
+                |> option.unwrap([])
+              }),
             )
-          {
-            Ok(timestamp) -> {
-              answer(
-                session_history.remember_fits(state, fits, timestamp),
-                reply,
-                Ok(Nil),
-              )
-            }
-            Error(error) -> answer(state, reply, Error(error))
-          }
-        None -> answer(state, reply, Error("stale run"))
+            session_salvage.remember(state, written |> result.unwrap(None))
+          })
+          |> actor.continue
+        }
+        _ -> {
+          process.send(answer, Ok([]))
+          actor.continue(state)
+        }
       }
+    }
+    CommitFits(id, fits, answer, ack) -> {
+      process.send(ack, Nil)
+      case turn.owner(state.activity, id) {
+        Some(_) -> {
+          let #(ledger, session, provider) = #(
+            runtime.ledger(state.host),
+            state.info.id,
+            state.info.provider,
+          )
+          session_state.write_then(
+            state,
+            with_boundary(state, fn() {
+              conversation.commit_fits(ledger, session, fits, provider)
+            }),
+            fn(state, written) {
+              process.send(answer, result.replace(written, Nil))
+              case written {
+                Ok(#(timestamp, boundary)) ->
+                  session_history.remember_fits(
+                    state,
+                    fits,
+                    timestamp,
+                    boundary,
+                  )
+                Error(_) -> state
+              }
+            },
+          )
+          |> actor.continue
+        }
+        None -> {
+          process.send(answer, Error("stale run"))
+          actor.continue(state)
+        }
+      }
+    }
+    Landed(continue) -> actor.continue(continue(state))
     // Inputs that wait for the turn to end stay queued; the run's end starts
     // the next turn with them.
-    DrainSteering(id, reply) ->
+    DrainSteering(id, answer, ack) -> {
+      process.send(ack, Nil)
       case
         turn.live(state.activity, id),
         case turn.exclusive(state.active_submissions) {
@@ -2252,55 +2342,80 @@ fn handle(
           False -> list.partition(state.steering, turn.steers)
         }
       {
-        False, _ -> answer(state, reply, Error("cancelled"))
-        True, #([], _) -> answer(state, reply, Ok([]))
+        False, _ -> {
+          process.send(answer, Error("cancelled"))
+          actor.continue(state)
+        }
+        True, #([], _) -> {
+          process.send(answer, Ok([]))
+          actor.continue(state)
+        }
         True, #(queued, held) -> {
           let inputs = session_submission.inputs(queued)
-          case
-            conversation.commit_operations(
-              runtime.ledger(state.host),
-              state.info.id,
-              inputs,
-              conversation.Model,
-              Some(state.info.provider),
-              turn.letters(queued),
-              session_submission.commits(queued, 0),
-              session_submission.shells(queued, 0),
-              id,
-              state.info.cwd,
-              [],
+          let #(ledger, session, provider, cwd) = #(
+            runtime.ledger(state.host),
+            state.info.id,
+            Some(state.info.provider),
+            state.info.cwd,
+          )
+          let letters = turn.letters(queued)
+          let commits = session_submission.commits(queued, 0)
+          let shells = session_submission.shells(queued, 0)
+          // The drained inputs join the run now, so a retried letter finds
+          // them held; a failed commit puts them back in the queue.
+          let drained =
+            session_state.State(
+              ..state,
+              steering: held,
+              active_submissions: list.append(state.active_submissions, queued),
             )
-          {
-            Error(error) -> answer(state, reply, Error(error))
-            Ok(timestamp) -> {
-              let state =
-                session_submission.emit(
-                  session_history.remember(state, inputs, timestamp),
-                  queued,
-                  timestamp,
-                )
-              answer(
-                session_state.State(
-                  ..state,
-                  steering: held,
-                  active_submissions: list.append(
-                    state.active_submissions,
-                    queued,
-                  ),
-                )
-                  |> session_submission.membership(id)
-                  |> publish_steered_shells(
-                    session_submission.shells(queued, 0),
-                    id,
-                    timestamp,
-                  ),
-                reply,
-                Ok(inputs),
+          drained
+          |> session_state.write_then(
+            with_boundary(drained, fn() {
+              conversation.commit_operations(
+                ledger,
+                session,
+                inputs,
+                conversation.Model,
+                provider,
+                letters,
+                commits,
+                shells,
+                id,
+                cwd,
+                [],
               )
-            }
-          }
+            }),
+            fn(state, written) {
+              process.send(answer, result.replace(written, inputs))
+              case written {
+                Error(_) ->
+                  session_state.State(
+                    ..state,
+                    steering: list.append(queued, state.steering),
+                    active_submissions: list.filter(
+                      state.active_submissions,
+                      fn(active) { !list.contains(queued, active) },
+                    ),
+                  )
+                Ok(#(timestamp, boundary)) ->
+                  session_history.remember_committed(
+                    state,
+                    inputs,
+                    timestamp,
+                    boundary,
+                  )
+                  |> session_submission.emit(queued, timestamp)
+                  |> session_submission.membership(id)
+                  |> publish_steered_shells(shells, id, timestamp)
+              }
+            },
+          )
+          |> actor.continue
         }
       }
+    }
+
     ReportPin(id, head, reply) -> {
       process.send(reply, Nil)
       case turn.live(state.activity, id), head, state.pin {
@@ -2312,30 +2427,32 @@ fn handle(
             ),
           )
         True, Some(head), loop.Unpinned -> actor.continue(prepared(state, head))
-        True, None, loop.Pinned(..) ->
-          case
-            conversation.clear_prompt_pin(
-              runtime.ledger(state.host),
-              state.info.id,
-            )
-          {
-            Ok(_) ->
-              actor.continue(
-                session_state.State(
-                  ..state,
-                  pin: loop.Unpinned,
-                  prepared_head: None,
-                ),
-              )
-            Error(error) ->
-              actor.continue(session_state.emit(
-                state,
-                view.error(
-                  "compaction finished but the pinned system prompt could not be released: "
-                  <> error,
-                ),
-              ))
-          }
+        True, None, loop.Pinned(..) -> {
+          let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
+          session_state.write_then(
+            state,
+            fn() { conversation.clear_prompt_pin(ledger, session) },
+            fn(state, cleared) {
+              case cleared {
+                Ok(_) ->
+                  session_state.State(
+                    ..state,
+                    pin: loop.Unpinned,
+                    prepared_head: None,
+                  )
+                Error(error) ->
+                  session_state.emit(
+                    state,
+                    view.error(
+                      "compaction finished but the pinned system prompt could not be released: "
+                      <> error,
+                    ),
+                  )
+              }
+            },
+          )
+          |> actor.continue
+        }
         _, _, _ -> actor.continue(state)
       }
     }
@@ -3619,25 +3736,26 @@ fn adopt(state: State, kernel: runtime.Session) -> State {
 fn prepared(state: State, head: Int) -> State {
   let moved = state.prepared_head != Some(head)
   let state = session_state.State(..state, prepared_head: Some(head))
+  let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
   case moved {
     False -> state
     True ->
-      case
-        conversation.save_prepared_head(
-          runtime.ledger(state.host),
-          state.info.id,
-          head,
-        )
-      {
-        Ok(_) -> state
-        Error(error) ->
-          session_state.emit(
-            state,
-            view.error(
-              "the prepared request head could not be saved: " <> error,
-            ),
-          )
-      }
+      session_state.write_then(
+        state,
+        fn() { conversation.save_prepared_head(ledger, session, head) },
+        fn(state, saved) {
+          case saved {
+            Ok(_) -> state
+            Error(error) ->
+              session_state.emit(
+                state,
+                view.error(
+                  "the prepared request head could not be saved: " <> error,
+                ),
+              )
+          }
+        },
+      )
   }
 }
 
@@ -3768,28 +3886,36 @@ fn answer_parent(state: State, outcome: Result(Nil, String)) -> State {
         Ok(_), None -> "(finished without writing anything)"
         Error(error), _ -> child_failure.format(error, words)
       }
+      let #(session, name) = #(state.info.id, family.name_of(db, state.info.id))
       list.fold(requesters, state, fn(state, requester) {
-        case
-          mail.post(
-            db,
-            mail.new_id(),
-            requester,
-            Some(state.info.id),
-            family.name_of(db, state.info.id),
-            mail.Answer(unreviewed: True),
-            body,
-          )
-        {
-          Ok(letter) -> {
-            let _ = process.spawn_unlinked(fn() { mail.deliver(letter) })
-            state
-          }
-          Error(error) ->
-            session_state.emit(
-              state,
-              view.error("could not answer requester: " <> error),
+        let id = mail.new_id()
+        session_state.write_then(
+          state,
+          fn() {
+            mail.post(
+              db,
+              id,
+              requester,
+              Some(session),
+              name,
+              mail.Answer(unreviewed: True),
+              body,
             )
-        }
+          },
+          fn(state, posted) {
+            case posted {
+              Ok(letter) -> {
+                let _ = process.spawn_unlinked(fn() { mail.deliver(letter) })
+                state
+              }
+              Error(error) ->
+                session_state.emit(
+                  state,
+                  view.error("could not answer requester: " <> error),
+                )
+            }
+          },
+        )
       })
     }
   }
@@ -3994,15 +4120,7 @@ fn resume(state: State) -> State {
         session_state.State(..state, activity: turn.Resting),
         submission_error(err),
       )
-    Ok(#(state, kernel, client, history, run_id)) ->
-      start_worker(
-        state,
-        kernel,
-        client,
-        history,
-        turn.Turn(None, False),
-        run_id,
-      )
+    Ok(#(state, opening)) -> start_turn(state, opening)
   }
 }
 
@@ -4199,10 +4317,7 @@ fn select_strategy(
 fn prepare_turn_pipeline(
   state: State,
   submissions: List(Submission),
-) -> Result(
-  #(State, runtime.Prepared, extension.Upstream, List(types.Input), String),
-  #(State, SubmissionError),
-) {
+) -> Result(#(State, Opening), #(State, SubmissionError)) {
   use state <- result.try(case turn.running(state.activity) {
     Some(_) -> Ok(state)
     None ->
@@ -4237,40 +4352,123 @@ fn prepare_turn_pipeline(
     |> result.map_error(fn(err) { #(state, Rejected(err)) }),
   )
   let run_id = mail.new_id()
-  use timestamp <- result.try(
+  let #(ledger, session, provider, cwd) = #(
+    runtime.ledger(state.host),
+    state.info.id,
+    Some(state.info.provider),
+    state.info.cwd,
+  )
+  let letters = turn.letters(submissions)
+  let commits = session_submission.commits(submissions, list.length(recovered))
+  let shells = session_submission.shells(submissions, list.length(recovered))
+  let outcomes =
+    list.filter_map(recovered, fn(result) {
+      case result.0 {
+        types.ToolOutput(id, _, _) -> Ok(#(id, result.1))
+        _ -> Error(Nil)
+      }
+    })
+  let commit = fn() {
     conversation.commit_operations(
-      runtime.ledger(state.host),
-      state.info.id,
+      ledger,
+      session,
       accepted,
       conversation.Model,
-      Some(state.info.provider),
-      turn.letters(submissions),
-      session_submission.commits(submissions, list.length(recovered)),
-      session_submission.shells(submissions, list.length(recovered)),
+      provider,
+      letters,
+      commits,
+      shells,
       run_id,
-      state.info.cwd,
-      list.filter_map(recovered, fn(result) {
-        case result.0 {
-          types.ToolOutput(id, _, _) -> Ok(#(id, result.1))
-          _ -> Error(Nil)
-        }
-      }),
+      cwd,
+      outcomes,
     )
-    |> result.map_error(fn(err) { #(state, Rejected(err)) }),
-  )
+  }
+  // The inputs leave the queue now; the turn's commit, which the worker
+  // waits for, puts them back if it fails.
   let state =
-    session_history.remember(state, accepted, timestamp)
-    |> session_submission.emit(submissions, timestamp)
-    |> fn(state) {
+    session_state.State(
+      ..state,
+      steering: waiting,
+      active_submissions: submissions,
+      blocked_until: 0,
+    )
+  Ok(#(
+    state,
+    Opening(
+      kernel,
+      client,
+      history,
+      run_id,
+      submissions,
+      accepted,
+      with_boundary(state, commit),
+    ),
+  ))
+}
+
+/// A turn ready to start: what its worker runs on, and the write that
+/// commits its inputs before the worker may begin.
+type Opening {
+  Opening(
+    kernel: runtime.Prepared,
+    client: extension.Upstream,
+    history: List(types.Input),
+    run_id: String,
+    submissions: List(Submission),
+    accepted: List(types.Input),
+    commit: fn() -> Result(#(Int, conversation.Snapshot), String),
+  )
+}
+
+/// Starts the turn's worker and queues the commit of its inputs; the worker
+/// waits for that commit, so the session goes on answering meanwhile.
+fn start_turn(state: State, opening: Opening) -> State {
+  let Opening(kernel, client, history, run_id, submissions, accepted, commit) =
+    opening
+  start_worker(state, kernel, client, history, turn.Turn(None, False), run_id)
+  |> session_state.write_then(commit, fn(state, committed) {
+    opened(state, run_id, submissions, accepted, committed)
+  })
+}
+
+/// The turn's inputs are committed: its worker may begin. A failed commit
+/// ends the worker before it did anything and puts the inputs back.
+fn opened(
+  state: State,
+  run_id: String,
+  submissions: List(Submission),
+  accepted: List(types.Input),
+  committed: Result(#(Int, conversation.Snapshot), String),
+) -> State {
+  case committed, turn.owner(state.activity, run_id) {
+    Ok(#(timestamp, boundary)), run -> {
+      case run {
+        Some(run) -> turn.open(run)
+        None -> Nil
+      }
+      session_state.State(..state, notice: None)
+      |> session_history.remember_committed(accepted, timestamp, boundary)
+      |> session_submission.emit(submissions, timestamp)
+      |> session_state.announce
+    }
+    Error(error), Some(run) -> {
+      process.demonitor_process(run.monitor)
+      kill(run.pid)
+      bus.running(state.info.id, False)
       session_state.State(
         ..state,
-        notice: None,
-        steering: waiting,
-        active_submissions: submissions,
-        blocked_until: 0,
+        activity: turn.Resting,
+        steering: list.append(
+          list.filter(submissions, fn(submission) { submission != restart_note }),
+          state.steering,
+        ),
+        active_submissions: [],
       )
+      |> failed_queued(error)
+      |> session_state.announce
     }
-  Ok(#(state, kernel, client, history, run_id))
+    Error(_), None -> state
+  }
 }
 
 fn editor_ready(state: State) -> Result(Nil, String) {
@@ -4298,19 +4496,8 @@ fn start_now(
   // Notes queued while idle ride along ahead of this message.
   case prepare_turn_pipeline(state, list.append(state.steering, [submission])) {
     Error(#(state, err)) -> answer(state, reply, Error(err))
-    Ok(#(state, kernel, client, history, run_id)) ->
-      answer(
-        start_worker(
-          state,
-          kernel,
-          client,
-          history,
-          turn.Turn(None, False),
-          run_id,
-        ),
-        reply,
-        Ok(False),
-      )
+    Ok(#(state, opening)) ->
+      answer(start_turn(state, opening), reply, Ok(False))
   }
 }
 
@@ -4342,6 +4529,7 @@ fn finish_turn(
   run: turn.Run,
   outcome: Result(Nil, String),
 ) -> actor.Next(State, Message) {
+  use <- bool.guard(state.finishing, actor.continue(state))
   process.demonitor_process(run.monitor)
   // A session closing for deletion keeps nothing of the turn.
   let state = case run.work, run.cancelled, outcome {
@@ -4352,20 +4540,41 @@ fn finish_turn(
       salvage(state, run, session_salvage.Failed(error))
     _, _, _ -> state
   }
-  let persisted =
-    conversation.finish_turn(
-      runtime.ledger(state.host),
-      conversation.RunCompletion(
-        state.info.id,
-        run.id,
-        turn.final_stage(run, outcome),
-        case run.cancelled, outcome {
-          True, _ -> "interrupted"
-          _, Error(_) -> "failed"
-          _, Ok(_) -> "completed"
-        },
-      ),
+  let ledger = runtime.ledger(state.host)
+  let completion =
+    conversation.RunCompletion(
+      state.info.id,
+      run.id,
+      turn.final_stage(run, outcome),
+      case run.cancelled, outcome {
+        True, _ -> "interrupted"
+        _, Error(_) -> "failed"
+        _, Ok(_) -> "completed"
+      },
     )
+  // The run holds the session until its end is durable, so nothing starts
+  // behind a turn the store still calls running.
+  session_state.State(..state, finishing: True)
+  |> session_state.write_then(
+    fn() { conversation.finish_turn(ledger, completion) },
+    fn(state, persisted) {
+      finished_turn(
+        session_state.State(..state, finishing: False),
+        run,
+        outcome,
+        persisted,
+      )
+    },
+  )
+  |> actor.continue
+}
+
+fn finished_turn(
+  state: State,
+  run: turn.Run,
+  outcome: Result(Nil, String),
+  persisted: Result(Int, String),
+) -> State {
   let state = clear_tool_progress(session_state.flush_output(state))
   let state =
     session_state.State(
@@ -4466,7 +4675,7 @@ fn finish_turn(
     |> session_state.announce
   report_end(state, run)
   process.send(state.self, Collect)
-  actor.continue(start_queued(state) |> request_resting_release)
+  start_queued(state) |> request_resting_release
 }
 
 /// Released now: live kernels are near the memory budget, or this one holds
@@ -4517,14 +4726,18 @@ fn salvage(
   run: turn.Run,
   ending: session_salvage.Ending,
 ) -> State {
-  case session_salvage.commit(state, run, ending) {
-    #(state, Ok(_)) -> state
-    #(state, Error(error)) ->
-      session_state.emit(
-        state,
-        view.Failure(Some(run.id), "salvage_failed", error),
-      )
-  }
+  let #(state, write) = session_salvage.gather(state, run, ending)
+  let run_id = run.id
+  session_state.write_then(state, write, fn(state, written) {
+    case written {
+      Ok(salvaged) -> session_salvage.remember(state, salvaged)
+      Error(error) ->
+        session_state.emit(
+          state,
+          view.Failure(Some(run_id), "salvage_failed", error),
+        )
+    }
+  })
 }
 
 /// An extension's background call starts only while nothing else holds the
@@ -4934,15 +5147,7 @@ fn start_in_workspace(state: State) -> State {
     Ok(state) ->
       case prepare_turn_pipeline(state, state.steering) {
         Error(#(state, err)) -> failed_queued(state, submission_error(err))
-        Ok(#(state, kernel, client, history, run_id)) ->
-          start_worker(
-            state,
-            kernel,
-            client,
-            history,
-            turn.Turn(None, False),
-            run_id,
-          )
+        Ok(#(state, opening)) -> start_turn(state, opening)
       }
   }
 }
@@ -5300,21 +5505,9 @@ fn admitted(
     Decided(result) -> result
     Committing(ledger) -> {
       let assert Ok(owner) = process.subject_owner(worker)
-      let session = process.monitor(owner)
-      let writer = process.monitor(store.owner(ledger))
-      let receipt =
-        process.new_selector()
-        |> process.select(committed)
-        |> process.select_specific_monitor(session, fn(_) {
-          Error("admission_interrupted")
-        })
-        |> process.select_specific_monitor(writer, fn(_) {
-          Error("admission_interrupted")
-        })
-        |> process.selector_receive_forever
-      process.demonitor_process(session)
-      process.demonitor_process(writer)
-      receipt
+      store.await_delivery(ledger, committed, owner)
+      |> result.replace_error("admission_interrupted")
+      |> result.flatten
     }
   }
 }
@@ -5439,7 +5632,10 @@ fn admission_committed(
     Ok(receipt) -> {
       let id = receipt.operation.id
       let held =
-        list.any(state.steering, fn(queued) { queued.operation_id == Some(id) })
+        list.any(
+          list.append(state.steering, state.active_submissions),
+          fn(queued) { queued.operation_id == Some(id) },
+        )
       case operations.input_outcome(runtime.ledger(state.host), id), held {
         Ok(Some(outcome)), False
           if outcome.receipt.delivery == Some("pending")

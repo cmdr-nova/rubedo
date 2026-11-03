@@ -29,60 +29,86 @@ pub type Ending {
   CutOff(String)
 }
 
-/// Commits what `run` left unfinished and answers the inputs written.
-/// Nothing is written when nothing is left, unless the user stopped the turn.
-pub fn commit(
+/// What a salvage committed, and when.
+pub type Salvaged {
+  Salvaged(
+    inputs: List(types.Input),
+    thought_ms: Option(Int),
+    timestamp: Int,
+    boundary: conversation.Snapshot,
+  )
+}
+
+/// Gathers what `run` left unfinished from the session now, and returns the
+/// write that commits it, for the store's writer: it answers what it wrote,
+/// or nothing when nothing was left, unless the user stopped the turn. The
+/// write captures what it needs, never the state.
+pub fn gather(
   state: session_state.State(message),
   run: turn.Run,
   ending: Ending,
-) -> #(session_state.State(message), Result(List(types.Input), String)) {
+) -> #(session_state.State(message), fn() -> Result(Option(Salvaged), String)) {
   let state = session_state.flush_output(state)
   let ledger = runtime.ledger(state.host)
+  let session = state.info.id
+  let provider = state.info.provider
   let cut_off =
     list.append(run.cut_off, tool_progress.generating(state.tool_progress))
     |> list.unique
-  let unfinished = {
+  // Spill storage that failed loses the streamed text, not the rest.
+  let segments =
+    active_output.contents(state.active_output) |> result.unwrap([])
+  let run_id = run.id
+  let started = run.started
+  #(state, fn() {
     use calls <- result.try(conversation.unanswered_calls(
       ledger,
-      state.info.id,
-      run.id,
+      session,
+      run_id,
     ))
-    // Spill storage that failed loses the streamed text, not the rest.
-    let segments =
-      active_output.contents(state.active_output) |> result.unwrap([])
     use partial <- result.try(partial(segments))
-    let kept = list.append(list.map(calls, answer(_, run.started)), partial)
+    let kept = list.append(list.map(calls, answer(_, started)), partial)
     let note = note(ending, cut_off, kept != [])
-    Ok(#(list.append(kept, option.values([note])), thought_ms(segments)))
-  }
-  case unfinished {
-    Error(error) -> #(state, Error(error))
-    Ok(#([], _)) -> #(state, Ok([]))
-    Ok(#(inputs, thought_ms)) ->
-      case
-        conversation.commit_response(
+    case list.append(kept, option.values([note])) {
+      [] -> Ok(None)
+      inputs -> {
+        let thought_ms = thought_ms(segments)
+        use #(timestamp, _) <- result.try(conversation.commit_response(
           ledger,
-          state.info.id,
+          session,
           inputs,
           conversation.Model,
-          Some(state.info.provider),
+          Some(provider),
           thought_ms,
-          run.id,
+          run_id,
           None,
           conversation.no_follow,
-        )
-      {
-        Error(error) -> #(state, Error(error))
-        Ok(#(timestamp, _)) -> #(
-          session_history.remember_response(
-            state,
-            inputs,
-            timestamp,
-            thought_ms,
-          ),
-          Ok(inputs),
-        )
+        ))
+        use boundary <- result.try(conversation.committed_snapshot(
+          ledger,
+          session,
+        ))
+        Ok(Some(Salvaged(inputs, thought_ms, timestamp, boundary)))
       }
+    }
+  })
+}
+
+/// The session's history once a salvage committed.
+pub fn remember(
+  state: session_state.State(message),
+  salvaged: Option(Salvaged),
+) -> session_state.State(message) {
+  case salvaged {
+    None -> state
+    Some(Salvaged(inputs, thought_ms, timestamp, boundary)) ->
+      session_history.remember_response_committed(
+        state,
+        inputs,
+        timestamp,
+        thought_ms,
+        boundary,
+      )
   }
 }
 

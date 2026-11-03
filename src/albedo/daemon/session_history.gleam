@@ -154,12 +154,25 @@ pub fn remember(
   remember_response(state, inputs, timestamp, None)
 }
 
+/// `remember` for a commit queued behind others: `boundary` is the history
+/// as that commit left it, read on the writer, since later commits may have
+/// landed by the time the session takes it up.
+pub fn remember_committed(
+  state: session_state.State(message),
+  inputs: List(types.Input),
+  timestamp: Int,
+  boundary: conversation.Snapshot,
+) -> session_state.State(message) {
+  remember_with(state, inputs, timestamp, None, Ok(boundary))
+}
+
 /// Remembers image fits as `conversation.commit_fits` wrote them: the copies
 /// stand in for every earlier image, and each note follows.
 pub fn remember_fits(
   state: session_state.State(message),
   fits: List(transcript.ImageFit),
   timestamp: Int,
+  boundary: conversation.Snapshot,
 ) -> session_state.State(message) {
   let history =
     option.map(state.history, fn(history) {
@@ -171,7 +184,11 @@ pub fn remember_fits(
       })
     })
   session_state.State(..state, history:)
-  |> remember(list.map(fits, fn(fit) { types.User(fit.note) }), timestamp)
+  |> remember_committed(
+    list.map(fits, fn(fit) { types.User(fit.note) }),
+    timestamp,
+    boundary,
+  )
 }
 
 /// Remembers committed inputs as `conversation.commit_response` wrote them.
@@ -180,6 +197,33 @@ pub fn remember_response(
   inputs: List(types.Input),
   timestamp: Int,
   thought_ms: Option(Int),
+) -> session_state.State(message) {
+  remember_with(
+    state,
+    inputs,
+    timestamp,
+    thought_ms,
+    conversation.snapshot(runtime.ledger(state.host), state.info.id),
+  )
+}
+
+/// `remember_response` with the boundary its commit left, read on the writer.
+pub fn remember_response_committed(
+  state: session_state.State(message),
+  inputs: List(types.Input),
+  timestamp: Int,
+  thought_ms: Option(Int),
+  boundary: conversation.Snapshot,
+) -> session_state.State(message) {
+  remember_with(state, inputs, timestamp, thought_ms, Ok(boundary))
+}
+
+fn remember_with(
+  state: session_state.State(message),
+  inputs: List(types.Input),
+  timestamp: Int,
+  thought_ms: Option(Int),
+  boundary: Result(conversation.Snapshot, String),
 ) -> session_state.State(message) {
   let entries =
     conversation.entries(
@@ -193,9 +237,9 @@ pub fn remember_response(
   let entries = case timestamp, inputs {
     0, _ | _, [] -> entries
     _, _ ->
-      case conversation.last_seq(runtime.ledger(state.host), state.info.id) {
+      case boundary {
         Error(_) -> entries
-        Ok(last) -> {
+        Ok(conversation.Snapshot(upper: last, ..)) -> {
           let first = last - list.length(entries) + 1
           let #(_, entries) =
             list.map_fold(entries, first, fn(seq, entry) {
@@ -231,6 +275,7 @@ pub fn remember_response(
     _, _ ->
       publish_committed(
         state,
+        boundary,
         list.length(entries),
         list.any(inputs, fn(input) {
           case input {
@@ -298,6 +343,7 @@ fn reach(
 /// Only the newly durable range is read; a loaded transcript is never required.
 fn publish_committed(
   state: session_state.State(message),
+  boundary: Result(conversation.Snapshot, String),
   count: Int,
   replace_live: Bool,
   publish_rows: Bool,
@@ -318,7 +364,7 @@ fn publish_committed(
       )
     False -> state
   }
-  case conversation.snapshot(runtime.ledger(state.host), state.info.id) {
+  case boundary {
     Error(reason) ->
       session_state.emit(
         state,
