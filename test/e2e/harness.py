@@ -141,6 +141,9 @@ restart_seconds = 0.0
 # mist closes a keep-alive connection after 10 idle seconds; one idle for less
 # than this is reused, so a request never races the daemon closing it.
 KEEP_ALIVE_SECONDS = 5
+# How long one daemon request may take to answer. A test daemon answers in
+# milliseconds; a run that shares its machine with others may raise this.
+REQUEST_SECONDS: int = 20
 
 
 class Provider(fake_provider.Provider):
@@ -155,7 +158,7 @@ class _Connection(http.client.HTTPConnection):
     """A daemon connection that notes when it can carry the next request."""
 
     def __init__(self, port, token):
-        super().__init__("127.0.0.1", port, timeout=20)
+        super().__init__("127.0.0.1", port, timeout=REQUEST_SECONDS)
         self.token = token
         self.response_class = _Response
         self.used_at = time.monotonic()

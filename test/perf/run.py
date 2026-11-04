@@ -435,6 +435,12 @@ def main():
         parser.error("rate must be nonnegative; only bonsai recordings are committed")
     pacer = Pacer(args.rate)
     jobs = args.jobs or (args.runs if args.mode == "replay" else 1)
+    if args.mode == "replay":
+        # Five daemons replay at once, beside whatever else the runner has
+        # on the same VM: a prompt's acknowledgement can take longer than the
+        # harness's 20 s when the CPU is contended, and that latency is not
+        # what the gate measures. A request gets the budget a turn has.
+        harness.REQUEST_SECONDS = 180
     scanner = SecretScanner(extra=[os.environ.get(args.key_env, "")])
     if args.mode == "replay" and sys.platform != "linux":
         parser.error("replay memory gates require Linux /proc")
