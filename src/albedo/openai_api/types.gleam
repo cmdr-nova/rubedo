@@ -257,10 +257,10 @@ pub fn required_output_limit(
     Some(_) -> Error(InvalidRequest("max_output_tokens must be positive"))
     None ->
       Error(InvalidRequest(
-        wire
-        <> " requires an output limit, and no model catalogue gives "
-        <> request.model
-        <> " one; run /reload models, or pick a model the catalogue lists",
+        request.model
+        <> " has no output limit in the model list (models.dev, or the provider's own), and "
+        <> wire
+        <> " requires one: run /reload models to fetch a list that has it, or pick a model whose entry lists one",
       ))
   }
 }

@@ -466,7 +466,12 @@ pub fn claude_refusal_details_and_text_reach_failure_message_test() -> Nil {
       "{\"type\":\"message_stop\"}",
     ])
   let failure =
-    loop.stopped_message(turn.finish, turn.output, extension.NoCeiling)
+    loop.stopped_message(
+      turn.finish,
+      turn.output,
+      extension.NoCeiling,
+      types.Request("claude-opus-5-5", None, [], [], None, types.defaults),
+    )
   assert string.contains(failure, "refusal (policy): private credentials")
   assert string.contains(failure, "I can’t help with that request.")
 }

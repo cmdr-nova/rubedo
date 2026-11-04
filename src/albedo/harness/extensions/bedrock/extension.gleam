@@ -16,9 +16,12 @@ import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/fast
+import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/claude/stream as claude_stream
+import albedo/harness/extensions/models/extension as models
+import albedo/harness/settings
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
@@ -37,6 +40,11 @@ pub fn extension() -> extension.Extension {
     "AWS SigV4 or a Bedrock API key for Claude models on Amazon Bedrock (bedrock-runtime or bedrock-mantle)",
     ["models"],
     [
+      extension.ModelsPlugin(extension.ModelCatalog(
+        lookup,
+        fn(_, _) { extension.Unlisted },
+        None,
+      )),
       extension.ModelProviderPlugin(extension.ModelProvider(
         "amazon-bedrock",
         resolve,
@@ -44,6 +52,22 @@ pub fn extension() -> extension.Extension {
       )),
     ],
     extension.no_initialise,
+  )
+}
+
+/// Facts for a model at a Bedrock endpoint, from models.dev's
+/// `amazon-bedrock` namespace under the id its ARN names, so an inference
+/// profile ARN gets its model's limits.
+fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
+  use url <- option.then(at)
+  use _ <- option.then(wire.target(url) |> option.from_result)
+  use model <- option.then(profiles.catalogued_id(settings.home(), id))
+  use found <- option.map(models.lookup_provider("amazon-bedrock", model))
+  extension.ModelInfo(
+    ..found,
+    model: id,
+    provider: "bedrock",
+    endpoint: Some(url),
   )
 }
 
@@ -78,6 +102,13 @@ fn resolve(
       aws_profile.region(),
     ))
     use _ <- result.try(validate_api(config.api))
+    // Resolved before the session's catalogue lookup, which needs its model.
+    profiles.resolve(
+      context.home,
+      context.model,
+      fn() { authenticate(config) },
+      clock.system_seconds(),
+    )
     use _ <- result.try(
       case config.api {
         "converse" -> converse_wire.target(base_url)

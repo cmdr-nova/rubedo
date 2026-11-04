@@ -510,8 +510,13 @@ pub fn reused_upstream_refreshes(
   home: String,
   remove_credentials: fn() -> Nil,
 ) -> Nil {
-  let assert [harness_extension.ModelProviderPlugin(provider)] =
-    extension.extension().plugins
+  let assert Ok(provider) =
+    list.find_map(extension.extension().plugins, fn(plugin) {
+      case plugin {
+        harness_extension.ModelProviderPlugin(provider) -> Ok(provider)
+        _ -> Error(Nil)
+      }
+    })
   let assert Some(Ok(upstream)) =
     provider.resolve(harness_extension.ModelContext(
       home,

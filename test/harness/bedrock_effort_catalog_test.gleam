@@ -168,8 +168,13 @@ fn unwrap_extensions(
 }
 
 fn upstream(home: String, profile: String) -> harness.Upstream {
-  let assert [harness.ModelProviderPlugin(provider)] =
-    bedrock.extension().plugins
+  let assert Ok(provider) =
+    list.find_map(bedrock.extension().plugins, fn(plugin) {
+      case plugin {
+        harness.ModelProviderPlugin(provider) -> Ok(provider)
+        _ -> Error(Nil)
+      }
+    })
   let assert Some(Ok(upstream)) =
     provider.resolve(harness.ModelContext(
       home,

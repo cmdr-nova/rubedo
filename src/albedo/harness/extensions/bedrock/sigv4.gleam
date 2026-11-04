@@ -83,6 +83,31 @@ pub fn headers_for_path(
   path: String,
   body: String,
 ) -> List(#(String, String)) {
+  sign("POST", creds, region, service, host, now, path, body)
+}
+
+/// `headers_for_path` for a GET, which has no body.
+pub fn get_headers_for_path(
+  creds: Credentials,
+  region: String,
+  service: String,
+  host: String,
+  now: Int,
+  path: String,
+) -> List(#(String, String)) {
+  sign("GET", creds, region, service, host, now, path, "")
+}
+
+fn sign(
+  method: String,
+  creds: Credentials,
+  region: String,
+  service: String,
+  host: String,
+  now: Int,
+  path: String,
+  body: String,
+) -> List(#(String, String)) {
   let #(amz_datetime, date_stamp) = amz_date(now)
   let payload_hash =
     hex(crypto.hash(crypto.Sha256, bit_array.from_string(body)))
@@ -105,7 +130,8 @@ pub fn headers_for_path(
     |> list.map(fn(pair) { pair.0 <> ":" <> pair.1 <> "\n" })
     |> string.concat
   let canonical_request =
-    "POST\n"
+    method
+    <> "\n"
     <> canonical_path(path)
     <> "\n\n"
     <> canonical_headers

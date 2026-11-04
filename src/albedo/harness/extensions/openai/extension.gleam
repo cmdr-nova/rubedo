@@ -12,6 +12,8 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
+import gleam/uri
 
 type Config {
   Config(image_edge: Int)
@@ -105,8 +107,24 @@ fn resolve(
         int.min(config.image_edge, types.max_image_edge),
         None,
       ),
+      output: output_ceiling(client.base_url),
     )
   })
+}
+
+/// OpenRouter skips every upstream whose own cap is below a request's output
+/// limit, so a catalogued ceiling it was not asked for narrows the route; it
+/// gets only a limit the caller names.
+pub fn output_ceiling(base_url: String) -> extension.OutputCeiling {
+  let host =
+    uri.parse(base_url)
+    |> result.map(fn(parsed) { option.unwrap(parsed.host, "") })
+    |> result.unwrap("")
+    |> string.lowercase
+  case host == "openrouter.ai" || string.ends_with(host, ".openrouter.ai") {
+    True -> extension.ProviderCeiling
+    False -> extension.NoCeiling
+  }
 }
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {

@@ -359,7 +359,13 @@ pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
       #("gemini-2.5-flash-lite", "minimal", 0),
     ],
     fn(case_) {
-      let value = encoded(with_effort(case_.0, case_.1))
+      let value =
+        encoded(
+          types.Request(
+            ..with_effort(case_.0, case_.1),
+            max_output_tokens: Some(65_536),
+          ),
+        )
       assert at(
           value,
           ["generationConfig", "thinkingConfig", "thinkingBudget"],
@@ -367,7 +373,7 @@ pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
         )
         == case_.2
       assert at(value, ["generationConfig", "maxOutputTokens"], decode.int)
-        == 100
+        == 65_536
     },
   )
   list.each(
@@ -388,6 +394,33 @@ pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
           decode.string,
         )
         == case_.2
+    },
+  )
+}
+
+/// Thinking counts against `maxOutputTokens`, so a budget at or above a
+/// clamped limit would leave a thinking-heavy turn no answer.
+pub fn a_thinking_budget_leaves_the_limit_room_for_an_answer_test() -> Nil {
+  list.each(
+    [
+      #("gemini-2.5-pro", "high", 4096, 3072),
+      #("gemini-2.5-pro", "low", 1024, 128),
+      #("gemini-2.5-flash", "minimal", 1024, 0),
+    ],
+    fn(case_) {
+      let value =
+        encoded(
+          types.Request(
+            ..with_effort(case_.0, case_.1),
+            max_output_tokens: Some(case_.2),
+          ),
+        )
+      assert at(
+          value,
+          ["generationConfig", "thinkingConfig", "thinkingBudget"],
+          decode.int,
+        )
+        == case_.3
     },
   )
 }

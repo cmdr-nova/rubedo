@@ -296,14 +296,43 @@ pub type Upstream {
 }
 
 pub type OutputCeiling {
-  /// The model's own output ceiling, and the catalogue that gave it.
-  ModelCeiling(tokens: Int, source: String)
+  /// The model's own output ceiling, the window it shares with the prompt
+  /// when the catalogue knows one, and the catalogue that gave them.
+  ModelCeiling(tokens: Int, window: Option(Int), source: String)
   /// No catalogue gives the model a ceiling: a request without a limit goes
   /// without one, or fails where the wire requires one.
   NoCeiling
-  /// The provider refuses an output limit and applies its own.
+  /// The provider applies its own output limit, so albedo fills none: it
+  /// refuses the field (the ChatGPT backend), or routes by it (OpenRouter).
   ProviderCeiling
 }
+
+/// The output limit a request is sent with, and whether the window clamped it.
+pub type OutputLimit {
+  OutputLimit(tokens: Int, clamped: Bool)
+}
+
+/// The model's ceiling, or less when the window leaves less room after an
+/// upper bound on the prompt: providers refuse a prompt plus limit over the
+/// window. Never below `output_floor`; a prompt that close to the window is
+/// compaction's to shrink.
+pub fn output_limit(
+  tokens: Int,
+  window: Option(Int),
+  request: types.Request,
+) -> OutputLimit {
+  let room = case window {
+    Some(window) ->
+      int.max(window - compaction.request_upper_bound(request), output_floor)
+    None -> tokens
+  }
+  case room < tokens {
+    True -> OutputLimit(room, True)
+    False -> OutputLimit(tokens, False)
+  }
+}
+
+const output_floor = 1024
 
 pub type FastMode {
   FastAvailable(mode: String, source: String)

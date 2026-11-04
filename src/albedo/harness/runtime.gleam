@@ -1455,34 +1455,34 @@ fn reads_text_only(info: Option(extension.ModelInfo)) -> Bool {
 
 /// The model's catalogued output ceiling, filled into every request that
 /// names no limit, so no wire falls back to a default that is not the
-/// model's. A ceiling at or above the model's window bounds nothing the
-/// window does not, and a provider that checks prompt plus limit against the
-/// window would refuse it, so it is left to the provider.
+/// model's; `extension.output_limit` clamps it to the room the window leaves.
 fn with_output_ceiling(
   upstream: extension.Upstream,
   info: Option(extension.ModelInfo),
 ) -> extension.Upstream {
-  let ceiling = {
-    use info <- option.then(info)
-    use tokens <- option.then(info.max_output_tokens)
-    case option.or(info.max_context_tokens, info.context_tokens) {
-      Some(window) if window <= tokens -> None
-      _ -> Some(#(tokens, catalogued(info)))
-    }
-  }
-  case upstream.output, ceiling {
-    extension.NoCeiling, Some(#(tokens, source)) ->
+  case upstream.output, info {
+    extension.NoCeiling,
+      Some(extension.ModelInfo(max_output_tokens: Some(tokens), ..) as info)
+    -> {
+      let window = selection.raised_window(info)
       extension.Upstream(
         ..upstream,
-        output: extension.ModelCeiling(tokens, source),
+        output: extension.ModelCeiling(tokens, window, catalogued(info)),
         stream: fn(request: types.Request, on_event) {
           let request = case request.max_output_tokens {
-            None -> types.Request(..request, max_output_tokens: Some(tokens))
+            None ->
+              types.Request(
+                ..request,
+                max_output_tokens: Some(
+                  extension.output_limit(tokens, window, request).tokens,
+                ),
+              )
             Some(_) -> request
           }
           upstream.stream(request, on_event)
         },
       )
+    }
     _, _ -> upstream
   }
 }

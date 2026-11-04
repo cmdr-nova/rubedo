@@ -158,25 +158,40 @@ pub type Pin {
 
 /// Why a turn ended without finishing, with what it said first. A turn
 /// names no output limit of its own, so a `LengthLimit` says which one
-/// `ceiling` sent and where it came from.
+/// `ceiling` gave `request` and where it came from.
 pub fn stopped_message(
   finish: types.Finish,
   output: List(types.ReplayItem),
   ceiling: extension.OutputCeiling,
+  request: types.Request,
 ) -> String {
   let failure = "model stopped: " <> string.inspect(finish)
   let failure = case finish, ceiling {
-    types.LengthLimit, extension.ModelCeiling(tokens, source) ->
-      failure
-      <> " at the "
-      <> int.to_string(tokens)
-      <> "-token output limit albedo sent, the model's ceiling from "
-      <> source
+    types.LengthLimit, extension.ModelCeiling(tokens, window, source) ->
+      case extension.output_limit(tokens, window, request) {
+        extension.OutputLimit(sent, False) ->
+          failure
+          <> " at the "
+          <> int.to_string(sent)
+          <> "-token output limit albedo sent, the model's ceiling from "
+          <> source
+        extension.OutputLimit(sent, True) ->
+          failure
+          <> " at the "
+          <> int.to_string(sent)
+          <> "-token output limit albedo sent, clamped to fit the window: the prompt leaves no more of its "
+          <> int.to_string(option.unwrap(window, 0))
+          <> " tokens; the model's ceiling is "
+          <> int.to_string(tokens)
+          <> " from "
+          <> source
+      }
     types.LengthLimit, extension.NoCeiling ->
       failure
       <> " at the provider's own output limit: no model catalogue gives this model a ceiling, so albedo sent none"
     types.LengthLimit, extension.ProviderCeiling ->
-      failure <> " at the provider's own output limit; this provider takes none"
+      failure
+      <> " at the provider's own output limit; albedo sends this provider none"
     _, _ -> failure
   }
   let response =
@@ -391,7 +406,12 @@ fn converse(
           }
         }
         _ ->
-          Error(stopped_message(turn.finish, turn.output, state.upstream.output))
+          Error(stopped_message(
+            turn.finish,
+            turn.output,
+            state.upstream.output,
+            request,
+          ))
       }
     calls -> {
       use ran <- result.try(

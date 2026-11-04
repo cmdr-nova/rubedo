@@ -120,6 +120,11 @@ pub fn target(
   }
 }
 
+/// `text` as one URI-escaped HTTP path segment, ARN slashes included.
+pub fn path_segment(text: String) -> String {
+  encode_segment(bit_array.from_string(text), [])
+}
+
 /// Encode the model id as one HTTP path segment, including ARN slashes.
 pub fn model_path(model: String) -> String {
   operation_path(model, True)

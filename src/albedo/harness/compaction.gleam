@@ -808,6 +808,18 @@ pub fn estimate_pinned(instructions: String, tools: List(types.Tool)) -> Int {
   16 + estimate_text(instructions) + estimate_tools(tools)
 }
 
+/// An upper bound on the tokens `request` takes before any output: the
+/// estimate at three bytes a token rather than four, plus a reserve for what
+/// a provider adds around it (framing, its own system text).
+pub fn request_upper_bound(request: types.Request) -> Int {
+  let estimate =
+    estimate_pinned(option.unwrap(request.instructions, ""), request.tools)
+    + estimate_inputs(request.input)
+  estimate * 4 / 3 + request_reserve
+}
+
+const request_reserve = 1024
+
 /// Provider tokens per thousand estimated ones: the provider's count for the
 /// previous request over the estimate of the request now, which differs from
 /// it only by what arrived since. Byte estimates miss dense tool schemas,

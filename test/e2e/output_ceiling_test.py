@@ -71,6 +71,9 @@ CASES = [
     ),
 ]
 
+# About 20000 tokens at three bytes each, a third of the tight models' window.
+LONG_PROMPT = "word " * 12000
+
 LIMIT_FIELDS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
 
@@ -91,8 +94,9 @@ MODELS_DEV = {
             "glm-fixture": limits(200000, 33333),
             "claude-go-fixture": limits(200000, 44444),
             "zen-fixture": limits(200000, 55555),
-            # A ceiling as large as the window bounds nothing.
-            "wide-model": limits(100000, 100000),
+            # Ceilings a long prompt leaves no room for.
+            "tight-chat": limits(60000, 50000),
+            "claude-tight": limits(60000, 50000),
         },
     },
     "mistral": {
@@ -158,13 +162,18 @@ def cut_off(_request):
 @exclusive_class
 class OutputCeilingTests(unittest.TestCase):
     def start(self, profiles, script=answer):
-        """One provider per profile, each `(name, extension, protocol, model)`."""
+        """Profiles `(name, extension, protocol, model)`, one fake provider per
+        extension: OpenCode Go pools its profiles' keys, so two of its profiles
+        may send to either one's base url."""
+        shared = {}
         providers = {}
         configured = {}
+        models = [{"id": model} for *_, model in profiles]
         for name, extension, protocol, model in profiles:
-            provider = Provider(script, catalog={"data": [{"id": model}]})
-            self.addCleanup(provider.close)
-            providers[name] = provider
+            if extension not in shared:
+                shared[extension] = Provider(script, catalog={"data": models})
+                self.addCleanup(shared[extension].close)
+            provider = providers[name] = shared[extension]
             configured[name] = {
                 "extension": extension,
                 "baseUrl": provider.url,
@@ -185,11 +194,11 @@ class OutputCeilingTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app, providers
 
-    def turn(self, app, profile):
+    def turn(self, app, profile, prompt="say ok"):
         """Runs one turn on `profile` and returns the errors it ended with."""
         app.profile = profile
         session = app.session()
-        app.prompt(session, "say ok").close()
+        app.prompt(session, prompt).close()
         snapshot = app.idle(session)
         return [
             line["text"]
@@ -202,9 +211,10 @@ class OutputCeilingTests(unittest.TestCase):
         for name, _, _, model, field, ceiling in CASES:
             with self.subTest(provider=name):
                 self.assertEqual(self.turn(app, name), [])
-                [request] = providers[name].requests
+                [request] = [
+                    sent for sent in providers[name].requests if sent["model"] == model
+                ]
                 body = request["request"]
-                self.assertEqual(body["model"], model)
                 # Exactly the catalogue's number, in the one field its wire
                 # names: a wire default would be some other number.
                 self.assertEqual(body[field], ceiling)
@@ -215,21 +225,22 @@ class OutputCeilingTests(unittest.TestCase):
             [
                 ("unknown-chat", "openai", "chat_completions", "unknown-model"),
                 ("unknown-responses", "openai", "responses", "unknown-model"),
-                ("wide", "openai", "chat_completions", "wide-model"),
             ]
         )
-        for name, provider in providers.items():
-            with self.subTest(provider=name):
-                self.assertEqual(self.turn(app, name), [])
-                [request] = provider.requests
-                self.assertEqual(LIMIT_FIELDS & request["request"].keys(), set())
+        for name in providers:
+            self.assertEqual(self.turn(app, name), [])
+        requests = providers["unknown-chat"].requests
+        self.assertEqual(len(requests), 2)
+        for request in requests:
+            self.assertEqual(LIMIT_FIELDS & request["request"].keys(), set())
 
     def test_a_wire_that_requires_a_limit_names_the_missing_ceiling(self):
         app, providers = self.start(
             [("messages", "opencode-go", "chat_completions", "claude-uncatalogued")]
         )
         [failure] = self.turn(app, "messages")
-        self.assertIn("Anthropic Messages requires an output limit", failure)
+        self.assertIn("no output limit in the model list", failure)
+        self.assertIn("Anthropic Messages requires one", failure)
         self.assertIn("claude-uncatalogued", failure)
         # Nothing reached the provider with a number standing in for it.
         self.assertEqual(providers["messages"].requests, [])
@@ -244,6 +255,36 @@ class OutputCeilingTests(unittest.TestCase):
             "LengthLimit at the 11111-token output limit albedo sent", failure
         )
         self.assertIn("models.dev catalog", failure)
+
+    def test_a_prompt_near_the_window_clamps_the_limit_to_fit_it(self):
+        app, providers = self.start(
+            [
+                ("chat", "openai", "chat_completions", "tight-chat"),
+                ("messages", "opencode-go", "chat_completions", "claude-tight"),
+            ]
+        )
+        for name, field in (
+            ("chat", "max_completion_tokens"),
+            ("messages", "max_tokens"),
+        ):
+            with self.subTest(provider=name):
+                self.assertEqual(self.turn(app, name, LONG_PROMPT), [])
+                [request] = providers[name].requests
+                sent = request["request"][field]
+                # Under the 50000 ceiling, and with the prompt (at a
+                # conservative three bytes a token) still inside the 60000
+                # window; never below the floor.
+                self.assertLess(sent, 50000)
+                self.assertLessEqual(sent, 60000 - len(LONG_PROMPT) // 3)
+                self.assertGreaterEqual(sent, 1024)
+
+    def test_a_clamped_turn_cut_off_at_its_limit_says_it_was_clamped(self):
+        app, _ = self.start(
+            [("chat", "openai", "chat_completions", "tight-chat")], script=cut_off
+        )
+        failure = self.turn(app, "chat", LONG_PROMPT)[0]
+        self.assertIn("clamped to fit the window", failure)
+        self.assertIn("the model's ceiling is 50000", failure)
 
 
 if __name__ == "__main__":
