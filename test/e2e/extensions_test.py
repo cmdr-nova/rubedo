@@ -186,7 +186,7 @@ class ExtensionTests(unittest.TestCase):
         return "".join(chunks)
 
     def activate(self, name, *, arguments="", client_id=None):
-        catalog = self.catalog()["discovery"]
+        catalog = self.get(f"/sessions/{self.sid}/catalog?kind=skills")["discovery"]
         candidate = next(
             row
             for row in catalog["candidates"]
@@ -622,7 +622,8 @@ class ExtensionTests(unittest.TestCase):
             )
 
         self.reload()
-        catalog_route = f"/sessions/{self.sid}/catalog"
+        # One page holds 50 rows and the extensions come first; ask for skills.
+        catalog_route = f"/sessions/{self.sid}/catalog?kind=skills"
         builtin = next(
             row
             for row in self.get(catalog_route)["discovery"]["candidates"]
@@ -656,7 +657,7 @@ class ExtensionTests(unittest.TestCase):
     @exclusive
     def test_reload_pins_system_prompt_until_compaction(self):
         self.turn("first turn")
-        catalog_route = f"/sessions/{self.sid}/catalog"
+        catalog_route = f"/sessions/{self.sid}/catalog?kind=skills"
         original_catalog = self.get(catalog_route)["discovery"]
         late = self.app.workspace / ".agents/skills/late/SKILL.md"
         late.parent.mkdir(parents=True)

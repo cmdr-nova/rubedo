@@ -23,7 +23,7 @@ class SkillSymlinkTests(unittest.TestCase):
         self.installed = self.app.workspace / ".agents/skills"
         self.installed.mkdir(parents=True)
         self.session = self.app.session()
-        self.route = f"/sessions/{self.session}/catalog"
+        self.route = f"/sessions/{self.session}/catalog?kind=skills"
 
     def reply(self, request):
         if request["input"][-1].get("type") == "function_call_output":
