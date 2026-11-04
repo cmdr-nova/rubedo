@@ -17,6 +17,8 @@ A completed turn with no visible reply and no tool call (Gemini routes sometimes
 - `outcome`, `status`, `error` — `ok`, or `error` with the HTTP status and a truncated error body, so a 429 is a quota reading.
 - token counts as the provider reported them: `inputTokens`, `cachedInputTokens`, `cacheCreationTokens`, `cacheWrite5mTokens`, `cacheWrite1hTokens`, `outputTokens`, `reasoningTokens`. Unreported counts are null, not zero.
 
+The Responses reducer keeps the first response id a stream names and ignores a later, different one. OpenAI reuses its id; GitHub Copilot mints a fresh opaque id per event, and the terminal event is where that route's usage arrives, so treating the change as a broken stream discarded the turn's counts.
+
 Providers report these differently and each adapter fills what it can: Anthropic's `cache_creation.ephemeral_5m_input_tokens` / `ephemeral_1h_input_tokens` become the TTL-split writes; OpenAI's `completion_tokens_details.reasoning_tokens` and the Responses API's `output_tokens_details.reasoning_tokens` become reasoning; Antigravity's `thoughtsTokenCount` is reported as reasoning while output keeps folding thoughts in, as before.
 
 The stoppable stream helper returns the served account label and explained error with its result. The worker reads those returned values when recording the row; process-local rotation state remains in the helper that streamed the request.

@@ -557,3 +557,52 @@ fn send(
 ) -> Result(#(stream.State, List(types.Event), Option(types.Turn)), types.Error) {
   stream.feed(state, sse.Event(name, data))
 }
+
+/// GitHub Copilot names a fresh opaque response id on every event, and the
+/// terminal one carries the turn's usage. Keeping the first id is what lets
+/// that turn settle at all; a mid-stream change is not another response.
+pub fn responses_accept_a_provider_that_renames_the_response_test() -> Result(
+  #(stream.State, List(types.Event), Option(types.Turn)),
+  types.Error,
+) {
+  let state = stream.new(types.Responses)
+  let assert Ok(#(state, [types.Started("first")], None)) =
+    send(
+      state,
+      "",
+      "{\"type\":\"response.created\",\"response\":{\"id\":\"first\"}}",
+    )
+  let assert Ok(#(
+    _,
+    [],
+    Some(types.Turn(
+      Some("first"),
+      [],
+      [],
+      Some(types.Usage(10_575, 5, Some(10_572), None, None, None, None)),
+      types.Complete,
+      None,
+      [],
+    )),
+  )) =
+    send(
+      state,
+      "",
+      "{\"type\":\"response.completed\",\"response\":{\"id\":\"second\",\"output\":[],\"usage\":{\"input_tokens\":10575,\"output_tokens\":5,\"input_tokens_details\":{\"cached_tokens\":10572}}}}",
+    )
+  Ok(#(state, [], None))
+}
+
+/// GitHub Copilot's chat route adds an encrypted `reasoning_opaque` blob to a
+/// delta. Refusing an unknown nonempty field failed a turn that had already
+/// streamed, so the blob is accepted and dropped.
+pub fn chat_accepts_a_providers_opaque_reasoning_field_test() -> Result(
+  #(stream.State, List(types.Event), Option(types.Turn)),
+  types.Error,
+) {
+  let data =
+    "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\",\"reasoning_opaque\":\"cIEVUA\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}"
+  let assert Ok(#(_, [types.TextDelta(0, 0, "ok")], None)) =
+    send(stream.new(types.ChatCompletions), "", data)
+  Ok(#(stream.new(types.ChatCompletions), [], None))
+}

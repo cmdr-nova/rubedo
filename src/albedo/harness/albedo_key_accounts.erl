@@ -8,7 +8,10 @@
 %% added here must be added there too, or /login writes its key into the
 %% profile instead.
 providers() ->
-    [<<"openai">>, <<"opencode-go">>, <<"perplexity">>, <<"mistral">>].
+    [<<"openai">>, <<"opencode-go">>, <<"perplexity">>, <<"mistral">>,
+     %% A GitHub token is a key: pasting one stores it under `github-copilot`,
+     %% the store the extension reads beside GITHUB_TOKEN.
+     <<"github-copilot">>].
 
 label(Key) -> 'albedo@harness@rotation':key_label(Key).
 

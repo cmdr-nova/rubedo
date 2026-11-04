@@ -85,7 +85,14 @@ TEST_VM_FLAGS = "+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none"
 STANDBY_DIR = Path(tempfile.mkdtemp(prefix="albedo-standby-", dir="/tmp"))
 # Credentials a provider reads from the environment. The daemon must not see
 # the developer's, or a catalog reload reaches the live provider.
-PROVIDER_ENVIRONMENT = ("ALIBABA_API_KEY", "DASHSCOPE_API_KEY", "ALIBABA_BASE_URL")
+PROVIDER_ENVIRONMENT = (
+    "ALIBABA_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "ALIBABA_BASE_URL",
+    "GITHUB_TOKEN",
+    "COPILOT_GITHUB_WEB",
+    "COPILOT_GITHUB_API",
+)
 # Extension settings that keep a daemon off the network: the models catalog
 # never refreshes by itself and the cache-TTL table fetches no remote copy.
 OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}

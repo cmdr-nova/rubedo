@@ -81,6 +81,16 @@ var customProviders = []customProvider{
 		FixedProtocol: "chat_completions",
 	},
 	{
+		ID:            "add-github-copilot",
+		Label:         "GitHub Copilot",
+		Detail:        "github token · copilot subscription · gpt, claude, gemini, grok",
+		Extension:     "github-copilot",
+		DefaultName:   "github-copilot",
+		DefaultURL:    "https://api.githubcopilot.com",
+		FixedProtocol: "chat_completions",
+		Optional:      true,
+	},
+	{
 		ID:            "add-anthropic",
 		Label:         "Anthropic",
 		Detail:        "api key · console billing · Claude models",

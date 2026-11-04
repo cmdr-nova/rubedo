@@ -153,6 +153,7 @@ class Provider:
         record = {
             "path": self.path,
             "authorization": self.headers.get("Authorization"),
+            "headers": {key.lower(): value for key, value in self.headers.items()},
             "model": request.get("model"),
             "request": request,
         }

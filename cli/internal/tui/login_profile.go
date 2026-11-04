@@ -101,10 +101,11 @@ func (m LoginModel) acceptProfileName() (LoginModel, tea.Cmd) {
 // accounts, so one key can be pinned, rotated, or shared by several profiles.
 // Every other provider keeps its key in the profile itself.
 var keyAccountExtensions = map[string]bool{
-	"openai":      true,
-	"opencode-go": true,
-	"perplexity":  true,
-	"mistral":     true,
+	"openai":         true,
+	"opencode-go":    true,
+	"perplexity":     true,
+	"mistral":        true,
+	"github-copilot": true,
 }
 
 // keyAccounts reports whether the draft's extension stores its API keys as

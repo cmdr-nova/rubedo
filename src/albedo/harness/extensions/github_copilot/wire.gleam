@@ -1,0 +1,142 @@
+//// GitHub Copilot's wire: Chat Completions for most models, OpenAI Responses
+//// for GPT-5 and later, Grok and MAI Code, and Anthropic Messages for Claude.
+////
+//// Copilot serves each model family on the endpoint its own model list names;
+//// the routing here follows the published families, since a settlement that
+//// cannot stream is worse than a route the live list would have chosen. Every
+//// route converts from and reduces back to portable ChatCompletions replay
+//// items (`openai_api/bridge`), so switching models keeps the conversation.
+
+import albedo/harness/extensions/bedrock/wire as bedrock_wire
+import albedo/harness/extensions/claude/stream as claude_stream
+import albedo/openai_api
+import albedo/openai_api/bridge
+import albedo/openai_api/request as openai_request
+import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
+import gleam/int
+import gleam/list
+import gleam/option.{None}
+import gleam/result
+import gleam/string
+
+pub type Route {
+  ChatRoute
+  ResponsesRoute
+  MessagesRoute
+}
+
+/// Which Copilot endpoint serves `model`.
+pub fn route(model: String) -> Route {
+  let id = string.lowercase(string.trim(model))
+  case string.starts_with(id, "claude-"), responses_model(id) {
+    True, _ -> MessagesRoute
+    _, True -> ResponsesRoute
+    False, False -> ChatRoute
+  }
+}
+
+/// GPT-5 and later (except the chat-only `gpt-5-mini` alias), Grok and MAI Code
+/// are served on `/responses`; Gemini and everything else on
+/// `/chat/completions`.
+fn responses_model(id: String) -> Bool {
+  string.starts_with(id, "grok-")
+  || string.starts_with(id, "mai-code-")
+  || gpt_five_or_later(id)
+}
+
+fn gpt_five_or_later(id: String) -> Bool {
+  case string.split_once(id, "-") {
+    Ok(#("gpt", rest)) -> {
+      let version =
+        rest
+        |> string.to_graphemes
+        |> list.take_while(is_digit)
+        |> string.concat
+      case int.parse(version) {
+        Ok(major) ->
+          major >= 5
+          && !string.starts_with(rest, "5-mini")
+          && !string.starts_with(rest, "5-nano")
+        Error(_) -> False
+      }
+    }
+    _ -> False
+  }
+}
+
+fn is_digit(character: String) -> Bool {
+  list.contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], character)
+}
+
+pub fn stream(
+  client: Client,
+  request: Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  case route(request.model) {
+    ChatRoute -> openai_api.stream(client, request, on_event)
+    ResponsesRoute -> {
+      use exchange <- result.try(encode_responses(client, request))
+      openai_api.exchange(exchange, bridge.responses_reducer(), on_event)
+    }
+    MessagesRoute -> {
+      use exchange <- result.try(encode_messages(client, request))
+      openai_api.exchange(
+        exchange,
+        claude_stream.reducer(request.model, request.tools),
+        on_event,
+      )
+    }
+  }
+}
+
+/// A ChatCompletions-projected request as a Copilot `/responses` exchange.
+pub fn encode_responses(
+  client: Client,
+  request: Request,
+) -> Result(openai_api.Exchange, Error) {
+  use inputs <- result.try(bridge.responses_inputs(request.input))
+  let rewritten = types.Request(..request, input: inputs)
+  use body <- result.map(openai_request.encode_with_policy(
+    Responses,
+    client.policy,
+    rewritten,
+  ))
+  openai_api.Exchange(
+    base(client) <> "/responses",
+    openai_api.request_headers(client, request),
+    body,
+    client.timeout_ms,
+    None,
+    client.max_event_bytes,
+    True,
+  )
+}
+
+/// A ChatCompletions-projected request as a Copilot `/v1/messages` exchange.
+/// Copilot authorizes its Anthropic route with the bearer token, not
+/// `x-api-key`, and takes Claude Code's interleaved-thinking beta.
+pub fn encode_messages(
+  client: Client,
+  request: Request,
+) -> Result(openai_api.Exchange, Error) {
+  use body <- result.map(bedrock_wire.encode_body(request))
+  let headers = [
+    #("anthropic-version", "2023-06-01"),
+    #("anthropic-beta", "interleaved-thinking-2025-05-14"),
+    ..openai_api.request_headers(client, request)
+  ]
+  openai_api.Exchange(
+    base(client) <> "/v1/messages",
+    headers,
+    body,
+    client.timeout_ms,
+    None,
+    client.max_event_bytes,
+    True,
+  )
+}
+
+fn base(client: Client) -> String {
+  string.remove_suffix(string.trim(client.base_url), "/")
+}

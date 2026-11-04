@@ -46,6 +46,10 @@ pub type ProviderPolicy {
   /// the session as `prompt_cache_key` so its requests are likelier to hit a
   /// cache.
   Mistral(session_id: String)
+  /// GitHub Copilot: GitHub's own client identity and API version on every
+  /// request, over the account's Copilot token. `session_id` names the
+  /// interaction Copilot's request accounting sees.
+  GitHubCopilot(session_id: String)
 }
 
 pub type Client {
@@ -483,18 +487,18 @@ pub type Event {
   Served(model_version: Option(String), trace_id: Option(String))
 }
 
-/// The first response id starts the turn; one that changes mid-stream is a
-/// broken stream, not a new turn.
+/// The first response id starts the turn and stays its id. A provider that
+/// names a different one on a later event is naming the response its own way,
+/// not starting another: GitHub Copilot mints a fresh opaque id per event, and
+/// the terminal one carries the turn's usage. Interleaving two responses cannot
+/// reach here anyway, since one turn is one response body.
 pub fn merge_response_id(
   current: Option(String),
   incoming: Option(String),
-  changed: String,
-) -> Result(#(Option(String), List(Event)), Error) {
+) -> #(Option(String), List(Event)) {
   case current, incoming {
-    None, Some(id) -> Ok(#(Some(id), [Started(id)]))
-    Some(current), Some(incoming) if current != incoming ->
-      Error(InvalidEvent(changed))
-    _, _ -> Ok(#(current, []))
+    None, Some(id) -> #(Some(id), [Started(id)])
+    _, _ -> #(current, [])
   }
 }
 

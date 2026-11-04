@@ -7,18 +7,11 @@
 import albedo/harness/extensions/bedrock/wire as bedrock_wire
 import albedo/harness/extensions/vertex/wire as vertex_wire
 import albedo/openai_api
-import albedo/openai_api/decoding
-import albedo/openai_api/replay
+import albedo/openai_api/bridge
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types.{
-  type Client, type Error, type Input, type Request, Assistant, ChatCompletions,
-  InvalidRequest, Replay, Responses,
-}
-import gleam/dynamic/decode
-import gleam/json
-import gleam/list
-import gleam/option.{type Option, None, Some}
+import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
+import gleam/option.{None}
 import gleam/result
 import gleam/string
 
@@ -63,13 +56,8 @@ pub fn encode_responses(
   client: Client,
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use inputs <- result.try(
-    list.try_fold(request.input, [], fn(acc, input) {
-      use items <- result.map(responses_input(input))
-      list.append(list.reverse(items), acc)
-    }),
-  )
-  let rewritten = types.Request(..request, input: list.reverse(inputs))
+  use inputs <- result.try(bridge.responses_inputs(request.input))
+  let rewritten = types.Request(..request, input: inputs)
   use body <- result.map(openai_request.encode_with_policy(
     Responses,
     client.policy,
@@ -77,7 +65,7 @@ pub fn encode_responses(
   ))
   openai_api.Exchange(
     base_url(client.base_url) <> "/responses",
-    openai_api.headers(client, request.model),
+    openai_api.request_headers(client, request),
     body,
     client.timeout_ms,
     None,
@@ -132,170 +120,8 @@ pub fn encode_gemini(
   )
 }
 
-fn responses_input(input: Input) -> Result(List(Input), Error) {
-  case input {
-    Replay(item) ->
-      case types.replay_protocol(item) {
-        Responses -> Ok([Replay(item)])
-        ChatCompletions -> {
-          use message <- result.try(
-            types.inspect_item(item, replay.message_decoder(detail_decoder()))
-            |> result.replace_error(InvalidRequest(
-              "replayed assistant message is not portable",
-            )),
-          )
-          let text_inputs = case message.text {
-            "" -> []
-            text -> [Assistant(text)]
-          }
-          use call_inputs <- result.map(list.try_map(
-            message.calls,
-            responses_call_item,
-          ))
-          list.append(text_inputs, call_inputs)
-        }
-      }
-    other -> Ok([other])
-  }
-}
-
-fn detail_decoder() -> decode.Decoder(Option(Nil)) {
-  decode.success(None)
-}
-
-fn responses_call_item(call: types.ToolCall) -> Result(Input, Error) {
-  let raw =
-    json.object([
-      #("type", json.string("function_call")),
-      #("call_id", json.string(call.id)),
-      #("name", json.string(call.name)),
-      #("arguments", json.string(call.arguments)),
-    ])
-    |> json.to_string
-  json.parse(raw, types.replay_decoder(Responses))
-  |> result.map(Replay)
-  |> result.replace_error(InvalidRequest(
-    "could not encode tool call for Responses route",
-  ))
-}
-
-type ResponsesTurnState {
-  ResponsesTurnState(inner: reducer.Reducer, thinking: List(String))
-}
-
 /// Reduces an OpenAI `/responses` SSE stream into a Turn whose replay item is a
 /// single portable `ChatCompletions` assistant message.
 pub fn responses_reducer() -> reducer.Reducer {
-  reducer.wrap(
-    ResponsesTurnState(reducer.reducer(Responses), []),
-    responses_step,
-    fn(_) { Error(types.UnexpectedEnd) },
-  )
-}
-
-fn responses_step(
-  state: ResponsesTurnState,
-  data: String,
-) -> Result(
-  #(ResponsesTurnState, List(types.Event), Option(types.Turn)),
-  types.Error,
-) {
-  use #(next_inner, events, turn) <- result.try(state.inner.feed(data))
-  let thinking =
-    list.fold(events, state.thinking, fn(acc, event) {
-      case event {
-        types.ThinkingDelta(delta) -> [delta, ..acc]
-        _ -> acc
-      }
-    })
-  let next_state = ResponsesTurnState(next_inner, thinking)
-  case turn {
-    None -> Ok(#(next_state, events, None))
-    Some(turn) -> {
-      use converted <- result.map(responses_turn_to_chat(turn, thinking))
-      #(next_state, events, Some(converted))
-    }
-  }
-}
-
-fn responses_turn_to_chat(
-  turn: types.Turn,
-  thinking_chunks: List(String),
-) -> Result(types.Turn, types.Error) {
-  let text =
-    turn.output
-    |> list.map(responses_item_text)
-    |> string.concat
-  let thinking = case thinking_chunks {
-    [] ->
-      turn.output
-      |> list.map(responses_item_thinking)
-      |> list.filter(fn(s) { s != "" })
-      |> string.join("\n\n")
-    chunks -> chunks |> list.reverse |> string.concat
-  }
-  let calls = case turn.finish {
-    types.ToolCalls -> turn.tool_calls
-    _ -> []
-  }
-  let content = case text {
-    "" -> json.null()
-    _ -> json.string(text)
-  }
-  use item <- result.map(
-    json.parse(
-      json.to_string(replay.message(content, thinking, None, calls)),
-      types.replay_decoder(ChatCompletions),
-    )
-    |> result.map_error(fn(error) {
-      types.InvalidEvent(
-        "could not build OpenCode Go replay message: "
-        <> decoding.json_error(error),
-      )
-    }),
-  )
-  let call_indices =
-    list.index_map(calls, fn(call, index) { #(call.id, index) })
-  types.Turn(..turn, output: [item], tool_calls: calls, call_indices:)
-}
-
-fn responses_item_text(item: types.ReplayItem) -> String {
-  let part = decode.field("text", decode.string, decode.success)
-  types.inspect_item(
-    item,
-    decode.field(
-      "content",
-      decode.list(decode.one_of(part, [decode.success("")])),
-      decode.success,
-    ),
-  )
-  |> result.unwrap([])
-  |> string.concat
-}
-
-fn responses_item_thinking(item: types.ReplayItem) -> String {
-  let kind =
-    types.inspect_item(
-      item,
-      decode.field("type", decode.string, decode.success),
-    )
-    |> result.unwrap("")
-  case kind {
-    "reasoning" -> {
-      let part = decode.field("text", decode.string, decode.success)
-      let fragments = fn(name: String) {
-        types.inspect_item(
-          item,
-          decode.field(name, decode.list(part), decode.success),
-        )
-        |> result.unwrap([])
-      }
-      let parts = case fragments("summary") {
-        [] -> fragments("content")
-        summary -> summary
-      }
-      string.join(parts, "\n\n")
-    }
-    _ -> ""
-  }
+  bridge.responses_reducer()
 }

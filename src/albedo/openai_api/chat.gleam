@@ -142,7 +142,13 @@ const delta_fields = [
   "reasoning",
   "reasoning_content",
   "tool_calls",
+  ..opaque_delta_fields
 ]
+
+/// Delta fields a provider may send that carry state albedo cannot use: GitHub
+/// Copilot's chat route streams its encrypted reasoning here. Accepting them
+/// keeps a turn that has already streamed from failing on its last chunk.
+const opaque_delta_fields = ["reasoning_opaque"]
 
 /// What `tool_fragment_decoder` reads from a fragment of the usual shape.
 fn fragment(value: dynamic.Dynamic) -> Result(ToolFragment, Nil) {
@@ -275,6 +281,7 @@ fn unsupported_field(fields: Dict(String, dynamic.Dynamic)) -> Option(String) {
   |> list.find_map(fn(entry) {
     case
       list.contains(replay.portable_fields, entry.0)
+      || list.contains(opaque_delta_fields, entry.0)
       || semantically_empty(entry.1)
     {
       True -> Error(Nil)
@@ -292,11 +299,7 @@ fn apply_chunk(
   chunk: Chunk,
 ) -> Result(#(State, List(types.Event), Option(types.Turn)), types.Error) {
   let Chunk(chunk_id, choices, chunk_usage) = chunk
-  use #(id, started) <- result.try(types.merge_response_id(
-    state.response_id,
-    chunk_id,
-    "chat completion response id changed",
-  ))
+  let #(id, started) = types.merge_response_id(state.response_id, chunk_id)
   use #(content, refusal, reasoning, tools, finish, delta_events) <- result.try(
     case choices {
       [] ->

@@ -101,6 +101,23 @@ pub fn mistral_client(
   )
 }
 
+/// GitHub Copilot's client: GitHub's own client identity on every request, and
+/// the session as the interaction id Copilot's request accounting sees.
+pub fn copilot_client(
+  base_url: String,
+  api_key: String,
+  session_id: String,
+) -> Client {
+  types.Client(
+    ChatCompletions,
+    base_url,
+    api_key,
+    timeout_ms: 120_000,
+    max_event_bytes: 8 * 1024 * 1024,
+    policy: types.GitHubCopilot(session_id),
+  )
+}
+
 /// OpenCode Zen transport carrying OpenCode's own client identity: the user
 /// agent its binary launches with, the session and project headers its model
 /// requests send, and `session_id` — which the gateway only accepts in the
@@ -174,7 +191,8 @@ pub fn stream_with(
         types.OpenAI
         | types.OpenCodeGo(_, _)
         | types.OpenCodeZen(_, _, _)
-        | types.Mistral(_) -> True
+        | types.Mistral(_)
+        | types.GitHubCopilot(_) -> True
       },
     ),
     reducer,
@@ -191,7 +209,70 @@ pub fn request_headers(
   client: Client,
   request: Request,
 ) -> List(#(String, String)) {
-  headers_for(client, request.model, request.options.service_tier)
+  let headers = headers_for(client, request.model, request.options.service_tier)
+  case client.policy {
+    // Copilot bills and rate-limits a request differently depending on who
+    // started it, so the header follows the conversation, not the client.
+    types.GitHubCopilot(session_id) -> {
+      let vision = case request_has_images(request) {
+        True -> [#("copilot-vision-request", "true")]
+        False -> []
+      }
+      [
+        #("x-initiator", copilot_initiator(request)),
+        #("x-interaction-id", session_id),
+        #("x-interaction-type", "conversation-agent"),
+        #("openai-intent", "conversation-edits"),
+        ..list.append(vision, headers)
+      ]
+    }
+    _ -> headers
+  }
+}
+
+/// Copilot's API version, which its model endpoint asks for as well.
+pub const copilot_api_version = "2026-08-01"
+
+/// The client identity Copilot's API accepts. GitHub checks
+/// `copilot-integration-id` against a fixed list of integrations and answers
+/// `bad request: unknown Copilot-Integration-Id` for any other value, so an
+/// extension sending `albedo` gets a 400, and there is no way to register one.
+/// This is the identity the chat clients present, borrowed along with the OAuth
+/// app the sign-in uses, and named as borrowed in robot-docs/auth.md.
+pub const copilot_identity =
+  CopilotIdentity(
+    integration_id: "vscode-chat",
+    editor_version: "vscode/1.104.1",
+    editor_plugin_version: "copilot-chat/0.30.0",
+    user_agent: "GitHubCopilotChat/0.30.0",
+  )
+
+pub type CopilotIdentity {
+  CopilotIdentity(
+    integration_id: String,
+    editor_version: String,
+    editor_plugin_version: String,
+    user_agent: String,
+  )
+}
+
+/// Who started the request: user text with nothing after it is the person's own
+/// message, everything else is the agent continuing a turn.
+fn copilot_initiator(request: Request) -> String {
+  case list.last(request.input) {
+    Ok(types.User(_)) | Ok(types.UserImage(_, _)) -> "user"
+    _ -> "agent"
+  }
+}
+
+fn request_has_images(request: Request) -> Bool {
+  list.any(request.input, fn(input) {
+    case input {
+      types.UserImage(_, images) -> !list.is_empty(images)
+      types.ToolOutput(images:, ..) -> !list.is_empty(images)
+      _ -> False
+    }
+  })
 }
 
 fn headers_for(
@@ -209,6 +290,14 @@ fn headers_for(
   ]
   let headers = case client.policy {
     types.OpenAI | types.Mistral(_) -> headers
+    types.GitHubCopilot(_) -> [
+      #("user-agent", copilot_identity.user_agent),
+      #("editor-version", copilot_identity.editor_version),
+      #("editor-plugin-version", copilot_identity.editor_plugin_version),
+      #("copilot-integration-id", copilot_identity.integration_id),
+      #("x-github-api-version", copilot_api_version),
+      ..headers
+    ]
     types.OpenCodeZen(session_id, project_id, user_agent) -> [
       #("user-agent", user_agent),
       #("x-opencode-client", "cli"),
@@ -314,6 +403,16 @@ fn validate_policy(
       {
         True ->
           Error(types.InvalidRequest("invalid OpenCode Go session identity"))
+        False -> Ok(Nil)
+      }
+    types.GitHubCopilot(session_id) ->
+      case
+        string.trim(session_id) == ""
+        || unsafe_header(session_id)
+        || unsafe_header(model)
+      {
+        True ->
+          Error(types.InvalidRequest("invalid GitHub Copilot session identity"))
         False -> Ok(Nil)
       }
     types.Codex(account_id, session_id) ->

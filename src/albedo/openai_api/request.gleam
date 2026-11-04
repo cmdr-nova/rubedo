@@ -38,7 +38,8 @@ pub fn encode_with_policy(
         OpenAI
         | types.OpenCodeGo(_, _)
         | types.OpenCodeZen(_, _, _)
-        | types.Mistral(_) -> request.max_output_tokens
+        | types.Mistral(_)
+        | types.GitHubCopilot(_) -> request.max_output_tokens
         Codex(_, _) -> None
       }
       [
@@ -163,8 +164,10 @@ pub fn encode_with_policy(
   let fields = case policy {
     OpenAI | Codex(_, _) ->
       optional(fields, "service_tier", options.service_tier, json.string)
-    types.OpenCodeGo(_, _) | types.OpenCodeZen(_, _, _) | types.Mistral(_) ->
-      fields
+    types.OpenCodeGo(_, _)
+    | types.OpenCodeZen(_, _, _)
+    | types.Mistral(_)
+    | types.GitHubCopilot(_) -> fields
   }
   Ok(json.to_string_tree(json.object(fields)))
 }
@@ -390,6 +393,11 @@ fn encode_tool(protocol: Protocol, policy: ProviderPolicy, tool: Tool) -> Json {
     #("parameters", tool.parameters),
     #("strict", case policy {
       Codex(_, _) -> json.null()
+      // Copilot validates a strict schema literally, and albedo's tools declare
+      // optional properties (`python`'s `timeout_ms`), which strict mode forbids
+      // next to a `required` list. Ask for non-strict arguments until the tool
+      // schemas are strict-valid themselves.
+      types.GitHubCopilot(_) -> json.bool(False)
       OpenAI
       | types.OpenCodeGo(_, _)
       | types.OpenCodeZen(_, _, _)

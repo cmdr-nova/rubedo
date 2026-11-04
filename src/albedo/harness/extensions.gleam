@@ -12,6 +12,7 @@ import albedo/harness/extensions/cua/extension as cua
 import albedo/harness/extensions/discord/extension as discord
 import albedo/harness/extensions/exa/extension as exa
 import albedo/harness/extensions/files/extension as files
+import albedo/harness/extensions/github_copilot/extension as github_copilot
 import albedo/harness/extensions/hooks/extension as hooks
 import albedo/harness/extensions/instructions/extension as instructions
 import albedo/harness/extensions/lcm/extension as lcm
@@ -84,6 +85,7 @@ pub fn declared() -> Config {
       antigravity.extension(),
       opencode_go.extension(),
       opencode_zen.extension(),
+      github_copilot.extension(),
       bedrock.extension(),
       claude.extension(),
       vertex.extension(),
@@ -129,7 +131,7 @@ pub fn declared() -> Config {
       "models", "openai", "codex", "antigravity", "opencode-go", "opencode-zen",
       "bedrock", "claude", "vertex", "rolling", "snapcompact-memory",
       "lcm-memory", "notes", "remote", "browser", "warm", "exa", "perplexity",
-      "mistral", "web-search", "editor-mcp",
+      "mistral", "github-copilot", "web-search", "editor-mcp",
     ],
   )
 }
