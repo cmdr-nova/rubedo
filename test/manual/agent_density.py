@@ -53,10 +53,11 @@ def process_bytes(pid):
     raise RuntimeError(f"no PSS for pid {pid}")
 
 
-def processes(app):
+def processes(app, others=False):
     """The daemon and its Python processes: kernels, spares, bridges, the
     zygote, and the children it forked (they keep the zygote's command line;
-    PSS apportions the pages they share with it)."""
+    PSS apportions the pages they share with it). With others, the daemon's
+    remaining descendants too (helpers, jobs), as other:<program>."""
     rows = [
         line.strip().split(None, 2)
         for line in subprocess.check_output(
@@ -105,6 +106,8 @@ def processes(app):
             kind = "kernel"
         elif role == "bridge" or "albedo_bridge.py" in command:
             kind = "bridge"
+        elif others and pid in descendants:
+            kind = "other:" + os.path.basename(command.split()[0])
         else:
             continue
         result.append({"pid": pid, "kind": kind})

@@ -3,21 +3,52 @@
 -export([start/0, snapshot/0, peak/0, stop/0, kernels/0]).
 
 start() ->
-    Pid = spawn(fun() -> sampler(0) end),
+    Pid = spawn(fun() -> sampler(empty()) end),
     true = register(albedo_perf_sampler, Pid),
     json:encode(#{started => true}).
 
-sampler(Peak) ->
+empty() -> #{total => 0, categories => #{}, at_peak => #{}, top => []}.
+
+%% Each category's own maximum, and erlang:memory() and the largest
+%% processes at the sample where the total peaked.
+sampler(Peak = #{total := Total, categories := Categories}) ->
     receive
-        {peak, From, Ref} -> From ! {Ref, Peak}, sampler(0);
+        {peak, From, Ref} -> From ! {Ref, Peak}, sampler(empty());
         stop -> ok
-    after 50 -> sampler(max(Peak, erlang:memory(total)))
+    after 50 ->
+        Memory = maps:from_list(erlang:memory()),
+        Maxima = maps:merge_with(fun(_, A, B) -> max(A, B) end, Categories, Memory),
+        case maps:get(total, Memory) > Total of
+            true -> sampler(Peak#{total := maps:get(total, Memory), categories := Maxima,
+                                  at_peak := Memory, top := top(8)});
+            false -> sampler(Peak#{categories := Maxima})
+        end
     end.
 
 peak() ->
     Ref = make_ref(), albedo_perf_sampler ! {peak, self(), Ref},
-    receive {Ref, Value} -> json:encode(#{total => Value})
+    receive {Ref, Value} -> json:encode(Value#{allocators => allocators()})
     after 5000 -> error(sampler_timeout) end.
+
+%% Carrier and block bytes of every alloc_util allocator: current, and the
+%% maximum since the previous call (which this call resets), summed over
+%% instances and carrier kinds. The sum of per-instance maxima bounds the
+%% simultaneous peak from above; it needs no sampling.
+allocators() ->
+    Stats = [Info || A <- erlang:system_info(alloc_util_allocators),
+                     Instances <- [erlang:system_info({allocator, A})], is_list(Instances),
+                     {instance, _, Info} <- Instances],
+    Carriers = [{C, M} || Info <- Stats, Kind <- [mbcs, sbcs, mbcs_pool],
+                          {K, Fields} <- Info, K =:= Kind,
+                          {carriers_size, C, M, _} <- Fields],
+    Blocks = [{C, M} || Info <- Stats, Kind <- [mbcs, sbcs],
+                        {K, Fields} <- Info, K =:= Kind,
+                        {blocks, Types} <- Fields, {_, Type} <- Types,
+                        {size, C, M, _} <- Type],
+    #{carriers => lists:sum([C || {C, _} <- Carriers]),
+      carriers_max => lists:sum([M || {_, M} <- Carriers]),
+      blocks => lists:sum([C || {C, _} <- Blocks]),
+      blocks_max => lists:sum([M || {_, M} <- Blocks])}.
 
 stop() -> albedo_perf_sampler ! stop, json:encode(#{stopped => true}).
 

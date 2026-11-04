@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test/e2e"))
 import harness  # noqa: E402
 from harness import Albedo, Daemon, operation_id  # noqa: E402
-from measurement import Measurement, Writes  # noqa: E402
+from measurement import Measurement, Writes, uss_by_kind  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
 
 NAMES = (
@@ -108,6 +108,33 @@ def await_pool(meter, condition, what):
                 f"kernel pool never reached: {what}: {held} {processes}"
             )
         time.sleep(0.2)
+
+
+def peak_breakdown(peak, retained, start):
+    """Diagnostic, not gated: what each process kind and BEAM memory category
+    reached during a turn over its retained value before it. "kinds" is each
+    kind's own maximum, "at_peak" the kinds at the sample where the gated tree
+    USS peaked; kernels and spares started by the turn count from 0.
+    "carriers" and "blocks" are BEAM allocator high-water marks over their
+    value when the turn began, summed over allocator instances (an upper
+    bound, since instances need not peak together)."""
+    before = uss_by_kind(retained["processes"] + retained["others"])
+    beam = peak["beam_peak"]
+    before_alloc = start["beam_peak"]["allocators"]
+    return {
+        "kinds": {k: v - before.get(k, 0) for k, v in peak["kinds"].items()},
+        "at_peak": {k: v - before.get(k, 0) for k, v in peak["at_peak"].items()},
+        "retained": before,
+        "beam": {
+            k: v - retained["beam"].get(k, 0) for k, v in beam["categories"].items()
+        },
+        "beam_at_peak": {
+            k: v - retained["beam"].get(k, 0) for k, v in beam["at_peak"].items()
+        },
+        "beam_top": beam["top"],
+        "carriers": beam["allocators"]["carriers_max"] - before_alloc["carriers"],
+        "blocks": beam["allocators"]["blocks_max"] - before_alloc["blocks"],
+    }
 
 
 def pool_processes(held, processes):
@@ -215,8 +242,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         before_written = meter.written() if meter else None
         recording.turn = ordinal
         retained = meter.retained() if measure and meter else None
-        if measure and meter:
-            meter.peaks()
+        start = meter.peaks() if measure and meter else None
         app.prompt(session, prompt).close()
         app.idle(session, timeout=180)
         after_wire = recording.proxy.totals()
@@ -234,6 +260,8 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
             item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
             item["samples"] = peak["samples"]
+            assert start is not None
+            item["peak_breakdown"] = peak_breakdown(peak, retained, start)
         turns.append(item)
 
     with cleanup:

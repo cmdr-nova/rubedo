@@ -24,8 +24,8 @@ from manual.agent_density import linux_home, processes  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
 
-def tree(app):
-    items = processes(app)
+def tree(app, others=False):
+    items = processes(app, others)
     items.extend(
         {"pid": command.pid, "kind": "cli"}
         for command in app.daemon._commands
@@ -49,6 +49,35 @@ def tree(app):
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
         )
     return items
+
+
+def split(items):
+    """The gated tree, and the daemon's other descendants (helpers, jobs)."""
+    other = [item["kind"].startswith("other:") for item in items]
+    return (
+        [item for item, flag in zip(items, other) if not flag],
+        [item for item, flag in zip(items, other) if flag],
+    )
+
+
+def uss_by_kind(items):
+    kinds = {}
+    for item in items:
+        kinds[item["kind"]] = kinds.get(item["kind"], 0) + item["uss"]
+    return kinds
+
+
+def dump_smaps(directory, items):
+    """Diagnostic: each measured process's smaps, numbered by checkpoint."""
+    directory.mkdir(parents=True, exist_ok=True)
+    count = len(list(directory.iterdir()))
+    for item in items:
+        try:
+            text = Path(f"/proc/{item['pid']}/smaps").read_text()
+        except OSError:
+            continue
+        (directory / f"{count:04d}-{item['kind']}-{item['pid']}").write_text(text)
+        count += 1
 
 
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -339,6 +368,8 @@ class Measurement:
         self.probe.call_json("start")
         self.peak_pss = 0
         self.peak_uss = 0
+        self.peak_kinds = {}
+        self.at_peak = {}
         self.samples = 0
         self.errors = []
         self.done = threading.Event()
@@ -363,14 +394,18 @@ class Measurement:
         while not self.done.is_set():
             started = time.monotonic()
             try:
-                items = tree(self.app)
+                items, others = split(tree(self.app, others=True))
+                kinds = uss_by_kind(items + others)
                 with self.lock:
                     self.peak_pss = max(
                         self.peak_pss, sum(item["pss"] for item in items)
                     )
-                    self.peak_uss = max(
-                        self.peak_uss, sum(item["uss"] for item in items)
-                    )
+                    uss = sum(item["uss"] for item in items)
+                    if uss > self.peak_uss:
+                        self.peak_uss = uss
+                        self.at_peak = kinds
+                    for kind, value in kinds.items():
+                        self.peak_kinds[kind] = max(self.peak_kinds.get(kind, 0), value)
                     self.samples += 1
             except Exception as error:
                 self.errors.append(str(error))
@@ -382,11 +417,13 @@ class Measurement:
         # settling or minimum selection: every checkpoint follows the same rule.
         time.sleep(0.3)
         snapshot = self.probe.call_json("snapshot")
-        snapshot["processes"] = tree(self.app)
+        snapshot["processes"], snapshot["others"] = split(tree(self.app, others=True))
         snapshot["writes"] = self.writes.sample()
         snapshot["written_files"] = self.writes.files()
         snapshot["tree_pss"] = sum(item["pss"] for item in snapshot["processes"])
         snapshot["tree_uss"] = sum(item["uss"] for item in snapshot["processes"])
+        if directory := os.environ.get("PERF_SMAPS"):
+            dump_smaps(Path(directory), snapshot["processes"])
         by_pid = {item["pid"]: item for item in snapshot["processes"]}
         for session, pid in snapshot["kernels"].items():
             if pid not in by_pid:
@@ -411,15 +448,19 @@ class Measurement:
         return self.probe.call_json("kernels"), tree(self.app)
 
     def peaks(self):
-        beam = self.probe.call_json("peak")["total"]
+        beam = self.probe.call_json("peak")
         with self.lock:
             values = {
                 "tree_pss": self.peak_pss,
                 "tree_uss": self.peak_uss,
-                "beam": beam,
+                "beam": beam["total"],
+                "beam_peak": beam,
+                "kinds": self.peak_kinds,
+                "at_peak": self.at_peak,
                 "samples": self.samples,
             }
             self.peak_pss = self.peak_uss = self.samples = 0
+            self.peak_kinds, self.at_peak = {}, {}
         return values
 
     def close(self):
