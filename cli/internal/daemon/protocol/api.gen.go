@@ -2842,6 +2842,8 @@ type SelectionPatch struct {
 
 // Server Examples: {"build":"example-build","capabilities":{"collection_invalidation":1,"durable_inputs":1,"session_replay":1,"storage_report":1,"tool_progress":1},"digest":null,"extensions":[{"name":"work","version":1}],"instance_id":"instance-1","notices":[],"protocol":3,"quota":null,"state":"ready"}
 type Server struct {
+	// APIDigest Digest of the HTTP contract this daemon serves (docs/openapi.yaml without prose or examples), as cli/tools/apigen computes it. A client generated from a different digest may reject responses, so it refuses to attach and names the side to rebuild or restart. Absent from daemons that predate it.
+	APIDigest    *string          `json:"api_digest,omitempty"`
 	Build        *string          `json:"build" nullable:"true"`
 	Capabilities map[string]int64 `json:"capabilities"`
 

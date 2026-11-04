@@ -24,6 +24,7 @@ type ServerInfo struct {
 	Capabilities map[string]int64
 	Build        string
 	Digest       string
+	APIDigest    string
 	Notices      []ServerNotice
 }
 type ServerNotice struct{ ID, Kind, Message string }
@@ -37,7 +38,7 @@ func decodeServer(body []byte) (ServerInfo, error) {
 	if server.InstanceID == "" || server.Protocol <= 0 || server.Capabilities == nil || (server.State != "ready" && server.State != "draining") {
 		return ServerInfo{}, &ProtocolError{Code: "invalid_server", Operation: "read server", Cause: errors.New("missing daemon identity, protocol, state, or capabilities")}
 	}
-	return ServerInfo{State: server.State, Protocol: int(server.Protocol), InstanceID: server.InstanceID, Capabilities: server.Capabilities, Build: value(server.Build), Digest: value(server.Digest), Notices: noticeValues(server.Notices)}, nil
+	return ServerInfo{State: server.State, Protocol: int(server.Protocol), InstanceID: server.InstanceID, Capabilities: server.Capabilities, Build: value(server.Build), Digest: value(server.Digest), APIDigest: value(server.APIDigest), Notices: noticeValues(server.Notices)}, nil
 
 }
 
@@ -91,9 +92,30 @@ func Attach(ctx context.Context, snapshot ConnectionSnapshot, rediscover Redisco
 		return nil, err
 	}
 	snapshot.Version, snapshot.Build, snapshot.Digest, snapshot.InstanceID = server.Protocol, server.Build, server.Digest, server.InstanceID
-	conn.state.Store(&connectionState{endpoint: snapshot, capabilities: maps.Clone(server.Capabilities)})
+	conn.state.Store(&connectionState{endpoint: snapshot, capabilities: maps.Clone(server.Capabilities), apiDigest: server.APIDigest})
 
 	return conn, nil
+}
+
+// APIMismatchError names a daemon serving a different HTTP contract than the
+// one this client was generated from, whose responses its decoders may reject.
+type APIMismatchError struct{ Daemon, Client string }
+
+func (e *APIMismatchError) Error() string {
+	return fmt.Sprintf("the running daemon serves a different API than this albedo CLI was built for (daemon %.12s, CLI %.12s). "+
+		"If the CLI is the older one, rebuild it from the daemon's checkout (go -C cli install ./cmd/albedo); "+
+		"if the daemon is, restart it (albedo daemon --stop, then run albedo again)", e.Daemon, e.Client)
+}
+
+// CheckAPI refuses an attached daemon that reports another contract digest.
+// Daemons that predate the digest report none and are not refused. Stopping a
+// daemon does not need it, so only connections that use the API check.
+func CheckAPI(conn *Connection) error {
+	state := conn.state.Load()
+	if state == nil || state.apiDigest == "" || state.apiDigest == protocol.APIDigest {
+		return nil
+	}
+	return &APIMismatchError{Daemon: state.apiDigest, Client: protocol.APIDigest}
 }
 
 // StopDaemon drains the daemon. Its kernels keep running for the next daemon

@@ -6270,6 +6270,13 @@ components:
           type: [string, 'null']
           pattern: ^[0-9a-f]{64}$
           description: Content digest of the running code tree; update information, not attachment compatibility.
+        api_digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: Digest of the HTTP contract this daemon serves (docs/openapi.yaml without prose or
+            examples), as cli/tools/apigen computes it. A client generated from a different digest may reject
+            responses, so it refuses to attach and names the side to rebuild or restart. Absent from daemons
+            that predate it.
         extensions:
           type: array
           items:

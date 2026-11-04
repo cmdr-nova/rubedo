@@ -1,6 +1,7 @@
 import albedo/clock
 import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
+import albedo/daemon/api_digest
 import albedo/daemon/configuration
 import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
@@ -1071,6 +1072,7 @@ fn protocol_server(
     let fields = [
       #("instance_id", json.string(instance_id)),
       #("protocol", json.int(3)),
+      #("api_digest", json.string(api_digest.digest)),
       #("state", json.string("ready")),
       #(
         "capabilities",

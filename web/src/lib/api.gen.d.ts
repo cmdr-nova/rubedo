@@ -1795,6 +1795,8 @@ export interface components {
             build: string | null;
             /** @description Content digest of the running code tree; update information, not attachment compatibility. */
             digest: string | null;
+            /** @description Digest of the HTTP contract this daemon serves (docs/openapi.yaml without prose or examples), as cli/tools/apigen computes it. A client generated from a different digest may reject responses, so it refuses to attach and names the side to rebuild or restart. Absent from daemons that predate it. */
+            api_digest?: string;
             extensions: {
                 name: components["schemas"]["ID"];
                 version: number;

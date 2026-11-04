@@ -32,6 +32,7 @@ type Connection struct {
 type connectionState struct {
 	endpoint     ConnectionSnapshot
 	capabilities map[string]int64
+	apiDigest    string
 }
 
 // Rediscovery obtains an updated endpoint without owning API attachment.
@@ -112,6 +113,10 @@ func (c *Connection) Refresh(ctx context.Context) error {
 		return err
 	}
 	defer attached.HTTPClient().CloseIdleConnections()
+	// A daemon restarted under this client may serve another contract.
+	if err := CheckAPI(attached); err != nil {
+		return err
+	}
 	c.Update(attached)
 	return nil
 }

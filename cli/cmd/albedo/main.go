@@ -42,6 +42,17 @@ func run(args []string) error {
 	var chosen *daemon.Connection
 	var connectMu sync.Mutex
 	acpMode := len(args) > 0 && args[0] == "acp"
+	// A daemon serving another contract would fail later, in whichever
+	// response first differs; refuse it here and name the side to update.
+	checked := func(conn *daemon.Connection, err error) (*daemon.Connection, error) {
+		if err == nil {
+			if err = daemon.CheckAPI(conn); err != nil {
+				conn.HTTPClient().CloseIdleConnections()
+				return nil, err
+			}
+		}
+		return conn, err
+	}
 	application := &app.Service{
 		Connect: func(ctx context.Context) (*daemon.Connection, error) {
 			connectMu.Lock()
@@ -59,7 +70,7 @@ func run(args []string) error {
 				}
 			}
 			if found.Kind != localdaemon.Running {
-				chosen, err = localdaemon.Launch(ctx, options)
+				chosen, err = checked(localdaemon.Launch(ctx, options))
 				return chosen, err
 			}
 			// An unknown protocol cannot safely authorize the shutdown operation.
@@ -77,10 +88,10 @@ func run(args []string) error {
 					return nil, confirmErr
 				}
 				if restart {
-					return localdaemon.Upgrade(ctx, options, found.Snapshot)
+					return checked(localdaemon.Upgrade(ctx, options, found.Snapshot))
 				}
 			}
-			chosen, err = localdaemon.AttachOrLaunch(ctx, options, found.Snapshot)
+			chosen, err = checked(localdaemon.AttachOrLaunch(ctx, options, found.Snapshot))
 			return chosen, err
 		},
 		Existing: func(ctx context.Context) (*daemon.Connection, error) {

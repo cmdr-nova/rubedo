@@ -10,9 +10,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/daemon/protocol"
 )
 
 const readyServer = `{"instance_id":"instance-a","protocol":3,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
@@ -324,5 +327,46 @@ func TestBuildMismatchStaysQuietOnlyForProvenSameness(t *testing.T) {
 		if got := BuildMismatch(tc.running, tc.selected); got != tc.want {
 			t.Fatalf("BuildMismatch(%+v, %+v) = %v, want %v", tc.running, tc.selected, got, tc.want)
 		}
+	}
+}
+
+// A daemon from another contract still attaches, so `albedo daemon --stop`
+// can reach it, but CheckAPI and a refresh onto it refuse it by name instead
+// of failing in whichever response first decodes differently.
+func TestCheckAPIRefusesAnotherContractButNotAnUnreportedOne(t *testing.T) {
+	for _, change := range []struct {
+		name    string
+		digest  any
+		refused bool
+	}{
+		{"same contract", protocol.APIDigest, false},
+		{"daemon predates the digest", nil, false},
+		{"other contract", strings.Repeat("0", 64), true},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			var resource map[string]any
+			_ = json.Unmarshal([]byte(readyServer), &resource)
+			if change.digest != nil {
+				resource["api_digest"] = change.digest
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(resource)
+			}))
+			defer server.Close()
+			snapshot := ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}
+			conn, err := Attach(t.Context(), snapshot, func(context.Context) (ConnectionSnapshot, error) { return snapshot, nil })
+			if err != nil {
+				t.Fatalf("attach for stopping refused: %v", err)
+			}
+			for _, step := range []struct {
+				name string
+				err  error
+			}{{"check", CheckAPI(conn)}, {"refresh", conn.Refresh(t.Context())}} {
+				_, mismatch := errors.AsType[*APIMismatchError](step.err)
+				if mismatch != change.refused || (!change.refused && step.err != nil) {
+					t.Fatalf("%s: refused=%v, want %v (%v)", step.name, mismatch, change.refused, step.err)
+				}
+			}
+		})
 	}
 }
