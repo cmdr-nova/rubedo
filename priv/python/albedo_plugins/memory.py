@@ -8,8 +8,8 @@ come back with it; writes always land in this workspace's own.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 import re
+import time
 from typing import cast
 
 from albedo_api import PythonApi, Text
@@ -39,7 +39,7 @@ class Memory:
         return Text(cast(str, self._host("memory.append", {"text": text})))
 
     def journal(self, text: str) -> Text:
-        day = date.today().isoformat()
+        day = time.strftime("%Y-%m-%d")
         return Text(
             cast(str, self._host("memory.journal", {"date": day, "text": text}))
         )

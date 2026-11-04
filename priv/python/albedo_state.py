@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import os
-import pickle
 import sys
 import tempfile
 import types
@@ -24,6 +23,8 @@ START_PATH = list(sys.path)
 
 def engine() -> tuple[object, str]:
     """dill when it is installed; pickle keeps plain data working without it."""
+    import pickle  # only a save or restore needs it
+
     try:
         import dill
 
@@ -141,6 +142,8 @@ def save_state(
         )
         try:
             with os.fdopen(handle, "wb") as file:
+                import pickle
+
                 pickle.dump(
                     {
                         "cwd": cwd,
@@ -185,6 +188,8 @@ def load_state(
     """Restore the added sys.path entries and modules, the kernel's own state,
     then pickled values (which may refer to it), then replay definitions in
     their saved order."""
+    import pickle
+
     try:
         with open(path, "rb") as file:
             saved = cast(dict[str, object], pickle.load(file))

@@ -41,7 +41,7 @@ import tempfile
 import threading
 import time
 import traceback
-import uuid
+import secrets
 import weakref
 
 CLEANUP_DEADLINE = (
@@ -351,7 +351,7 @@ async def host(method: str, args: dict[str, object]) -> object:
 
 
 async def _host(method: str, args: dict[str, object]) -> object:
-    key = uuid.uuid4().hex
+    key = secrets.token_hex(16)
     future: asyncio.Future[albedo_api.HostReply] = LOOP.create_future()
     PENDING[key] = future
     send({"type": "call", "id": key, "method": method, "args": args})
@@ -368,7 +368,7 @@ def host_now(method: str, args: dict[str, object]) -> object:
     """A host call for a synchronous API: blocks the calling thread, the
     loop's included, until the reply. Only for calls the host answers at
     once; an interrupt still ends the wait."""
-    key = uuid.uuid4().hex
+    key = secrets.token_hex(16)
     arrived = threading.Event()
     answers: list[albedo_api.HostReply] = []
     WAITING[key] = (arrived, answers)
@@ -1163,7 +1163,7 @@ def retain(value: object) -> str:
         if held is value:
             LIVE.move_to_end(key)
             return key
-    key = uuid.uuid4().hex
+    key = secrets.token_hex(16)
     LIVE[key] = value
     LIVE.move_to_end(key)
     while len(LIVE) > LIVE_LIMIT:

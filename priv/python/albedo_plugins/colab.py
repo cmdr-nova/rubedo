@@ -10,15 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import http.client
 import json
 import re
 import secrets
 import shlex
-import urllib.error
 import urllib.parse
-import urllib.request
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +131,9 @@ async def _account() -> dict[str, str]:
 def _send(
     method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
 ) -> tuple[int, bytes]:
+    import urllib.error
+    import urllib.request
+
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -242,6 +241,8 @@ async def status(id: str | None = None) -> ColabStatus | ColabInstance:
 
 def _notebook_hash() -> str:
     """A 44-character web-safe Colab notebook hash (nbh)."""
+    import uuid
+
     text = str(uuid.uuid4()).replace("-", "_")
     return text + "." * (44 - len(text))
 
@@ -409,6 +410,8 @@ async def connect(
             timeout=timeout,
         )
     except RemoteError as error:
+        import http.client
+
         try:
             occupied = await asyncio.to_thread(
                 _ssh_session_occupied, socket_url, public, min(timeout, 10.0)
@@ -428,6 +431,8 @@ async def connect(
 
 
 def _ssh_session_occupied(url: str, public: str, timeout: float) -> bool:
+    import http.client
+
     target = urllib.parse.urlsplit(url)
     transport = (
         http.client.HTTPSConnection
@@ -472,6 +477,9 @@ async def _runtime_url(instance: str | ColabInstance, path: str, **query: str) -
 
 
 def _runtime_open(url: str, headers: dict[str, str] | None = None) -> Any:
+    import urllib.error
+    import urllib.request
+
     request = urllib.request.Request(
         url, headers={"X-Colab-Client-Agent": "colab-cli", **(headers or {})}
     )

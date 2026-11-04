@@ -25,7 +25,7 @@ import os
 import shlex
 import struct
 import time
-import uuid
+import secrets
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any, TypedDict, cast
@@ -838,7 +838,7 @@ class RemoteConnection:
         self, call: "_RemoteCall", args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> RemoteRef:
         """Fire one call and return its reference immediately; it settles on await."""
-        call_id = uuid.uuid4().hex
+        call_id = secrets.token_hex(16)
         reference = RemoteRef(self, call_id=call_id, label=call._label)
         reference._task = loop.create_task(
             self.invoke(
@@ -877,7 +877,7 @@ class RemoteConnection:
             raise RemoteError(
                 f"degraded to ssh command mode ({self.degraded}); only rem.run() is available"
             )
-        call_id = call_id or uuid.uuid4().hex
+        call_id = call_id or secrets.token_hex(16)
         frame: dict[str, Any] = {
             "type": "invoke",
             "id": call_id,
@@ -972,7 +972,7 @@ class RemoteConnection:
         """What the remote namespace holds, and the live references it kept."""
         if self.degraded is not None:
             return {"names": ["run"], "handles": [], "degraded": str(self.degraded)}
-        call_id = uuid.uuid4().hex
+        call_id = secrets.token_hex(16)
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[call_id] = future
         await self._send({"type": "introspect", "id": call_id})
@@ -1305,7 +1305,7 @@ class FallbackJob(JobOutput):
         shell: str | None = None,
         hooked: hook.Call | None = None,
     ) -> None:
-        self.id = uuid.uuid4().hex
+        self.id = secrets.token_hex(16)
         self._hooked = hooked
         self.argv = argv
         self.command = shell if shell is not None else shlex.join(argv)

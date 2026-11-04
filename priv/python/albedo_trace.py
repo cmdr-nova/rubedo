@@ -10,7 +10,6 @@ from typing import Protocol, TypeVar, cast
 import albedo_shell
 import contextlib
 import contextvars
-import difflib
 from enum import Enum, auto
 import os
 import shlex
@@ -197,6 +196,8 @@ class Trace:
                     continue
                 old_text = before if isinstance(before, str) else None
                 after = after if isinstance(after, str) else ""
+                import difflib  # 0.2 MB a kernel that edits no file never needs
+
                 lines = list(
                     difflib.unified_diff(
                         (old_text or "").splitlines(True),

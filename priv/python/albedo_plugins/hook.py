@@ -9,7 +9,7 @@ import functools
 import inspect
 import json
 import time
-import uuid
+import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar, cast
 
@@ -50,7 +50,7 @@ class Call:
         self.started = now_ms()
         self.arguments = arguments
         self.call: dict[str, object] = {
-            "id": uuid.uuid4().hex,
+            "id": secrets.token_hex(16),
             "name": name,
             "arguments": as_json(arguments),
             "within": cell.rsplit("/", 1)[-1] if isinstance(cell, str) else None,

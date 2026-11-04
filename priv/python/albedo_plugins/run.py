@@ -54,7 +54,7 @@ import shutil
 import sys
 import tempfile
 import time
-import uuid
+import secrets
 
 loop: asyncio.AbstractEventLoop
 capture_factory: Callable[[str], OutputCapture]
@@ -322,7 +322,7 @@ class Job(JobOutput):
         )  # whose output is our stdin
         self.feed = self.source._reader() if self.source is not None else None
         self.outlet = Outlet()
-        self.id: str = uuid.uuid4().hex
+        self.id: str = secrets.token_hex(16)
         self.argv: list[str] = argv
         self.command: str = shlex.join(argv)  # what ran, as one line to read
         self.process: Command | None = None

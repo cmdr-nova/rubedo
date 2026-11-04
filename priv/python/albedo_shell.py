@@ -14,7 +14,6 @@ import os
 import re
 import shlex
 import sys
-import sysconfig
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -26,8 +25,9 @@ SPAWN_EVENTS = {
     "os.exec",
     "os.spawn",
 }
-# stdlib frames sit between a cell and the spawn it asked for; site-packages do not
-STDLIB = tuple({sysconfig.get_paths()[key] for key in ("stdlib", "platstdlib")})
+# stdlib frames sit between a cell and the spawn it asked for; site-packages do
+# not. shlex is a plain stdlib source file: sysconfig would cost 2 MB per kernel.
+STDLIB = os.path.dirname(shlex.__file__)
 
 
 class Refused(PermissionError):
