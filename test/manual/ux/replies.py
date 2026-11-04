@@ -89,6 +89,12 @@ made = await artifacts.create("fake page", page)
 await artifacts.update(made["id"], page.replace("page", "second page"))
 print("made", made["id"])"""
 
+SCROLL_ARTIFACT = """page = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:24px;font:16px system-ui;background:var(--albedo-bg);color:var(--albedo-text)"><h1>Touch scrolling</h1>'
+page += ''.join(f'<p>Scrollable row {n}</p>' for n in range(100))
+page += '<p id="end">End of the artifact</p></body>'
+made = await artifacts.create("scrollable page", page)
+print("made", made["id"])"""
+
 EDIT = """from pathlib import Path
 Path('notes.md').write_text('# notes\\n\\nwritten by the fake model\\n')
 Path('src/app.ts').write_text(Path('src/app.ts').read_text().replace('hello', 'hello, board'))
@@ -182,6 +188,8 @@ def script(request: dict) -> Reply:
         return python(JOBS)
     if "start agents" in ask:
         return python(AGENTS)
+    if "scrollable artifact" in ask:
+        return python(SCROLL_ARTIFACT)
     if "make an artifact" in ask:
         return python(ARTIFACT)
     if "edit" in ask:

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { devicePixelRatio } from 'svelte/reactivity/window';
   import { frameUrl } from '../api';
   import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
   import { boards } from '../boards.svelte';
@@ -37,7 +38,6 @@
     onfailures?: (failures: string[]) => void;
   } = $props();
 
-  const READABLE = 0.6;
   /** How far, as a share, the page's zoom may lag the canvas's mid-zoom. */
   const DRIFT = 0.1;
   /** How long the canvas holds still before the page takes its zoom exactly. */
@@ -118,7 +118,11 @@
   // it (the tie asks the page what it is over instead).
   /** The zoom of the canvas the window is on, 1 in a tile. */
   const canvasZoom = () => (windowId ? boards.board?.zoomOf(windowId) : boards.board?.viewport.zoom) ?? 1;
-  const resting = $derived((canvasZoom() < READABLE && !inline && !fill) || !!tying.note);
+  // Give dense screens more room without making tiny pages interactive:
+  // 60% at 1x, 45% at 2x, 40% at 3x, approaching a 30% floor.
+  // Clamp the ratio so browser zoom below 100% never raises the old cutoff.
+  const readable = $derived(0.3 + 0.3 / Math.max(1, devicePixelRatio.current ?? 1));
+  const resting = $derived((canvasZoom() < readable && !inline && !fill) || !!tying.note);
   const height = $derived(inline && host.height ? Math.min(Math.max(host.height, 160), window.innerHeight * 0.7) : null);
 
   // On the canvas the page is zoomed, not scaled: the frame takes the
