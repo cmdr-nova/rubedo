@@ -283,14 +283,6 @@ section {
   color: var(--muted);
 }
 
-.segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.segmented button,
 .tabs button {
   border: 0;
   background: none;
@@ -299,14 +291,6 @@ section {
   color: var(--muted);
   font-size: 13px;
   cursor: pointer;
-}
-.segmented button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--text);
-}
-.segmented button:disabled {
-  color: var(--faint);
-  cursor: not-allowed;
 }
 .note {
   color: var(--muted);

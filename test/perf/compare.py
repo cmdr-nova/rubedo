@@ -63,7 +63,7 @@ def compare(result, baseline=None, budgets=None):
                 metric["verdict"] = "improved"
         failed |= metric["verdict"] in ("regressed", "over_budget")
     result["base_commit"] = baseline["commit"] if baseline else None
-    result["verdict"] = "fail" if failed and result["mode"] == "replay" else "pass"
+    result["verdict"] = "fail" if failed else "pass"
     return result
 
 

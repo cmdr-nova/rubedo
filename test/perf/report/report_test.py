@@ -15,7 +15,7 @@ from unittest import mock
 
 import publish
 from records import baseline, run_url
-from render import build_site, page, timeline, write_file
+from render import build_site, page, write_file
 from compare import accept_line, compare  # render put test/perf on the path
 
 ROUTES = Path(__file__).with_name("routes.js")
@@ -131,28 +131,6 @@ class ReportTest(unittest.TestCase):
                 write_file(path, b"sk-or-v1-" + b"x" * 30)
             self.assertEqual(path.read_text(), "existing page")
 
-    def test_sparse_checkpoints_and_turns_without_peaks_render(self):
-        # The harness samples some turns only; CI broke on a missing peak field.
-        scenario = {
-            "runs": 5,
-            "wall_ms": {"median": 1000},
-            "memory": {"retained_tree_uss": {"median": 2}},
-            "wire": {},
-            "requests": [{"sent": 10, "received": 5}],
-            "observations": [
-                {
-                    "checkpoints": [
-                        {"label": "empty", "count": 0, "tree_uss": 100},
-                        {"label": "turn", "count": 3, "tree_uss": 130},
-                    ],
-                    "turns": [{"turn": 1}, {"turn": 3, "peak_tree_uss": 9}],
-                }
-            ],
-        }
-        drawn = timeline(scenario)
-        self.assertEqual([c["memory"] for c in drawn["checkpoints"]], [100, 130])
-        self.assertEqual(drawn["peaks"], {"3": 9})
-
     def test_paths_name_pages(self):
         parsed = routes(
             "console.log(JSON.stringify(['', '/', 'main/', 'abc1234/', "
@@ -254,13 +232,13 @@ class ReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             built = build_site(temporary)
         with (
-            mock.patch.object(publish, "live_version", return_value=built),
+            mock.patch.object(publish, "served_version", return_value=built),
             mock.patch.object(publish, "deploy") as deploy,
         ):
             publish.update_site("push", "refs/heads/main", "password")
         deploy.assert_not_called()
         with (
-            mock.patch.object(publish, "live_version", side_effect=["old", built]),
+            mock.patch.object(publish, "served_version", side_effect=["old", built]),
             mock.patch.object(publish, "deploy") as deploy,
         ):
             publish.update_site("push", "refs/heads/main", "password")

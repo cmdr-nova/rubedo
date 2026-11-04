@@ -1,6 +1,6 @@
 # Performance checks
 
-`test/perf/run.py` measures retained memory, HTTP payload bytes and disk writes through the real daemon. Replay uses committed bonsai SSE responses and gates every commit. Live mode uses an OpenAI-compatible provider and never gates.
+`test/perf/run.py` measures retained memory, HTTP payload bytes and disk writes through the real daemon. It replays committed bonsai SSE responses and gates every commit; replay is the only measurement mode. `--mode record` makes those recordings (see Isolated recording) and measures nothing.
 
 ## Commands
 
@@ -10,9 +10,9 @@ nix develop -c python3 test/perf/run.py --mode replay --runs 5 --out /tmp/perf/r
 python3 test/perf/compare.py /tmp/perf/results.json [--baseline main-results.json]
 ```
 
-`ALBEDO_TEST_DAEMON` accepts a launcher from `test/snapshot-daemon.sh`; without it the shared E2E harness builds one snapshot for the invocation. `ALBEDO_TEST_CLI` selects a prebuilt CLI and `PERF_COMMIT` names the commit when the checkout has no usable git. Each repetition gets a fresh hermetic daemon home, and the harness stops every private daemon on success and failure. A failed measurement is not retried, and a scenario that stops early reports its own error rather than the recording's unused responses. Replay pairs each proxied provider request with its recorded answer and fails when the counts differ; live keeps the answered requests without per-request bytes when a provider refused or dropped one, and reports `proxied_requests` beside `provider_requests`.
+`ALBEDO_TEST_DAEMON` accepts a launcher from `test/snapshot-daemon.sh`; without it the shared E2E harness builds one snapshot for the invocation. `ALBEDO_TEST_CLI` selects a prebuilt CLI and `PERF_COMMIT` names the commit when the checkout has no usable git. Each repetition gets a fresh hermetic daemon home, and the harness stops every private daemon on success and failure. A failed measurement is not retried, and a scenario that stops early reports its own error rather than the recording's unused responses. Replay pairs each proxied provider request with its recorded answer and fails when the counts differ.
 
-In replay, a scenario's repetitions run at the same time, each on its own daemon (`--jobs 1` runs them in turn; live and recording runs are always sequential). A replay gives every daemon request the 180 s a turn has (`harness.REQUEST_SECONDS`, 20 s for the e2e suites), since five daemons replaying beside the runner's other workflows can hold a prompt's acknowledgement past 20 s, and request latency is not gated. On valefar at CI size (12 CPUs, 12 GiB) a five-run replay of the eight scenarios before idle takes about 2.4 minutes of scenario time concurrently and 10.5 minutes sequentially; idle adds about 1.5 minutes. `--scenario NAME` selects a diagnostic subset and derives no gates.
+In replay, a scenario's repetitions run at the same time, each on its own daemon (`--jobs 1` runs them in turn; a recording is one run). A replay gives every daemon request the 180 s a turn has (`harness.REQUEST_SECONDS`, 20 s for the e2e suites), since five daemons replaying beside the runner's other workflows can hold a prompt's acknowledgement past 20 s, and request latency is not gated. On valefar at CI size (12 CPUs, 12 GiB) a five-run replay of the eight scenarios before idle takes about 2.4 minutes of scenario time concurrently and 10.5 minutes sequentially; idle adds about 1.5 minutes. `--scenario NAME` selects a diagnostic subset and derives no gates.
 
 Scenarios: boot (empty daemon, then one idle session); chat (five text turns); coding (eight cells that read and edit a fixture and run its tests); long (60 text turns: 20 warm-up, then 40 gated, with HTTP and `albedo sessions read` hydration at the end); fan-out (one turn in each of 20 sessions); agents (a parent and three children that mail it); kernel (one cell at rest, five warm-up cells, then 30 cells of ordinary work); pool (a cold kernel, its release, a wake that warms spares, a second session adopting a forked spare, then rest); idle (a session never used, a text turn in another, a cell in a third, then one hour of the daemon's timers at `ALBEDO_TEST_TIME_SCALE=60`). idle's recording is chat's first turn and pool's first turn, which it replays unchanged.
 
@@ -78,19 +78,17 @@ Each gated number's baseline is the newest ancestor main record that passed it, 
 
 The gate catches both injected regressions on scratch branches at CI size against a batch as baseline: keeping a 40 KB copy of each submitted operation in the session actor raised `retained_turn_tree_uss` to 53.7 KB and `retained_turn_beam` to 23.6 KB per turn (both over budget, and regressed), and an unused 7.6 KB tool schema raised `request_bytes_per_turn` from 48,704 to 56,421 B (regressed and over budget). The other two batches compared against the same baseline pass.
 
-Live results are observations and never fail the gate. Live replies are slow enough that the 3 s model-wait release frees kernels between cells, so kernel numbers come from replay only.
-
 ## Results site
 
-CI records each run in okami.mom's atproto repo (`pet.nekomimi.albedo.perf.run`, rkey = commit sha, the full result as a blob; live runs in `.perf.live`) and logs its page, `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`. `albedo-perf` is one static app (wisp SPA mode) that reads the records and the run's own blob from the PDS at view time; `/` lists runs and `/main/` is the latest main push. Nothing is deployed per run: the site is redeployed only when its own files change (its `version.json` hash differs from the served one), from a push or manual run on main, never another branch or a pull request. `test/perf/report/README.md` has the record layout, routes and caching.
+CI records each run in okami.mom's atproto repo (`pet.nekomimi.albedo.perf.run`, rkey = commit sha, the full result as a blob) and logs its page, `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`. `albedo-perf` is one static app (wisp SPA mode) that reads the records and the run's own blob from the PDS at view time; `/` lists runs and `/main/` is the latest main push. Nothing is deployed per run: the site is redeployed only when its own files change (its `version.json` hash differs from the served one), from a push or manual run on main, never another branch or a pull request. `test/perf/report/README.md` has the record layout, routes and caching.
 
 ## Output safety
 
 Private daemons receive an explicit environment allowlist: PATH, HOME and TMPDIR under the fixture, LANG, fixed VM flags, and the ALBEDO variables required for the private snapshot. They never inherit the caller's provider credentials. The daemon profile uses a dummy key. Only an external provider gateway may hold a real key.
 
-`SecretScanner` rejects provided credential values and recognizable API keys, AWS credentials, JWTs and private-key headers before a result or recording is written. It also scans decoded SSE and reconstructed model deltas, since a key can span chunks. Report generation must scan every site file and record before publication. Errors report the affected output and match category, never a matched value. A secret scan is a second check, not a sandbox: live tools require an isolated execution boundary.
+`SecretScanner` rejects provided credential values and recognizable API keys, AWS credentials, JWTs and private-key headers before a result or recording is written. It also scans decoded SSE and reconstructed model deltas, since a key can span chunks. Report generation must scan every site file and record before publication. Errors report the affected output and match category, never a matched value. A secret scan is a second check, not a sandbox: recording runs model tools, so it needs an isolated execution boundary.
 
-MacOS supports recording orchestration only; it does not report Linux PSS/USS. Live model tools must not execute under the developer's host account. The recording launcher provides the required container boundary. CI live execution similarly requires a separate unprivileged UID from the key-holding gateway, or is skipped with a no-isolation reason.
+MacOS supports recording orchestration only; it does not report Linux PSS/USS. Model tools must not execute under the developer's host account: the recording launcher provides the container boundary, and CI's replay runs as a separate unprivileged UID (`test/perf/report/README.md`).
 
 ## Isolated recording
 

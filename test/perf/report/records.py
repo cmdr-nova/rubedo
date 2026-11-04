@@ -20,7 +20,6 @@ import urllib.request
 DID = "did:plc:3rwz3xfw2crswgifqgc3g7zh"
 HANDLE = "okami.mom"
 COLLECTION = "pet.nekomimi.albedo.perf.run"
-LIVE_COLLECTION = "pet.nekomimi.albedo.perf.live"
 SITE = "albedo-perf"
 SITE_URL = f"https://sites.wisp.place/{HANDLE}/{SITE}/"
 USER_AGENT = "albedo-perf (+https://tangled.org/okami.mom/albedo)"
@@ -125,13 +124,13 @@ class Repo:
             if not cursor or not page["records"]:
                 return runs
 
-    def exists(self, collection, rkey):
+    def exists(self, rkey):
         try:
             http(
                 self.url(
                     "com.atproto.repo.getRecord",
                     repo=DID,
-                    collection=collection,
+                    collection=COLLECTION,
                     rkey=rkey,
                 )
             )
@@ -155,7 +154,7 @@ class Repo:
         )
         return json.loads(response)["blob"]
 
-    def claim(self, commit, make_value, collection=COLLECTION):
+    def claim(self, commit, make_value):
         """Create a record under the first free rkey and return the rkey.
 
         createRecord with an explicit rkey fails when the record exists, so two
@@ -163,18 +162,18 @@ class Repo:
         """
         for attempt in range(1, 100):
             rkey = commit if attempt == 1 else f"{commit}-{attempt}"
-            if self.exists(collection, rkey):
+            if self.exists(rkey):
                 continue
             payload = {
                 "repo": DID,
-                "collection": collection,
+                "collection": COLLECTION,
                 "rkey": rkey,
-                "record": {"$type": collection, **make_value(rkey)},
+                "record": {"$type": COLLECTION, **make_value(rkey)},
             }
             try:
                 self.call("com.atproto.repo.createRecord", payload)
             except urllib.error.HTTPError:
-                if self.exists(collection, rkey):
+                if self.exists(rkey):
                     continue
                 raise
             return rkey

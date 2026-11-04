@@ -131,8 +131,7 @@ def main():
         ["python3", "-m", "unittest", "discover", "-s", "test/perf", "-p", "*_test.py"],
         check=True,
     )
-    for test in ("report_test.py", "gateway_test.py"):
-        subprocess.run(["python3", f"test/perf/report/{test}"], check=True)
+    subprocess.run(["python3", "test/perf/report/report_test.py"], check=True)
     with measuring() as (root, shared, sandbox, runner_env):
         measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"

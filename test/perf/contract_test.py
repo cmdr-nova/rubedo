@@ -11,10 +11,10 @@ from safety import SecretScanner
 
 
 class PerformanceContract(unittest.TestCase):
-    def result(self, value, noise=0, mode="replay"):
+    def result(self, value, noise=0):
         return {
             "commit": "candidate",
-            "mode": mode,
+            "mode": "replay",
             "gated": {"cost": {"value": value, "noise": noise}},
         }
 
@@ -34,9 +34,6 @@ class PerformanceContract(unittest.TestCase):
                 "verdict"
             ],
             "over_budget",
-        )
-        self.assertEqual(
-            compare(self.result(201, mode="live"), baseline, budgets)["verdict"], "pass"
         )
 
     def test_byte_increase_is_not_hidden_by_memory_noise(self):

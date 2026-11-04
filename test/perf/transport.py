@@ -15,7 +15,6 @@ import select
 import socket
 import socketserver
 import threading
-import time
 from urllib.parse import urlsplit
 from typing import Any
 from safety import SecretScanner
@@ -133,40 +132,17 @@ def request_digests(request):
     }
 
 
-class Pacer:
-    def __init__(self, requests_per_minute):
-        self.interval = 60 / requests_per_minute if requests_per_minute else 0
-        self.next_request = 0.0
-
-    def wait(self):
-        time.sleep(max(0, self.next_request - time.monotonic()))
-        self.next_request = time.monotonic() + self.interval
-
-
 class Recordings:
-    """A scenario's ordered real responses; missing or surplus replies fail the run."""
+    """A scenario's ordered real responses; missing or surplus replies fail the run.
+    With an upstream it records them from there instead of replaying."""
 
-    def __init__(
-        self,
-        path: Path,
-        mode,
-        upstream=None,
-        record=False,
-        *,
-        model=None,
-        key=None,
-        pacer=None,
-    ):
-        self.path, self.mode, self.upstream, self.record = path, mode, upstream, record
-        self.key, self.pacer = key, pacer
-        self.scanner = SecretScanner(extra=[key] if key else [])
-        self.responses = (
-            json.loads(path.read_text())["responses"] if mode == "replay" else []
-        )
-        self.recorded_at = (
-            json.loads(path.read_text())["recorded_at"]
-            if mode == "replay"
-            else datetime.now(timezone.utc).isoformat()
+    def __init__(self, path: Path, upstream=None):
+        self.path, self.upstream, self.record = path, upstream, upstream is not None
+        self.scanner = SecretScanner()
+        saved = {} if self.record else json.loads(path.read_text())
+        self.responses = saved.get("responses", [])
+        self.recorded_at = saved.get(
+            "recorded_at", datetime.now(timezone.utc).isoformat()
         )
         self.stale_turns = []
         self.index = 0
@@ -200,7 +176,7 @@ class Recordings:
                     with owner.lock:
                         index = owner.index
                         owner.index += 1
-                        if owner.mode == "replay":
+                        if not owner.record:
                             response = owner.responses[index]
                             changes = [
                                 key
@@ -212,8 +188,6 @@ class Recordings:
                                     {"turn": index + 1, "changed": changes}
                                 )
                         else:
-                            if owner.pacer:
-                                owner.pacer.wait()
                             request.update(temperature=0, seed=42, max_tokens=512)
                             request["stream_options"] = {"include_usage": True}
                             assert isinstance(owner.upstream, str)
@@ -232,14 +206,7 @@ class Recordings:
                                     "POST",
                                     endpoint.path.rstrip("/") + "/chat/completions",
                                     json.dumps(request),
-                                    {
-                                        "Content-Type": "application/json",
-                                        **(
-                                            {"Authorization": "Bearer " + owner.key}
-                                            if owner.key
-                                            else {}
-                                        ),
-                                    },
+                                    {"Content-Type": "application/json"},
                                 )
                                 answer = connection.getresponse()
                                 body = answer.read()
@@ -282,11 +249,7 @@ class Recordings:
                     # repeating an unavailable or quota-limited measurement.
                     self.send_error(400, str(error))
 
-        self.model = (
-            json.loads(path.read_text())["model"]
-            if mode == "replay"
-            else model or self.discover_model()
-        )
+        self.model = self.discover_model() if self.record else saved["model"]
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -307,7 +270,6 @@ class Recordings:
             connection.request(
                 "GET",
                 endpoint.path.rstrip("/") + "/models",
-                headers={"Authorization": "Bearer " + self.key} if self.key else {},
             )
             response = connection.getresponse()
             if response.status != 200:
@@ -327,7 +289,7 @@ class Recordings:
             raise RuntimeError(self.errors)
         if not complete:
             return
-        if self.mode == "replay" and self.index != len(self.responses):
+        if not self.record and self.index != len(self.responses):
             raise AssertionError(
                 f"{self.path}: consumed {self.index}/{len(self.responses)} responses"
             )

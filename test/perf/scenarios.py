@@ -142,26 +142,13 @@ def measured_read(app, proxy, path):
     return {key: after[key] - before[key] for key in before}
 
 
-def run_scenario(
-    name,
-    mode,
-    record=False,
-    upstream=None,
-    *,
-    model=None,
-    key=None,
-    pacer=None,
-    recordings_dir=None,
-):
+def run_scenario(name, upstream=None, *, recordings_dir=None):
+    """Replay one scenario, or record it from upstream when one is given."""
     recording = Recordings(
         (recordings_dir or Path(__file__).with_name("recordings")) / (name + ".json"),
-        mode,
         upstream,
-        record,
-        model=model,
-        key=key,
-        pacer=pacer,
     )
+    record = recording.record
     daemon = Daemon("perf-" + name)
     cleanup = ExitStack()
     writes = None
@@ -318,7 +305,7 @@ def run_scenario(
                     checkpoint("turn", i)
                     if (
                         name == "kernel"
-                        and mode == "replay"
+                        and not record
                         and session not in checkpoints[-1]["kernels"]
                     ):
                         raise AssertionError(
@@ -458,26 +445,17 @@ def run_scenario(
             provider_rows = [
                 row for row in recording.proxy.rows if row.get("method") == "POST"
             ]
-            # Replay serves one recorded response per proxied request, so the
-            # two must pair up. A live provider may refuse or drop a request
-            # the proxy still counted: keep what was answered, without byte
-            # counts that could belong to another request, and report how many
-            # requests the proxy saw beside provider_requests, the answered ones.
-            paired = len(provider_rows) == len(recording.requests)
-            if not paired and mode == "replay":
+            # Each proxied request gets one recorded response, so the two pair up.
+            if len(provider_rows) != len(recording.requests):
                 raise AssertionError(
                     f"{len(provider_rows)} proxied requests, "
                     f"{len(recording.requests)} answered"
                 )
-            unknown = {"sent": None, "received": None}
-            counts = provider_rows if paired else [unknown] * len(recording.requests)
             requests = [
                 {key: info[key] for key in ("turn", "prompt_tokens", "cached_tokens")}
                 | {key: row[key] for key in ("sent", "received")}
-                for info, row in zip(recording.requests, counts, strict=True)
+                for info, row in zip(recording.requests, provider_rows, strict=True)
             ]
-            if not paired:
-                wire["proxied_requests"] = len(provider_rows)
             wire.update(
                 provider_sent=provider_totals["sent"],
                 provider_received=provider_totals["received"],

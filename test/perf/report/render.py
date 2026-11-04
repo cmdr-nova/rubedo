@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from safety import SecretScanner  # noqa: E402
 
-from records import COLLECTION, DID, LIVE_COLLECTION  # noqa: E402
+from records import COLLECTION, DID  # noqa: E402
 
 SCANNER = SecretScanner()
 
@@ -31,7 +31,7 @@ def read_result(path):
     content = Path(path).read_text()
     SCANNER.check(content, label=str(path))
     result = json.loads(content)
-    if result["schema"] != 1 or result["mode"] not in ("live", "replay"):
+    if result["schema"] != 1 or result["mode"] != "replay":
         raise ValueError(f"unsupported performance result: {path}")
     if not re.fullmatch(r"[0-9a-f]{40}", result["commit"]):
         raise ValueError("commit must be a full lowercase SHA")
@@ -55,86 +55,6 @@ def summary(result):
             }
             for name, scenario in result["scenarios"].items()
         },
-    }
-
-
-def median_observation(scenario):
-    """The run whose final memory is the median, so its timeline is typical."""
-    runs = [o for o in scenario.get("observations", []) if o.get("checkpoints")]
-    if not runs:
-        return {"checkpoints": [], "turns": []}
-    finals = sorted(
-        range(len(runs)), key=lambda i: private(runs[i]["checkpoints"][-1]) or 0
-    )
-    return runs[finals[len(finals) // 2]]
-
-
-def private(snapshot):
-    """A snapshot's private memory (USS), or its PSS from results that predate USS."""
-    return snapshot.get("tree_uss", snapshot.get("tree_pss"))
-
-
-def median(value):
-    """A plain number, or the median of a {median, mad, samples} distribution."""
-    return value.get("median") if isinstance(value, dict) else value
-
-
-def pool_report(pool):
-    """The pool scenario's warm pool and the first and adopted kernel."""
-    if not pool:
-        return None
-    kernels = {
-        name: {
-            "kinds": sorted(set(pool[name].get("kinds", []))),
-            "uss": median(pool[name].get("uss")),
-            "pss": median(pool[name].get("pss")),
-        }
-        for name in ("first_kernel", "adopted_kernel")
-        if name in pool
-    }
-    return {"warmPss": median(pool.get("warm_pss")), **kernels}
-
-
-def writes_report(writes):
-    """What a scenario wrote over its window, and its ten largest files."""
-    if not writes:
-        return None
-    return {
-        "from": writes["from"],
-        "written": median(writes["written"]),
-        "files": list(writes["files"].items())[:10],
-    }
-
-
-def timeline(scenario):
-    """What the scenario charts draw: settled memory and per-request bytes."""
-    observation = median_observation(scenario)
-    return {
-        "checkpoints": [
-            {
-                "label": c["label"],
-                "count": c["count"],
-                "memory": private(c),
-            }
-            for c in observation["checkpoints"]
-        ],
-        # Keyed by turn number: checkpoints are sparse, and not every turn
-        # carries a peak.
-        "peaks": {
-            str(t["turn"]): t.get("peak_tree_uss", t.get("peak_tree_pss"))
-            for t in observation.get("turns", [])
-            if "peak_tree_uss" in t or "peak_tree_pss" in t
-        },
-        "requests": [
-            {"sent": r["sent"], "received": r["received"]}
-            for r in scenario.get("requests", [])
-        ],
-        "wire": scenario.get("wire", {}),
-        "memory": {m: v["median"] for m, v in scenario.get("memory", {}).items()},
-        "wallMs": scenario.get("wall_ms", {}).get("median"),
-        "pool": pool_report(scenario.get("pool")),
-        "writes": writes_report(scenario.get("writes")),
-        "runs": scenario.get("runs"),
     }
 
 
@@ -173,12 +93,7 @@ def build_site(directory, did=DID, pds=None):
     directory.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
     named = {name: (here / name).read_bytes() for name in ASSETS}
-    config = {
-        "did": did,
-        "pds": pds,
-        "collection": COLLECTION,
-        "liveCollection": LIVE_COLLECTION,
-    }
+    config = {"did": did, "pds": pds, "collection": COLLECTION}
     named["index.html"] = page(config, digest(named)[:12]).encode()
     version = digest(named)
     named["version.json"] = json.dumps({"version": version}).encode()

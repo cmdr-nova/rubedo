@@ -21,7 +21,6 @@ from scenarios import (
     pool_processes,
     run_scenario,
 )
-from transport import Pacer
 from safety import SecretScanner
 import resources
 
@@ -222,7 +221,7 @@ def pool_report(runs):
     }
 
 
-def derived(runs, mode):
+def derived(runs):
     metrics = {}
 
     def add(name, values):
@@ -358,9 +357,7 @@ def derived(runs, mode):
         ],
     )
     add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
-    # Live replies are slow enough that the 3 s model-wait release frees the
-    # kernel between cells, so kernel numbers come from replay only.
-    if mode == "replay" and runs["kernel"][0]["checkpoints"]:
+    if runs["kernel"][0]["checkpoints"]:
         add("kernel_rest_uss", [kernel_uss(run, "turn", 1) for run in runs["kernel"]])
         add(
             "kernel_cell_slope",
@@ -393,33 +390,25 @@ def derived(runs, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("replay", "live"), required=True)
+    parser.add_argument(
+        "--mode",
+        choices=("replay", "record"),
+        required=True,
+        help="replay the recordings, or record them anew from bonsai at --url",
+    )
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline")
-    parser.add_argument("--record", action="store_true")
     parser.add_argument(
         "--jobs",
         type=int,
         help="repetitions of a scenario run at once, each on its own daemon "
-        "(default: all of them in replay, one in live mode)",
+        "(default: all of them)",
     )
     parser.add_argument(
         "--recordings-dir", type=Path, default=Path(__file__).with_name("recordings")
     )
-    parser.add_argument(
-        "--url",
-        default=os.environ.get("BONSAI_URL") or os.environ.get("OPENAI_BASE_URL"),
-    )
-    parser.add_argument("--model", default=os.environ.get("OPENAI_MODEL"))
-    parser.add_argument("--key-env", default="OPENAI_API_KEY")
-    parser.add_argument("--provider", default="bonsai")
-    parser.add_argument(
-        "--rate",
-        type=float,
-        default=0,
-        help="live provider requests per minute (0 means unpaced)",
-    )
+    parser.add_argument("--url", help="bonsai's OpenAI-compatible base URL (record)")
     parser.add_argument(
         "--scenario",
         choices=NAMES,
@@ -427,22 +416,20 @@ def main():
         help="diagnostic subset; never used by CI",
     )
     args = parser.parse_args()
-    if args.runs < 1 or (args.record and (args.mode != "live" or args.runs != 1)):
-        parser.error("runs must be positive; recording requires --mode live --runs 1")
-    if args.mode == "live" and not args.url:
-        parser.error("live mode requires --url, BONSAI_URL or OPENAI_BASE_URL")
-    if args.rate < 0 or (args.record and args.provider != "bonsai"):
-        parser.error("rate must be nonnegative; only bonsai recordings are committed")
-    pacer = Pacer(args.rate)
-    jobs = args.jobs or (args.runs if args.mode == "replay" else 1)
-    if args.mode == "replay":
+    record = args.mode == "record"
+    if args.runs < 1 or (record and args.runs != 1):
+        parser.error("runs must be positive; recording requires --runs 1")
+    if record != bool(args.url):
+        parser.error("--url is required to record and unused in replay")
+    jobs = args.jobs or args.runs
+    if not record:
         # Five daemons replay at once, beside whatever else the runner has
         # on the same VM: a prompt's acknowledgement can take longer than the
         # harness's 20 s when the CPU is contended, and that latency is not
         # what the gate measures. A request gets the budget a turn has.
         harness.REQUEST_SECONDS = 180
-    scanner = SecretScanner(extra=[os.environ.get(args.key_env, "")])
-    if args.mode == "replay" and sys.platform != "linux":
+    scanner = SecretScanner()
+    if not record and sys.platform != "linux":
         parser.error("replay memory gates require Linux /proc")
     harness.snapshot_daemon()
     names = args.scenario or NAMES
@@ -457,8 +444,7 @@ def main():
             "TANGLED_PIPELINE_KIND", os.environ.get("GITHUB_EVENT_NAME", "manual")
         ),
         "mode": args.mode,
-        "provider": args.provider if args.mode == "live" else "bonsai-recording",
-        "model": args.model,
+        "provider": "bonsai" if record else "bonsai-recording",
         "runner": {
             "cpus": resources.cpu_count(),
             "memory_mib": min(
@@ -483,16 +469,7 @@ def main():
             started = time.monotonic()
 
             def repetition(_index, name=name):
-                return run_scenario(
-                    name,
-                    args.mode,
-                    args.record,
-                    args.url,
-                    model=args.model,
-                    key=os.environ.get(args.key_env),
-                    pacer=pacer,
-                    recordings_dir=args.recordings_dir,
-                )
+                return run_scenario(name, args.url, recordings_dir=args.recordings_dir)
 
             with ThreadPoolExecutor(max_workers=jobs) as pool:
                 raw[name] = list(pool.map(repetition, range(args.runs)))
@@ -502,15 +479,15 @@ def main():
                 result["scenarios"][name]["warmup_retained"] = warmup_retained(
                     raw[name]
                 )
-            if name == "pool" and args.mode == "replay" and raw[name][0]["checkpoints"]:
+            if name == "pool" and not record and raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["pool"] = pool_report(raw[name])
             if raw[name][0]["checkpoints"]:
                 result["scenarios"][name]["writes"] = write_report(name, raw[name])
             args.out.parent.mkdir(parents=True, exist_ok=True)
             scanner.write_json(args.out, result)
-        # A recording is not a measurement: slow live replies release kernels.
-        if not args.scenario and not args.record:
-            result["gated"] = derived(raw, args.mode)
+        # A recording is not a measurement: slow bonsai replies release kernels.
+        if not args.scenario and not record:
+            result["gated"] = derived(raw)
             compare(result, load(args.baseline) if args.baseline else None)
         scanner.write_json(args.out, result)
         return int(result["verdict"] == "fail")

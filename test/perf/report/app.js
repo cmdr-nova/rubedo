@@ -188,13 +188,9 @@
   );
 
   const state = {
-    live: null,
-    liveStatus: null,
-    liveBlob: null,
     other: null,
     runs: [],
     main: [],
-    mode: "replay",
   };
 
   function header() {
@@ -535,17 +531,15 @@
   }
 
   function scenarios() {
-    const data =
-      state.mode === "live" && state.live ? state.live : run.scenarios;
     const root = $("scenarios");
     root.replaceChildren();
-    for (const [name, scenario] of Object.entries(data)) {
+    for (const [name, scenario] of Object.entries(run.scenarios)) {
       const [title, about] = SCENARIOS[name] ?? [name, ""];
       const card = el("article", "scenario");
       const head = el("div", "scenario-head");
       const heading = el("div");
       heading.append(el("h3", null, title), el("p", "meaning", about));
-      if (scenario.runs === 1 && state.mode === "replay")
+      if (scenario.runs === 1)
         heading.append(el("p", "secondary", "one run, no noise estimate"));
 
       const facts = el("dl", "facts");
@@ -682,40 +676,13 @@
     }
   }
 
-  function modeToggle() {
-    const root = $("mode");
-    root.replaceChildren();
-    const live = state.liveStatus;
-    const options = [
-      ["replay", "Replay"],
-      ["live", live?.model ? `Live · ${live.model}` : "Live"],
-    ];
-    for (const [value, label] of options) {
-      const button = el("button", null, label);
-      button.type = "button";
-      button.setAttribute("aria-pressed", String(state.mode === value));
-      button.disabled = value === "live" && !state.live;
-      button.addEventListener("click", () => {
-        state.mode = value;
-        modeToggle();
-        refresh();
-      });
-      root.append(button);
-    }
-    const note = $("mode-note");
-    if (state.mode === "live")
-      note.textContent = `Live run against ${live.provider} (${live.model}): real wall times, one run, never gates.`;
-    else if (!state.live && live)
-      note.textContent = `Recorded bonsai answers, five runs each. Live: ${live.status}${live.reason ? `, ${live.reason}` : ""}.`;
-    else if (!state.live)
-      note.textContent =
-        "Recorded bonsai answers, five runs each. This is what the gate checks. No live run is recorded for this commit; live runs on main pushes and manual runs.";
-    else
-      note.textContent =
-        "Recorded bonsai answers, five runs each. This is what the gate checks.";
+  function scenariosNote() {
+    const note = $("scenarios-note");
+    note.textContent =
+      "Recorded bonsai answers, five runs each. This is what the gate checks.";
     const recordings = Object.values(run.recordings);
     const stale = recordings.filter((r) => r.stale).length;
-    if (state.mode === "replay" && stale)
+    if (stale)
       note.append(
         el(
           "span",
@@ -871,7 +838,6 @@
       links.append(a, " ");
     };
     add(run.blob, "Replay results (JSON)");
-    if (state.liveBlob) add(state.liveBlob, "Live results (JSON)");
     add(recordUrl(config.collection, run.rkey), "Run record");
     root.append(
       links,
@@ -1007,36 +973,7 @@
   // A replay that crashed left records without gated numbers; they are not runs.
   const complete = (r) => Object.keys(r.summary.gated ?? {}).length > 0;
 
-  // The newest live record for this commit: rkey = sha, then sha-2, sha-3, ...
-  async function liveRecord(base, commit) {
-    let latest = null;
-    for (let n = 1; n < 100; n++) {
-      const rkey = n === 1 ? commit : `${commit}-${n}`;
-      const found = await cachedJson(
-        xrpc(base, "com.atproto.repo.getRecord", {
-          repo: config.did,
-          collection: config.liveCollection,
-          rkey,
-        }),
-        RECORDS,
-        RECORD_TTL,
-      );
-      if (!found) break;
-      latest = found.value;
-    }
-    if (!latest) return;
-    state.liveStatus = JSON.parse(latest.status);
-    const scenarios = JSON.parse(latest.scenarios);
-    state.live = Object.keys(scenarios).length ? scenarios : null;
-    if (latest.result)
-      state.liveBlob = xrpc(base, "com.atproto.sync.getBlob", {
-        did: config.did,
-        cid: latest.result.ref.$link,
-      });
-  }
-
-  // What the page draws from a results.json blob; render.py's timeline()
-  // computes the same for live records.
+  // What the page draws from a results.json blob.
   const privateMemory = (s) => s.tree_uss ?? s.tree_pss;
   const medianOf = (v) => (v && typeof v === "object" ? v.median : v);
   function medianObservation(scenario) {
@@ -1144,9 +1081,8 @@
   <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
   <section id="moved" aria-labelledby="moved-title"><h2 id="moved-title">What moved</h2><div id="moved-body"></div></section>
   <section aria-labelledby="scenarios-title">
-    <div class="section-head"><h2 id="scenarios-title">Scenarios</h2>
-      <div class="segmented" id="mode" role="group" aria-label="Data source"></div></div>
-    <p class="note" id="mode-note"></p>
+    <div class="section-head"><h2 id="scenarios-title">Scenarios</h2></div>
+    <p class="note" id="scenarios-note"></p>
     <div class="scenarios" id="scenarios"></div>
   </section>
   <section aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">History on main</h2>
@@ -1183,11 +1119,10 @@
       state.runs.find(
         (r) => r.rkey !== run.rkey && isMain(r) && r.commit === run.baseCommit,
       ) ?? null;
-    await liveRecord(base, run.commit).catch(() => {});
     header();
     if (latestMain) $("branch").textContent = "latest main";
     picker();
-    modeToggle();
+    scenariosNote();
     footer();
     refresh();
   }

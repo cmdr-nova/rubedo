@@ -242,8 +242,7 @@ def launch(args):
                 bins["python3"],
                 str(source / "test/perf/run.py"),
                 "--mode",
-                "live",
-                "--record",
+                "record",
                 "--runs",
                 "1",
                 "--url",
@@ -252,8 +251,6 @@ def launch(args):
                 "/recordings/results.json",
                 "--recordings-dir",
                 "/recordings",
-                "--provider",
-                "bonsai",
             ]
             for scenario in args.scenario or []:
                 runner += ["--scenario", scenario]

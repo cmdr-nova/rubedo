@@ -1,5 +1,4 @@
 # Replay real bonsai recordings. Publish before reporting a regression.
-# Live runs are perf-live.yml, so the gate every commit pays stays short.
 when:
   - event: ["push", "pull_request"]
     branch: ["main"]
