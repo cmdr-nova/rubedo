@@ -1,0 +1,84 @@
+//// Where a client shows an extension, and the one line it shows beside it.
+//// Presentation only: selection, dependencies and quarantine ignore it.
+
+import gleam/list
+import gleam/option.{type Option, None, Some}
+
+/// The shelf a built-in extension sits on, and its one-line description.
+const built_in = [
+  #("rolling", #("memory", "one running summary + recent tail")),
+  #("coding-lcm", #("memory", "summaries tied to their sources")),
+  #("persistent-agent", #("memory", "its own memories, across days")),
+  #("snapcompact", #("memory", "history as images, folds instantly")),
+  #("notes", #("memory", "notes it rewrites at each fold")),
+  #("web-search", #("reach", "search via signed-in providers")),
+  #("exa", #("reach", "exa as a search provider")),
+  #("browser", #("reach", "drive chrome or chromium")),
+  #("cua", #("reach", "drive native desktop apps")),
+  #("remote", #("reach", "run its kernel on another machine")),
+  #("colab", #("reach", "google colab gpu runtimes")),
+  #("view", #("reach", "see its own diffs as images")),
+  #("mcp", #("reach", "tool servers over mcp")),
+  #("editor-mcp", #("reach", "mcp servers your editor shares")),
+  #("discord", #("channels", "a discord bot for the session")),
+  #("webhooks", #("channels", "signed requests wake a session")),
+  #("proxy", #("channels", "your models as an openai api")),
+  #("hooks", #("channels", "claude code style command hooks")),
+  #("claude", #("providers", "claude pro/max or an api key")),
+  #("codex", #("providers", "chatgpt plus/pro for codex models")),
+  #("openai", #("providers", "openai-compatible api keys")),
+  #("antigravity", #("providers", "gemini and claude via antigravity")),
+  #("opencode-go", #("providers", "opencode go subscription")),
+  #("opencode-zen", #("providers", "opencode zen gateway")),
+  #("bedrock", #("providers", "claude on amazon bedrock")),
+  #("vertex", #("providers", "gemini on google vertex ai")),
+  #("perplexity", #("providers", "perplexity models and search")),
+  #("mistral", #("providers", "mistral's own api")),
+  #("models", #("providers", "models.dev catalog of limits")),
+  #("python", #("builtins", "the persistent python kernel")),
+  #("run", #("builtins", "start programs without a shell")),
+  #("files", #("builtins", "read, search and edit files")),
+  #("commands", #("builtins", "slash commands, shared with python")),
+  #("instructions", #("builtins", "loads AGENTS.md and friends")),
+  #("skills", #("builtins", "agent skills on demand")),
+  #("memory", #("builtins", "project memory and a journal")),
+  #("links", #("builtins", "linked workspaces share memory")),
+  #("work", #("builtins", "the shared work ledger")),
+  #("mail", #("builtins", "letters between sessions")),
+  #("agents", #("builtins", "spawn and watch child agents")),
+  #("schedule", #("builtins", "reminders and heartbeats")),
+  #("artifacts", #("builtins", "pages it makes beside the chat")),
+  #("paperclips", #("builtins", "its vent channel")),
+  #("warm", #("builtins", "keeps the prompt cache warm")),
+  #("lcm-memory", #("builtins", "reads lcm summaries back")),
+  #("snapcompact-memory", #("builtins", "reads the snapcompact archive")),
+]
+
+/// The shelf for `name`: a built-in's own, else one read from what it
+/// contributes (`plugins` as the catalog names them).
+pub fn shelf(name: String, plugins: List(String)) -> String {
+  case list.key_find(built_in, name) {
+    Ok(#(shelf, _)) -> shelf
+    Error(_) -> derived(plugins)
+  }
+}
+
+/// The one line a client shows beside `name`, when it has one.
+pub fn summary(name: String) -> Option(String) {
+  case list.key_find(built_in, name) {
+    Ok(#(_, line)) -> Some(line)
+    Error(_) -> None
+  }
+}
+
+fn derived(plugins: List(String)) -> String {
+  let has = list.contains(plugins, _)
+  case
+    has("compaction") || has("notes"),
+    has("model_provider") || has("models")
+  {
+    True, _ -> "memory"
+    False, True -> "providers"
+    False, False -> "reach"
+  }
+}

@@ -4,6 +4,7 @@ import albedo/daemon/http_api
 import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
+import albedo/harness/extension/shelves
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import gleam/json
@@ -47,6 +48,11 @@ pub fn encode(candidate: session_catalog.Candidate) -> json.Json {
       "extension",
       json.nullable(candidate.metadata, fn(summary) {
         json.object([
+          #("shelf", json.string(shelves.shelf(candidate.id, summary.plugins))),
+          #(
+            "summary",
+            json.nullable(shelves.summary(candidate.id), json.string),
+          ),
           #("context", json.bool(summary.context)),
           #("tools", json.array(summary.tools, json.string)),
           #("python_modules", json.array(summary.python_modules, json.string)),

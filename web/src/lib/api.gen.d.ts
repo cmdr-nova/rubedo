@@ -3797,6 +3797,13 @@ export interface components {
             extension: components["schemas"]["ExtensionMetadata"] | null;
         };
         ExtensionMetadata: {
+            /**
+             * @description Where a client shows the extension. Presentation only.
+             * @enum {string}
+             */
+            shelf: "memory" | "reach" | "channels" | "providers" | "builtins";
+            /** @description One line a client shows beside the name; null when the extension has none. */
+            summary: string | null;
             context: boolean;
             tools: components["schemas"]["ID"][];
             python_modules: components["schemas"]["ID"][];

@@ -16,7 +16,7 @@ most extensions contribute a Python module: their capabilities are names in the 
 
 ## select extensions
 
-open `/extensions` in a session to inspect installed extensions and enable or disable them. selection is saved per session. enabling a compaction strategy disables the previously selected strategy in the same reload. to replace the active strategy, enable the new one; disabling the only active strategy is rejected. required extensions must stay enabled. applying changes requires an idle session.
+open `/extensions` in a session to inspect installed extensions and enable or disable them. clients group them by shelf: the catalog's extension metadata carries `shelf` (memory, reach, channels, providers or builtins) and a one-line `summary`, both from `harness/extension/shelves.gleam` (a table for the built-ins; an extension not in it is placed by what it contributes, compaction or notes on memory, models or a provider on providers, anything else on reach). they are presentation only. selection is saved per session. enabling a compaction strategy disables the previously selected strategy in the same reload. to replace the active strategy, enable the new one; disabling the only active strategy is rejected. required extensions must stay enabled. applying changes requires an idle session.
 
 Saving preferences changes the desired selection. Reload applies that selection to the session without restarting the daemon or rewriting the conversation. A failed apply leaves the desired choices saved for retry. The catalog reports desired and loaded revisions separately.
 

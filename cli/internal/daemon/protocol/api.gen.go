@@ -1176,7 +1176,13 @@ type ExtensionMetadata struct {
 	Context       bool `json:"context"`
 	Plugins       []ID `json:"plugins"`
 	PythonModules []ID `json:"python_modules"`
-	Tools         []ID `json:"tools"`
+
+	// Shelf Where a client shows the extension. Presentation only.
+	Shelf string `json:"shelf"`
+
+	// Summary One line a client shows beside the name; null when the extension has none.
+	Summary *string `json:"summary" nullable:"true"`
+	Tools   []ID    `json:"tools"`
 }
 
 // ExtensionSettings defines model for ExtensionSettings.

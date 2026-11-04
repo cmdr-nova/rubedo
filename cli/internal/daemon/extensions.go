@@ -8,8 +8,11 @@ import (
 
 type ExtensionSummary struct {
 	Name, Description, Quarantined, SessionETag, GlobalETag string
-	Tools, PythonModules, Requires, Plugins                 []string
-	Enabled, Context, Overridden, GlobalEnabled             bool
+	// Shelf is where the extension is shown (memory, reach, channels,
+	// providers, builtins); Summary is its one line, or empty.
+	Shelf, Summary                              string
+	Tools, PythonModules, Requires, Plugins     []string
+	Enabled, Context, Overridden, GlobalEnabled bool
 }
 type ExtensionSelectionRequest struct {
 	Name, Scope, ETag string
@@ -44,6 +47,8 @@ func ListExtensions(ctx context.Context, conn *Connection, session string) ([]Ex
 			item.Tools = candidate.Extension.Tools
 			item.PythonModules = candidate.Extension.PythonModules
 			item.Plugins = candidate.Extension.Plugins
+			item.Shelf = candidate.Extension.Shelf
+			item.Summary = value(candidate.Extension.Summary)
 		}
 		result = append(result, item)
 	}

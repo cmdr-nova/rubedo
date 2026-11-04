@@ -10874,6 +10874,16 @@ components:
     ExtensionMetadata:
       type: object
       properties:
+        shelf:
+          description: Where a client shows the extension. Presentation only.
+          type: string
+          enum: [memory, reach, channels, providers, builtins]
+        summary:
+          description: One line a client shows beside the name; null when the extension has none.
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
         context:
           type: boolean
         tools:
@@ -10891,7 +10901,7 @@ components:
           maxItems: 200
           items:
             $ref: '#/components/schemas/ID'
-      required: [context, tools, python_modules, plugins]
+      required: [shelf, summary, context, tools, python_modules, plugins]
       additionalProperties: false
     HTTPCommand:
       type: object
