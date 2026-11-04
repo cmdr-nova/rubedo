@@ -47,7 +47,8 @@
     <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
     <p class="lead">
       a coding agent that lives in a daemon, with a terminal and a canvas to work with it. free software under the
-      <a href="https://mozilla.org/MPL/2.0/" target="_blank" rel="noopener noreferrer">Mozilla Public License 2.0</a>.
+      <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU Affero General Public License v3.0</a>,
+      with the classpath exception.
     </p>
   </header>
 
