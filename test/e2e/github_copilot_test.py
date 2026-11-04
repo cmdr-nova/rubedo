@@ -317,6 +317,9 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(headers["anthropic-beta"], "interleaved-thinking-2025-05-14")
         self.assertNotIn("x-api-key", headers)
         self.assertEqual(request["request"]["model"], MESSAGES_MODEL)
+        # The catalogue's ceiling, not the wire's 8192 default: a long answer
+        # must not be cut off for a budget the turn never named.
+        self.assertEqual(request["request"]["max_tokens"], 64000)
         self.assertIn("messages", request["request"])
 
         answers = [

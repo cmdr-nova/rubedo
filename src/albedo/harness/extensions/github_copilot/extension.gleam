@@ -10,6 +10,7 @@
 import albedo/harness/extension
 import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
+import albedo/harness/extensions/models/extension as models
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
@@ -76,6 +77,24 @@ fn resolve(
   )
 }
 
+/// A turn that sets no output limit gets the model's own ceiling. Copilot's
+/// Anthropic route requires `max_tokens`, and its wire sends 8192 when the
+/// request names none, whatever the model allows.
+fn with_output_limit(request: types.Request) -> types.Request {
+  case request.max_output_tokens {
+    Some(_) -> request
+    None ->
+      types.Request(
+        ..request,
+        max_output_tokens: models.lookup_provider(
+            catalog.provider_name,
+            request.model,
+          )
+          |> option.then(fn(info) { info.max_output_tokens }),
+      )
+  }
+}
+
 /// The profile's pinned account, explicit rotation, or single plain credential.
 pub fn pool(
   home: String,
@@ -95,7 +114,9 @@ pub fn pool(
       |> rotation.mark_limit
     },
     same: rotation.same_client,
-    stream: wire.stream,
+    stream: fn(client, request, on_event) {
+      wire.stream(client, with_output_limit(request), on_event)
+    },
     reject: fn(client) { native_expire(home, client.api_key) },
   )
 }
