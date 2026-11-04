@@ -1803,7 +1803,7 @@ pub fn restart(
       |> result.map_error(http_api.failure),
     )
     use report <- result.try(
-      session.restart_kernel(worker)
+      session.restart_kernel(worker, None)
       |> result.map_error(fn(reason) {
         http_api.Failure(
           503,

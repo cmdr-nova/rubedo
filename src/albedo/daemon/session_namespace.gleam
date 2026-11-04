@@ -23,8 +23,8 @@ const lost_sentence = "The python kernel got reset and all variables are lost"
 
 pub const lost_notice = "<system-note>" <> lost_sentence <> "</system-note>"
 
-const restarted_notice_head =
-  "<system-note>The user restarted the python kernel with /kernel restart, so all variables are lost."
+const restarted_sentence =
+  "restarted the python kernel with /kernel restart, so all variables are lost."
 
 pub type KernelObservation {
   KernelObservation(
@@ -425,18 +425,27 @@ fn lost_notice_for(
   }
 }
 
-/// The session after a person restarted its kernel: its started cells are
+/// The session after `/kernel restart`, by the user or by the agent `by`
+/// names: its started cells are
 /// journaled as ended, and the model's next input says the variables are gone
 /// and names the jobs and cells the restart ended. Returns the ended cells'
 /// ids.
 pub fn restarted(
   state: session_state.State(message),
   jobs: List(python.Job),
+  by: Option(String),
 ) -> #(session_state.State(message), List(String)) {
   let #(state, ended) = end_unfinished(state)
   let jobs = list.map(jobs, fn(job) { #(job.id, short(job.command)) }) |> labels
+  let restarter = case by {
+    None -> "The user"
+    Some(name) -> name <> ", which started you,"
+  }
   let notice =
-    restarted_notice_head
+    "<system-note>"
+    <> restarter
+    <> " "
+    <> restarted_sentence
     <> ended_clauses(jobs, ended, "the restart")
     <> "</system-note>"
   let state =
@@ -812,7 +821,7 @@ fn revive(
 ) -> session_state.State(message) {
   let cleared = case state.notice {
     Some(notice) ->
-      notice == lost_notice || string.starts_with(notice, restarted_notice_head)
+      notice == lost_notice || string.contains(notice, restarted_sentence)
     None -> False
   }
   case cleared, state.history {

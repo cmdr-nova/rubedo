@@ -12,11 +12,12 @@ import ast
 from contextlib import suppress
 import json
 import os
+import re
 import signal
 import unittest
 
 import harness
-from harness import Albedo, Provider, alive, exclusive, python, text
+from harness import Albedo, Provider, alive, exclusive, latest_user, python, text
 from kernel_support import ModelCells
 
 # Writes its marker, then ignores every interrupt the daemon sends.
@@ -145,3 +146,104 @@ class KernelRestartAfterDaemonRestartTests(Restarts):
 
         self.assert_ended(kernel)
         self.assert_empty(kernel)
+
+
+LEAD_SPAWN = """kid = await agents.self.spawn('hold a variable', name='kid', model=(await agents.models())[0])
+print('KID=' + kid.id)
+"""
+LEAD_RESTART = """try:
+    await commands.kernel('restart')
+except CommandsError as error:
+    print('SELF', error)
+report = await commands.kernel('restart', 'kid')
+print('RESTARTED', sorted(report))
+"""
+OUTSIDER = """try:
+    await commands.kernel('restart', {kid!r})
+except CommandsError as error:
+    print('OUTSIDER', error)
+"""
+
+
+class ParentRestartTests(unittest.TestCase):
+    def test_a_parent_restarts_its_childs_kernel_and_no_one_else_may(self):
+        def script(request):
+            last = request["messages"][-1]
+            if last.get("role") != "user":
+                return text("ok")
+            user = latest_user(request)
+            if user == "spawn a kid":
+                return python(LEAD_SPAWN)
+            if 'kind="task"' in user:
+                return python("survivor = 41\nprint('HELD')")
+            if user == "restart the kid":
+                return python(LEAD_RESTART)
+            if user.startswith("probe"):
+                return python("print('SURVIVOR', globals().get('survivor'))")
+            if user.startswith("restart "):
+                return python(OUTSIDER.format(kid=user.split()[1]))
+            return text("ok")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            lead = app.session()
+            app.prompt(lead, "spawn a kid").close()
+            spawned = tool_output(provider, "KID=", "no spawn")
+            match = re.search(r"KID=([0-9a-f-]+)", spawned)
+            assert match is not None
+            kid = match.group(1)
+            tool_output(provider, "HELD", "the child never ran its cell")
+            app.idle(kid)
+            app.idle(lead)
+
+            app.prompt(lead, "restart the kid").close()
+            restarted = tool_output(provider, "RESTARTED", "no restart")
+            self.assertIn(
+                "the model may only restart a child's or peer's kernel", restarted
+            )
+            self.assertIn(
+                "RESTARTED ['ended_cells', 'old_kernel_id', 'stopped_jobs']", restarted
+            )
+            app.idle(lead)
+
+            app.prompt(kid, "probe").close()
+            probed = tool_output(provider, "SURVIVOR", "no probe")
+            self.assertIn("SURVIVOR None", probed)
+            seen = next(
+                " ".join(str(m.get("content", "")) for m in r["request"]["messages"])
+                for r in provider.requests
+                if latest_user(r["request"]).startswith("probe")
+            )
+            self.assertIn("which started you, restarted the python kernel", seen)
+
+            outsider = app.session()
+            app.prompt(outsider, f"restart {kid}").close()
+            refused = tool_output(provider, "OUTSIDER", "no outsider turn")
+            self.assertIn(
+                "you can only restart the kernels of your own children or peers",
+                refused,
+            )
+
+
+def tool_output(provider, marker, missing):
+    """The first tool result any session sent that holds `marker`, once one has."""
+
+    def found():
+        for record in provider.requests:
+            for message in record["request"]["messages"]:
+                content = str(message.get("content", ""))
+                if message.get("role") == "tool" and marker in content:
+                    return content
+        return None
+
+    try:
+        harness.wait_until(found, 60, missing)
+    except AssertionError:
+        seen = [
+            str(message.get("content", ""))[-600:]
+            for record in provider.requests[-2:]
+            for message in record["request"]["messages"][-2:]
+        ]
+        raise AssertionError(f"{missing}; requests ended with: {seen[-6:]}") from None
+    return found()

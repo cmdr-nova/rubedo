@@ -685,6 +685,13 @@ pub fn start(
                 agents.Switched(provider.name <> "/" <> model, pending)
               })
             }
+            agents.RestartKernel(id, by) -> {
+              use worker <- result.try(lookup(self, id))
+              session.restart_kernel(worker, by)
+              |> result.map(fn(report) {
+                agents.RestartedKernel(session.kernel_restart_json(report))
+              })
+            }
             agents.Spawn(parent, _, _, model) ->
               actor.call(self, 60_000, AgentOp(
                 op,
@@ -1161,10 +1168,11 @@ fn agent_op(
       }
       #(state, closed |> result.replace(Answered(agents.Closed)))
     }
-    // The agents seam answers this itself; listing can wait on endpoints.
-    agents.Models(_) | agents.Switch(..) -> #(
+    // The agents seam answers these itself; listing can wait on endpoints,
+    // and a restart on the kernel.
+    agents.Models(_) | agents.Switch(..) | agents.RestartKernel(..) -> #(
       state,
-      Error("models are listed outside the registry"),
+      Error("answered outside the registry"),
     )
   }
 }

@@ -76,6 +76,9 @@ pub type StateOp {
   KernelUpgrade
   /// Replace the kernel with an empty one, stopping the running turn first.
   KernelRestart
+  /// Restart the kernel of the session `session` names; the model may only
+  /// name its own children and peers.
+  KernelRestartOf(session: String, caller: Caller)
   /// Project one typed job snapshot outside the actor; the callback is pure.
   KernelJobs(project: fn(List(kernel.Job), Option(Int)) -> json.Json)
   /// Terminate one background job by id.

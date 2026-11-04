@@ -5,6 +5,8 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/family
+import gleam/json
+import gleam/option.{type Option}
 
 pub type Op {
   /// `parent` starts a child named `name` on `model` ("" for its own) with
@@ -29,6 +31,9 @@ pub type Op {
   Running(session: String)
   /// The models a child of `session` may run on.
   Models(session: String)
+  /// Replace `session`'s kernel with an empty one; `by` names the agent
+  /// that asked, None for the user.
+  RestartKernel(session: String, by: Option(String))
 }
 
 pub type Reply {
@@ -39,6 +44,7 @@ pub type Reply {
   Closed
   Switched(model: String, pending: Bool)
   AvailableModels(List(String))
+  RestartedKernel(report: json.Json)
 }
 
 @external(erlang, "albedo_agents", "call")

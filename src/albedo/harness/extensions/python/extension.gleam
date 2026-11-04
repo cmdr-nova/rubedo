@@ -264,16 +264,20 @@ pub fn extension() -> extension.Extension {
 
 const kernel_actions = ["upgrade", "restart"]
 
+const model_restart_only =
+  "the model may only restart a child's or peer's kernel: /kernel restart <session>"
+
 const kernel_action_description =
   "upgrade keeps variables on current code; restart starts an empty kernel"
 
 /// `/kernel` shows whether the session's kernel runs older code than the
 /// daemon; `/kernel upgrade` swaps it now, past its live jobs, and
-/// `/kernel restart` replaces it with an empty one.
+/// `/kernel restart` replaces it with an empty one, or another session's when
+/// given one. The model may only restart its own children's and peers'.
 fn kernel_command() -> command.Command {
   command.Command(
     "/kernel",
-    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end); both user only.",
+    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may only do that, for its own children and peers, e.g. a child whose kernel stopped answering.",
     [
       command.Argument(
         "action",
@@ -281,17 +285,29 @@ fn kernel_command() -> command.Command {
         False,
         kernel_actions,
       ),
+      command.Argument(
+        "session",
+        "with restart, the session whose kernel to restart: an id, or a child's or peer's name",
+        False,
+        [],
+      ),
     ],
-    False,
+    True,
     False,
     False,
     None,
-    fn(ctx: command.Context, _caller, args) {
-      case dict.get(args, "action") {
-        Error(_) | Ok("") -> ctx.state(command.KernelReport)
-        Ok("upgrade") -> ctx.state(command.KernelUpgrade)
-        Ok("restart") -> ctx.state(command.KernelRestart)
-        Ok(other) ->
+    fn(ctx: command.Context, caller, args) {
+      let action = dict.get(args, "action") |> result.unwrap("")
+      let session = dict.get(args, "session") |> result.unwrap("")
+      case action, session, caller {
+        "restart", "", command.UserCall -> ctx.state(command.KernelRestart)
+        "restart", "", command.ModelCall -> Error(model_restart_only)
+        "restart", _, _ -> ctx.state(command.KernelRestartOf(session, caller))
+        _, _, command.ModelCall -> Error(model_restart_only)
+        "", "", _ -> ctx.state(command.KernelReport)
+        "upgrade", "", _ -> ctx.state(command.KernelUpgrade)
+        "", _, _ | "upgrade", _, _ -> Error("only restart takes a session")
+        other, _, _ ->
           Error(
             "unknown kernel action "
             <> other

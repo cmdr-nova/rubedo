@@ -7,6 +7,7 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/active_output
+import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/child_failure
 import albedo/daemon/context_snapshot
@@ -300,8 +301,9 @@ pub type Message {
     Result(runtime.KernelUpgrade, String),
     Subject(Result(runtime.KernelUpgrade, String)),
   )
-  /// A person's `/kernel restart`.
-  RestartKernel(Subject(Result(KernelRestart, String)))
+  /// `/kernel restart`, by the user (None) or by the named agent that
+  /// started this session.
+  RestartKernel(Option(String), Subject(Result(KernelRestart, String)))
   /// The runtime stopped the old kernel, or says why it could not.
   KernelRestarted(
     Result(Nil, String),
@@ -1315,8 +1317,12 @@ fn upgraded_kernel(
 }
 
 /// Replace the session's kernel with an empty one, stopping what runs first.
-pub fn restart_kernel(session: Session) -> Result(KernelRestart, String) {
-  actor_call.try_call(session, 185_000, RestartKernel)
+/// `by` names the agent that asked, None for the user.
+pub fn restart_kernel(
+  session: Session,
+  by: Option(String),
+) -> Result(KernelRestart, String) {
+  actor_call.try_call(session, 185_000, RestartKernel(by, _))
   |> result.replace_error(
     "kernel restart response unavailable; inspect the session kernel",
   )
@@ -1342,6 +1348,7 @@ pub fn kernel_restart_json(report: KernelRestart) -> json.Json {
 /// restarts once a boot, release or workspace move under way has settled.
 fn begin_restart(
   state: State,
+  by: Option(String),
   reply: Subject(Result(KernelRestart, String)),
 ) -> actor.Next(State, Message) {
   use <- bool.lazy_guard(state.closing, fn() {
@@ -1352,8 +1359,8 @@ fn begin_restart(
     Ok(_) -> {
       let #(state, _) = stop_waiting(state)
       case replacing_kernel(state) || state.booting != None {
-        True -> actor.continue(park(state, RestartKernel(reply)))
-        False -> restart_now(state, reply)
+        True -> actor.continue(park(state, RestartKernel(by, reply)))
+        False -> restart_now(state, by, reply)
       }
     }
   }
@@ -1363,6 +1370,7 @@ fn begin_restart(
 /// next turn boots an empty one. The reply waits for the stop.
 fn restart_now(
   state: State,
+  by: Option(String),
   reply: Subject(Result(KernelRestart, String)),
 ) -> actor.Next(State, Message) {
   let old = state.kernel
@@ -1375,7 +1383,7 @@ fn restart_now(
     |> option.unwrap([])
   let _ = option.map(old, session_namespace.forget)
   discard_state(state.home, state.info.id)
-  let #(state, cells) = session_namespace.restarted(state, jobs)
+  let #(state, cells) = session_namespace.restarted(state, jobs, by)
   let report =
     KernelRestart(
       option.map(observed, fn(observed) { observed.instance_id }),
@@ -1998,7 +2006,7 @@ fn handle(
 
     UpgradeKernel(reply) -> begin_upgrade(state, reply)
     UpgradeCompletion(outcome, reply) -> upgraded_kernel(state, outcome, reply)
-    RestartKernel(reply) -> begin_restart(state, reply)
+    RestartKernel(by, reply) -> begin_restart(state, by, reply)
     KernelRestarted(stopped, report, reply) ->
       answer(state, reply, result.replace(stopped, report))
     ReadFast(reply) -> {
@@ -3235,6 +3243,34 @@ fn forget(state: State) -> Nil {
   cleanup_registrations(state.info.id)
 }
 
+/// `/kernel restart <session>`: the user may name any session, the model only
+/// its own children and peers. The registry reaches the other session.
+fn restart_another(
+  db: store.Store,
+  id: String,
+  to: String,
+  caller: command.Caller,
+) -> Result(json.Json, String) {
+  use address <- result.try(family.resolve(db, id, to))
+  let by = case caller {
+    command.UserCall -> Ok(None)
+    command.ModelCall ->
+      case family.owns(db, id, address.session) {
+        True -> Ok(Some(family.name_of(db, id)))
+        False ->
+          Error(
+            "you can only restart the kernels of your own children or peers",
+          )
+      }
+  }
+  use by <- result.try(by)
+  case agents.call(agents.RestartKernel(address.session, by)) {
+    Ok(agents.RestartedKernel(report)) -> Ok(report)
+    Ok(_) -> Error("kernel restart answered unexpectedly")
+    Error(reason) -> Error(reason)
+  }
+}
+
 /// The registered command state seam: one operation in, session state out.
 ///
 /// Runs on whichever process invoked the command (the kernel's host-call
@@ -3331,7 +3367,9 @@ fn command_op(
         ])
       })
     command.KernelRestart ->
-      restart_kernel(session) |> result.map(kernel_restart_json)
+      restart_kernel(session, None) |> result.map(kernel_restart_json)
+    command.KernelRestartOf(to, caller) ->
+      restart_another(runtime.ledger(host), id, to, caller)
     command.KernelJobs(project) ->
       capture(session)
       |> result.try(fn(captured) {
@@ -3944,7 +3982,7 @@ fn kernel_opened(
               state
             }
             // Nothing booted, so the restart has only saved variables to drop.
-            RestartKernel(_) -> {
+            RestartKernel(_, _) -> {
               process.send(state.self, work)
               state
             }

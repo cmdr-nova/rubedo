@@ -442,7 +442,7 @@ fn dispatch(
         |> result.unwrap(None)
         |> option.unwrap(session)
       use _ <- result.try(
-        case target == session || owns_target(db, session, target) {
+        case target == session || family.owns(db, session, target) {
           True -> Ok(Nil)
           False ->
             Error("you can only set your own, a child, or a peer you started")
@@ -512,21 +512,13 @@ fn stop_each(
   })
 }
 
-fn owns_target(db: store.Store, caller: String, target: String) -> Bool {
-  case family.get(db, target), family.started_by(db, target) {
-    Ok(Some(member)), _ if member.parent == caller -> True
-    _, Ok(Some(owner)) if owner == caller -> True
-    _, _ -> False
-  }
-}
-
 fn own_target(
   db: store.Store,
   session: String,
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
   use id <- result.try(text(args, "id"))
-  case owns_target(db, session, id) {
+  case family.owns(db, session, id) {
     True -> Ok(id)
     False ->
       Error("you can only switch, cancel or close your own children or peers")

@@ -255,6 +255,16 @@ pub fn started_by(
   })
 }
 
+/// Whether `caller` may stop, switch, close or restart `target`: it is its
+/// parent, or started it as a peer.
+pub fn owns(db: store.Store, caller: String, target: String) -> Bool {
+  case get(db, target), started_by(db, target) {
+    Ok(Some(member)), _ if member.parent == caller -> True
+    _, Ok(Some(owner)) if owner == caller -> True
+    _, _ -> False
+  }
+}
+
 pub fn role(db: store.Store, session: String) -> Result(String, String) {
   store.read(
     db,
