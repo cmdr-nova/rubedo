@@ -32,6 +32,7 @@ class CellBackgroundTests(unittest.TestCase):
         self.read_before_idle = False
         self.deadline = False
         self.synchronous = False
+        self.with_job = False
         self.cell_id = None
 
         def script(request):
@@ -57,6 +58,8 @@ class CellBackgroundTests(unittest.TestCase):
                     "cell_done.set()\n"
                     "{'answer': 42}"
                 )
+                if self.with_job:
+                    code = "held = run('sleep', '30')\n" + code
                 if self.synchronous:
                     code = "import threading\nprint('before detach')\nthreading.Event().wait(10)\nprint('after detach')"
                 if self.deadline:
@@ -196,6 +199,15 @@ class CellBackgroundTests(unittest.TestCase):
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
         self.assertEqual(self.wakes(), [])
+
+    def test_a_cancel_names_the_jobs_the_cell_leaves_running(self):
+        self.with_job = True
+        session = self.start()
+        self.prompt(session, "cancel cell")
+        output = self.results[1]["output"]
+        self.assertIn("started jobs that the cancel leaves running", output)
+        self.assertIn("(sleep 30)", output)
+        self.assertEqual(output.strip().splitlines()[-1], "True")
 
     def test_synchronous_cell_returns_early_and_keeps_its_deadline(self):
         self.synchronous = True

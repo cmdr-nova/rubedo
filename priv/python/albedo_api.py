@@ -211,6 +211,12 @@ class PythonApi:
     on_stop_job: (
         Callable[[Callable[[str], Awaitable[dict[str, object] | None]]], None] | None
     ) = None
+    # The id of the cell whose code is running, None outside one, so a plugin
+    # can say which cell started its work. Absent when the host pre-dates it.
+    cell: Callable[[], str | None] | None = None
+    # Registers one handler naming the jobs a cell started that still run, as
+    # (id, command) pairs, so cells.cancel can say what outlives the cell.
+    on_cell_jobs: Callable[[Callable[[str], list[tuple[str, str]]]], None] | None = None
     # Registers one handler for the daemon's `job_list` and `job_read` requests.
     # It is given the request and returns the reply's fields, or None when the
     # request names no job of its own; a listing answers {"ok": True, "jobs": [...]}.

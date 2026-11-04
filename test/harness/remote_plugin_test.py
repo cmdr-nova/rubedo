@@ -476,6 +476,21 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await job.text(check=False), "out\n")
         self.assertEqual(job.exit_code, 3)
 
+    async def test_a_cells_running_remote_jobs_are_named_for_its_cancel(self):
+        rem = await self.connect()
+        self.addCleanup(rem.close)
+        remote.current_cell = lambda: "cell-1"
+        self.addCleanup(setattr, remote, "current_cell", None)
+        job = rem.run("sleep", "30")
+        for _ in range(100):
+            if remote.cell_jobs("cell-1"):
+                break
+            await asyncio.sleep(0.05)
+        [(_, command)] = remote.cell_jobs("cell-1")
+        self.assertTrue(command.startswith("sleep 30 on "), command)
+        self.assertEqual(remote.cell_jobs("cell-2"), [])
+        await job.stop()
+
     async def test_a_kernel_that_cannot_boot_degrades_with_a_warning(self):
         warning = io.StringIO()
         with contextlib.redirect_stdout(warning):

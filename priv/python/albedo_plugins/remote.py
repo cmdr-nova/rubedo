@@ -27,6 +27,7 @@ import struct
 import time
 import uuid
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, TypedDict, cast
 
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
@@ -55,6 +56,7 @@ capture_factory: Any
 send_frame: Any
 attach_image: Any
 session_modules: list[str] = []
+current_cell: Callable[[], str | None] | None = None
 
 
 class LiveJob(TypedDict):
@@ -321,6 +323,7 @@ class RemoteRef:
         self._withdrawn: bool = False
         self._awaited = False  # an await here returned, so its result reached this cell
         self._waiters = 0  # awaits here still waiting on it
+        self._cell = current_cell() if current_cell else None  # the cell that made it
 
     # --- mirrored job state: sync, like the local handle ---
 
@@ -1311,6 +1314,7 @@ class FallbackJob(JobOutput):
         self.started: float = loop.time()
         self.duration: float | None = None
         self.capture = capture_factory(self.id)
+        self.cell = current_cell() if current_cell else None
         self._awaited = False  # an await returned this job; its result reached them
         self._waiters = 0  # awaits still waiting; one cut short leaves the wake owed
         self._read = False
@@ -1601,9 +1605,27 @@ async def stop_remote_job(job_id: str) -> dict[str, object] | None:
     return None
 
 
+def cell_jobs(cell: str) -> list[tuple[str, str]]:
+    """The remote jobs `cell` started that still run, on every host."""
+    running = [
+        (job.id, f"{job.command} on {job._connection.host}")
+        for job in _fallback_jobs.values()
+        if job.cell == cell and job.exit_code is None
+    ]
+    for connection in connections:
+        if connection.closed:
+            continue
+        for handle, reference in connection._refs.items():
+            mirror = connection._mirrors.get(handle, {})
+            job = connection._live.get(str(mirror.get("job")))
+            if reference._cell == cell and job is not None and not job["service"]:
+                running.append((job["id"], f"{job['command']} on {connection.host}"))
+    return running
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, host_call, HostErrorType, capture_factory, send_frame
-    global attach_image, session_modules
+    global attach_image, session_modules, current_cell
     loop, host_call = api.loop, api.host
     HostErrorType, capture_factory = api.HostError, api.capture
     send_frame = api.send
@@ -1616,4 +1638,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         )
     if api.on_stop_job is not None:
         api.on_stop_job(stop_remote_job)
+    current_cell = api.cell
+    if api.on_cell_jobs is not None:
+        api.on_cell_jobs(cell_jobs)
     return {"remote": remote, "RemoteError": RemoteError}

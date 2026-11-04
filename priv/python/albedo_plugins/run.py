@@ -68,6 +68,7 @@ send: Send
 host: Host | None = None
 watch_output: Callable[[str, Callable[[], None]], None] | None = None
 forget_output: Callable[[str], None] | None = None
+current_cell: Callable[[], str | None] | None = None
 
 ACTIVE_LIMIT = 64  # active jobs in one kernel
 MAX_LISTED = 100  # jobs one `job_list` names, newest first
@@ -329,6 +330,7 @@ class Job(JobOutput):
         self.exit_code: int | None = None
         self.timed_out: bool = False
         self.timeout = timeout
+        self.cell = current_cell() if current_cell else None  # the cell that started it
         self._hooked: hook.Call | None = None  # set by run()
         self.started: float = loop.time()
         self.duration: float | None = None  # seconds it ran, once it ended
@@ -1158,9 +1160,18 @@ async def close() -> None:
         send({"type": "cleanup", "module": "run", "failures": failures})
 
 
+def cell_jobs(cell: str) -> list[tuple[str, str]]:
+    """The jobs `cell` started that still run, services aside: they are meant to."""
+    return [
+        (job.id, job.pipeline)
+        for job in active.values()
+        if job.cell == cell and job.duration is None and job.traced and not job.service
+    ]
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, capture_factory, preview_limit, jobs, active, retained, send
-    global host, watch_output, forget_output
+    global host, watch_output, forget_output, current_cell
     loop, capture_factory, preview_limit, send = (
         api.loop,
         api.capture,
@@ -1168,6 +1179,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.send,
     )
     host, watch_output, forget_output = api.host, api.watch_output, api.forget_output
+    current_cell = api.cell
 
     async def stop_local_job(job_id: str) -> dict[str, object] | None:
         job = jobs.get(job_id)
@@ -1185,4 +1197,6 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.on_stop_job(stop_local_job)
     if api.on_job_view is not None:
         api.on_job_view(view_jobs)
+    if api.on_cell_jobs is not None:
+        api.on_cell_jobs(cell_jobs)
     return {"run": run, "jobs": jobs}

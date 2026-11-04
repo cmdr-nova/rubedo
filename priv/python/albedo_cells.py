@@ -99,6 +99,8 @@ EXECUTING: set[str] = set()
 INTERRUPTS: dict[str, str] = {}
 QUIESCENCE: albedo_quiescence.Quiescence | None = None
 RESOURCE_OWNERS: list[Callable[[], bool]] = []
+# Plugins naming the jobs a cell started that still run, for cells.cancel.
+CELL_JOBS: list[Callable[[str], list[tuple[str, str]]]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
 STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
 LAST_WORK: tuple[int, bool, bool] | None = None
@@ -873,6 +875,14 @@ class Cells:
             return False
         READ_CELLS.add(id)
         CELL_CAPTURES[id].interruption = "cancelled"
+        running = [job for named in CELL_JOBS for job in named(id)]
+        if running:
+            listed = "; ".join(f"{job} ({command[:200]})" for job, command in running)
+            print(
+                f"[cell {id} started jobs that the cancel leaves running, each "
+                f"waking the session when it ends: {listed}. stop one through its "
+                "handle (await job.stop()), or a local one with await jobs[id].stop()]"
+            )
         if task is asyncio.current_task():
             # task.cancel() would land only once the cell returns, ending the
             # task cancelled instead of interrupted, and serve() with it.
@@ -1004,6 +1014,11 @@ def swap_sink(capture: Capture | None) -> Capture | None:
         if capture is not None:
             NATIVE_SINKS[task] = capture
         return previous
+
+
+def current_cell() -> str | None:
+    capture = CELL.get()
+    return capture.id if capture is not None else None
 
 
 def background_capture(id: str) -> Capture:
@@ -1981,6 +1996,8 @@ def main():
         attach_image=attach_image,
         require_images=require_images,
         on_stop_job=STOP_HANDLERS.append,
+        cell=current_cell,
+        on_cell_jobs=CELL_JOBS.append,
         on_job_view=JOB_VIEWS.append,
         owns_resources=RESOURCE_OWNERS.append,
         on_state=lambda name, save, restore: STATE_HOOKS.update(

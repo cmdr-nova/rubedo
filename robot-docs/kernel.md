@@ -423,7 +423,9 @@ synchronous cell cannot prevent its deadline from firing. A delayed SIGINT does 
 
 At most 16 cells run concurrently. Running captures are protected from eviction; completed output rolls out
 under the existing 16-capture limit. `await cells.cancel(id)` requests cancellation and
-suppresses that cell's wake. Explicit kernel reset/replacement ends its cells;
+suppresses that cell's wake. Jobs outlive the cell that started them, so the
+cancel prints the ones it leaves running, local and remote (plugins register
+`on_cell_jobs`; `api.cell` names the cell a job starts in), services aside. Explicit kernel reset/replacement ends its cells;
 a daemon restart merely reattaches. Internal `cells` count frames, replayed in
 the hello, keep idle reaping and automatic stale-kernel replacement from ending
 a running cell without pretending the cells are process jobs in the public API.
