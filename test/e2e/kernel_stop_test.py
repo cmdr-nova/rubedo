@@ -13,6 +13,9 @@ class KernelStopTests(unittest.TestCase):
     def test_runtime_serves_reads_and_other_boots_while_stopping(self):
         def prepare(app):
             app.daemon.env["ALBEDO_INSPECT"] = "1"
+            # This test requires its just-booted idle kernels to remain loaded;
+            # budget eviction is a separate behavior, not a stop-ordering failure.
+            app.daemon.env["ALBEDO_KERNEL_BUDGET_MB"] = "1024"
 
         def script(request):
             if request["messages"][-1].get("role") == "tool":
