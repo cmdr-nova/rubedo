@@ -1392,6 +1392,14 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                     result, tuple(HANDLES)
                 ):
                     result = await cast(Awaitable[object], result)
+                # A call such as text() can see its job end, and the owner reads
+                # exit_code from the mirror, so the job's state goes ahead of the reply.
+                if isinstance(getattr(base, "capture", None), Capture):
+                    key = next(
+                        (key for key, held in LIVE.items() if held is base), None
+                    )
+                    if key is not None:
+                        send({"type": "mirror", "handle": key, **_mirror_state(base)})
             if isinstance(getattr(result, "capture", None), Capture):
                 state = _mirror_state(result)
     except asyncio.CancelledError as error:

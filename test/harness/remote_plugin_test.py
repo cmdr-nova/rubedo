@@ -469,6 +469,13 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.tail(lines=1).split(), ["2", "b"])
         self.assertEqual((await job.head(lines=1)).split(), ["1", "a"])
 
+    async def test_a_job_read_through_text_knows_how_it_ended(self):
+        rem = await self.connect()
+        self.addCleanup(rem.close)
+        job = rem.run(sys.executable, "-c", "print('out'); raise SystemExit(3)")
+        self.assertEqual(await job.text(check=False), "out\n")
+        self.assertEqual(job.exit_code, 3)
+
     async def test_a_kernel_that_cannot_boot_degrades_with_a_warning(self):
         warning = io.StringIO()
         with contextlib.redirect_stdout(warning):
