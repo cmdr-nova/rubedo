@@ -281,9 +281,9 @@ the OpenAI transport reduces — text deltas, `function_call` items, usage — w
 the body is Perplexity's documented subset: every input item carries its `type`
 (`message`, `function_call_output`, or a replayed output item verbatim), and a
 request carries none of `include`, `parallel_tool_calls`, `prompt_cache_key`, or
-`text`. A session's `max_output_tokens` is sent when it has one; Perplexity
-answers `400` to an `anthropic/*` request that names none, so that family gets
-the model's own published maximum from the catalog instead of a made-up budget.
+`text`. Its `max_output_tokens` is the model's ceiling from the trainer's
+models.dev namespace, as for every provider (models.md, "output ceiling");
+Perplexity answers `400` to an `anthropic/*` request that names none.
 A JSON-schema output format travels as `response_format`, which is the only shape
 Perplexity takes; a bare JSON-object format is refused locally instead of
 silently dropped. Images go as `input_image` parts with data urls. A replayed

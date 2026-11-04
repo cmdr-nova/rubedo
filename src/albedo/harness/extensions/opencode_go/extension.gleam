@@ -3,7 +3,6 @@
 
 import albedo/harness/extension
 import albedo/harness/extensions/claude/stream as claude_stream
-import albedo/harness/extensions/models/extension as models
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/extensions/vertex/stream as vertex_stream
@@ -95,7 +94,6 @@ pub fn stream(
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  let request = with_output_limit(request)
   case wire.route(request.model) {
     wire.ChatRoute -> openai_api.stream(client, request, on_event)
     wire.ResponsesRoute -> {
@@ -114,21 +112,6 @@ pub fn stream(
       use exchange <- result.try(wire.encode_gemini(client, request))
       openai_api.exchange(exchange, vertex_stream.reducer(), on_event)
     }
-  }
-}
-
-/// A turn that sets no output limit gets the model's own ceiling. Each wire
-/// either requires one or applies a default of its own, and that default is
-/// not the model's.
-fn with_output_limit(request: types.Request) -> types.Request {
-  case request.max_output_tokens {
-    Some(_) -> request
-    None ->
-      types.Request(
-        ..request,
-        max_output_tokens: models.lookup_provider(provider_name, request.model)
-          |> option.then(fn(info) { info.max_output_tokens }),
-      )
   }
 }
 

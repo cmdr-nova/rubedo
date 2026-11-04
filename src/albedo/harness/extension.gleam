@@ -287,7 +287,22 @@ pub type Upstream {
     /// provider decides what to cache on its own.
     cache_marks: fn(types.Request) -> List(types.CacheMark),
     images: types.ImageLimits,
+    /// The output limit a request that names none is sent with. A provider
+    /// declares `NoCeiling`, or `ProviderCeiling` when its wire takes none;
+    /// `runtime.upstream` replaces `NoCeiling` with the model's catalogued
+    /// ceiling and fills it into every request.
+    output: OutputCeiling,
   )
+}
+
+pub type OutputCeiling {
+  /// The model's own output ceiling, and the catalogue that gave it.
+  ModelCeiling(tokens: Int, source: String)
+  /// No catalogue gives the model a ceiling: a request without a limit goes
+  /// without one, or fails where the wire requires one.
+  NoCeiling
+  /// The provider refuses an output limit and applies its own.
+  ProviderCeiling
 }
 
 pub type FastMode {

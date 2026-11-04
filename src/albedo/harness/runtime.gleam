@@ -1444,16 +1444,54 @@ pub fn prepare_history_with(
 /// Whether the provider's catalog, or models.dev behind it, says the model
 /// takes no images. A model no catalog describes is given the benefit of the
 /// doubt, as it was before any catalog knew of it.
-fn reads_text_only(
-  enabled: List(extension.Extension),
-  model: String,
-  endpoint: Option(String),
-) -> Bool {
-  case extension.model_info(enabled, model, endpoint) {
+fn reads_text_only(info: Option(extension.ModelInfo)) -> Bool {
+  case info {
     Some(info) ->
       info.input_modalities != []
       && !list.contains(info.input_modalities, "image")
     None -> False
+  }
+}
+
+/// The model's catalogued output ceiling, filled into every request that
+/// names no limit, so no wire falls back to a default that is not the
+/// model's. A ceiling at or above the model's window bounds nothing the
+/// window does not, and a provider that checks prompt plus limit against the
+/// window would refuse it, so it is left to the provider.
+fn with_output_ceiling(
+  upstream: extension.Upstream,
+  info: Option(extension.ModelInfo),
+) -> extension.Upstream {
+  let ceiling = {
+    use info <- option.then(info)
+    use tokens <- option.then(info.max_output_tokens)
+    case option.or(info.max_context_tokens, info.context_tokens) {
+      Some(window) if window <= tokens -> None
+      _ -> Some(#(tokens, catalogued(info)))
+    }
+  }
+  case upstream.output, ceiling {
+    extension.NoCeiling, Some(#(tokens, source)) ->
+      extension.Upstream(
+        ..upstream,
+        output: extension.ModelCeiling(tokens, source),
+        stream: fn(request: types.Request, on_event) {
+          let request = case request.max_output_tokens {
+            None -> types.Request(..request, max_output_tokens: Some(tokens))
+            Some(_) -> request
+          }
+          upstream.stream(request, on_event)
+        },
+      )
+    _, _ -> upstream
+  }
+}
+
+/// Where a catalogued fact came from, as `/context` names it.
+fn catalogued(info: extension.ModelInfo) -> String {
+  case info.provider {
+    "" -> info.source
+    provider -> provider <> " " <> info.source
   }
 }
 
@@ -1672,13 +1710,14 @@ pub fn upstream(
       }
   })
   use upstream <- result.map(extension.upstream(selected, context))
-  let upstream = case
-    reads_text_only(
+  let info =
+    extension.model_info(
       selected,
       model,
       extension.clean_endpoint(upstream.endpoint),
     )
-  {
+  let upstream = with_output_ceiling(upstream, info)
+  let upstream = case reads_text_only(info) {
     True ->
       extension.Upstream(
         ..upstream,
@@ -1702,10 +1741,7 @@ pub fn upstream(
 fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {
   use info <- option.then(info)
   use tokens <- option.map(selection.window(info))
-  let source = case info.provider {
-    "" -> info.source
-    provider -> provider <> " " <> info.source
-  }
+  let source = catalogued(info)
   let raised = selection.raised_window(info)
   let source = case raised == info.context_tokens {
     True -> source

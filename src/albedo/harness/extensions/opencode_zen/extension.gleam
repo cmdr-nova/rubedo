@@ -101,6 +101,7 @@ fn upstream(client: types.Client, free: Bool) -> extension.Upstream {
     fn() { None },
     fn(_) { [] },
     types.any_images,
+    extension.NoCeiling,
   )
 }
 

@@ -9,7 +9,7 @@ import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
 
@@ -18,7 +18,14 @@ const api_key = wire.ApiKey("fixture-key")
 const home = "/nonexistent"
 
 fn request(model: String) -> types.Request {
-  types.Request(model, None, [types.User("hello")], [], None, types.defaults)
+  types.Request(
+    model,
+    None,
+    [types.User("hello")],
+    [],
+    Some(64_000),
+    types.defaults,
+  )
 }
 
 fn parsed(body: string_tree.StringTree) -> dynamic.Dynamic {

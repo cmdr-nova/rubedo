@@ -180,7 +180,7 @@ fn encode_body_for_mode(
 ) -> Result(StringTree, types.Error) {
   use <- bool.guard(
     !valid_model_id(request.model)
-      || option.unwrap(request.max_output_tokens, 8192) <= 0,
+      || option.unwrap(request.max_output_tokens, 1) <= 0,
     Error(types.InvalidRequest("invalid Converse model or output token limit")),
   )
   use _ <- result.try(controls(request))
@@ -211,9 +211,11 @@ fn encode_body_for_mode(
     messages == [],
     Error(types.InvalidRequest("Converse requires messages")),
   )
-  let inference = [
-    #("maxTokens", json.int(option.unwrap(request.max_output_tokens, 8192))),
-  ]
+  // Bedrock's default is the model's maximum.
+  let inference = case request.max_output_tokens {
+    Some(tokens) -> [#("maxTokens", json.int(tokens))]
+    None -> []
+  }
   let inference = case request.options.temperature {
     Some(value) -> [#("temperature", json.float(value)), ..inference]
     None -> inference

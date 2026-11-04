@@ -9,7 +9,7 @@
 %% the first key albedo can see: the active profile's, then any saved one,
 %% then the environment's.
 
--export([access/3, key/1, label/3, limited/4, models/2, listing/2, default_base_url/0]).
+-export([access/3, key/1, label/3, limited/4, models/2, listing/2, serves/2, default_base_url/0]).
 
 -define(STORE, <<"perplexity">>).
 -define(DEFAULT_BASE_URL, <<"https://api.perplexity.ai/v1">>).
@@ -195,6 +195,14 @@ models(Home, Endpoint0) ->
         {ok, Key} -> fetch(Endpoint, Key);
         {error, _} = Error -> Error
     end.
+
+%% Whether `Endpoint` is the Agent API, or a base url a Perplexity profile
+%% names (which is how a test points one at a fake).
+serves(Home, Endpoint0) ->
+    Endpoint = albedo_provider:trimmed(Endpoint0),
+    Endpoint =/= <<>> andalso
+        (lists:member(Endpoint, [?DEFAULT_BASE_URL, resolve_base_url(env("PERPLEXITY_BASE_URL"))])
+         orelse albedo_provider:names_endpoint(albedo_provider:text(Home), ?STORE, Endpoint)).
 
 %% The host cache key for that list: the endpoint and the key it is asked with.
 listing(Home, Endpoint0) ->

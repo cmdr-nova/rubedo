@@ -120,6 +120,7 @@ fn fake_provider() -> extension.Extension {
               account: fn() { None },
               cache_marks: fn(_) { [] },
               images: types.any_images,
+              output: extension.NoCeiling,
             )),
           )
         },

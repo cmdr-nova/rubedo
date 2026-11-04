@@ -113,7 +113,9 @@ fn unattributed(
         extension.ModelInfo(
           ..extension.blank_model(first.0, ""),
           context_tokens: smallest(list.map(models, fn(model) { model.1 })),
-          max_output_tokens: smallest(list.map(models, fn(model) { model.2 })),
+          // The smallest window is the safe one to compact by, but another
+          // provider's smaller output limit would cut this one's answers short.
+          max_output_tokens: agreed(list.map(models, fn(model) { model.2 })),
           input_modalities: shared(list.map(models, fn(model) { model.3 })),
           source: matched,
           efforts: shared(list.map(models, fn(model) { model.4 })),
@@ -138,6 +140,18 @@ fn smallest(values: List(Dynamic)) -> Option(Int) {
       _, None -> smallest
     }
   })
+}
+
+/// The limit every candidate that reports one agrees on.
+fn agreed(values: List(Dynamic)) -> Option(Int) {
+  let known =
+    list.filter_map(values, fn(value) {
+      positive_limit(value) |> option.to_result(Nil)
+    })
+  case list.unique(known) {
+    [limit] -> Some(limit)
+    _ -> None
+  }
 }
 
 // Empty lists mean unknown, so only candidates reporting capabilities constrain

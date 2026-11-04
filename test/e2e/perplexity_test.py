@@ -37,8 +37,8 @@ KEY = "pplx-fixture-key"
 
 AGENT_MODELS = {"data": [{"id": MODEL}, {"id": "perplexity/kimi-k3"}]}
 
-# What models.dev knows about the ids the Agent API lists. albedo keeps lookups
-# there, so this is where the anthropic cap in the tests comes from.
+# What models.dev knows about the ids the Agent API lists, under each trainer's
+# own namespace: this is where the output ceilings in the tests come from.
 MODELS_DEV = {
     "openai": {
         "id": "openai",
@@ -310,9 +310,8 @@ class PerplexityTests(unittest.TestCase):
         body = request["request"]
         self.assertTrue(body["stream"])
         self.assertFalse(body["store"])
-        # A session that named no output cap sends none: Perplexity's own
-        # default applies, as it does for every other provider here.
-        self.assertNotIn("max_output_tokens", body)
+        # The trainer's catalogued ceiling, as every provider here sends it.
+        self.assertEqual(body["max_output_tokens"], 128000)
         self.assertTrue(body["instructions"])
         # Perplexity discriminates its input items by type, and takes none of
         # the OpenAI fields it documents no support for.

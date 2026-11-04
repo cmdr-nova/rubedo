@@ -176,20 +176,24 @@ fn resolve(
   // The list refreshes here, once per resolved session, and not in the rotation
   // pool: a pool reconnect is not a reason to reach the network again.
   catalog.refresh_later(context.home, access.token, access.account_id)
-  rotation.client_upstream(
-    profile_pool_with_fast(
-      context.home,
-      context.session,
-      context.profile,
-      context.fast,
-      openai_api.stream,
-    ),
-    client_for(access, context.session),
-    fn(client, error) {
-      profile_failure(context.home, context.profile, client, error)
-    },
-    account_label,
-  )
+  let upstream =
+    rotation.client_upstream(
+      profile_pool_with_fast(
+        context.home,
+        context.session,
+        context.profile,
+        context.fast,
+        openai_api.stream,
+      ),
+      client_for(access, context.session),
+      fn(client, error) {
+        profile_failure(context.home, context.profile, client, error)
+      },
+      account_label,
+    )
+  // The ChatGPT backend answers `Unsupported parameter: max_output_tokens`
+  // and applies its own ceiling.
+  extension.Upstream(..upstream, output: extension.ProviderCeiling)
 }
 
 /// The ChatGPT account a client speaks for, or a hash of its key.

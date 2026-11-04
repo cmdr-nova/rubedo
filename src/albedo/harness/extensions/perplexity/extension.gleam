@@ -16,6 +16,7 @@ import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/openai_api
 import albedo/openai_api/types
+import gleam/bool
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -29,13 +30,7 @@ pub fn extension() -> extension.Extension {
     "Perplexity Agent API models with an API key, and its Search API as a web search provider",
     ["models"],
     [
-      extension.ModelsPlugin(extension.ModelCatalog(
-        // Every id this provider lists is one models.dev already describes
-        // under whoever trained it, so lookups stay theirs.
-        fn(_, _) { None },
-        list_models,
-        None,
-      )),
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.ModelProviderPlugin(extension.ModelProvider(
         provider_name,
         resolve,
@@ -78,22 +73,26 @@ fn resolve(
   )
 }
 
-/// Perplexity answers `400 validation failed: max_output_tokens is required
-/// when using Anthropic models` to a request that names an `anthropic/*` model
-/// without a cap, so a session that set none gets that model's own published
-/// maximum. Every other model keeps the session's request: the provider's own
-/// default is what albedo asks for everywhere else.
-fn output_cap(request: types.Request) -> types.Request {
-  case request.max_output_tokens, string.split_once(request.model, "/") {
-    None, Ok(#("anthropic", model)) ->
-      models.lookup_provider("anthropic", model)
-      |> option.then(fn(info) { info.max_output_tokens })
-      |> option.map(fn(tokens) {
-        types.Request(..request, max_output_tokens: Some(tokens))
-      })
-      |> option.unwrap(request)
-    _, _ -> request
-  }
+/// Every id the Agent API lists is `trainer/model`, and models.dev describes it
+/// under its trainer, so a Perplexity endpoint answers with the trainer's facts.
+/// Its output ceiling matters: the Agent API refuses an `anthropic/*` request
+/// without `max_output_tokens`.
+fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
+  use url <- option.then(at)
+  use #(trainer, model) <- option.then(
+    string.split_once(id, "/") |> option.from_result,
+  )
+  use found <- option.then(models.lookup_provider(trainer, model))
+  use <- bool.guard(!native_serves(settings.home(), url), None)
+  Some(
+    extension.ModelInfo(
+      ..found,
+      model: id,
+      provider: provider_name,
+      endpoint: Some(url),
+      environment: [],
+    ),
+  )
 }
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
@@ -145,7 +144,7 @@ fn pool_mode(
     },
     same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
     stream: fn(client, request, on_event) {
-      wire.stream_for_mode(client, output_cap(request), fast_enabled, on_event)
+      wire.stream_for_mode(client, request, fast_enabled, on_event)
     },
     reject: fn(_) { Nil },
   )
@@ -235,6 +234,9 @@ fn native_label(home: String, profile: String, key: String) -> String
 
 @external(erlang, "albedo_perplexity", "models")
 fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+
+@external(erlang, "albedo_perplexity", "serves")
+fn native_serves(home: String, endpoint: String) -> Bool
 
 @external(erlang, "albedo_perplexity", "listing")
 fn native_listing(home: String, endpoint: String) -> Result(String, Nil)

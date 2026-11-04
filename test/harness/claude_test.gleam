@@ -2,6 +2,7 @@
 import albedo/daemon/message_content as events
 import albedo/daemon/projection
 import albedo/daemon/transcript
+import albedo/harness/extension
 import albedo/harness/extensions/claude/schema as schemas
 import albedo/harness/extensions/claude/stream
 import albedo/harness/extensions/claude/wire
@@ -108,7 +109,7 @@ pub fn claude_tool_schemas_flatten_only_top_level_combiners_test() -> Result(
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok([tool]) =
     decode.run(value, decode.at(["tools"], decode.list(decode.dynamic)))
@@ -322,7 +323,7 @@ pub fn claude_schema_preserves_metadata_and_merge_precedence_in_requests_test() 
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok([tool]) =
     decode.run(value, decode.at(["tools"], decode.list(decode.dynamic)))
@@ -441,7 +442,7 @@ pub fn claude_stream_preserves_tool_calls_and_replay_test() -> Nil {
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok(names) =
     decode.run(
@@ -464,7 +465,8 @@ pub fn claude_refusal_details_and_text_reach_failure_message_test() -> Nil {
       "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\",\"category\":\"policy\",\"explanation\":\"private credentials\"}}}",
       "{\"type\":\"message_stop\"}",
     ])
-  let failure = loop.stopped_message(turn.finish, turn.output)
+  let failure =
+    loop.stopped_message(turn.finish, turn.output, extension.NoCeiling)
   assert string.contains(failure, "refusal (policy): private credentials")
   assert string.contains(failure, "I can’t help with that request.")
 }
@@ -496,7 +498,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let block = fn(name) {
     decode.at(
@@ -546,7 +548,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: switched, ..)) =
-    wire.encode(no_files_home, subscription, changed)
+    wire.encode(no_files_home, subscription, limited(changed))
   assert string.contains(sent(switched), "weighing options")
   assert !string.contains(sent(switched), "sig_1")
 }
@@ -574,7 +576,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let sent = sent(body)
   assert !string.contains(sent, "[Reasoning summary]")
   assert string.contains(sent, "first")
@@ -677,7 +679,7 @@ pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
       types.defaults,
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
-    wire.encode(no_files_home, subscription, request)
+    wire.encode(no_files_home, subscription, limited(request))
   let fixture = start(Stream)
   let assert Ok(connection) = transport.open(url(fixture), [], body, 5000)
   let received = await_body(fixture)
@@ -709,7 +711,8 @@ pub fn claude_first_user_surrogates_do_not_crash_the_billing_sample_test() -> Ni
       None,
       types.defaults,
     )
-  let assert Ok(exchange) = wire.encode(no_files_home, subscription, request)
+  let assert Ok(exchange) =
+    wire.encode(no_files_home, subscription, limited(request))
   let text = sent(exchange.body)
   let assert Ok(value) = json.parse(text, decode.dynamic)
   let assert Ok([billing, _]) =
@@ -794,7 +797,7 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
   use auth <- list.each([subscription, wire.ApiKey("sk-ant-test")])
   {
     let assert Ok(openai_api.Exchange(body: body, ..)) =
-      wire.encode(no_files_home, auth, request)
+      wire.encode(no_files_home, auth, limited(request))
     let assert Ok(value) = json.parse(sent(body), decode.dynamic)
     // A request without tools sends no tools field at all.
     let markers = fn(field) {
@@ -884,7 +887,7 @@ pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
       types.defaults,
     )
   let assert Ok(exchange) =
-    wire.encode(no_files_home, wire.ApiKey("sk-ant-test"), request)
+    wire.encode(no_files_home, wire.ApiKey("sk-ant-test"), limited(request))
   let assert Ok("sk-ant-test") = list.key_find(exchange.headers, "x-api-key")
   let assert Error(Nil) = list.key_find(exchange.headers, "authorization")
   let assert Error(Nil) = list.key_find(exchange.headers, "x-app")
@@ -1002,4 +1005,13 @@ pub fn malformed_stream_diagnostics_preserve_types_without_payloads_test() -> Ni
     reducer.feed("{\"type\":\"secret-provider-value")
   assert string.contains(message, "unexpected end of JSON")
   assert !string.contains(message, "secret-provider-value")
+}
+
+/// What `runtime.upstream` hands the wire: a request carrying the model's
+/// catalogued output ceiling.
+fn limited(request: types.Request) -> types.Request {
+  types.Request(
+    ..request,
+    max_output_tokens: option.or(request.max_output_tokens, Some(64_000)),
+  )
 }

@@ -156,11 +156,29 @@ pub type Pin {
   Pinned(prompt: conversation.PinnedPrompt, head: Option(Int))
 }
 
+/// Why a turn ended without finishing, with what it said first. A turn
+/// names no output limit of its own, so a `LengthLimit` says which one
+/// `ceiling` sent and where it came from.
 pub fn stopped_message(
   finish: types.Finish,
   output: List(types.ReplayItem),
+  ceiling: extension.OutputCeiling,
 ) -> String {
   let failure = "model stopped: " <> string.inspect(finish)
+  let failure = case finish, ceiling {
+    types.LengthLimit, extension.ModelCeiling(tokens, source) ->
+      failure
+      <> " at the "
+      <> int.to_string(tokens)
+      <> "-token output limit albedo sent, the model's ceiling from "
+      <> source
+    types.LengthLimit, extension.NoCeiling ->
+      failure
+      <> " at the provider's own output limit: no model catalogue gives this model a ceiling, so albedo sent none"
+    types.LengthLimit, extension.ProviderCeiling ->
+      failure <> " at the provider's own output limit; this provider takes none"
+    _, _ -> failure
+  }
   let response =
     output
     |> list.map(message_content.output_text)
@@ -372,7 +390,8 @@ fn converse(
             }
           }
         }
-        _ -> Error(stopped_message(turn.finish, turn.output))
+        _ ->
+          Error(stopped_message(turn.finish, turn.output, state.upstream.output))
       }
     calls -> {
       use ran <- result.try(

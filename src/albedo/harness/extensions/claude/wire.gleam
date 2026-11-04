@@ -102,6 +102,10 @@ pub fn encode_for_mode(
       "Claude Fast mode requires a documented exact model id and Console API key",
     )),
   )
+  use max_tokens <- result.try(types.required_output_limit(
+    request,
+    "Anthropic Messages",
+  ))
   let files = Files(home, owner(auth))
   use history <- result.try(
     list.try_fold(
@@ -173,10 +177,7 @@ pub fn encode_for_mode(
       [
         #("model", json.string(request.model)),
         #("messages", json.preprocessed_array(messages)),
-        #(
-          "max_tokens",
-          json.int(option.unwrap(request.max_output_tokens, 8192)),
-        ),
+        #("max_tokens", json.int(max_tokens)),
         #("stream", json.bool(True)),
       ],
       metadata,
@@ -298,8 +299,8 @@ pub fn encode_for_mode(
       ["extended-cache-ttl-2025-04-11"],
     ])
   use <- bool.guard(
-    request.model == "" || request.max_output_tokens == Some(0),
-    Error(types.InvalidRequest("invalid Claude model or output token limit")),
+    request.model == "",
+    Error(types.InvalidRequest("invalid Claude model")),
   )
   Ok(openai_api.Exchange(
     "https://api.anthropic.com/v1/messages",

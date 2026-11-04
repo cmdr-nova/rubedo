@@ -148,6 +148,7 @@ fn resolve(
         "converse" -> types.ImageLimits(8000, Some(20))
         _ -> types.anthropic_images
       },
+      extension.NoCeiling,
     ))
   })
 }

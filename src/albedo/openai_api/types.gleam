@@ -245,6 +245,26 @@ pub type Request {
   )
 }
 
+/// The output limit a wire that requires one sends: the request's own, which
+/// `runtime.upstream` fills from the model's catalogued ceiling. Without one no
+/// catalogue knew the ceiling, and no number stands in for the model's.
+pub fn required_output_limit(
+  request: Request,
+  wire: String,
+) -> Result(Int, Error) {
+  case request.max_output_tokens {
+    Some(tokens) if tokens > 0 -> Ok(tokens)
+    Some(_) -> Error(InvalidRequest("max_output_tokens must be positive"))
+    None ->
+      Error(InvalidRequest(
+        wire
+        <> " requires an output limit, and no model catalogue gives "
+        <> request.model
+        <> " one; run /reload models, or pick a model the catalogue lists",
+      ))
+  }
+}
+
 /// Generation controls a caller may set; `None` and `[]` keep the provider's
 /// default. A provider applies the ones its wire can express.
 pub type Options {
