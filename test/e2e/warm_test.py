@@ -34,6 +34,11 @@ from harness import (
 )
 
 
+# A warm ping repeats the turn's request with this output limit; turns now carry
+# the model's own ceiling, so the limit itself tells a ping from a turn.
+PING_TOKENS = 16
+
+
 def milliseconds(timestamp):
     return round(
         datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp() * 1000
@@ -182,7 +187,9 @@ class WarmTest(unittest.TestCase):
 
     def pings(self, session_requests):
         return [
-            request for request in session_requests if "max_output_tokens" in request
+            request
+            for request in session_requests
+            if request.get("max_output_tokens") == PING_TOKENS
         ]
 
     def rows(self, session):
@@ -290,7 +297,7 @@ job.id"""
         return [
             request
             for request in self.requests(fragment)
-            if "max_output_tokens" not in request
+            if request.get("max_output_tokens") != PING_TOKENS
         ]
 
     def assert_no_pings(self, parent, child):
@@ -341,7 +348,7 @@ job.id"""
         for ping in pings:
             # A ping is the turn's request as sent, with only the output
             # budget lowered — the Responses protocol's minimum.
-            self.assertEqual(ping, {**turn, "max_output_tokens": 16})
+            self.assertEqual(ping, {**turn, "max_output_tokens": PING_TOKENS})
 
         # The request rows carry the same prefix identity and cache marks as
         # the turn they repeat, and never a transcript row of their own. A
@@ -407,7 +414,7 @@ job.id"""
 
         first = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
         turn = self.requests("/parent/")[0]
-        self.assertEqual(first[0], {**turn, "max_output_tokens": 16})
+        self.assertEqual(first[0], {**turn, "max_output_tokens": PING_TOKENS})
 
         # A real submit while warming gets through and is answered normally.
         self.app.prompt(parent, "real work now").close()
@@ -433,14 +440,15 @@ job.id"""
         turns = self.turns("/parent/")
         for ping in self.pings(self.requests("/parent/")):
             self.assertIn(
-                ping, [{**repeated, "max_output_tokens": 16} for repeated in turns]
+                ping,
+                [{**repeated, "max_output_tokens": PING_TOKENS} for repeated in turns],
             )
 
     def assert_warm_until_the_job_ends(self, remote):
         parent, gate = self.job(service=False, remote=remote)
         pings = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
         turn = self.turns("/parent/")[-1]
-        self.assertEqual(pings[0], {**turn, "max_output_tokens": 16})
+        self.assertEqual(pings[0], {**turn, "max_output_tokens": PING_TOKENS})
 
         # The job's end wakes the parent with an ordinary turn, and warming
         # ends with the work that kept it up.
@@ -490,7 +498,7 @@ job.id"""
         # and its report the parent.
         pings = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
         turns = self.turns("/parent/")
-        self.assertEqual(pings[0], {**turns[-1], "max_output_tokens": 16})
+        self.assertEqual(pings[0], {**turns[-1], "max_output_tokens": PING_TOKENS})
 
         # The build's end wakes the scout, and warming ends with the work that
         # kept it up.
@@ -534,7 +542,7 @@ job.id"""
         # The warmer's call lived in memory only; the restarted session
         # rebuilds it from the transcript, exactly as the turn sent it.
         ping = wait_for(pings)[0]
-        self.assertEqual(ping, {**turn, "max_output_tokens": 16})
+        self.assertEqual(ping, {**turn, "max_output_tokens": PING_TOKENS})
         # The provider answers before the ping's request row is written.
         rows = wait_for(
             lambda: (rows := self.rows(parent))[-1]["kind"] == "background" and rows
@@ -596,7 +604,7 @@ job.id"""
     def test_a_restart_keeps_warming_a_parent_waiting_on_its_child(self):
         parent, child, turn, pings = self.restarted_pings("child")
         # The restart resumes the scout mid-turn, and its parent with it.
-        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": 16})
+        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": PING_TOKENS})
         self.gate.set()
         self.app.idle(child)
         self.app.idle(parent)
@@ -607,7 +615,7 @@ job.id"""
         parent, gate, turn, pings = self.restarted_pings("child job")
         # The scout's kernel comes back running its build, which brings back
         # the parent waiting on its report.
-        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": 16})
+        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": PING_TOKENS})
         self.build_finished(gate)
         self.app.idle(parent)
 
