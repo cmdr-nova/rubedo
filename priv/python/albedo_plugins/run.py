@@ -301,6 +301,37 @@ class JobFailed(RuntimeError):
         super().__init__(f"{head}. Its last lines:\n{last}" if last.strip() else head)
 
 
+class PendingText:
+    """`job.text()` before it is awaited. `await` binds to everything after
+    it, so `await job.text()[-2000:]` slices this object, not the text; each
+    slice is kept and applied once the text arrives."""
+
+    __slots__ = ("_read", "_keys")
+
+    def __init__(
+        self,
+        read: Callable[[], Coroutine[object, object, Text]],
+        keys: tuple[int | slice, ...] = (),
+    ) -> None:
+        self._read = read
+        self._keys = keys
+
+    def __getitem__(self, key: int | slice) -> PendingText:
+        return PendingText(self._read, (*self._keys, key))
+
+    def __await__(self) -> Generator[object, None, Text]:
+        return self._text().__await__()
+
+    async def _text(self) -> Text:
+        text = await self._read()
+        for key in self._keys:
+            text = Text(text[key])
+        return text
+
+    def __repr__(self) -> str:
+        return "<job output not read yet: await job.text()>"
+
+
 class Job(JobOutput):
     """One background program and the process group it owns."""
 
@@ -526,11 +557,15 @@ class Job(JobOutput):
             self._read = True
         return self.exit_code
 
-    async def text(self, check: bool = True) -> Text:
+    def text(self, check: bool = True) -> PendingText:
         """Wait for the job and return its whole output as plain text: escape
         codes dropped, a redrawn line at its last draw. A job that exits
         nonzero or times out raises JobFailed with its last lines, unless
-        check=False."""
+        check=False. A slice taken before the await applies to the text, so
+        `await job.text()[-2000:]` is its last 2000 characters."""
+        return PendingText(lambda: self._text(check))
+
+    async def _text(self, check: bool) -> Text:
         await self
         output = plain(self.read())
         if check and (self.exit_code != 0 or self.timed_out):

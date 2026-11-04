@@ -189,7 +189,11 @@ class PythonToolsTests(unittest.TestCase):
             "except RuntimeError as error:\n"
             "    print(type(error).__name__, repr(str(error).splitlines()[0]))\n"
             "    print(repr(error.output))\n"
-            "print(repr(await run(sys.executable, '-c', program, '3').text(check=False)))"
+            "print(repr(await run(sys.executable, '-c', program, '3').text(check=False)))\n"
+            # `await` takes the slice with it; the slice applies to the text.
+            "print(repr(await run(sys.executable, '-c', program, '0').text()[-5:]))\n"
+            "job = run(sys.executable, '-c', program, '3')\n"
+            "print(repr(await parallel(job.text(check=False)[:5])))"
         )
         lines = output.splitlines()
         self.assertEqual(lines[0], repr("green\n100%\n"))
@@ -197,6 +201,8 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn("exited 3", lines[1])
         self.assertEqual(lines[2], repr("green\n100%\n"))
         self.assertEqual(lines[3], repr("green\n100%\n"))
+        self.assertEqual(lines[4], repr("100%\n"))
+        self.assertEqual(lines[5], repr(["green"]))
 
     def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
         server = (
