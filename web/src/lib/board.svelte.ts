@@ -78,6 +78,8 @@ export type PtyWindow = Of<'pty', { terminalId: string; sessionId?: string; cwd?
  * types again, with `earlier` of the turns before it.
  */
 export type TraceWindow = Of<'trace', { sessionId: string; from: number; earlier?: number; parent?: string; zoom?: number }>;
+/** The installed extensions and this session's saved choices. */
+export type ExtensionsWindow = Of<'extensions', { sessionId: string; parent?: string; zoom?: number }>;
 /** The agents of the family whose root is `sessionId`, as a tree. */
 export type AgentsWindow = Of<'agents', { sessionId: string; parent?: string; fit?: { width: number; height: number }; zoom?: number }>;
 /**
@@ -109,7 +111,7 @@ export type Target =
  * its own button.
  */
 export type NoteWindow = Of<'note', { text: string; target?: Target; sent?: boolean; alone?: boolean; zoom?: number }>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ExtensionsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow;
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
 export type Place = 'canvas' | 'float' | 'tab' | 'group' | 'tile';
@@ -610,6 +612,10 @@ export class Board {
    */
   openSession(sessionId: string, parent?: string) {
     this.#open({ id: `session:${sessionId}`, type: 'session', data: parent ? { sessionId, parent } : { sessionId } });
+  }
+
+  openExtensions(sessionId: string, parent?: string) {
+    this.#open({ id: `extensions:${sessionId}`, type: 'extensions', data: { sessionId, parent } }, 820);
   }
 
   /** Opens the tree of a family's agents beside the window it was asked from. */

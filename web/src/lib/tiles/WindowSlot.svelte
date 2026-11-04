@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mount, untrack, type Component } from 'svelte';
   import { windowData, type Board, type Window, type WindowType } from '../board.svelte';
+  import ExtensionsNode from '../nodes/ExtensionsNode.svelte';
   import AgentsNode from '../nodes/AgentsNode.svelte';
   import ArtifactNode from '../nodes/ArtifactNode.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
@@ -27,6 +28,7 @@
     command: ShellCommandNode,
     trace: TraceNode,
     agents: AgentsNode,
+    extensions: ExtensionsNode,
     artifact: ArtifactNode,
     chip: ChipNode,
     note: NoteNode,

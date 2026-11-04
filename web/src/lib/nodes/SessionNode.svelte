@@ -81,9 +81,12 @@
   {/if}
 {/snippet}
 {#snippet bar()}{@render chips(false)}{/snippet}
+{#snippet menu()}
+  <button class="item" role="menuitem" onclick={() => boards.board?.openExtensions(data.sessionId, id)}>extensions</button>
+{/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}
 
-<WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'} place={session ? place(session.workspace) : undefined} meta={prefs.compactBars ? undefined : bar}>
+<WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'} place={session ? place(session.workspace) : undefined} {menu} meta={prefs.compactBars ? undefined : bar}>
   {#if session || !missing}
     <Chat
       sessionId={data.sessionId}

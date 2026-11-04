@@ -122,6 +122,38 @@ export async function listCompactionStrategies(sessionId: string, signal?: Abort
   return (catalog.discovery?.candidates ?? []).filter((c) => c.extension?.plugins.includes('compaction'));
 }
 
+export interface ExtensionChoices {
+  candidates: CatalogCandidate[];
+  sessionETag: string;
+  globalETag: string;
+}
+
+/** The installed extensions and the validators for the two choice columns. */
+export async function extensionChoices(sessionId: string, signal?: AbortSignal): Promise<ExtensionChoices> {
+  const [configuration, settings] = await Promise.all([
+    fetch(`/api/sessions/${sessionId}?view=configuration`, { signal }),
+    fetch('/api/settings?group=extensions', { signal }),
+  ]);
+  for (const response of [configuration, settings]) if (!response.ok) throw await failure(response);
+  const candidates: CatalogCandidate[] = [];
+  let next: string | null = null;
+  do {
+    const page: components['schemas']['Catalog'] = await get(`/sessions/${sessionId}/catalog?kind=extensions&limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`, signal);
+    if (page.discovery_failure) throw new Error(page.discovery_failure.detail);
+    candidates.push(...(page.discovery?.candidates ?? []));
+    next = page.discovery?.next ?? null;
+  } while (next);
+  return { candidates, sessionETag: configuration.headers.get('etag') ?? '', globalETag: settings.headers.get('etag') ?? '' };
+}
+
+/** Saves against the choices on screen; stale choices are never retried. */
+export function selectExtensions(sessionId: string, scope: 'global' | 'session', choices: Record<string, boolean | null>, etag: string): Promise<unknown> {
+  return request('PATCH', scope === 'global' ? '/settings?group=extensions' : `/sessions/${sessionId}?view=configuration`, {
+    body: scope === 'global' ? { defaults: choices } : { selection: { extensions: choices } },
+    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
+  });
+}
+
 /** The sessions a session started: its child agents, with their own status. */
 export function listChildren(sessionId: string, signal?: AbortSignal): Promise<Session[]> {
   return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);

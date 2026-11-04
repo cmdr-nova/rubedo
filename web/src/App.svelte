@@ -184,6 +184,7 @@
     { category: 'canvas', label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
     { category: 'session', label: 'toggle sidebar', hint: '[', run: () => (railOpen = !railOpen) },
     { category: 'session', label: 'filter', hint: '/', run: () => focusFilter() },
+    { category: 'session', label: 'extensions', run: openExtensions },
     { category: 'session', label: 'refresh', hint: 'R', run: () => sessions.refresh() },
     { category: 'settings', label: 'open', hint: shortcut(','), run: () => (settingsOpen = true) },
     { category: 'theme', label: 'follow the system', run: () => (prefs.theme = 'system') },
@@ -245,6 +246,14 @@
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
     const actions = rank([...offered, ...jump, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
     return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
+  }
+
+  function openExtensions() {
+    const board = boards.board;
+    const parent = board?.selected;
+    const session = parent && board?.sessionOf(parent);
+    if (session) board?.openExtensions(session, parent);
+    else say('select a session first');
   }
 
   /** The palette's search: everything, or after `>` only commands, after `@` only sessions, as in VS Code's quick open. */

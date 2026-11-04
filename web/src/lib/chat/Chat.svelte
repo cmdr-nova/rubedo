@@ -77,6 +77,8 @@
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
+  import ExtensionsView from '../views/ExtensionsView.svelte';
+  import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { catalogue, invoke, type Command } from '../commands';
@@ -113,6 +115,22 @@
     /** The phone's way back to its session list, from the chat's header. */
     onback?: () => void;
   } = $props();
+
+  let extensionsBack = $state<HTMLButtonElement>();
+  let extensionsOpen = $state(false);
+  $effect(() => {
+    if (extensionsOpen) extensionsBack?.focus({ preventScroll: true });
+  });
+  let sessionMenu = $state(false);
+  function openExtensions() {
+    history.pushState({ ...history.state, sheet: 'extensions' }, '');
+    extensionsOpen = true;
+    sessionMenu = false;
+  }
+  function closeExtensions() {
+    if (history.state?.sheet === 'extensions') history.back();
+    else extensionsOpen = false;
+  }
 
   /** The phone's diff client, open as a sheet over the chat. */
   let shown = $state<{ at: string; turnId: string; from: number; scope: Scope; jump?: { path: string; at: number } } | null>(null);
@@ -156,6 +174,7 @@
     if (!inline) return;
     const back = () => {
       if (history.state?.sheet !== 'changes') shown = null;
+      if (history.state?.sheet !== 'extensions') extensionsOpen = false;
     };
     addEventListener('popstate', back);
     return () => removeEventListener('popstate', back);
@@ -519,7 +538,19 @@
   }
 </script>
 
-<div class="chat" class:inline class:full style:--dock={inline ? `${dockHeight}px` : undefined}>
+{#if extensionsOpen}
+  <div class="extensions-page">
+    <header>
+      <button bind:this={extensionsBack} onclick={closeExtensions} aria-label="back to chat">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m10 3-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>back
+      </button>
+      <h1>extensions</h1>
+    </header>
+    <ExtensionsView {sessionId} />
+  </div>
+{/if}
+
+<div class="chat" inert={extensionsOpen} class:inline class:full style:--dock={inline ? `${dockHeight}px` : undefined}>
   {#if inline && !full}
     <header class="bar">
       {#if onback}
@@ -532,6 +563,10 @@
         <ModelPicker {session} down />
         <ContextChip {session} usage={transcript.usage} entries={transcript.entries} down />
       {/if}
+      <MenuButton label="session menu" bind:open={sessionMenu}>
+        {#snippet icon()}<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="3" cy="8" r="1" fill="currentColor" /><circle cx="8" cy="8" r="1" fill="currentColor" /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg>{/snippet}
+        <li><button onclick={openExtensions}>extensions</button></li>
+      </MenuButton>
       <span class="top-tools">
         <ArtifactsButton {sessionId} busy={running} onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
         <SkillsButton {sessionId} busy={running} />
@@ -749,6 +784,38 @@
 {/snippet}
 
 <style>
+  .extensions-page {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  .extensions-page header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px;
+  }
+  .extensions-page h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 550;
+  }
+  .extensions-page header button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
   /* The chat reads a size up from the rest of the canvas; everything in it,
      text and the spacing around it, scales together. */
   .chat {
