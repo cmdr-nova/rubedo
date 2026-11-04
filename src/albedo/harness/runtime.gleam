@@ -1469,6 +1469,11 @@ fn with_output_ceiling(
         ..upstream,
         output: extension.ModelCeiling(tokens, window, catalogued(info)),
         stream: fn(request: types.Request, on_event) {
+          let options =
+            types.Options(
+              ..request.options,
+              output_room: extension.output_room(window, request),
+            )
           let request = case request.max_output_tokens {
             None ->
               types.Request(
@@ -1476,8 +1481,9 @@ fn with_output_ceiling(
                 max_output_tokens: Some(
                   extension.output_limit(tokens, window, request).tokens,
                 ),
+                options:,
               )
-            Some(_) -> request
+            Some(_) -> types.Request(..request, options:)
           }
           upstream.stream(request, on_event)
         },

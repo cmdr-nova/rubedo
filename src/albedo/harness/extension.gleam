@@ -321,15 +321,17 @@ pub fn output_limit(
   window: Option(Int),
   request: types.Request,
 ) -> OutputLimit {
-  let room = case window {
-    Some(window) ->
-      int.max(window - compaction.request_upper_bound(request), output_floor)
-    None -> tokens
+  case output_room(window, request) {
+    Some(room) if room < tokens -> OutputLimit(room, True)
+    _ -> OutputLimit(tokens, False)
   }
-  case room < tokens {
-    True -> OutputLimit(room, True)
-    False -> OutputLimit(tokens, False)
-  }
+}
+
+/// The output `window` leaves after an upper bound on `request`'s prompt,
+/// never below `output_floor`.
+pub fn output_room(window: Option(Int), request: types.Request) -> Option(Int) {
+  use window <- option.map(window)
+  int.max(window - compaction.request_upper_bound(request), output_floor)
 }
 
 const output_floor = 1024

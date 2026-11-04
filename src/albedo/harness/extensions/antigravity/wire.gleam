@@ -394,6 +394,16 @@ fn inline(image: types.Image) -> Json {
   ])
 }
 
+/// Output tokens a thinking budget leaves for the answer.
+const minimum_answer = 1024
+
+fn within_room(output: Int, room: Option(Int)) -> Int {
+  case room {
+    Some(room) -> int.min(output, room)
+    None -> output
+  }
+}
+
 fn generation(
   model: Model,
   requested: Option(Int),
@@ -417,14 +427,14 @@ fn generation(
         Some(n) -> int.min(n + budget, limit)
         None -> limit
       }
-      let budget = case output <= budget {
-        True -> int.max(0, output - 1024)
-        False -> budget
-      }
+      // The thinking is added to the answer, so the sum must still fit the
+      // room the window leaves, and thinking must leave room for an answer.
+      let output = within_room(output, options.output_room)
+      let budget = int.min(budget, int.max(0, output - minimum_answer))
       #(output, #("thinkingBudget", json.int(budget)))
     }
     catalog.Level -> #(
-      option.unwrap(requested, limit),
+      within_room(option.unwrap(requested, limit), options.output_room),
       #(
         "thinkingLevel",
         json.string(case effort {

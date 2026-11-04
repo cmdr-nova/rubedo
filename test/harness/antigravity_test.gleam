@@ -44,6 +44,18 @@ fn model(id: String) -> catalog.Model {
         None,
         True,
       )
+    // Its output is the request's to set, not the backend's.
+    "claude-room" ->
+      catalog.Model(
+        "claude-sonnet-4-6",
+        "Claude Sonnet 4.6",
+        250_000,
+        64_000,
+        True,
+        catalog.Budget(4096, 8192, 16_384),
+        None,
+        False,
+      )
     _ -> catalog.model("/nonexistent/albedo-home", id, None)
   }
 }
@@ -788,4 +800,35 @@ pub fn disabled_models_are_not_offered_test() -> Nil {
     "{\"displayName\":\"Gemini 4 Argon (Medium)\",\"maxTokens\":1048576,\"maxOutputTokens\":65536,\"supportsImages\":true,\"disabled\":true}"
   assert is_offered("gemini-3.8-flash-high", active) == True
   assert is_offered("gemini-4-argon-medium", disabled) == False
+}
+
+/// The thinking budget goes on top of the answer limit, so once the window
+/// clamps that limit, the sum must stay within the room the window leaves,
+/// and thinking must still leave an answer room.
+pub fn thinking_and_answer_stay_within_the_output_room_test() -> Nil {
+  let sent = fn(room) {
+    let value =
+      body(
+        "claude-room",
+        types.Request(
+          ..openai_api.request(claude, [types.User("hi")]),
+          max_output_tokens: Some(20_000),
+          options: types.Options(..types.defaults, output_room: room),
+        ),
+      )
+    #(
+      at(value, ["request", "generationConfig", "maxOutputTokens"], decode.int),
+      at(
+        value,
+        ["request", "generationConfig", "thinkingConfig", "thinkingBudget"],
+        decode.int,
+      ),
+    )
+  }
+  // Without a known window, thinking goes on top of the answer.
+  assert sent(None) == #(36_384, 16_384)
+  // The room holds the sum; the budget still fits beside an answer.
+  assert sent(Some(20_000)) == #(20_000, 16_384)
+  // Less room: thinking shrinks to leave 1024 tokens for the answer.
+  assert sent(Some(8000)) == #(8000, 6976)
 }

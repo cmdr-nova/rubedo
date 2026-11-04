@@ -286,11 +286,16 @@ pub type Options {
     /// Whether a rate-limited request may wait for room or move to another
     /// account. One racing a cache's expiry gives up at its first limit.
     patient: Bool,
+    /// The most output, thinking included, the model's window leaves after
+    /// this request's prompt, when the catalogue knows the window. A wire that
+    /// adds a thinking budget on top of `max_output_tokens` keeps the sum
+    /// within it.
+    output_room: Option(Int),
   )
 }
 
 pub const defaults =
-  Options(None, None, [], None, None, None, None, None, True, True)
+  Options(None, None, [], None, None, None, None, None, True, True, None)
 
 pub type ToolChoice {
   AnyTool

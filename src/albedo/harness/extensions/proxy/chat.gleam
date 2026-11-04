@@ -313,6 +313,7 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     format,
     True,
     True,
+    None,
   ))
 }
 
