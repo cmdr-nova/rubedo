@@ -342,6 +342,11 @@
   .card.open { border-color: color-mix(in oklab, var(--accent) 40%, var(--selected)); }
   .summary { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'logo title chips caret' 'logo line line line' 'logo warn warn warn'; align-items: center; gap: 2px 10px; padding: 12px 14px; cursor: pointer; border-radius: 10px; }
   .logo { grid-area: logo; align-self: start; padding-top: 1px; }
+  /* Narrow windows: the model and default chips take their own line, so the name never breaks. */
+  @container settings (max-width: 560px) {
+    .summary { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'logo title caret' 'logo chips chips' 'logo line line' 'logo warn warn'; }
+    .chips { flex-wrap: wrap; }
+  }
   .summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .title { grid-area: title; font-weight: 600; } .chips { grid-area: chips; display: flex; gap: 6px; align-items: center; } .caret { grid-area: caret; color: var(--muted); }
   .line { grid-area: line; color: var(--muted); font-size: .92em; } .summary .warn { grid-area: warn; }
