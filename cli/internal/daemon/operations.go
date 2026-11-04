@@ -93,7 +93,7 @@ func NewCreation(fields CreateSessionRequest) (*OperationHandle, error) {
 	var body any
 	switch kind {
 	case "new":
-		request := protocol.NewSessionRequest{Kind: kind, Workspace: fields.Workspace, Name: optionalText(fields.Name), ProviderProfile: optionalText(fields.Provider), Model: optionalText(fields.Model), Effort: optionalText(fields.Effort)}
+		request := protocol.NewSessionRequest{Kind: kind, Workspace: fields.Workspace, Name: optionalText(fields.Name), ProviderProfile: optionalText(fields.Provider), Model: optionalText(fields.Model), Effort: optionalText(fields.Effort), CyberAccess: optionalText(fields.CyberAccess)}
 		if fields.ContextWindow > 0 {
 			request.ContextWindow = &fields.ContextWindow
 		}
@@ -299,6 +299,15 @@ func sameCreationIntent(expected, stored json.RawMessage) bool {
 	for _, key := range optional {
 		if _, ok := left[key]; !ok {
 			left[key] = nil
+		}
+	}
+	// Only new-session intent has daemon-normalized Standard mode.
+	if left["kind"] == "new" {
+		if left["cyber_access"] == nil {
+			delete(left, "cyber_access")
+		}
+		if right["cyber_access"] == nil {
+			delete(right, "cyber_access")
 		}
 	}
 	return reflect.DeepEqual(left, right)

@@ -284,6 +284,11 @@ func (m *ModelPickerModel) refilter(reset bool) {
 			if rank, hits, ok := matchModel(words, c.name, model.ID); ok {
 				group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits}, rank})
 			}
+			if !c.loading && !c.failed && model.CyberStatus == "supported" {
+				if rank, hits, ok := matchFields(words, model.ID, c.name, "Daybreak Blue"); ok {
+					group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits, cyberAccess: "daybreak_blue"}, rank})
+				}
+			}
 		}
 		if len(group) > 0 {
 			slices.SortStableFunc(group, func(a, b scored) int { return b.rank.compare(a.rank) })

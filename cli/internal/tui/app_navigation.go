@@ -56,6 +56,7 @@ func (m *AppModel) openModelPicker() tea.Cmd {
 	}
 	m.ModelPicker.Close()
 	m.ModelPicker = NewModelPickerModel(m.Conn, m.Profiles, m.ActiveSession.Model, m.ActiveSession.Provider, m.ActiveSession.Effort)
+	m.ModelPicker.SessionID, m.ModelPicker.CyberAccess = m.ActiveSession.ID, m.ActiveSession.CyberAccess
 	return m.openScreen(AppStateModelPicker, &m.ModelPicker)
 }
 

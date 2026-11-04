@@ -128,6 +128,33 @@ Codex asks the ChatGPT backend which models it offers each signed-in account: `G
 
 A Codex lookup answers for the ChatGPT endpoint with the backend's own facts: the default window (`context_window`), the maximum a raised cap gives (`max_context_window`, when larger), input kinds, and reasoning efforts, including levels models.dev does not list. Codex advertises `ultra` as a virtual tier that cannot be requested; the catalog excludes it from new responses and existing cached lists. models.dev's `openai` entry fills in what the backend leaves out, such as the output limit. A model the backend does not report falls back to that `openai` entry. `/effort`, session defaults, and model switches use this same selection.
 
+## Daybreak Blue in terminal clients
+
+The existing-session `/model` picker reads `/models` with both the exact
+`provider_profile` and `session`. A supported row adds a separate **Daybreak
+Blue** choice alongside Standard, both carrying the same canonical model ID.
+Unknown status is explained in the highlighted model's details; verified
+ineligibility adds no notice or search alias. Seed/fallback and manually typed
+IDs are Standard-only. Catalog reads justify showing an option, never admission:
+the daemon validates the account/model on selection and before every request.
+
+The chat header, picker's current selection, and CLI session JSON retain saved
+`cyber_access: "daybreak_blue"` even if eligibility cannot now be verified. This
+is saved intent, not a claim of current entitlement. Selecting Standard explicitly
+clears it. The default-model save still saves only model/effort; new sessions
+start Standard.
+
+`albedo --prompt ... [--session ID] --cyber-access=daybreak_blue|standard` and
+`albedo new [workspace] --cyber-access=daybreak_blue|standard` opt in or explicitly
+clear mode. No other values (including Red) are accepted. An existing-session
+access-only selection keeps the canonical model; model plus access is one
+conditional PATCH. No-change prompts and ordinary resume preserve saved mode.
+New Blue creation includes the mode in the immutable creation intent, checked
+against its exact future UUID/account before allocating the session. A lost ACK
+recovers only matching intent, including mode. Unsupported or unknown Blue
+fails closed, never sends an ordinary fallback request. `albedo models` continues
+to print canonical `provider/model` IDs without mode suffixes.
+
 ## choosing a model from the command line
 
 `albedo models` prints `provider/model` for every configured provider, the active provider first and each provider's default model first. `albedo -p <prompt> --model <model>` takes either spelling the agents' `spawn(model=...)` takes: `provider/model`, or a bare id, served by the active provider when it offers it and otherwise by the one provider that does. Only exact ids match; an id no provider lists, or one several list, is refused before a session is created. A new session starts on the model; with `--session`, `PATCH /sessions/{session_id}?view=configuration` with the observed validator switches that session without making the model the default for new sessions, which `/model` does.

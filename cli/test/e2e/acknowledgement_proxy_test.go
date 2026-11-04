@@ -59,8 +59,13 @@ func cutAcknowledgement(t *testing.T, path string, fault acknowledgementFault) *
 
 func mutateAcknowledgement(t *testing.T, path string, fault acknowledgementFault, matches func([]byte) bool, transform func([]byte) ([]byte, error)) *acknowledgementProxy {
 	t.Helper()
-	upstream := conn(t).Snapshot()
-	destination, err := url.Parse(conn(t).BaseURL())
+	return mutateConnectionAcknowledgement(t, conn(t), path, fault, matches, transform)
+}
+
+func mutateConnectionAcknowledgement(t *testing.T, connection *daemon.Connection, path string, fault acknowledgementFault, matches func([]byte) bool, transform func([]byte) ([]byte, error)) *acknowledgementProxy {
+	t.Helper()
+	upstream := connection.Snapshot()
+	destination, err := url.Parse(connection.BaseURL())
 	if err != nil {
 		t.Fatal(err)
 	}

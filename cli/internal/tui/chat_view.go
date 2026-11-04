@@ -240,6 +240,9 @@ func (m ChatModel) header(width int) string {
 		workspace = scpRelative(underHome(workspace, m.hostHome))
 	}
 	model := m.Model
+	if m.CyberAccess == "daybreak_blue" {
+		model += " · Daybreak Blue"
+	}
 	if m.Effort != "" {
 		model += ":" + m.Effort
 	}

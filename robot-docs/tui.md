@@ -2,6 +2,19 @@
 
 the terminal client's screens, how they share one look and one set of keys, and how to see them. the code is `cli/internal/tui`. the daemon owns the data; this page is only about rendering and keys.
 
+## Daybreak Blue model choices
+
+The existing-session `/model` picker scopes account capability reads to its
+captured session ID and profile. A generation invalidates all late reads when
+it closes/reopens; failed and partial reads keep Standard-only seeds. Each
+verified-supported canonical ID has a separate Daybreak Blue row with its own
+row key, effort choice and search alias. Selection sends explicit null Standard
+or `daybreak_blue` atomically with the exact profile/model and observed ETag.
+The daemon owns authorization. Backend refusal leaves the saved model/mode
+unchanged and reports the existing error/uncertainty state. The header and
+current-selection display show saved Blue independently from the current
+catalog. Login's default picker and agent creation are unchanged.
+
 ## what the screens share
 
 every list screen is built from the same four parts. a new list screen composes them and writes no layout of its own.

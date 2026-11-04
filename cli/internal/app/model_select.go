@@ -78,11 +78,22 @@ func chooseModel(listed []providerModels, active, requested string) (modelChoice
 // switchModel moves an idle session to the chosen model without making it the
 // default for new sessions.
 func switchModel(ctx context.Context, conn *daemon.Connection, sessionID string, choice modelChoice, attachmentToken string) error {
+	return switchModelAccess(ctx, conn, sessionID, choice, attachmentToken, nil)
+}
+
+func accessValue(access *string) string {
+	if access == nil {
+		return ""
+	}
+	return *access
+}
+
+func switchModelAccess(ctx context.Context, conn *daemon.Connection, sessionID string, choice modelChoice, attachmentToken string, access *string) error {
 	configuration, err := daemon.GetSessionConfiguration(ctx, conn, sessionID)
 	if err != nil {
 		return err
 	}
-	_, err = daemon.SelectModel(ctx, conn, sessionID, daemon.ModelSelectionRequest{Model: choice.model, Provider: choice.provider, ETag: configuration.ETag, AttachmentToken: attachmentToken})
+	_, err = daemon.SelectModel(ctx, conn, sessionID, daemon.ModelSelectionRequest{Model: choice.model, Provider: choice.provider, ETag: configuration.ETag, AttachmentToken: attachmentToken, CyberAccess: access})
 	return err
 }
 
