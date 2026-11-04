@@ -54,7 +54,9 @@ candidates(Home, Profile) ->
         true -> albedo_key_accounts:resolve(Home, ?STORE, Profile);
         false ->
             Now = erlang:system_time(millisecond),
-            Ordered = selected(saved(Home)) ++ env_accounts(Home, Settings),
+            %% A plain profile takes only a key saved for its own endpoint.
+            Saved = albedo_key_accounts:at(endpoint(Home, Profile, #{}), saved(Home)),
+            Ordered = selected(Saved) ++ env_accounts(Home, Settings),
             Free = [V || V <- Ordered, not albedo_accounts:limited(V, Now)],
             {ok, lists:sublist(Free ++ Ordered, 1)}
     end.
@@ -277,7 +279,7 @@ base64url(Bytes) ->
 %% ---- models -------------------------------------------------------------
 
 %% The chat models with tool calling the endpoint lists for the first key
-%% albedo can see. The host caches the list (albedo_model_lists).
+%% saved for it. The host caches the list (albedo_model_lists).
 models(Home, Endpoint0) ->
     case asked(Home, Endpoint0) of
         {ok, {Endpoint, Key}} -> fetch(Endpoint, Key);
@@ -293,8 +295,10 @@ listing(Home, Endpoint0) ->
 
 asked(Home0, Endpoint0) ->
     Home = text(Home0),
-    case [maps:get(<<"apiKey">>, V) || V <- selected(saved(Home)) ++ env_accounts(Home, #{})] of
-        [Key | _] -> {ok, {base_url(Endpoint0), Key}};
+    Endpoint = base_url(Endpoint0),
+    Saved = albedo_key_accounts:at(Endpoint, saved(Home)),
+    case [maps:get(<<"apiKey">>, V) || V <- selected(Saved) ++ env_accounts(Home, #{})] of
+        [Key | _] -> {ok, {Endpoint, Key}};
         [] -> {error, <<"no Mistral API key">>}
     end.
 

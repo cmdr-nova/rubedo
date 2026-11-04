@@ -18,7 +18,7 @@ Clients save provider profiles and MCP configuration through the [settings API](
 
 The enabled-by-default `openai` extension requires `models`. It handles existing named OpenAI-compatible profiles and both Responses and Chat Completions. The Responses stream decoder accepts servers that leave `output_index` off their events (llama.cpp's llama-server) by placing each event with its `item_id`, and treats a missing `content_index` as 0. Model discovery asks the profile's endpoint for `/models` and falls back to the models.dev cache (see [provider extensions](models.md#provider-extensions)). Older `config.json` profiles without an `extension` field remain OpenAI profiles; newly saved profiles include `"extension": "openai"`.
 
-Key accounts carry their own endpoint, including when an explicit rotation spans endpoints. Compatible API 429s containing `insufficient_quota`, `exceeded your current quota`, `exhausted`, `Arrearage`, `Overdue`, or `billing` record a 15-minute limit; other 429s record 30 seconds. Rotation uses only chosen members. When no other member is usable, a request waits out a brief limit on the same key, retrying after 4, 8, 15 and 30 seconds; [cache-warming](cache-warming.md) pings do not wait. A lasting limit on one plain key fails at once without trying another saved key.
+Key accounts carry their own endpoint, including when an explicit rotation spans endpoints, so only a profile's own pin or list sends it to another host: a plain profile, and a model list asked of an endpoint, use only keys saved for that endpoint or for none. Compatible API 429s containing `insufficient_quota`, `exceeded your current quota`, `exhausted`, `Arrearage`, `Overdue`, or `billing` record a 15-minute limit; other 429s record 30 seconds. Rotation uses only chosen members. When no other member is usable, a request waits out a brief limit on the same key, retrying after 4, 8, 15 and 30 seconds; [cache-warming](cache-warming.md) pings do not wait. A lasting limit on one plain key fails at once without trying another saved key.
 
 Environment accounts have ids such as `env:OPENROUTER_API_KEY`, label `$OPENROUTER_API_KEY`, `kind: "key"`, and `source: "env"`. The cached models.dev provider whose API host matches the endpoint supplies environment variable names. Saved profile references to `env:<VAR>` also advertise that variable at the same store and endpoint, so migrated references remain usable. Unset variables are skipped within rotations; an unset pin fails with the variable's name. No environment value is written to `creds.json`.
 
@@ -293,9 +293,10 @@ output-only items (`search_results` and the other built-in tools' results, which
 nothing albedo asks for produces) are left out rather than sent as input the API
 does not accept.
 
-The picker lists what `{baseUrl}/models` reports, remembered for five minutes per
-endpoint and key so listing every profile does not ask once per row; a changed
-key is asked at once. Model ids are Perplexity's own `vendor/model` slugs
+The picker lists what `{baseUrl}/models` reports, asked with a key saved for that
+endpoint (a profile's own, a key account, then `PERPLEXITY_API_KEY`) and
+remembered for five minutes per endpoint and key so listing every profile does
+not ask once per row; a changed key is asked at once. Model ids are Perplexity's own `vendor/model` slugs
 (`openai/gpt-5.6-sol`, `anthropic/claude-sonnet-5`, `perplexity/kimi-k3`), and
 models.dev still answers what it knows about each id, matched by its trailing
 segment. Perplexity publishes its catalog server-side, so a model it adds reaches
@@ -322,7 +323,8 @@ status check may fail three times in a row before the sign-in gives up, and
 the console's URLs must stay on its origin. Key accounts can be pinned,
 rotated through an explicit list, or shared by several profiles. A profile
 that pins none uses the selected saved account, then the first, then
-`MISTRAL_API_KEY`, skipping one still limited by a `429`; `MISTRAL_BASE_URL` stands in for a profile that names no
+`MISTRAL_API_KEY`, skipping one still limited by a `429` and one saved for
+another endpoint; `MISTRAL_BASE_URL` stands in for a profile that names no
 base url. Profiles use `extension: "mistral"` and
 `protocol: "chat_completions"`.
 

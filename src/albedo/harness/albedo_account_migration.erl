@@ -149,14 +149,22 @@ bind_legacy(Name, Profile, OriginalProfiles, Accounts, Secrets, AlibabaIds) when
     case explicit(Original) of
         true -> Profile;
         false ->
+            %% The old pools reached every key; each keeps only those saved
+            %% for its own endpoint.
             Ids = case Extension of
-                <<"alibaba">> -> AlibabaIds;
+                <<"alibaba">> ->
+                    Here = [account_id(V) || V <- albedo_key_accounts:at(endpoint(Original, Extension),
+                                                      albedo_credentials:values(Accounts, <<"openai">>))],
+                    [Id || Id <- AlibabaIds,
+                           lists:member(Id, Here) orelse string:prefix(Id, <<"env:">>) =/= nomatch];
                 <<"opencode-go">> ->
                     Own = case profile_key(Name, Original, Secrets) of
                         <<>> -> [];
                         _ -> [maps:get(<<"accountId">>, Profile)]
                     end,
-                    Own ++ [account_id(V) || V <- albedo_credentials:values(Accounts, <<"opencode-go">>)]
+                    Here = albedo_key_accounts:at(endpoint(Original, Extension),
+                                                  albedo_credentials:values(Accounts, <<"opencode-go">>)),
+                    Own ++ [account_id(V) || V <- Here]
                         ++ env_ids(["OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"]);
                 _ -> case profile_key(Name, Original, Secrets) of
                     <<>> -> [account_id(V) || V <- albedo_credentials:values(Accounts, store(Extension))];

@@ -158,7 +158,7 @@ class AccountMigrationTest(unittest.TestCase):
                 )
 
     @exclusive
-    def test_alibaba_profiles_keep_the_old_pool_and_account_endpoints(self):
+    def test_alibaba_profiles_keep_the_old_pool_at_their_own_endpoint(self):
         with closing(Provider(lambda _request: text("ok"))) as provider:
             profiles = {
                 "fixture": {
@@ -204,16 +204,16 @@ class AccountMigrationTest(unittest.TestCase):
                     keys["legacy-ali"]["endpoint"], provider.url + "/legacy"
                 )
                 self.assertEqual(keys["legacy-ali"]["limitedUntil"], 456)
-                expected = [
-                    keys[key]["_albedo_account_id"]
-                    for key in ("ali-a", "ali-b", "legacy-ali")
-                ]
-                expected.append("env:ALIBABA_API_KEY")
+                # The legacy key's endpoint is neither profile's, so it joins
+                # no rotation.
                 for name in ("ali-a", "ali-b"):
                     profile = config["providers"][name]
                     self.assertEqual(profile["extension"], "openai")
                     self.assertEqual(profile["protocol"], "chat_completions")
-                    self.assertEqual(profile["accountIds"], expected)
+                    self.assertEqual(
+                        profile["accountIds"],
+                        [keys[name]["_albedo_account_id"], "env:ALIBABA_API_KEY"],
+                    )
                     self.assertNotIn(name, creds["providers"])
                 self.assertEqual(
                     config["providers"]["ali-a"]["baseUrl"], keys["ali-a"]["endpoint"]

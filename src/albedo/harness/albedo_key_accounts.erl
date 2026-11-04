@@ -1,6 +1,6 @@
 -module(albedo_key_accounts).
 %% Key credentials shared by compatible providers. Environment values are never persisted.
--export([env/3, label/1, resolve/3, limited/5, identity/1, providers/0]).
+-export([env/3, label/1, resolve/3, at/2, limited/5, identity/1, providers/0]).
 
 %% The extensions whose API keys are stored as accounts, so one key can be
 %% pinned, rotated, or shared by several profiles. The client keeps its own
@@ -90,6 +90,17 @@ resolve(Home, Store, Profile) ->
             _ -> {error, <<"Provider profile is unavailable; run /login">>}
         end
     end, fun() -> {error, <<"Credential store is busy">>} end).
+
+%% The accounts saved for Endpoint or for no endpoint; an empty Endpoint keeps
+%% them all. Only a profile that names an account may send it elsewhere.
+at(Endpoint, Values) ->
+    case root(Endpoint) of
+        <<>> -> Values;
+        Root -> [V || V <- Values, lists:member(root(maps:get(<<"endpoint">>, V, <<>>)), [<<>>, Root])]
+    end.
+
+root(Url) when is_binary(Url) -> string:trim(Url, trailing, "/");
+root(_) -> <<>>.
 
 limited(Home, Store, Profile, Account, Lasting) ->
     Until = erlang:system_time(millisecond) + case Lasting of true -> 900000; false -> 30000 end,

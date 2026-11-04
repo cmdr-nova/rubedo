@@ -146,7 +146,10 @@ OpenCode Go keeps its former sibling-key/account pool as an explicit list.
 Alibaba profiles become OpenAI profiles on chat completions; their profile keys
 and stored Alibaba keys move into `accounts.openai`, retaining stored endpoints
 and limit marks. Their bindings include the former pool's environment account
-IDs when those variables are set, but never store the environment values.
+IDs when those variables are set, but never store the environment values. Both
+lists keep only the keys saved for the profile's own base url (sign-ins and
+environment accounts have none and stay): a key account owns its routing, so a
+sibling's key in the list sent the profile's turns to the sibling's host.
 
 Later starts do not expand deliberately plain profiles. They still move newly
 hand-written profile keys into key accounts, replacing an old pin or rotation

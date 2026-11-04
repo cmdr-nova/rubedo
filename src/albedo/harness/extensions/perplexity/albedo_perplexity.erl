@@ -55,17 +55,20 @@ access(Home0, Profile0, Session0) ->
 
 %% The first key albedo can see, for the Search API, which has no profile.
 key(Home0) ->
-    case keys(text(Home0)) of
+    key(text(Home0), <<>>).
+
+%% The first key albedo can see for Endpoint, or for any endpoint when it is
+%% empty: a profile's own key there, a key account saved for it, then the
+%% environment's.
+key(Home, Endpoint) ->
+    case unique(profile_keys(Home, Endpoint) ++ saved_keys(Home, Endpoint) ++ [env_key()]) of
         [Key | _] -> {ok, Key};
         [] ->
             {error, <<"Perplexity needs an API key: add one in /login, or set PERPLEXITY_API_KEY">>}
     end.
 
-keys(Home) ->
-    unique(profile_keys(Home) ++ saved_keys(Home) ++ [env_key()]).
-
 %% A profile's own key, the active profile first.
-profile_keys(Home) ->
+profile_keys(Home, Endpoint) ->
     Active = case albedo_credentials:config(Home) of
         {ok, #{<<"active">> := Name}} when is_binary(Name) -> Name;
         _ -> <<>>
@@ -83,16 +86,18 @@ profile_keys(Home) ->
         false -> Profiles
     end,
     [Key || Name <- Ordered,
+            Endpoint =:= <<>> orelse endpoint(Home, Name, #{}) =:= Endpoint,
             <<_, _/binary>> = Key <- [profile_key(Home, Name)]].
 
 profile_key(Home, Profile) ->
     maps:get(<<"apiKey">>, profile_settings(Home, Profile), <<>>).
 
-%% Every saved key account, in stored order.
-saved_keys(Home) ->
+%% Every key account saved for Endpoint, in stored order.
+saved_keys(Home, Endpoint) ->
     case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
         {ok, Data} ->
-            [Key || #{<<"type">> := <<"key">>} = Value <- albedo_credentials:values(Data, ?STORE),
+            [Key || #{<<"type">> := <<"key">>} = Value
+                        <- albedo_key_accounts:at(Endpoint, albedo_credentials:values(Data, ?STORE)),
                     <<_, _/binary>> = Key <- [maps:get(<<"apiKey">>, Value, <<>>)]];
         _ ->
             []
@@ -191,7 +196,7 @@ matching(Home, Profile, Key) ->
 %% (albedo_model_lists).
 models(Home, Endpoint0) ->
     Endpoint = resolve_base_url(Endpoint0),
-    case key(text(Home)) of
+    case key(text(Home), Endpoint) of
         {ok, Key} -> fetch(Endpoint, Key);
         {error, _} = Error -> Error
     end.
@@ -207,7 +212,7 @@ serves(Home, Endpoint0) ->
 %% The host cache key for that list: the endpoint and the key it is asked with.
 listing(Home, Endpoint0) ->
     Endpoint = resolve_base_url(Endpoint0),
-    case key(text(Home)) of
+    case key(text(Home), Endpoint) of
         {ok, Key} -> {ok, <<Endpoint/binary, 0, Key/binary>>};
         {error, _} -> {error, nil}
     end.
