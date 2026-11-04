@@ -46,7 +46,11 @@ pub fn extension() -> extension.Extension {
       extension.ManagedPlugin(fn(db, session, _) {
         let context = case family.get(db, session) {
           Ok(Some(member)) -> doctrine(db, member)
-          _ -> ""
+          _ ->
+            case family.started_by(db, session) {
+              Ok(Some(starter)) -> peer_doctrine(db, session, starter)
+              _ -> ""
+            }
         }
         Ok(
           extension.Managed(
@@ -70,6 +74,18 @@ fn doctrine(db: store.Store, member: family.Member) -> String {
   <> "\", depth "
   <> string.inspect(member.depth)
   <> ". Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). If your turn ends before you send a reply, you will get one reminder, and if the next turn also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
+}
+
+fn peer_doctrine(db: store.Store, session: String, starter: String) -> String {
+  "You are peer agent \""
+  <> family.name_of(db, session)
+  <> "\", started by \""
+  <> family.name_of(db, starter)
+  <> "\" (session "
+  <> starter
+  <> "). Its tasks arrive as <mail kind=\"request\">. When one is done, answer with await mail.submit(\""
+  <> starter
+  <> "\", result) — a short summary, with paths to anything large. If your turn ends before you answer, you will get one reminder, and if the next turn also ends without an answer, your last message is forwarded to it marked unreviewed. Mail from other agents is from peers rather than the user."
 }
 
 /// Keeps a child's turn going when it owes a reply or its parent's verifier

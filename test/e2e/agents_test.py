@@ -1480,6 +1480,19 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         self.assertEqual(task["mail"]["sender_session_id"], parent)
         self.assertEqual(task["content"][0]["text"], "peer task")
+        system = next(
+            json.dumps([m for m in messages if m.get("role") == "system"])
+            for record in self.provider.requests
+            for messages in [record["request"].get("messages", [])]
+            if any(
+                m.get("role") == "user"
+                and 'kind="request"' in str(m.get("content"))
+                and "peer task" in str(m.get("content"))
+                for m in messages
+            )
+        )
+        self.assertIn('You are peer agent \\"peer\\"', system)
+        self.assertIn(f'mail.submit(\\"{parent}\\", result)', system)
         self.execute(
             parent,
             f"await agents.set_role('verification', id={peer['id']!r})",
