@@ -37,9 +37,9 @@
       "BEAM memory each turn leaves after warm-up (leak gate)",
     ],
     [
-      "turn_peak_tree_uss",
+      "turn_peak_daemon_uss",
       "Peak during a turn",
-      "the most a single turn adds while it runs",
+      "the most a single turn adds to the daemon while it runs",
     ],
     [
       "request_bytes_per_turn",
@@ -52,9 +52,14 @@
       "what a client downloads to open the long conversation",
     ],
     [
-      "kernel_rest_uss",
+      "kernel_rest_anon",
       "Python kernel at rest",
-      "an idle kernel's own memory (USS)",
+      "an idle kernel's own anonymous memory (Pss_Anon)",
+    ],
+    [
+      "kernel_forked_anon",
+      "Forked kernel",
+      "a kernel forked from the zygote (Pss_Anon)",
     ],
     [
       "kernel_cell_slope",
@@ -80,6 +85,9 @@
   const NAMES = Object.fromEntries([
     ...TILES.map(([key, name]) => [key, name]),
     ["idle_session_beam", "BEAM memory per idle session"],
+    ["turn_peak_beam_blocks", "BEAM allocator peak during a turn"],
+    ["kernel_start_daemon_uss", "Daemon peak while a kernel starts"],
+    ["kernel_first_anon", "First kernel with its pool"],
     ["retained_turn_tree_uss", "Process memory per turn"],
     ["request_bytes_slope", "Request growth per turn"],
     ["disk_written_boot", "Written at boot"],
@@ -1005,7 +1013,7 @@
     const observation = medianObservation(scenario);
     const peaks = {};
     for (const t of observation.turns ?? []) {
-      const peak = t.peak_tree_uss ?? t.peak_tree_pss;
+      const peak = t.peak_daemon_uss ?? t.peak_tree_uss ?? t.peak_tree_pss;
       if (peak !== undefined) peaks[String(t.turn)] = peak;
     }
     return {

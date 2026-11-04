@@ -243,8 +243,12 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         recording.turn = ordinal
         retained = meter.retained() if measure and meter else None
         start = meter.peaks() if measure and meter else None
+        tracing = measure and meter and os.environ.get("PERF_TRACE_GC")
+        if tracing:
+            meter.probe.call_json("trace_start")
         app.prompt(session, prompt).close()
         app.idle(session, timeout=180)
+        gc_trace = meter.probe.call_json("trace_stop") if tracing else None
         after_wire = recording.proxy.totals()
         delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
         peak = meter.peaks() if measure and meter else None
@@ -261,7 +265,11 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
             item["samples"] = peak["samples"]
             assert start is not None
-            item["peak_breakdown"] = peak_breakdown(peak, retained, start)
+            item["peak_breakdown"] = breakdown = peak_breakdown(peak, retained, start)
+            item["peak_daemon_uss"] = max(0, breakdown["kinds"].get("daemon", 0))
+            item["peak_beam_blocks"] = max(0, breakdown["blocks"])
+            if gc_trace is not None:
+                item["gc_trace"] = gc_trace
         turns.append(item)
 
     with cleanup:
@@ -298,6 +306,8 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             if name == "boot" and meter:
                 meter.backfilled()
             checkpoint("empty", 0)
+            if name in ("chat", "coding", "long") and meter:
+                meter.load_code()
             if name == "boot":
                 app.session()
                 checkpoint("idle", 1)

@@ -44,11 +44,30 @@ kind = "memory"
 ceiling = 16_000
 floor = 12_000
 
-# Largest turn peak over chat, coding and long. 23.8 / 23.1 / 23.4 MB.
-[metrics.turn_peak_tree_uss]
+# The daemon's (beam.smp) largest turn peak over chat, coding and long, the
+# turn that starts coding's kernel left out (kernel_start_daemon_uss). It
+# replaced turn_peak_tree_uss (23.8 / 23.1 / 23.4 MB), which was a cold
+# kernel's start (16.4 MB) plus the daemon's, plus lazy code loading.
+# 1.45 to 1.70 MB over five runs, MAD 94 KB (2b617ac4's tree).
+[metrics.turn_peak_daemon_uss]
 kind = "memory"
-ceiling = 28_000_000
-floor = 2_000_000
+ceiling = 1_900_000
+floor = 300_000
+
+# BEAM allocator high-water over the same turns, from the allocators' own
+# max-since-last-call counters: exact, no sampling, and not moved by carrier
+# reuse as USS is. 5.28 to 5.91 MB, MAD 142 KB.
+[metrics.turn_peak_beam_blocks]
+kind = "memory"
+ceiling = 6_500_000
+floor = 600_000
+
+# The daemon's peak during the turn that starts coding's kernel.
+# 5.59 to 6.25 MB, MAD 127 KB.
+[metrics.kernel_start_daemon_uss]
+kind = "memory"
+ceiling = 7_000_000
+floor = 700_000
 
 # Mean request bytes per long turn; identical in every run (48,704 B).
 [metrics.request_bytes_per_turn]
@@ -68,11 +87,33 @@ kind = "bytes"
 ceiling = 80_000
 floor = 0
 
-# One kernel after its first cell. 16.33 MB in every run.
-[metrics.kernel_rest_uss]
+# Kernel gates count anonymous memory (Pss_Anon): pages a fork still shares
+# with its zygote count once between them, and libpython's text is not
+# private just because no other process maps it (USS read 11 MB for a bare
+# interpreter alone, 4.9 MB beside another). kernel_rest_uss (16.33 MB USS)
+# was retired with this change.
+
+# The session's kernel after its first cell.
+# 16.42 MB in every run.
+[metrics.kernel_rest_anon]
 kind = "memory"
 ceiling = 18_000_000
-floor = 1_000_000
+floor = 500_000
+
+# Every Python process after the first cell: the kernel and any zygote or
+# spares it brought, the whole cost of a daemon's first kernel.
+# 16.42 MB in every run: a cold launch, no zygote.
+[metrics.kernel_first_anon]
+kind = "memory"
+ceiling = 18_000_000
+floor = 500_000
+
+# A kernel forked from the zygote, adopted by pool's second session.
+# 8.66 to 8.68 MB.
+[metrics.kernel_forked_anon]
+kind = "memory"
+ceiling = 9_600_000
+floor = 500_000
 
 # Kernel memory kept per cell over 30 cells after warm-up. 7.8 / 8.0 / 8.1 KB,
 # MAD <= 0.3 KB.

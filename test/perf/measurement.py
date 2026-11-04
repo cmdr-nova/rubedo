@@ -44,6 +44,10 @@ def tree(app, others=False):
             if line.endswith(" kB")
         }
         item["pss"] = sizes.get("Pss:", 0)
+        # Anonymous pages, shared ones divided among their mappers: a fork's
+        # pages still shared with its zygote count once in the pair, and
+        # libpython's text is not private just because nothing else maps it.
+        item["pss_anon"] = sizes.get("Pss_Anon:", 0)
         item["uss"] = sum(
             sizes.get(key, 0)
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
@@ -442,6 +446,9 @@ class Measurement:
 
     def backfilled(self):
         self.writes.backfilled()
+
+    def load_code(self):
+        self.probe.call_json("load_code")
 
     def kernels(self):
         """Held session kernels by session id, and the tree's processes."""

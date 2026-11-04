@@ -1,6 +1,7 @@
 %% Loaded only by the external performance harness through the inspect node.
 -module(albedo_perf_probe).
--export([start/0, snapshot/0, peak/0, stop/0, kernels/0]).
+-export([start/0, snapshot/0, peak/0, stop/0, kernels/0, load_code/0]).
+-export([trace_start/0, trace_stop/0]).
 
 start() ->
     Pid = spawn(fun() -> sampler(empty()) end),
@@ -49,6 +50,50 @@ allocators() ->
       carriers_max => lists:sum([M || {_, M} <- Carriers]),
       blocks => lists:sum([C || {C, _} <- Blocks]),
       blocks_max => lists:sum([M || {_, M} <- Blocks])}.
+
+%% Load every module of the loaded applications, as a daemon that has served
+%% a while has: a test daemon loads code lazily (ALBEDO_PRELOAD=0), which
+%% otherwise lands in its first turn's peak.
+load_code() ->
+    Modules = lists:append([Mods || {App, _, _} <- application:loaded_applications(),
+                                    {ok, Mods} <- [application:get_key(App, modules)]]),
+    _ = code:ensure_modules_loaded(Modules),
+    json:encode(#{modules => length(Modules)}).
+
+%% Diagnostic: every process's largest heap (young + old blocks + heap
+%% fragments, in bytes) and off-heap binary size at the start of any of its
+%% GCs between trace_start and trace_stop, the moments a heap is fullest.
+trace_start() ->
+    Tracer = spawn(fun() -> tracer(#{}) end),
+    true = register(albedo_perf_tracer, Tracer),
+    _ = erlang:trace(processes, true, [garbage_collection, {tracer, Tracer}]),
+    json:encode(#{tracing => true}).
+
+tracer(Seen) ->
+    receive
+        {trace, P, Event, Info} when Event =:= gc_minor_start; Event =:= gc_major_start ->
+            Get = fun(Key) -> proplists:get_value(Key, Info, 0) end,
+            Heap = (Get(heap_block_size) + Get(old_heap_block_size) + Get(mbuf_size))
+                * erlang:system_info(wordsize),
+            Bin = Get(bin_vheap_size) * erlang:system_info(wordsize),
+            {H0, B0, N0, _} = maps:get(P, Seen, {0, 0, 0, undefined}),
+            Label = case maps:get(P, Seen, undefined) of
+                {_, _, _, L} when L =/= undefined -> L;
+                _ -> name(P)
+            end,
+            tracer(Seen#{P => {max(H0, Heap), max(B0, Bin), N0 + 1, Label}});
+        {trace, _, _, _} -> tracer(Seen);
+        {stop, From, Ref} -> From ! {Ref, Seen}
+    end.
+
+trace_stop() ->
+    _ = erlang:trace(processes, false, [garbage_collection]),
+    Ref = make_ref(), albedo_perf_tracer ! {stop, self(), Ref},
+    %% The tracer ends once it answers, which unregisters it.
+    Seen = receive {Ref, S} -> S after 10000 -> error(tracer_timeout) end,
+    Rows = lists:reverse(lists:sort([{H, B, N, L} || {_, {H, B, N, L}} <- maps:to_list(Seen)])),
+    json:encode([#{heap => H, binary => B, gcs => N, name => L}
+                 || {H, B, N, L} <- lists:sublist(Rows, 25)]).
 
 stop() -> albedo_perf_sampler ! stop, json:encode(#{stopped => true}).
 

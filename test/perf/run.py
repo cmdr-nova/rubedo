@@ -178,12 +178,23 @@ def held_kernel(point, session):
     return next(item for item in point["processes"] if item["pid"] == pid)
 
 
-def kernel_uss(run, label, count):
-    point = next(
+def checkpoint_at(run, label, count):
+    return next(
         p for p in run["checkpoints"] if (p["label"], p["count"]) == (label, count)
     )
+
+
+def kernel_uss(run, label, count, field="uss"):
+    point = checkpoint_at(run, label, count)
     session = next(iter(point["kernels"]))
-    return held_kernel(point, session)["uss"]
+    return held_kernel(point, session)[field]
+
+
+def python_anon(run, label, count):
+    """Pss_Anon of every Python process at a checkpoint: the session's kernel
+    and whatever pool (zygote, spares) it came with."""
+    point = checkpoint_at(run, label, count)
+    return sum(p["pss_anon"] for p in point["processes"] if p["kind"] != "daemon")
 
 
 def pool_report(runs):
@@ -274,16 +285,30 @@ def derived(runs):
                     for run in runs["long"]
                 ],
             )
+        # The daemon's own peak over a turn, kernels and jobs left out. Coding's
+        # first turn starts the session's kernel: the daemon's side of that
+        # is kernel_start_daemon_uss, the kernel's own the kernel gates.
+        for metric, field in (
+            ("turn_peak_daemon_uss", "peak_daemon_uss"),
+            ("turn_peak_beam_blocks", "peak_beam_blocks"),
+        ):
+            add(
+                metric,
+                [
+                    max(
+                        turn[field]
+                        for name in ("chat", "coding", "long")
+                        for turn in runs[name][i]["turns"]
+                        if field in turn and (name, turn["turn"]) != ("coding", 1)
+                    )
+                    for i in range(len(runs["long"]))
+                ],
+            )
         add(
-            "turn_peak_tree_uss",
+            "kernel_start_daemon_uss",
             [
-                max(
-                    turn["peak_tree_uss"]
-                    for name in ("chat", "coding", "long")
-                    for turn in runs[name][i]["turns"]
-                    if "peak_tree_uss" in turn
-                )
-                for i in range(len(runs["long"]))
+                next(t for t in run["turns"] if t["turn"] == 1)["peak_daemon_uss"]
+                for run in runs["coding"]
             ],
         )
     if runs["boot"][0]["checkpoints"]:
@@ -358,7 +383,24 @@ def derived(runs):
     )
     add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
     if runs["kernel"][0]["checkpoints"]:
-        add("kernel_rest_uss", [kernel_uss(run, "turn", 1) for run in runs["kernel"]])
+        add(
+            "kernel_rest_anon",
+            [kernel_uss(run, "turn", 1, "pss_anon") for run in runs["kernel"]],
+        )
+        add(
+            "kernel_first_anon",
+            [python_anon(run, "turn", 1) for run in runs["kernel"]],
+        )
+        add(
+            "kernel_forked_anon",
+            [
+                held_kernel(
+                    next(p for p in run["checkpoints"] if p["label"] == "adopted"),
+                    run["pool_sessions"]["second"],
+                )["pss_anon"]
+                for run in runs["pool"]
+            ],
+        )
         add(
             "kernel_cell_slope",
             [
