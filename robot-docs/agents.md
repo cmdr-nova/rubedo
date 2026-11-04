@@ -106,7 +106,7 @@ the Python receipt `delivered` means accepted by an idle recipient, not that a p
 
 ## the orchestrator view
 
-`ctrl+o` or `/agents` in a session shows its whole tree live: running agents pulse with their token rate, mail travels the edges as blocks. tab picks an agent, enter opens it (typing there is you, as the user), text + enter sends to it, `/spawn <name> <task>` starts a child under it.
+`ctrl+o` or `/agents` in a session shows its whole tree live: running agents pulse with their token rate, mail travels the edges as blocks. tab picks an agent, enter opens it (typing there is you, as the user), text + enter sends to it, `/spawn <name> <task>` starts a child under it. Siblings follow [the order of agents](#the-order-of-agents), and closed leaves fold into one `▸ N closed` dot: with the composer empty, enter or → on it shows them (they hang below it), enter or ← folds them again, and an agent inside a fold that becomes selected opens it. `ctrl+f` finds an agent by name, address or model, since typing on the canvas writes to the agent: each key selects the best match, opening the fold of a closed agent it finds and dimming what it does not, ↑↓ or tab steps through the matches, enter stays there and esc goes back.
 
 The selected agent's card shows its status, latest delivered task or message
 from its parent, and latest progress. Request and progress previews are bounded
@@ -130,6 +130,14 @@ The Go adapter decodes known events before delivery. Malformed known events
 fail the stream; unknown event kinds are ignored. The daemon supplies bounded
 tool progress under `tool_progress: 1`. Clients render it without reconstructing
 arguments or guessing Python intent. For Python cells, progress carries a derived title (from the leading # title comment or first code line, up to 160 scalars) as soon as the first line completes, so long cells retain their label even after the streaming code preview scrolls past its 512-codepoint window. Settled tool history entries and stream tool events also carry this derived title in tool.title (derived in bounded O(1) time from the first 512 scalars of arguments, up to 160 scalars), so clients no longer derive titles or need full arguments when payloads exceed stream limits; if reaching the first code or comment line takes more than 512 scalars, title is null and clients fall back to line 1.
+
+## the order of agents
+
+Both clients order an agent's siblings by one rule: the web client's agents menu and tree (`web/src/lib/agentTree.ts`, `agentRank`, `ranksOf`) and the TUI's orchestrator view (`cli/internal/tui/agents_order.go`, `rankOf`, `rankChildren`). Working agents come first, then idle ones, then closed ones; within each, the latest turn first (`activity_at`, which moves when a turn starts or ends, not while it runs); among equals, oldest first by `created_at`, then by id, never by name. A branch ranks by the lowest rank in it, so an idle parent with a working agent below it comes up with that agent.
+
+Two or more closed leaf agents (closed, with no agents below them) under one parent fold into one `▸ N closed agents` node, newest turn first inside it; a single closed leaf shows as itself. A fold opens on demand. `web/scripts/agent-order.test.mjs` and `cli/internal/tui/agents_order_test.go` pin the same cases.
+
+Rows hold still under the reader: an agent keeps the rank it had while the web menu is open or a tree card is hovered, and in the TUI for 3 s after the selection moves (`agentsHold`, renewed by each key) and while its search is open. An agent that joins meanwhile takes its own rank. The TUI's selection follows the agent, not the position, so a reorder never moves it to another agent.
 
 ## Stream overflow and refresh
 

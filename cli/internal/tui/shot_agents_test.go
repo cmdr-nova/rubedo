@@ -24,6 +24,61 @@ func agentsShotModel(width, height int) AgentsViewModel {
 	return m
 }
 
+// agentsFamilyShot is a family with working, idle and closed agents: four
+// closed leaves under lead and two under coder fold, then keys are pressed.
+func agentsFamilyShot(selected string, keys ...tea.KeyPressMsg) func(width, height int) string {
+	return func(width, height int) string {
+		m := NewAgentsViewModel(nil, "lead")
+		m.Gen = 1
+		m.streamReady = true
+		m.SetSize(width, height)
+		at := func(minute int) *int64 {
+			ms := int64(1_792_000_000_000 + minute*60_000)
+			return &ms
+		}
+		node := func(id, parent string, minute int, running, closed bool) daemon.AgentNode {
+			n := daemon.AgentNode{Session: daemon.Session{ID: id, Model: "gpt-5.6-luna", CreatedAt: at(minute), ActivityAt: at(minute + 5)}, Name: id, Depth: 1, Running: running, Closed: closed}
+			switch parent {
+			case "":
+				n.Depth = 0
+			case "coder":
+				n.Depth = 2
+			}
+			if parent != "" {
+				n.Parent = &parent
+			}
+			return n
+		}
+		m, _ = m.Update(agentsSnapshotMsg{Gen: 1, Root: "lead", Nodes: []daemon.AgentNode{
+			node("lead", "", 0, true, false),
+			node("scout", "lead", 1, false, false),
+			node("coder", "lead", 2, true, false),
+			node("review", "lead", 3, false, false),
+			node("audit", "lead", 4, false, true),
+			node("bench", "lead", 5, false, true),
+			node("docs", "lead", 6, false, true),
+			node("lint", "lead", 7, false, true),
+			node("tests", "coder", 8, true, false),
+			node("fixture", "coder", 9, false, true),
+			node("probe", "coder", 10, false, true),
+		}})
+		m.selected = selected
+		for _, key := range keys {
+			m, _ = m.Update(key)
+		}
+		return m.View()
+	}
+}
+
+// findKeys opens the find and types text.
+func findKeys(text string) []tea.KeyPressMsg {
+	keys := []tea.KeyPressMsg{{Code: 'f', Mod: tea.ModCtrl}}
+	for _, r := range text {
+		keys = append(keys, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return keys
+}
+
 // agentsDeleteShot opens the delete question on an agent, then presses keys.
 func agentsDeleteShot(id string, keys ...tea.KeyPressMsg) func(width, height int) string {
 	return func(width, height int) string {
@@ -64,6 +119,11 @@ func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	registerShots("agents",
 		shotState{"graph", agentsShot(func(m *AgentsViewModel) { m.selected = "coder" })},
+		shotState{"family-folded", agentsFamilyShot("coder")},
+		shotState{"fold-selected", agentsFamilyShot(agentsFoldPrefix + "lead")},
+		shotState{"fold-expanded", agentsFamilyShot(agentsFoldPrefix+"lead", tea.KeyPressMsg{Code: tea.KeyRight})},
+		shotState{"find-folded", agentsFamilyShot("coder", findKeys("bench")...)},
+		shotState{"find-none", agentsFamilyShot("coder", findKeys("zzz")...)},
 		shotState{"root-selected", agentsShot(func(m *AgentsViewModel) { m.selected = "lead" })},
 		shotState{"no-agents", agentsBare(agentsSnapshotMsg{Gen: 1, Root: "lead", Nodes: []daemon.AgentNode{
 			{Session: daemon.Session{ID: "lead", Title: "lead", Model: "gpt-6-luna"}, Name: "lead"},

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -43,7 +44,8 @@ func (m *AgentsViewModel) paneWidth() int {
 }
 
 // layout places dots by depth, each depth wrapped into rows that fit the
-// pane, parents before their children so a family stays together.
+// pane, parents before their children so a family stays together. Siblings
+// go in agentRank order, and a parent's closed leaves fold into one dot.
 func (m *AgentsViewModel) layout() {
 	// The app sizes every screen, including this one before it first opens.
 	if m.nodes == nil {
@@ -51,34 +53,51 @@ func (m *AgentsViewModel) layout() {
 	}
 	you := m.node(agentsYou, agentsYou)
 	you.x, you.y = 2, 2
-	children := map[string][]string{}
-	var roots, peers []string
+	// Roots and peers sit apart under keys no agent id takes.
+	const rootsKey, peersKey = "", "\x00peers"
+	children := map[string][]*agentNode{}
 	for id, n := range m.nodes {
+		n.fold = ""
 		switch {
 		case id == agentsYou:
 		case n.peer:
-			peers = append(peers, id)
+			children[peersKey] = append(children[peersKey], n)
 		case n.parent == "" || m.nodes[n.parent] == nil:
-			roots = append(roots, id)
+			children[rootsKey] = append(children[rootsKey], n)
 		default:
-			children[n.parent] = append(children[n.parent], id)
+			children[n.parent] = append(children[n.parent], n)
 		}
 	}
-	for _, list := range children {
-		slices.Sort(list)
-	}
-	slices.Sort(roots)
-	slices.Sort(peers)
-	levels := [][]string{append(roots, peers...)}
-	for {
+	rankChildren(children, m.ranks())
+	matches := m.find.matches(m)
+	selectedFold := m.folds[m.selected]
+	m.folds = map[string]*agentFold{}
+	var levels [][]string
+	level := ids(append(children[rootsKey], children[peersKey]...))
+	for len(level) > 0 {
+		levels = append(levels, level)
 		var next []string
-		for _, id := range levels[len(levels)-1] {
-			next = append(next, children[id]...)
+		for _, id := range level {
+			if f := m.folds[id]; f != nil {
+				if f.open {
+					next = append(next, f.members...)
+				}
+				continue
+			}
+			shown, folded := closedLeaves(children[id], children)
+			next = append(next, ids(shown)...)
+			if len(folded) == 0 {
+				continue
+			}
+			f := &agentFold{id: agentsFoldPrefix + id, parent: id, members: ids(folded)}
+			m.folds[f.id] = f
+			if !m.find.active() && slices.Contains(f.members, m.selected) {
+				m.expanded[id] = true
+			}
+			f.open = m.expanded[id] || slices.ContainsFunc(f.members, func(id string) bool { return matches[id] })
+			next = append(next, f.id)
 		}
-		if len(next) == 0 {
-			break
-		}
-		levels = append(levels, next)
+		level = next
 	}
 	width := max(agentsSlotW, m.dagWidth()-4)
 	perRow := max(1, width/agentsSlotW)
@@ -90,17 +109,93 @@ func (m *AgentsViewModel) layout() {
 			used := len(row) * agentsSlotW
 			x := 2 + max(0, (width-used)/2)
 			for i, id := range row {
-				n := m.nodes[id]
-				n.x, n.y = x+i*agentsSlotW, y
+				if f := m.folds[id]; f != nil {
+					f.x, f.y = x+i*agentsSlotW, y
+				} else {
+					n := m.nodes[id]
+					n.x, n.y = x+i*agentsSlotW, y
+				}
 				m.order = append(m.order, id)
 			}
 			y += 3
 		}
 		y += agentsLevelGp
 	}
-	if m.nodes[m.selected] == nil && len(m.order) > 0 {
+	// A folded agent sits on its fold's dot, so mail to it lands there.
+	for _, f := range m.folds {
+		for _, id := range f.members {
+			n := m.nodes[id]
+			n.fold = f.id
+			if !f.open {
+				n.x, n.y = f.x, f.y
+			}
+		}
+	}
+	switch {
+	case m.nodes[m.selected] != nil || m.folds[m.selected] != nil:
+	case selectedFold != nil && m.nodes[selectedFold.parent] != nil:
+		// The fold went (one closed agent is left, or none): stay where it was.
+		m.selected = selectedFold.parent
+		for _, id := range selectedFold.members {
+			if m.nodes[id] != nil {
+				m.selected = id
+				break
+			}
+		}
+	case len(m.order) > 0:
 		m.selected = m.order[0]
 	}
+}
+
+func ids(nodes []*agentNode) []string {
+	out := make([]string, len(nodes))
+	for i, n := range nodes {
+		out[i] = n.id
+	}
+	return out
+}
+
+// ranks is every agent's rank; while the view holds still an agent keeps the
+// rank it had, and one that joined since takes its own.
+func (m *AgentsViewModel) ranks() map[string]agentRank {
+	if !m.holding() {
+		m.held = nil
+	}
+	ranks := make(map[string]agentRank, len(m.nodes))
+	for id, n := range m.nodes {
+		if r, ok := m.held[id]; ok {
+			ranks[id] = r
+		} else {
+			ranks[id] = rankOf(n)
+		}
+	}
+	return ranks
+}
+
+func (m *AgentsViewModel) holding() bool {
+	return m.find.active() || time.Now().Before(m.holdUntil)
+}
+
+// hold keeps the order as it is for agentsHold after the selection moves,
+// so the next key lands where the reader looked; agentsSettleMsg lets it go.
+func (m *AgentsViewModel) hold() tea.Cmd {
+	if m.held == nil || !m.holding() {
+		m.held = m.ranks()
+	}
+	m.holdUntil = time.Now().Add(agentsHold)
+	gen, until := m.Gen, m.holdUntil
+	return tea.Tick(agentsHold, func(time.Time) tea.Msg { return agentsSettleMsg{Gen: gen, Until: until} })
+}
+
+// at is where the dot for id (an agent or a fold) is.
+func (m *AgentsViewModel) at(id string) (x, y int, ok bool) {
+	if f := m.folds[id]; f != nil {
+		return f.x, f.y, true
+	}
+	if n := m.nodes[id]; n != nil {
+		return n.x, n.y, true
+	}
+	return 0, 0, false
 }
 
 // route runs from a to b: down from a, across the row above b, into b. A
@@ -265,6 +360,13 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 	crowded := len(m.nodes) > 24
 	for _, n := range m.nodes {
 		parent := m.nodes[n.parent]
+		if f := m.folds[n.fold]; f != nil {
+			if !f.open {
+				continue
+			}
+			// A shown closed agent hangs from its fold.
+			parent = &agentNode{x: f.x, y: f.y, hue: n.hue}
+		}
 		if parent == nil || n.peer {
 			continue
 		}
@@ -273,6 +375,11 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 			continue
 		}
 		draw(parent, n, heat, false)
+	}
+	for _, f := range m.folds {
+		if parent := m.nodes[f.parent]; parent != nil {
+			draw(parent, &agentNode{x: f.x, y: f.y}, m.heat[edgeKey(f.parent, f.id)], false)
+		}
 	}
 	if root := m.nodes[m.root]; root != nil {
 		draw(m.nodes[agentsYou], root, m.heat[edgeKey(agentsYou, m.root)]+m.heat[edgeKey(m.root, agentsYou)], false)
@@ -305,7 +412,26 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 
 func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 	t, colors := m.clock, agentColors()
+	matches := m.find.matches(m)
+	for _, f := range m.folds {
+		glyph := "▸"
+		if f.open {
+			glyph = "▾"
+		}
+		label := fmt.Sprintf("%d closed", len(f.members))
+		hue := colors.faint
+		c.put(f.x, f.y, glyph, hue)
+		if f.id == m.selected {
+			c.put(f.x-1, f.y, "[", hue)
+			c.put(f.x+2+ansi.StringWidth(label), f.y, "]", hue)
+			hue = colors.hi
+		}
+		c.put(f.x+2, f.y, label, hue)
+	}
 	for id, n := range m.nodes {
+		if f := m.folds[n.fold]; f != nil && !f.open {
+			continue
+		}
 		glyph := "●"
 		var hue rgb
 		switch {
@@ -329,9 +455,13 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 		if n.flash > 0 {
 			hue = hue.mix(colors.hi, n.flash*0.7)
 		}
+		label := n.hue.mix(colors.hi, 0.35)
+		// A search dims the agents it does not find.
+		if matches != nil && !matches[id] && id != agentsYou {
+			label, hue = colors.faint, colors.faint
+		}
 		c.put(n.x, n.y, glyph, hue)
 		name := ansi.Truncate(n.name, agentsSlotW-4, "…")
-		label := n.hue.mix(colors.hi, 0.35)
 		if id == m.selected {
 			label = colors.hi
 			c.put(n.x-1, n.y, "[", n.hue)
@@ -359,7 +489,7 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			bars.WriteRune(agentsBars[max(0, min(7, int(math.Round(v*7))))])
 		}
 		barHue := colors.decor
-		if n.running {
+		if n.running && (matches == nil || matches[id]) {
 			barHue = n.hue
 		}
 		c.put(n.x+2, n.y+1, bars.String(), barHue)

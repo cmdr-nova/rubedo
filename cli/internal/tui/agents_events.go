@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
@@ -41,7 +42,7 @@ func hueFor(id string) rgb {
 }
 
 // apply folds one bus event into the view; true when the tree changed shape.
-func (m *AgentsViewModel) apply(event daemon.AgentEvent) bool {
+func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 	kind := event.Type
 	id := event.Session
 	switch kind {
@@ -52,6 +53,8 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) bool {
 		}
 		n := m.node(id, event.Name)
 		n.parent, n.model, n.depth = parent, event.Model, event.Depth
+		n.createdAt = time.Now().UnixMilli()
+		n.activityAt = n.createdAt
 		n.peer, n.flash = false, 1
 		return true
 	case "gone":
@@ -109,6 +112,14 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) bool {
 	if !ok {
 		return false
 	}
+	// A turn starting or ending, or an agent closing, moves it among its siblings.
+	wasRunning, wasClosed := n.running, n.closed
+	defer func() {
+		if n.running != wasRunning {
+			n.activityAt = time.Now().UnixMilli()
+		}
+		reshaped = reshaped || n.running != wasRunning || n.closed != wasClosed
+	}()
 	switch kind {
 	case "activity":
 		if event.Activity == nil {
