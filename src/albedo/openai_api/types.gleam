@@ -246,8 +246,7 @@ pub type Request {
 }
 
 /// The output limit a wire that requires one sends: the request's own, which
-/// `runtime.upstream` fills from the model's catalogued ceiling. Without one no
-/// catalogue knew the ceiling, and no number stands in for the model's.
+/// `runtime.upstream` fills in, so only a request that bypassed it has none.
 pub fn required_output_limit(
   request: Request,
   wire: String,
@@ -257,10 +256,7 @@ pub fn required_output_limit(
     Some(_) -> Error(InvalidRequest("max_output_tokens must be positive"))
     None ->
       Error(InvalidRequest(
-        request.model
-        <> " has no output limit in the model list (models.dev, or the provider's own), and "
-        <> wire
-        <> " requires one: run /reload models to fetch a list that has it, or pick a model whose entry lists one",
+        request.model <> ": " <> wire <> " requires max_output_tokens",
       ))
   }
 }

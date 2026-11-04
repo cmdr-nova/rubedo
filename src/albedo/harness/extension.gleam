@@ -290,7 +290,8 @@ pub type Upstream {
     /// The output limit a request that names none is sent with. A provider
     /// declares `NoCeiling`, or `ProviderCeiling` when its wire takes none;
     /// `runtime.upstream` replaces `NoCeiling` with the model's catalogued
-    /// ceiling and fills it into every request.
+    /// ceiling, or `FallbackCeiling` without one, and fills it into every
+    /// request.
     output: OutputCeiling,
   )
 }
@@ -299,8 +300,10 @@ pub type OutputCeiling {
   /// The model's own output ceiling, the window it shares with the prompt
   /// when the catalogue knows one, and the catalogue that gave them.
   ModelCeiling(tokens: Int, window: Option(Int), source: String)
-  /// No catalogue gives the model a ceiling: a request without a limit goes
-  /// without one, or fails where the wire requires one.
+  /// No catalogue gives the model a ceiling, so requests get `output_fallback`,
+  /// clamped to the window when the catalogue knows one.
+  FallbackCeiling(window: Option(Int))
+  /// What a provider declares; a request without a limit goes without one.
   NoCeiling
   /// The provider applies its own output limit, so albedo fills none: it
   /// refuses the field (the ChatGPT backend), or routes by it (OpenRouter).
@@ -335,6 +338,10 @@ pub fn output_room(window: Option(Int), request: types.Request) -> Option(Int) {
 }
 
 const output_floor = 1024
+
+/// The output limit for a model no catalogue gives one: the median of
+/// models.dev's output limits (2,119 models, November 2026).
+pub const output_fallback = 65_536
 
 pub type FastMode {
   FastAvailable(mode: String, source: String)

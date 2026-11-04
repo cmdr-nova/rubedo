@@ -168,27 +168,24 @@ pub fn stopped_message(
   let failure = "model stopped: " <> string.inspect(finish)
   let failure = case finish, ceiling {
     types.LengthLimit, extension.ModelCeiling(tokens, window, source) ->
-      case extension.output_limit(tokens, window, request) {
-        extension.OutputLimit(sent, False) ->
-          failure
-          <> " at the "
-          <> int.to_string(sent)
-          <> "-token output limit albedo sent, the model's ceiling from "
-          <> source
-        extension.OutputLimit(sent, True) ->
-          failure
-          <> " at the "
-          <> int.to_string(sent)
-          <> "-token output limit albedo sent, clamped to fit the window: the prompt leaves no more of its "
-          <> int.to_string(option.unwrap(window, 0))
-          <> " tokens; the model's ceiling is "
-          <> int.to_string(tokens)
-          <> " from "
-          <> source
-      }
-    types.LengthLimit, extension.NoCeiling ->
       failure
-      <> " at the provider's own output limit: no model catalogue gives this model a ceiling, so albedo sent none"
+      <> limit_sent(
+        tokens,
+        window,
+        request,
+        "the model's ceiling is " <> int.to_string(tokens) <> " from " <> source,
+      )
+    types.LengthLimit, extension.FallbackCeiling(window) ->
+      failure
+      <> limit_sent(
+        extension.output_fallback,
+        window,
+        request,
+        "no output limit in the model list; albedo's fallback of "
+          <> int.to_string(extension.output_fallback),
+      )
+    types.LengthLimit, extension.NoCeiling ->
+      failure <> " at the provider's own output limit; albedo sent none"
     types.LengthLimit, extension.ProviderCeiling ->
       failure
       <> " at the provider's own output limit; albedo sends this provider none"
@@ -202,6 +199,30 @@ pub fn stopped_message(
   case response {
     "" -> failure
     response -> failure <> "\n\n" <> response
+  }
+}
+
+/// The limit a `LengthLimit` stopped at: `tokens` clamped to the window, then
+/// `origin`, where `tokens` came from.
+fn limit_sent(
+  tokens: Int,
+  window: Option(Int),
+  request: types.Request,
+  origin: String,
+) -> String {
+  case extension.output_limit(tokens, window, request) {
+    extension.OutputLimit(sent, False) ->
+      " at the "
+      <> int.to_string(sent)
+      <> "-token output limit albedo sent; "
+      <> origin
+    extension.OutputLimit(sent, True) ->
+      " at the "
+      <> int.to_string(sent)
+      <> "-token output limit albedo sent, clamped to fit the window: the prompt leaves no more of its "
+      <> int.to_string(option.unwrap(window, 0))
+      <> " tokens; "
+      <> origin
   }
 }
 

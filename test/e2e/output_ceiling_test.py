@@ -1,4 +1,5 @@
-"""Every request carries the model's catalogued output ceiling, or none.
+"""Every request carries the model's catalogued output ceiling, or albedo's
+fallback for a model the catalogue gives none.
 
 Catches a provider whose request falls back to a wire default instead of the
 model's own ceiling: OpenCode Go and GitHub Copilot turns stopped at exactly
@@ -76,6 +77,9 @@ LONG_PROMPT = "word " * 12000
 
 LIMIT_FIELDS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
+# extension.output_fallback: the median of models.dev's output limits.
+FALLBACK = 65536
+
 
 def limits(context, output):
     return {"limit": {"context": context, "output": output}}
@@ -97,6 +101,8 @@ MODELS_DEV = {
             # Ceilings a long prompt leaves no room for.
             "tight-chat": limits(60000, 50000),
             "claude-tight": limits(60000, 50000),
+            # A window but no output limit: the fallback must fit the window.
+            "unlimited-chat": limits(60000, 0),
         },
     },
     "mistral": {
@@ -220,30 +226,46 @@ class OutputCeilingTests(unittest.TestCase):
                 self.assertEqual(body[field], ceiling)
                 self.assertEqual(LIMIT_FIELDS & body.keys(), {field})
 
-    def test_a_model_without_a_usable_ceiling_is_sent_no_limit(self):
+    def test_a_model_without_a_ceiling_is_sent_the_fallback(self):
         app, providers = self.start(
             [
                 ("unknown-chat", "openai", "chat_completions", "unknown-model"),
                 ("unknown-responses", "openai", "responses", "unknown-model"),
+                # Anthropic Messages, which requires a limit.
+                ("messages", "opencode-go", "chat_completions", "claude-uncatalogued"),
             ]
         )
-        for name in providers:
-            self.assertEqual(self.turn(app, name), [])
-        requests = providers["unknown-chat"].requests
-        self.assertEqual(len(requests), 2)
-        for request in requests:
-            self.assertEqual(LIMIT_FIELDS & request["request"].keys(), set())
+        for name, field in (
+            ("unknown-chat", "max_completion_tokens"),
+            ("unknown-responses", "max_output_tokens"),
+            ("messages", "max_tokens"),
+        ):
+            with self.subTest(provider=name):
+                self.assertEqual(self.turn(app, name), [])
+                body = providers[name].requests[-1]["request"]
+                self.assertEqual(body[field], FALLBACK)
+                self.assertEqual(LIMIT_FIELDS & body.keys(), {field})
 
-    def test_a_wire_that_requires_a_limit_names_the_missing_ceiling(self):
+    def test_the_fallback_is_clamped_to_a_known_window(self):
         app, providers = self.start(
-            [("messages", "opencode-go", "chat_completions", "claude-uncatalogued")]
+            [("chat", "openai", "chat_completions", "unlimited-chat")]
         )
-        [failure] = self.turn(app, "messages")
-        self.assertIn("no output limit in the model list", failure)
-        self.assertIn("Anthropic Messages requires one", failure)
-        self.assertIn("claude-uncatalogued", failure)
-        # Nothing reached the provider with a number standing in for it.
-        self.assertEqual(providers["messages"].requests, [])
+        self.assertEqual(self.turn(app, "chat", LONG_PROMPT), [])
+        [request] = providers["chat"].requests
+        sent = request["request"]["max_completion_tokens"]
+        self.assertLessEqual(sent, 60000 - len(LONG_PROMPT) // 3)
+        self.assertGreaterEqual(sent, 1024)
+
+    def test_a_turn_cut_off_at_the_fallback_names_it(self):
+        app, _ = self.start(
+            [("chat", "openai", "chat_completions", "unknown-model")], script=cut_off
+        )
+        failure = self.turn(app, "chat")[0]
+        self.assertIn(f"LengthLimit at the {FALLBACK}-token output limit", failure)
+        self.assertIn(
+            f"no output limit in the model list; albedo's fallback of {FALLBACK}",
+            failure,
+        )
 
     def test_a_turn_cut_off_at_its_limit_names_the_limit_and_its_source(self):
         app, _ = self.start(
