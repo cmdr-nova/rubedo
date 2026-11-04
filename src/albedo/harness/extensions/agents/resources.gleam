@@ -28,13 +28,20 @@ const select =
   FROM sessions s
   LEFT JOIN session_family f ON f.session=s.id"
 
-/// The session `id`, with its kernel when one is recorded.
+/// The session `id` (or named `id`), with its kernel when one is recorded.
 pub fn one(db: store.Store, id: String) -> Result(Owner, String) {
   let kernels = recorded_kernels(db)
   use found <- result.try(store.read(
     db,
-    select <> " WHERE s.id=?",
-    [sqlight.text(id)],
+    select
+      <> " WHERE s.id=? OR f.name=? OR s.name=? OR s.title=? ORDER BY s.id=? DESC, s.activity_seq DESC, s.rowid DESC",
+    [
+      sqlight.text(id),
+      sqlight.text(id),
+      sqlight.text(id),
+      sqlight.text(id),
+      sqlight.text(id),
+    ],
     row_decoder(kernels),
   ))
   list.first(found) |> result.replace_error("no session " <> id)

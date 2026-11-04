@@ -22,7 +22,7 @@ one = await other.messages(7, through=7)      # exactly row 7; limit/offset coun
 hits = await kid.search_messages("error")     # rows by seq, kind and preview
 older = await kid.search_messages("error", before_seq=7)  # also after_seq
 await agents.progress("on turn.gleam now")    # shows in /agents, starts no turn
-mine = await kid.resources()                  # its processes and their totals
+mine = await resources.query(session="self")  # this session's processes and totals
 found = await resources.query("cargo", cwd="~/proj/albedo")   # across sessions
 ```
 
@@ -59,18 +59,19 @@ found = await resources.query("cargo", cwd="~/proj/albedo")   # across sessions
 
 ## resources
 
-`await h.resources()` on any handle (including `agents.self`) answers what that
-session's processes use: `{session, name, cwd, process_count, cpu_percent,
-memory_bytes, rss_bytes, total, processes}`, where each process is `{pid, ppid,
-pgid, session, job_id, name, command, cwd, cpu_percent, rss_bytes,
-memory_bytes, elapsed_seconds}`. `resources.query(query="", process=None,
-cwd=None, session=None)` does the same across every session with a kernel:
-`query` and `process` keep processes whose name or command contains the text
-(case-insensitive), `cwd` those running in that directory or below (a relative
-or remote path matches as a substring), and `session` (`"parent"`, a name, an
-id or a handle) one session. It answers `{sessions, processes, session_count,
-process_count, cpu_percent, memory_bytes, rss_bytes, total}` counting the
-matches; without `session` only sessions with a match are listed.
+`await resources.query(query="", process=None, cwd=None, session=None)` answers
+what sessions' processes use across every session with a kernel: `query` keeps
+processes whose name, command, or owning session name/id contains the text
+(case-insensitive), `process` matches only the process name or command, `cwd`
+keeps those running in that directory or below (a relative or remote path
+matches as a substring), and `session` (`"self"`, `"parent"`, a session name or
+id, or a handle) limits the answer to one session. It answers
+`{sessions, processes, session_count, process_count, cpu_percent, memory_bytes,
+rss_bytes, total}` counting the matches, where each session entry is `{session,
+name, cwd, process_count, cpu_percent, memory_bytes, rss_bytes, total,
+processes}` and each process is `{pid, ppid, pgid, session, job_id, name,
+command, cwd, cpu_percent, rss_bytes, memory_bytes, elapsed_seconds}`. Without
+`session`, only sessions with a match are listed.
 
 The daemon (`harness/extensions/agents/resources.gleam`, host call
 `agents.resources`) only says who owns what: each session's name and workspace

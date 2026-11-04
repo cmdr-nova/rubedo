@@ -204,19 +204,6 @@ class Agent:
             )
         )
 
-    async def resources(self) -> Record:
-        """What this session's processes use: {session, name, cwd,
-        process_count, cpu_percent, memory_bytes, rss_bytes, total, processes},
-        each process {pid, ppid, pgid, session, job_id, name, command, cwd,
-        cpu_percent, rss_bytes, memory_bytes, elapsed_seconds}. Only processes
-        on this machine are seen: its kernel, its run jobs, and what they
-        started."""
-        (owner,) = cast(list, await host("agents.resources", {"to": self.id}))
-        found = await _processes([owner])
-        return nested_record(
-            albedo_resources.session_record(owner, found.get(owner["id"], []))
-        )
-
     async def delete(self) -> None:
         await _act("agents.delete", {"id": self.id})
 
@@ -416,34 +403,37 @@ class Resources:
         cwd: str | None = None,
         session: object = None,
     ) -> Record:
-        """What every session's processes use, with session ids. `query` and
-        `process` keep processes whose name or command contains the text,
-        case-insensitively; `cwd` keeps those running in that directory or
-        below it (a relative or remote path matches as a substring). `session`
-        is "parent", a family name, a session id, or a handle, and limits the
-        answer to that session; without it only sessions with a matching
-        process are listed. Returns {sessions, processes, session_count,
-        process_count, cpu_percent, memory_bytes, rss_bytes, total}; every
-        figure counts the matching processes. Only processes on this machine
-        are seen."""
+        """What every session's processes use, with session ids. `query` keeps
+        processes whose name, command, or owning session name/id contains the
+        text, case-insensitively; `process` matches only the process name or
+        command; `cwd` keeps those running in that directory or below it (a
+        relative or remote path matches as a substring). `session` is "self",
+        "parent", a session name or id, or a handle, and limits the answer to
+        that session; without it only sessions with a matching process are
+        listed. Returns {sessions, processes, session_count, process_count,
+        cpu_percent, memory_bytes, rss_bytes, total}; every figure counts the
+        matching processes. Only processes on this machine are seen."""
         arguments: dict[str, object] = {}
         if session is not None:
             target = getattr(session, "id", session)
             if not isinstance(target, str) or not target.strip():
                 raise TypeError(
-                    'session is "parent", a name, a session id, or an agent handle'
+                    'session is "self", "parent", a name, a session id, or an agent handle'
                 )
             arguments["to"] = target.strip()
         owners = cast(list, await host("agents.resources", arguments))
         found = await _processes(owners)
-        needles = [text.lower() for text in (query, process) if text]
+        q = query.lower()
+        proc = process.lower() if process else ""
         wanted = _directory(cwd)
         sessions, matching = [], []
         for owner in owners:
+            owner_text = f"{owner['name']}\n{owner['id']}".lower()
             kept = [
                 p
                 for p in found.get(owner["id"], [])
-                if all(n in f"{p['name']}\n{p['command']}".lower() for n in needles)
+                if (not q or q in f"{owner_text}\n{p['name']}\n{p['command']}".lower())
+                and (not proc or proc in f"{p['name']}\n{p['command']}".lower())
                 and _in_directory(p["cwd"], cwd, wanted)
             ]
             if kept or session is not None:
