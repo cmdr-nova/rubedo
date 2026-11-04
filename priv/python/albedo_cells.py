@@ -641,7 +641,14 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
     # for the cell, which the queued cancellation reaches either way.
     if albedo_proc.SUPERVISING.get():
         return
-    if CELL.get() is not None and CELL.get() is interrupt_capture:
+    capture = CELL.get()
+    # Only while its code runs: a SIGINT that lands after evaluate returns
+    # would escape execute_cell's cleanup and end the kernel.
+    if (
+        capture is not None
+        and capture is interrupt_capture
+        and capture.id in ACTIVE_CAPTURES
+    ):
         task = asyncio.current_task()
         # The queued cancellation already reached this cell. A delayed SIGINT
         # must not interrupt its cleanup, including the still-running job note.

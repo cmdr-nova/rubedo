@@ -197,7 +197,10 @@ class CellLimitsTests(unittest.TestCase):
     def cell(self, prompt):
         self.app.prompt(self.session, prompt).close()
         self.app.idle(self.session)
-        return self.results[-1]
+        result = self.results[-1]
+        # A kernel that died answers with an error and no output.
+        self.assertIn("output", result, result)
+        return result
 
     def test_output_past_the_preview_is_spilled_whole(self):
         result = self.cell("spill")
