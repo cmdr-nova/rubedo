@@ -23,6 +23,10 @@ not on it, on purpose: the chat (a transcript is not a list) and the agents canv
 
 a screen keeps the data it draws rather than a copy of it. the session listing is one `[]daemon.Session` the root model owns (`AppModel.Sessions`); the sessions screen holds that slice by reference (`SessionViewer.raw`) and orders pointers into it (`order`), so no part of the client carries a second copy of the records. the rows the screen draws — the order, its picker items, the grouped ranges — are built by `SessionViewer.ensure` when the screen opens (`Init`) or is drawn (`View`, `Update`), so a listing refresh in a chat that never opens it costs one slice header. once the rows exist they are kept current across refreshes, and the highlight and the search survive them. `shot_sessions_test.go` renders every state, and its model opens the screen before a state pokes at it, the way the client does.
 
+## window title
+
+the client can name its terminal window after the active session (`window_title.go`). it is off by default, since session names can be private and a title shows in taskbars, tmux status lines and screen shares. `ALBEDO_WINDOW_TITLE` is read once at startup, ignoring case and surrounding spaces: `name` (or `on`, `1`, `true`, `yes`) sets `<session name> — albedo`, or `albedo` with no session or an unnamed one; `id` also appends ` [<full session id>]` so a window manager script can focus the window that already holds a session instead of opening another. anything else, or unset, leaves the title alone. Bubble Tea clears a title it set on exit. names are untrusted: escape sequences, control and format runes (bidi overrides included) are dropped and the name is capped at 120 runes; the id is never cut.
+
 ## layout
 
 - the title is `brand("albedo") + " " + Muted("/command")`. the frame draws the rule and the right-hand summary.
