@@ -13,6 +13,7 @@ import ctypes
 import os
 import shutil
 import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -260,15 +261,30 @@ class LivenessProbeTest(unittest.TestCase):
             written.append(time.monotonic())
             underlying(data)
 
-        with patch.object(self.link, "_write", timed_write):
-            # The ping is in the socket before this thread blocks in libc
-            # with the GIL held, as a cell blocks the loop; the reader thread
-            # wakes on it but cannot run until the call returns.
-            albedo_link.write_frame(connection.send, albedo_link.encode({"ping": 9}))
-            held_from = time.monotonic()
-            ctypes.PyDLL(None).sleep(1)
-            self.assertEqual(albedo_link.read_frame(connection.recv), {"pong": 9})
-        self.assertGreaterEqual(written[-1] - held_from, 1.0)
+        # The ping goes out and the libc sleep follows without the GIL ever
+        # being released between them: both calls go through PyDLL, and the
+        # switch interval is raised so the interpreter cannot hand the GIL to
+        # the woken reader thread in the gap. As a cell blocking the loop in
+        # native code, then: the reader wakes on the ping but cannot run.
+        libc = ctypes.PyDLL(None)
+        data = albedo_link.encode({"ping": 9})
+        framed = struct.pack(">I", len(data)) + data
+        buffer = ctypes.create_string_buffer(framed, len(framed))
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(10.0)
+        try:
+            with patch.object(self.link, "_write", timed_write):
+                held_from = time.monotonic()
+                self.assertEqual(
+                    libc.write(connection.fileno(), buffer, len(framed)), len(framed)
+                )
+                libc.sleep(1)
+                released = time.monotonic()
+                self.assertEqual(albedo_link.read_frame(connection.recv), {"pong": 9})
+        finally:
+            sys.setswitchinterval(interval)
+        self.assertGreaterEqual(released - held_from, 1.0)
+        self.assertGreaterEqual(written[-1], released - 0.01)
 
 
 if __name__ == "__main__":
