@@ -91,24 +91,21 @@ pub fn row_text(input: types.Input) -> String {
   }
 }
 
-/// An assistant output as a person reads it: its text, its reasoning once,
-/// and each call with its arguments unescaped. The opaque fields a provider
-/// needs back (signatures, encrypted reasoning) and the copies of the same
-/// text it repeats them in are left out; the durable row keeps them.
+/// An assistant output as a person reads it: its text and each call with its
+/// arguments unescaped. Thinking is left out, since another model's reasoning
+/// in a request trips Anthropic's reasoning_extraction refusal, and so are the
+/// opaque fields a provider needs back and the copies of the same text it
+/// repeats them in; the durable row keeps them.
 fn replay_text(input: types.Input, item: types.ReplayItem) -> String {
   let text = case message_content.visible_assistant_text(input) {
     Some(text) -> [text]
     None -> []
   }
-  let thinking = case string.trim(message_content.thinking_text(item)) {
-    "" -> []
-    reasoning -> ["[thinking]\n" <> reasoning]
-  }
   let calls =
     list.map(message_content.calls(input), fn(call) {
       "[call " <> call.name <> "]\n" <> arguments_text(call.arguments)
     })
-  case list.flatten([text, thinking, calls]) {
+  case list.append(text, calls) {
     [] ->
       "(provider data only, "
       <> int.to_string(types.replay_bytes(item))

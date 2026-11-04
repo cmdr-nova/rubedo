@@ -14,7 +14,7 @@ fn replay(protocol: types.Protocol, raw: String) -> String {
   tool.row_text(types.Replay(item))
 }
 
-pub fn a_signed_turn_shows_its_reasoning_and_code_once_test() -> Nil {
+pub fn a_signed_turn_shows_its_code_once_and_no_thinking_test() -> Nil {
   let text =
     replay(
       types.ChatCompletions,
@@ -22,7 +22,7 @@ pub fn a_signed_turn_shows_its_reasoning_and_code_once_test() -> Nil {
     )
   text
   |> should.equal(
-    "[assistant]\n[thinking]\ncheck the flag\n\n[call python]\ncode:\nprint(1)\nprint(2)\ntimeout_ms: 900000",
+    "[assistant]\n[call python]\ncode:\nprint(1)\nprint(2)\ntimeout_ms: 900000",
   )
   string.contains(text, "CAQSjwoKEAgS") |> should.be_false
 }
