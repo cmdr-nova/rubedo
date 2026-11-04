@@ -205,24 +205,14 @@ func TestTUIExtensionPickerSwitchesCompactionStrategies(t *testing.T) {
 	for turn, name := range []string{"coding-lcm", "rolling", "coding-lcm"} {
 		d.Dispatch(tui.ChatExecuteCommandMsg{Name: "/extensions"})
 		picker := d.App.ExtensionPicker
-		index := -1
-		for i, item := range picker.Extensions {
-			if item.Name == name {
-				index = i
-				if item.Enabled {
-					t.Fatalf("strategy %s is already enabled before its switch", name)
-				}
-			}
-		}
+		index := slices.IndexFunc(picker.Extensions, func(item tui.ExtensionItem) bool { return item.Name == name })
 		if index < 0 {
 			t.Fatalf("strategy %s is missing from the actual extension picker", name)
 		}
-		for d.App.ExtensionPicker.Cursor < index {
-			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyDown})
+		if picker.Extensions[index].Enabled {
+			t.Fatalf("strategy %s is already enabled before its switch", name)
 		}
-		for d.App.ExtensionPicker.Cursor > index {
-			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyUp})
-		}
+		d.Type(name)
 		d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 		d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if picker := d.App.ExtensionPicker; picker.Error != "" || picker.Confirming() || !strings.Contains(picker.Notice, "Reload completed.") {
@@ -254,6 +244,8 @@ func TestTUIExtensionPickerSwitchesCompactionStrategies(t *testing.T) {
 			}
 			// Another client edited this session while the picker was open.
 			// A stale confirmation refreshes the choices without replaying it.
+			d.Dispatch(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+			d.Type("rolling")
 			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter})
 			picker := d.App.ExtensionPicker

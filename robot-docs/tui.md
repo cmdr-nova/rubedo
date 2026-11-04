@@ -71,6 +71,12 @@ the one question a letter answers is the chat's direnv question above an empty c
 4. call `listView.update` for movement and typing and compute its command before returning the model (`cmd := m.listView.update(msg); return m, cmd`). go does not promise the order in which `return m, m.listView.update(msg)` reads `m` and runs the call, and the returned model can miss the filter change.
 5. register the screen's states for the gallery (below).
 
+## extensions
+
+`/extensions` groups the catalog by its `shelf`: memory, reach, channels, providers, builtins. The picker owns folding; `listView` keeps selectable shelf headings with matching rows, including results inside folded shelves. Providers and builtins start folded. Opening builtins explains that disabling one also disables its dependants.
+
+Every row keeps the everywhere and here columns. A dot means this session follows everywhere; a bold value is its own choice. Each open shelf repeats the column labels in its sticky heading. Memory strategies use radio dots; notes is a separate `+ notes` layer. Enter changes everywhere, shift+enter changes here and reloads, ctrl+x follows everywhere again. Picking a different memory strategy asks to switch and explains what remains readable. The title counts own choices, and the pane shows the description, both scopes, needs, provides and quarantine failures.
+
 ## seeing the screens
 
 `ALBEDO_SHOT_DIR` makes tests write what a view draws. nothing is written without it, so the gate never creates files. `shotTerminal(t)` gives the styles a real terminal with its own palette would get; without it a test falls back to reverse video and the selection looks wrong.

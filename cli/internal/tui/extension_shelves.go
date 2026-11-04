@@ -1,0 +1,168 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+type extensionShelf struct{ key, name, note string }
+
+var extensionShelves = []extensionShelf{
+	{"memory", "Memory", "how it remembers · one at a time"},
+	{"reach", "Reach", "what it can touch"},
+	{"channels", "Channels", "how the world reaches it"},
+	{"providers", "Providers", "the models it can think with"},
+	{"builtins", "Builtins", "albedo's own core"},
+}
+
+func memoryStrategy(ext ExtensionItem) bool {
+	return ext.Shelf == "memory" && ext.Name != "notes"
+}
+
+func (m *ExtensionPickerModel) rebuildShelves() {
+	var rows []listEntry
+	filtered := strings.TrimSpace(m.input.Value()) != ""
+	for _, shelf := range extensionShelves {
+		var items []ExtensionItem
+		for _, ext := range m.Extensions {
+			if ext.Shelf == shelf.key || (ext.Shelf == "" && shelf.key == "reach") {
+				items = append(items, ext)
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		// Notes is a layer after the mutually exclusive strategies.
+		if shelf.key == "memory" {
+			slices.SortStableFunc(items, func(a, b ExtensionItem) int {
+				if a.Name == "notes" && b.Name != "notes" {
+					return 1
+				}
+				if b.Name == "notes" && a.Name != "notes" {
+					return -1
+				}
+				return 0
+			})
+		}
+		foldable := shelf.key == "providers" || shelf.key == "builtins"
+		open := (shelf.key == "providers" && m.providersOpen) || (shelf.key == "builtins" && m.builtinsOpen)
+		if foldable {
+			on, own := 0, 0
+			for _, ext := range items {
+				if ext.GlobalEnabled {
+					on++
+				}
+				if ext.Overridden {
+					own++
+				}
+			}
+			global := fmt.Sprintf("%d on", on)
+			if on == len(items) {
+				global = "all on"
+			}
+			here := "·"
+			if own > 0 {
+				here = fmt.Sprintf("%d own", own)
+			}
+			arrow := "▸"
+			if open {
+				arrow = "▾"
+			}
+			name := fmt.Sprintf("%s %s %d", arrow, shelf.name, len(items))
+			rows = append(rows, listEntry{key: "shelf:" + shelf.key, group: shelf.key, name: shelf.name, heading: true,
+				draw: func(width int, _ []int) string {
+					if open || filtered {
+						return shelfColumns(name, shelf.note, "everywhere", "here", width, true)
+					}
+					return shelfColumns(name, shelf.note, global, here, width, true)
+				},
+				detail: func(width int) []string {
+					lines := paneTitle(shelf.name, shelf.note, width)
+					if shelf.key == "builtins" {
+						lines = append(lines, paneNote("Turning one off also turns off what needs it.", width)...)
+					}
+					return append(lines, paneNote("Enter opens or closes this shelf. Search includes its extensions while folded.", width)...)
+				},
+			})
+		}
+		for _, ext := range items {
+			row := extensionEntry(ext)
+			row.group = shelf.key
+			row.hidden = foldable && !open
+			rows = append(rows, row)
+		}
+	}
+	m.groupTitle = func(group string, width int) string {
+		for _, shelf := range extensionShelves {
+			if shelf.key == group {
+				if group == "providers" || group == "builtins" {
+					return ""
+				}
+				return "  " + shelfColumns(shelf.name, shelf.note, "everywhere", "here", max(1, width-3), true)
+			}
+		}
+		return ""
+	}
+	m.setRows(rows)
+}
+
+func extensionEntry(ext ExtensionItem) listEntry {
+	name := ext.Name
+	if name == "notes" {
+		name = "+ notes"
+	}
+	global, here := stateLead(ext.GlobalEnabled), DefaultStyles.Faint.Render("·")
+	if memoryStrategy(ext) {
+		global = memoryDot(ext.GlobalEnabled)
+	}
+	if ext.Overridden {
+		here = stateLead(ext.Enabled)
+		if memoryStrategy(ext) {
+			here = memoryDot(ext.Enabled)
+		}
+		here = DefaultStyles.Bold.Render(here)
+	}
+	return listEntry{
+		key: ext.Name, name: name, desc: ext.Summary,
+		search: slices.Concat([]string{ext.Description, ext.Shelf}, ext.Plugins, ext.Requires),
+		draw: func(width int, hits []int) string {
+			style := DefaultStyles.Bold.UnsetBold()
+			if ext.Quarantined != "" {
+				style = DefaultStyles.Error
+			}
+			label := markedCell(name, hits, min(17, max(1, width-22)), style)
+			return shelfColumns(label, ext.Summary, global, here, width, false)
+		},
+		detail: func(width int) []string { return extensionDetails(ext, "", width) },
+	}
+}
+
+func memoryDot(on bool) string {
+	if on {
+		return DefaultStyles.Success.Render("●")
+	}
+	return DefaultStyles.Faint.Render("○")
+}
+
+// shelfColumns keeps both scope columns when the summary no longer fits.
+func shelfColumns(name, summary, global, here string, width int, heading bool) string {
+	const globalW, hereW = 10, 6
+	leftW := max(1, width-globalW-hereW-3)
+	nameW := min(17, leftW)
+	if heading {
+		nameW = min(ansi.StringWidth(name), leftW)
+	}
+	left := svCell(name, nameW, false)
+	if heading {
+		left = DefaultStyles.Bold.Render(left)
+	}
+	room := leftW - nameW - 2
+	if room >= 12 {
+		left += DefaultStyles.Faint.Render("  " + ansi.Truncate(summary, room, "…"))
+	}
+	left += strings.Repeat(" ", max(0, leftW-ansi.StringWidth(left)))
+	return left + "  " + svCell(global, globalW, false) + " " + svCell(here, hereW, false)
+}
