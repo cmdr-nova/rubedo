@@ -141,7 +141,7 @@
       const scored: { profile: string; model: Model; hits: number[]; rank: MatchRank; blue: boolean }[] = [];
       for (const m of rowsOf(p)) {
         for (const blue of [false, ...(m.cyber_access?.status === 'supported' ? [true] : [])]) {
-          const matched = matchModel(words, p.id, m.id, blue || m.cyber_access?.status === 'unsupported' || m.cyber_access?.status === 'unknown');
+          const matched = matchModel(words, p.id, m.id, blue || m.cyber_access?.status === 'unknown');
           if (matched) scored.push({ profile: p.id, model: m, hits: matched.hits, rank: matched.rank, blue });
         }
       }
@@ -268,8 +268,6 @@
           <span class="tag" class:blue={item.blue}>{item.blue ? 'Daybreak Blue' : 'Standard'}</span>
           {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
             <span class="tag unknown">Blue unknown</span>
-          {:else if !item.blue && item.model.cyber_access?.status === 'unsupported'}
-            <span class="tag unknown">Blue unavailable</span>
           {/if}
           {#if isCurrent}
             <span class="tag current">current</span>
@@ -278,8 +276,8 @@
         {#if ctx}
           <span class="ctx">{shortCount(ctx)}</span>
         {/if}
-        {#if !item.blue && item.model.cyber_access && item.model.cyber_access.status !== 'supported'}
-          <span class="availability">Blue {item.model.cyber_access.status === 'unknown' ? 'unverified' : 'unavailable'}: {item.model.cyber_access.detail ?? 'This account/model does not advertise Daybreak Blue'}. Standard remains available.</span>
+        {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
+          <span class="availability">Blue access could not be verified: {item.model.cyber_access.detail ?? 'Catalog metadata is unavailable'}. Standard remains available.</span>
         {/if}
       </button>
     {/each}

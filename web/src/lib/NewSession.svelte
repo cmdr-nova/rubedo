@@ -179,7 +179,7 @@
 
   function rowOf(profile: string, model: string, blue = false): ModelRow {
     const entry = catalog[profile]?.find((m) => m.id === model);
-    return { key: `${profile}/${model}${blue ? ":daybreak_blue" : ""}`, profile, model, efforts: entry ? entry.efforts.map((e) => e.id) : null, cyberAccess: blue ? "daybreak_blue" : null, blueReason: !blue && entry?.cyber_access && entry.cyber_access.status !== "supported" ? entry.cyber_access.detail ?? "Blue access is unavailable for this account/model" : null };
+    return { key: `${profile}/${model}${blue ? ":daybreak_blue" : ""}`, profile, model, efforts: entry ? entry.efforts.map((e) => e.id) : null, cyberAccess: blue ? "daybreak_blue" : null, blueReason: !blue && entry?.cyber_access?.status === "unknown" ? entry.cyber_access.detail ?? "Catalog metadata is unavailable" : null };
   }
 
   function rowsOf(profile: string, model: string): ModelRow[] {
@@ -215,7 +215,7 @@
 
   const modelRows = $derived(
     filter.trim()
-      ? rank(everyModel, filter, (row) => [row.model, row.cyberAccess ? "Daybreak Blue" : row.blueReason ? "Daybreak Blue unavailable" : "Standard", row.profile])
+      ? rank(everyModel, filter, (row) => [row.model, row.cyberAccess ? "Daybreak Blue" : row.blueReason ? "Daybreak Blue unverified" : "Standard", row.profile])
       : [...lead, ...everyModel.filter((row) => !lead.some((first) => first.key === row.key))],
   );
   const mhi = $derived(Math.max(0, modelRows.findIndex((row) => row.key === (highlighted ?? (filter.trim() ? null : defaultKey)))));
@@ -437,7 +437,7 @@
           <button type="button" class="row" class:hi={i === mhi} class:reason={!!row.blueReason} title={row.cyberAccess ? "Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades." : row.blueReason ?? undefined} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
             <span class="name">{row.model}{row.cyberAccess ? " · Daybreak Blue" : ""}</span>
             <span class="note">{row.profile}</span>
-            {#if row.blueReason}<span class="availability">Blue unavailable: {row.blueReason}. Standard remains available.</span>{/if}
+            {#if row.blueReason}<span class="availability">Blue access could not be verified: {row.blueReason}. Standard remains available.</span>{/if}
           </button>
         {:else}
           <p class="empty">{all.length ? 'no models match' : 'loading models…'}</p>
