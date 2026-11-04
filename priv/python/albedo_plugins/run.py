@@ -328,6 +328,7 @@ class Job(JobOutput):
         self.group: albedo_proc.Group | None = None
         self.exit_code: int | None = None
         self.timed_out: bool = False
+        self.timeout = timeout
         self._hooked: hook.Call | None = None  # set by run()
         self.started: float = loop.time()
         self.duration: float | None = None  # seconds it ran, once it ended
@@ -384,10 +385,12 @@ class Job(JobOutput):
         *args: object,
         cwd: str | os.PathLike[str] | None = None,
         env: dict[str, object] | None = None,
-        timeout: float = 300,
+        timeout: float | None = None,
     ) -> Job:
         """Start a program reading this job's output, like a shell `|`:
-        run("git", "log").pipe("rg", "fix"). Returns the reader's handle."""
+        run("git", "log").pipe("rg", "fix"). Returns the reader's handle,
+        which keeps this job's timeout unless given its own."""
+        timeout = self.timeout if timeout is None else timeout
         return run(program, *args, cwd=cwd, env=env, stdin=self, timeout=timeout)
 
     @property

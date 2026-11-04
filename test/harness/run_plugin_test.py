@@ -54,6 +54,13 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(done["value"], "('y\\ny\\n', True)")
 
+    def test_a_pipe_stage_keeps_the_deadline_of_the_job_it_reads(self):
+        done = self.cell(
+            "reader = await run('true', timeout=1).pipe('sleep', '5')\n"
+            "(reader.timed_out, reader.duration < 4)"
+        )
+        self.assertEqual(done["value"], "(True, True)")
+
     def test_a_finished_job_feeds_what_it_retained(self):
         done = self.cell(
             "out = await run('printf', 'x\\ny\\n')\n(await run('wc', '-l', stdin=out)).tail().strip()"
