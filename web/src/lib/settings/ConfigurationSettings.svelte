@@ -262,41 +262,193 @@
 </div>
 
 <style>
-  .pane { display: flex; flex-direction: column; gap: calc(14px * var(--ui-scale, 1)); color: var(--text); font-size: calc(13px * var(--ui-scale, 1)); }
-  .configuration-layout { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 22px; align-items: start; }
-  .categories { position: sticky; top: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px 12px; border-left: 1px solid var(--selected); background: var(--surface); }
-  .categories button { padding: 6px 8px; text-align: left; font-size: .85em; line-height: 1.4; color: var(--muted); background: transparent; border: 0; border-radius: 6px; }
-  .categories button:hover { background: var(--hover); }
-  .categories button[aria-current] { color: var(--accent); background: var(--open-tint); font-weight: 600; }
-  @container settings (max-width: 620px) {
-    .configuration-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-    .categories { grid-row: 1; flex-direction: row; overflow-x: auto; scrollbar-width: thin; padding: 8px 0; border-left: 0; border-bottom: 1px solid var(--selected); z-index: 1; }
-    .categories button { flex: none; white-space: nowrap; }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: calc(14px * var(--ui-scale, 1));
+    color: var(--text);
+    font-size: calc(13px * var(--ui-scale, 1));
   }
-  .lede, .hint, .muted { color: var(--muted); margin: 0; }
-  .hint { font-size: 0.9em; }
-  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-  .card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--selected); border-radius: 8px; }
-  .card h4, .cat { margin: 0; font-size: 1em; }
-  .cat { color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.8em; }
+  .configuration-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 118px;
+    gap: 22px;
+    align-items: start;
+  }
+  .categories {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 0 8px 12px;
+    border-left: 1px solid var(--selected);
+    background: var(--surface);
+  }
+  .categories button {
+    padding: 6px 8px;
+    text-align: left;
+    font-size: .85em;
+    line-height: 1.4;
+    color: var(--muted);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+  }
+  .categories button:hover {
+    background: var(--hover);
+  }
+  .categories button[aria-current] {
+    color: var(--accent);
+    background: var(--open-tint);
+    font-weight: 600;
+  }
+  @container settings (max-width: 620px) {
+    .configuration-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+    }
+    .categories {
+      grid-row: 1;
+      flex-direction: row;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      padding: 8px 0;
+      border-left: 0;
+      border-bottom: 1px solid var(--selected);
+      z-index: 1;
+    }
+    .categories button {
+      flex: none;
+      white-space: nowrap;
+    }
+  }
+  .lede, .hint, .muted {
+    color: var(--muted);
+    margin: 0;
+  }
+  .hint {
+    font-size: 0.9em;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--selected);
+    border-radius: 8px;
+  }
+  .card h4, .cat {
+    margin: 0;
+    font-size: 1em;
+  }
+  .cat {
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.8em;
+  }
   /* The button lines up with the input, not the label above it. */
-  .row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-  label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .row > label { flex: 1 1 180px; }
-  label > span { color: var(--muted); font-size: 0.9em; }
-  input { background: var(--field); color: var(--text); border: 1px solid var(--selected); border-radius: 6px; padding: 5px 8px; font: inherit; min-width: 0; }
-  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { background: var(--field); color: var(--text); border: 1px solid var(--selected); border-radius: 6px; padding: 5px 12px; font: inherit; cursor: pointer; }
-  button.primary { background: var(--accent); color: var(--surface); border-color: var(--accent); }
-  button:disabled { opacity: 0.5; cursor: default; }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .row > label {
+    flex: 1 1 180px;
+  }
+  label > span {
+    color: var(--muted);
+    font-size: 0.9em;
+  }
+  input {
+    background: var(--field);
+    color: var(--text);
+    border: 1px solid var(--selected);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font: inherit;
+    min-width: 0;
+  }
+  input:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  button {
+    background: var(--field);
+    color: var(--text);
+    border: 1px solid var(--selected);
+    border-radius: 6px;
+    padding: 5px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--surface);
+    border-color: var(--accent);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
   /* A footer on the scroller's bottom edge: it covers the content's bottom
      padding and side padding, so nothing shows below or beside it. */
-  .bar { --pad-x: var(--content-pad-x, 0px); --pad-bottom: var(--content-pad-bottom, 0px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: calc(-1 * var(--pad-bottom)); z-index: 2; margin: 0 calc(-1 * var(--pad-x)) calc(-1 * var(--pad-bottom)); padding: 12px var(--pad-x) max(12px, env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--selected); }
-  .banner { padding: 8px 10px; border: 1px solid var(--selected); border-radius: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .banner.bad { border-color: var(--danger, var(--accent)); }
-  .banner p { margin: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
-  .ok { color: var(--muted); }
+  .bar {
+    --pad-x: var(--content-pad-x, 0px);
+    --pad-bottom: var(--content-pad-bottom, 0px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    position: sticky;
+    bottom: calc(-1 * var(--pad-bottom));
+    z-index: 2;
+    margin: 0 calc(-1 * var(--pad-x)) calc(-1 * var(--pad-bottom));
+    padding: 12px var(--pad-x) max(12px, env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--selected);
+  }
+  .banner {
+    padding: 8px 10px;
+    border: 1px solid var(--selected);
+    border-radius: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .banner.bad {
+    border-color: var(--danger, var(--accent));
+  }
+  .banner p {
+    margin: 0;
+    flex: 1 1 200px;
+    overflow-wrap: anywhere;
+  }
+  .ok {
+    color: var(--muted);
+  }
   @media (max-width: 760px) {
-    input { font-size: max(16px, calc(13px * var(--ui-scale, 1))); }
+    input {
+      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+    }
   }
 </style>

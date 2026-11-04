@@ -136,46 +136,210 @@
 </section>
 
 <style>
-  .settings { height: 100%; min-height: 0; container: settings / inline-size; color: var(--text); background: var(--surface); }
-  .page { display: grid; grid-template: minmax(0, 1fr) / 180px minmax(0, 1fr); height: 100%; }
-  .page.with-header { grid-template-rows: 66px minmax(0, 1fr); }
-  header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid var(--selected); }
-  .identity { display: flex; align-items: center; gap: 10px; }
-  .spark { color: var(--accent); font-size: 22px; }
-  h1 { font-size: calc(16px * var(--ui-scale)); font-weight: 620; margin: 0; letter-spacing: -.03em; }
-  button { color: inherit; font: inherit; font-size: calc(13px * var(--ui-scale)); cursor: pointer; border: 0; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .close { width: 34px; height: 34px; border-radius: 9px; background: var(--field); font-size: 24px; line-height: 1; }
-  .saving { margin-left: auto; margin-right: 12px; color: var(--muted); font-size: calc(12px * var(--ui-scale)); }
-  .close:disabled { opacity: .4; cursor: default; }
-  .close:hover { background: var(--selected); }
-  nav { display: flex; flex-direction: column; padding: 26px 14px 20px; background: var(--rail); overflow-y: auto; }
-  .nav-label { margin: 0 12px 10px; color: var(--faint); font-size: calc(11px * var(--ui-scale)); letter-spacing: .04em; }
-  .nav-label.shared { margin-top: 28px; }
-  nav button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 12px; text-align: left; border-radius: 8px; background: transparent; }
-  nav button:hover { background: var(--hover); }
-  nav button[aria-current='page'] { color: var(--accent); background: var(--open-tint); font-weight: 600; }
-  .draft { margin-left: auto; color: var(--accent); font-size: 8px; }
+  .settings {
+    height: 100%;
+    min-height: 0;
+    container: settings / inline-size;
+    color: var(--text);
+    background: var(--surface);
+  }
+  .page {
+    display: grid;
+    grid-template: minmax(0, 1fr) / 180px minmax(0, 1fr);
+    height: 100%;
+  }
+  .page.with-header {
+    grid-template-rows: 66px minmax(0, 1fr);
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--selected);
+  }
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .spark {
+    color: var(--accent);
+    font-size: 22px;
+  }
+  h1 {
+    font-size: calc(16px * var(--ui-scale));
+    font-weight: 620;
+    margin: 0;
+    letter-spacing: -.03em;
+  }
+  button {
+    color: inherit;
+    font: inherit;
+    font-size: calc(13px * var(--ui-scale));
+    cursor: pointer;
+    border: 0;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .close {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--field);
+    font-size: 24px;
+    line-height: 1;
+  }
+  .saving {
+    margin-left: auto;
+    margin-right: 12px;
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .close:disabled {
+    opacity: .4;
+    cursor: default;
+  }
+  .close:hover {
+    background: var(--selected);
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    padding: 26px 14px 20px;
+    background: var(--rail);
+    overflow-y: auto;
+  }
+  .nav-label {
+    margin: 0 12px 10px;
+    color: var(--faint);
+    font-size: calc(11px * var(--ui-scale));
+    letter-spacing: .04em;
+  }
+  .nav-label.shared {
+    margin-top: 28px;
+  }
+  nav button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 11px 12px;
+    text-align: left;
+    border-radius: 8px;
+    background: transparent;
+  }
+  nav button:hover {
+    background: var(--hover);
+  }
+  nav button[aria-current='page'] {
+    color: var(--accent);
+    background: var(--open-tint);
+    font-weight: 600;
+  }
+  .draft {
+    margin-left: auto;
+    color: var(--accent);
+    font-size: 8px;
+  }
   /* Sections' sticky footers (Save/Revert) span this padding, so they read it. */
-  .content { --content-pad-x: 40px; --content-pad-bottom: 48px; min-width: 0; padding: 34px var(--content-pad-x) var(--content-pad-bottom); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-  .scope { display: inline-block; padding: 4px 7px; border-radius: 5px; background: var(--field); color: var(--muted); font-size: calc(10px * var(--ui-scale)); }
-  h2 { margin: 14px 0 6px; font-size: calc(25px * var(--ui-scale)); font-weight: 600; letter-spacing: -.035em; }
-  .section-heading > p { margin: 0; color: var(--muted); font-size: calc(13px * var(--ui-scale)); }
-  .section-heading { margin-bottom: 26px; }
-  .persistence { margin: 0 0 24px; color: var(--faint); font-size: calc(12px * var(--ui-scale)); line-height: 1.5; }
-  .confirmation { margin-bottom: 24px; padding: 16px; border: 1px solid var(--danger); border-radius: 10px; font-size: calc(13px * var(--ui-scale)); }
-  .confirmation p { color: var(--muted); line-height: 1.5; }
-  .confirmation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .confirmation button { padding: 8px 12px; background: var(--field); border-radius: 7px; }
-  .confirmation .discard { color: var(--danger); }
+  .content {
+    --content-pad-x: 40px;
+    --content-pad-bottom: 48px;
+    min-width: 0;
+    padding: 34px var(--content-pad-x) var(--content-pad-bottom);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .scope {
+    display: inline-block;
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--field);
+    color: var(--muted);
+    font-size: calc(10px * var(--ui-scale));
+  }
+  h2 {
+    margin: 14px 0 6px;
+    font-size: calc(25px * var(--ui-scale));
+    font-weight: 600;
+    letter-spacing: -.035em;
+  }
+  .section-heading > p {
+    margin: 0;
+    color: var(--muted);
+    font-size: calc(13px * var(--ui-scale));
+  }
+  .section-heading {
+    margin-bottom: 26px;
+  }
+  .persistence {
+    margin: 0 0 24px;
+    color: var(--faint);
+    font-size: calc(12px * var(--ui-scale));
+    line-height: 1.5;
+  }
+  .confirmation {
+    margin-bottom: 24px;
+    padding: 16px;
+    border: 1px solid var(--danger);
+    border-radius: 10px;
+    font-size: calc(13px * var(--ui-scale));
+  }
+  .confirmation p {
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .confirmation-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .confirmation button {
+    padding: 8px 12px;
+    background: var(--field);
+    border-radius: 7px;
+  }
+  .confirmation .discard {
+    color: var(--danger);
+  }
   @container settings (max-width: 700px) {
-    .page { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-    .page.with-header { grid-template-rows: auto auto minmax(0, 1fr); }
-    header { padding: max(14px, env(safe-area-inset-top)) 18px 14px; }
-    nav { flex-direction: row; gap: 4px; overflow-x: auto; padding: 10px 14px; border-bottom: 1px solid var(--selected); }
-    nav button { width: auto; flex: none; white-space: nowrap; padding: 10px 12px; }
-    .nav-label { display: none; }
-    .content { --content-pad-x: 22px; --content-pad-bottom: max(32px, env(safe-area-inset-bottom)); padding-top: 24px; }
-    h2 { font-size: calc(23px * var(--ui-scale)); }
+    .page {
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    }
+    .page.with-header {
+      grid-template-rows: auto auto minmax(0, 1fr);
+    }
+    header {
+      padding: max(14px, env(safe-area-inset-top)) 18px 14px;
+    }
+    nav {
+      flex-direction: row;
+      gap: 4px;
+      overflow-x: auto;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--selected);
+    }
+    nav button {
+      width: auto;
+      flex: none;
+      white-space: nowrap;
+      padding: 10px 12px;
+    }
+    .nav-label {
+      display: none;
+    }
+    .content {
+      --content-pad-x: 22px;
+      --content-pad-bottom: max(32px, env(safe-area-inset-bottom));
+      padding-top: 24px;
+    }
+    h2 {
+      font-size: calc(23px * var(--ui-scale));
+    }
   }
 </style>
