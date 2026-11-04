@@ -8,11 +8,15 @@ import unittest
 
 from harness import Albedo, Provider, latest_user, python, text
 
-LEAD = """models = await agents.models()
+LEAD = """try:
+    await agents.self.spawn('guess', name='guess', model='alpha/fixture-guessed')
+except RuntimeError as error:
+    print('UNLISTED', error)
+kid = await agents.self.spawn('count to three', name='scout', model='alpha/fixture-alpha')
+models = await agents.models()
 assert models[0] == 'alpha/fixture-alpha', models
 assert all('/' in model for model in models), models
 assert 'beta/fixture-beta' in models, models
-kid = await agents.self.spawn('count to three', name='scout', model=models[0])
 try:
     await agents.self.spawn('again', name='scout2', model='')
 except TypeError as error:
@@ -166,6 +170,7 @@ class AgentsPythonTests(unittest.TestCase):
                     )
                 )
                 self.assertIn("SPAWNED scout 1", spawned)
+                self.assertIn("UNLISTED call await agents.models() first", spawned)
                 self.assertIn("EMPTY_MODEL", spawned)
                 child = wait_for(
                     lambda: next(

@@ -81,13 +81,15 @@ class Agent:
             raise PermissionError(
                 "only agents.self.spawn(...) starts children: you spawn your own"
             )
-        if not _models_seen:
-            raise RuntimeError(
-                "call await agents.models() first and pick a model from it"
-            )
         for label, value in (("task", task), ("name", name), ("model", model)):
             if not isinstance(value, str) or not value.strip():
                 raise TypeError(f"{label} must be a non-empty str")
+        # The flag dies with the kernel a rest replaces, so a model from the
+        # list still spawns.
+        if not _models_seen and not _listed(model, await _offered()):
+            raise RuntimeError(
+                "call await agents.models() first and pick a model from it"
+            )
         if verifier is not None and (
             not isinstance(verifier, str) or not verifier.strip()
         ):
@@ -282,6 +284,23 @@ def _brief(
     return "\n\n".join(parts)
 
 
+async def _offered() -> list[str]:
+    models = [str(model) for model in cast(list, await host("agents.models", {}))]
+    if all("/" in model for model in models):
+        return models
+    # An older daemon lists bare ids for the caller's own profile.
+    provider = cast(dict, await host("agents.self", {})).get("provider")
+    return [
+        model if "/" in model or not provider else f"{provider}/{model}"
+        for model in models
+    ]
+
+
+def _listed(model: str, models: list[str]) -> bool:
+    """Whether `model` names one of `models`, bare names included."""
+    return any(model in (offered, offered.partition("/")[2]) for offered in models)
+
+
 class Agents:
     self: Agent
 
@@ -289,15 +308,7 @@ class Agents:
         """Models a child may run on. Required once before spawning."""
         global _models_seen
         _models_seen = True
-        models = [str(model) for model in cast(list, await host("agents.models", {}))]
-        if all("/" in model for model in models):
-            return models
-        # An older daemon lists bare ids for the caller's own profile.
-        provider = cast(dict, await host("agents.self", {})).get("provider")
-        return [
-            model if "/" in model or not provider else f"{provider}/{model}"
-            for model in models
-        ]
+        return await _offered()
 
     async def start(
         self,
