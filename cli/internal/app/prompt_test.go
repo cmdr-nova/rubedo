@@ -73,6 +73,42 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 		t.Fatalf("combined reply: %q %v", answer, err)
 	}
 }
+func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
+	submitted, cancelled := make(chan string, 1), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
+			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
+			submitted <- id
+			w.WriteHeader(202)
+			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
+		case r.URL.Path == "/sessions/test":
+			w.Header().Set("Content-Type", "text/event-stream")
+			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
+			w.(http.Flusher).Flush()
+			<-submitted
+			blocked := testwire.Event("error", 1, map[string]any{"run_id": nil, "code": "session_error", "message": "waiting inputs are blocked: Claude is not authenticated"})
+			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{blocked}})
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cancel"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/"), "/cancel")
+			_ = json.NewEncoder(w).Encode(map[string]any{"input": testwire.Input("test", id, "message", "committed"), "result": "cancelled"})
+			close(cancelled)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := awaitReply(ctx, daemon.NewChatClient(promptTestConnection(server), "test"), "hello")
+	if err == nil || !strings.Contains(err.Error(), "Claude is not authenticated") || !strings.Contains(err.Error(), "queued submission cancelled") {
+		t.Fatalf("blocked input: %v", err)
+	}
+	<-cancelled
+}
 func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 	for _, fixture := range []struct {
 		name, outcome, want string
