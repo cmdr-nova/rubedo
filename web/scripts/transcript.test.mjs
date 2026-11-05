@@ -9,11 +9,21 @@ import { compileModule } from 'svelte/compiler';
 
 const moduleURL = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export let page, fields, reads, shells = new Map(), shellReads = [], continues = [], nextId = 0;
-  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; shells = new Map(); shellReads = []; continues = []; nextId = 0; }
+  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0;
+  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
   export async function readHistory() { return page; }
   export async function readEntryContent(url) { reads.push(url); return fields[url]; }
+  export async function readContentBatch(session, ids) {
+    batches++;
+    const found = new Map();
+    for (const id of ids) {
+      const url = '/sessions/' + session + '/history/' + id;
+      reads.push(url);
+      if (fields[url]) found.set(id, fields[url]);
+    }
+    return found;
+  }
   export async function readRequests() { return { items: [], next: null }; }
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export function sendMessage() { throw new Error('unexpected send'); }
@@ -122,6 +132,28 @@ test('referenced shell receipts hydrate on load without fetching unrelated tool 
   assert.deepEqual(api.reads, [url]);
   assert.equal(transcript.blocks.find((b) => b.kind === 'shell')?.command.command, 'echo hello');
   assert.equal(transcript.entries.find((e) => e.id === receipt.id).content_complete, true);
+});
+
+test("a page's referenced messages load in one batch read", async () => {
+  const long = (position) => ({ ...message('assistant', position, position, ''), content_complete: false, content: [{ kind: 'reference', reference: { url: `/sessions/session/history/${position}`, field: 'text', bytes: 70000 } }] });
+  api.reset([message('user', 1, 1, 'hello'), long(2), long(3)], { '/sessions/session/history/2': { text: 'first' }, '/sessions/session/history/3': { text: 'second' } });
+  const transcript = new Transcript('session');
+  await transcript.load();
+  assert.equal(api.batches, 1);
+  assert.deepEqual(transcript.blocks.filter((b) => b.kind === 'assistant').map((b) => b.text), ['first', 'second']);
+});
+
+test('rows that did not change keep their objects when a page arrives or text streams in', () => {
+  const transcript = new Transcript('session');
+  transcript.entries = conversation();
+  transcript.running = true;
+  const before = transcript.groups;
+  // Equal entries as new objects, as a poll or an expansion hands over.
+  transcript.entries = [...conversation(), message('user', 3, 3, 'more', 'model-two')];
+  transcript.live = [{ id: 'live-1', kind: 'text', text: 'stream' }];
+  const after = transcript.groups;
+  assert.deepEqual(after.map((group) => group.kind), ['user', 'assistant', 'end', 'user', 'assistant']);
+  before.forEach((group, index) => assert.equal(after[index], group));
 });
 
 test('a mid-turn committed receipt does not split the turn or duplicate its sign-off', () => {
