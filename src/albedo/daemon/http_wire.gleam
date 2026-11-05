@@ -307,6 +307,7 @@ pub fn request(row: requests.Row) -> json.Json {
       json.array(row.cache_marks, fn(mark) {
         let #(span, index) = case mark.through {
           types.ToolsSpan -> #("tools", None)
+          types.SharedSystemSpan -> #("shared", None)
           types.SystemSpan -> #("system", None)
           types.InputSpan(index) -> #("input", Some(index))
         }

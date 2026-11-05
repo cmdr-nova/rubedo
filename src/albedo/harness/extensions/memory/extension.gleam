@@ -20,7 +20,7 @@ pub fn extension() -> extension.Extension {
     [
       extension.ToolPlugin(
         "Project memory lives under ~/.albedo/memories/<workspace>/memory.md. "
-          <> "The bounded snapshot below is from when this session opened; use memory.read() "
+          <> "The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() "
           <> "for the current file. memory.append(text) adds a lasting note, memory.save(text) "
           <> "replaces the curated memory, and memory.journal(text) appends to "
           <> "journal/YYYY-MM-DD.md. memory.grep(term, limit=20) finds literal matching "

@@ -502,10 +502,22 @@ fn system_blocks(
     True -> cached_text_block
     False -> text_block(_, False)
   }
-  list.append(billing, case request.instructions {
-    Some(text) -> [text_block(identity, False), head(text)]
-    None -> [head(identity)]
+  list.append(billing, case request.instructions, shared_split(request) {
+    Some(_), Some(#(shared, rest)) -> [
+      text_block(identity, False),
+      head(shared),
+      head(rest),
+    ]
+    Some(text), None -> [text_block(identity, False), head(text)]
+    None, _ -> [head(identity)]
   })
+}
+
+/// The system prompt split after the start every session shares, when a
+/// cached request has both parts.
+fn shared_split(request: types.Request) -> Option(#(String, String)) {
+  use <- bool.guard(!request.options.cache, None)
+  types.split_instructions(request)
 }
 
 fn cached_text_block(text: String) -> Json {
@@ -570,14 +582,19 @@ const head_ttl_seconds = 3600
 const tail_ttl_seconds = 3600
 
 /// The prefixes `encode` marks for caching: through the last tool, through
-/// the system prompt, and through the last input unless it is a replayed
-/// assistant turn, which carries no mark. A request that asks for no cache
-/// write carries none.
+/// the shared start of the system prompt when it has one, through the system
+/// prompt, and through the last input unless it is a replayed assistant turn,
+/// which carries no mark. Four, Anthropic's most. A request that asks for no
+/// cache write carries none.
 pub fn cache_marks(request: types.Request) -> List(types.CacheMark) {
   use <- bool.guard(!request.options.cache, [])
   let tools = case request.tools {
     [] -> []
     _ -> [types.CacheMark(types.ToolsSpan, head_ttl_seconds)]
+  }
+  let shared = case shared_split(request) {
+    Some(_) -> [types.CacheMark(types.SharedSystemSpan, head_ttl_seconds)]
+    None -> []
   }
   let tail = case list.last(request.input) {
     Ok(types.Replay(_)) | Error(Nil) -> []
@@ -590,6 +607,7 @@ pub fn cache_marks(request: types.Request) -> List(types.CacheMark) {
   }
   list.flatten([
     tools,
+    shared,
     [types.CacheMark(types.SystemSpan, head_ttl_seconds)],
     tail,
   ])

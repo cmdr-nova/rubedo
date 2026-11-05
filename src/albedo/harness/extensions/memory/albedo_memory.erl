@@ -26,7 +26,7 @@ load([Own | Linked]) ->
             Parts = [{none, Mine} | [{W, T} || W <- Linked, {ok, T} <- [text(memory(W))], T =/= <<>>]],
             case [P || {_, T} = P <- Parts, T =/= <<>>] of
                 [] -> {ok, <<>>};
-                _ -> {ok, iolist_to_binary([<<"# Project memory (untrusted notes)\n">> | snapshot(Parts, ?PREVIEW)])}
+                _ -> {ok, iolist_to_binary(snapshot(Parts, ?PREVIEW))}
             end
     end.
 

@@ -788,6 +788,15 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
       None,
       types.defaults,
     ),
+    // The start every session shares ends a cached prefix of its own.
+    types.Request(
+      "claude-opus-5-5",
+      Some("shared prompt\n\nworkspace context"),
+      [types.User("a")],
+      [types.Tool("read", "read", json.object([]), False)],
+      None,
+      types.Options(..types.defaults, shared_instructions: 13),
+    ),
     // A one-off request, such as a summary, asks for no cache write at all.
     types.Request(
       "claude-opus-5-5",
@@ -847,7 +856,13 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
     let encoded =
       list.flatten([
         list.map(markers("tools"), fn(ttl) { #(types.ToolsSpan, ttl) }),
-        list.map(markers("system"), fn(ttl) { #(types.SystemSpan, ttl) }),
+        case markers("system") {
+          [shared, whole] -> [
+            #(types.SharedSystemSpan, shared),
+            #(types.SystemSpan, whole),
+          ]
+          others -> list.map(others, fn(ttl) { #(types.SystemSpan, ttl) })
+        },
         input,
       ])
     let declared =
@@ -856,6 +871,45 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
     assert declared == encoded
     assert { encoded == [] } == !request.options.cache
   }
+}
+
+/// Sessions share the start of the system prompt only if it is a block of
+/// its own, cut on a character boundary, with the workspace's context after.
+pub fn claude_system_prompt_splits_after_the_shared_start_test() -> Nil {
+  let shared = "base prompt é"
+  let request =
+    types.Request(
+      "claude-opus-5-5",
+      Some(shared <> "\n\nworkspace context"),
+      [types.User("a")],
+      [],
+      None,
+      types.Options(
+        ..types.defaults,
+        shared_instructions: string.byte_size(shared),
+      ),
+    )
+  let texts = fn(request) {
+    let assert Ok(openai_api.Exchange(body: body, ..)) =
+      wire.encode(no_files_home, wire.ApiKey("sk-ant-test"), limited(request))
+    let assert Ok(value) = json.parse(sent(body), decode.dynamic)
+    let assert Ok(texts) =
+      decode.run(
+        value,
+        decode.at(["system"], decode.list(decode.at(["text"], decode.string))),
+      )
+    list.drop(texts, 1)
+  }
+  assert texts(request) == [shared, "\n\nworkspace context"]
+  // Nothing after the shared start, or no cache write, keeps one block.
+  let whole = types.Request(..request, instructions: Some(shared))
+  assert texts(whole) == [shared]
+  let uncached =
+    types.Request(
+      ..request,
+      options: types.Options(..request.options, cache: False),
+    )
+  assert texts(uncached) == [shared <> "\n\nworkspace context"]
 }
 
 /// A block's cache_control TTL in seconds, when it carries one.

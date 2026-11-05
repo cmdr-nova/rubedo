@@ -1,4 +1,5 @@
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -287,11 +288,34 @@ pub type Options {
     /// adds a thinking budget on top of `max_output_tokens` keeps the sum
     /// within it.
     output_room: Option(Int),
+    /// How many leading bytes of `instructions` every session shares: the base
+    /// prompt and tool docs, before the workspace's context. A wire that marks
+    /// cache prefixes ends one there, so a new session reads them from cache;
+    /// 0 marks none.
+    shared_instructions: Int,
   )
 }
 
 pub const defaults =
-  Options(None, None, [], None, None, None, None, None, True, True, None)
+  Options(None, None, [], None, None, None, None, None, True, True, None, 0)
+
+/// `request`'s instructions cut after the start every session shares
+/// (`shared_instructions`), when there is something on both sides.
+pub fn split_instructions(request: Request) -> Option(#(String, String)) {
+  let shared = request.options.shared_instructions
+  use <- bool.guard(shared <= 0, None)
+  use text <- option.then(request.instructions)
+  let bytes = bit_array.from_string(text)
+  let rest = bit_array.byte_size(bytes) - shared
+  case bit_array.slice(bytes, 0, shared), bit_array.slice(bytes, shared, rest) {
+    Ok(head), Ok(tail) if rest > 0 ->
+      case bit_array.to_string(head), bit_array.to_string(tail) {
+        Ok(head), Ok(tail) -> Some(#(head, tail))
+        _, _ -> None
+      }
+    _, _ -> None
+  }
+}
 
 pub type ToolChoice {
   AnyTool
@@ -392,6 +416,8 @@ pub type CacheMark {
 /// The part of a request a cached prefix runs through, in prefix order.
 pub type CacheSpan {
   ToolsSpan
+  /// Through the shared start of the system prompt (`shared_instructions`).
+  SharedSystemSpan
   SystemSpan
   /// Through the projected input at this index.
   InputSpan(index: Int)

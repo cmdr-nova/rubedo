@@ -110,9 +110,13 @@ class LinkTests(unittest.TestCase):
         )
         self.assertIn(f"('ship the picker', '{laptop}')", read["output"])
         self.assertIn(f"('profile the gate', '{server}')", read["output"])
-        instructions = self.provider.requests[-1]["request"]["instructions"]
-        self.assertIn("the cache key is the prefix hash", instructions)
-        self.assertIn("This workspace is linked with " + str(laptop), instructions)
+        request = self.provider.requests[-1]["request"]
+        self.assertIn(
+            "This workspace is linked with " + str(laptop), request["instructions"]
+        )
+        # Linked memory is part of the notes the conversation opens with.
+        self.assertIn("the cache key is the prefix hash", json.dumps(request["input"]))
+        self.assertNotIn("the cache key", request["instructions"])
         # Writes stayed where they were made.
         self.assertEqual(
             self.memory_file(server).read_text(), "chernobog runs the gate\n"
@@ -178,14 +182,16 @@ class LinkTests(unittest.TestCase):
             told, instructions = next_request(session)
             self.assertIn("linked this workspace with " + str(laptop), told)
             self.assertIn("the cache key is the prefix hash", told)
+            self.assertNotIn("<memory.md>", told)
             self.assertNotIn("the cache key", instructions)
         told, _ = next_request(on_laptop)
         self.assertIn("linked this workspace with " + str(server), told)
         # A session created after the link starts with the linked memory.
         unopened = self.app.session(server)
-        told, instructions = next_request(unopened)
+        told, _ = next_request(unopened)
         self.assertNotIn("linked this workspace", told)
-        self.assertIn("the cache key is the prefix hash", instructions)
+        self.assertIn("<memory.md>", told)
+        self.assertIn("the cache key is the prefix hash", told)
 
         self.unlink(server, laptop)
         told, _ = next_request(on_laptop)

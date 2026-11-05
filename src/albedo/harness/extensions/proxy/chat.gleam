@@ -314,6 +314,7 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     True,
     True,
     None,
+    0,
   ))
 }
 

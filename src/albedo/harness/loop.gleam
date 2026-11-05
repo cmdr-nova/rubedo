@@ -19,6 +19,7 @@ import albedo/harness/cache_ttl
 import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/extensions/python/cells as journal
+import albedo/harness/extensions/python/view as python_view
 import albedo/harness/hook
 import albedo/harness/repetition
 import albedo/harness/runtime
@@ -274,8 +275,7 @@ fn converse(
     Pinned(..) -> Nil
   }
   let state = warn_small(state, prepared.observation)
-  let current_instructions = request_instructions(state)
-  let request = request(state, current_instructions, history)
+  let request = request(state, request_prompt(state), history)
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -560,17 +560,21 @@ pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
       ))
   }
   state.report_pin(Some(evicted))
-  let instructions = case changed {
-    True -> kernel_instructions(state.prepared)
-    False -> request_instructions(state)
+  let prompt = case changed {
+    True -> kernel_prompt(state.prepared)
+    False -> request_prompt(state)
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
+  let compacted = request(state, prompt, history)
   state.record_context(
     state.profile,
     state.upstream.protocol,
     types.Request(
-      ..request(state, instructions, history),
-      options: types.defaults,
+      ..compacted,
+      options: types.Options(
+        ..types.defaults,
+        shared_instructions: compacted.options.shared_instructions,
+      ),
     ),
     prepared.observation,
     prepared.compacted,
@@ -962,7 +966,7 @@ fn prepare(
     state.model,
     request_source(state.upstream, state.model),
     extension.clean_endpoint(state.upstream.endpoint),
-    request_instructions(state),
+    prompt_text(request_prompt(state)),
     summarize(state, _),
     original,
     force,
@@ -1320,24 +1324,80 @@ fn accepted_timeout(error: types.Error) -> Bool {
   }
 }
 
-fn request_instructions(state: Loop) -> String {
-  instructions_for(state.pin, state.prepared)
+/// What a request says before the conversation: the system prompt, how many
+/// of its leading bytes every session shares, and the turns that open the
+/// conversation.
+type Prompt {
+  Prompt(instructions: String, shared: Int, opening: List(types.Input))
 }
 
-/// The system prompt a request carries: the pinned one while a pin holds,
-/// else the kernel's current one.
-fn instructions_for(pin: Pin, kernel: runtime.Prepared) -> String {
+fn request_prompt(state: Loop) -> Prompt {
+  prompt_for(state.pin, state.prepared)
+}
+
+/// The prompt a request carries: the pinned one while a pin holds, else the
+/// kernel's current one.
+fn prompt_for(pin: Pin, kernel: runtime.Prepared) -> Prompt {
   case pin {
-    Pinned(prompt, _) -> prompt.instructions <> context_text(prompt.context)
-    Unpinned -> kernel_instructions(kernel)
+    Pinned(prompt, _) -> prompt_of(prompt.instructions, prompt.context)
+    Unpinned -> kernel_prompt(kernel)
   }
+}
+
+fn kernel_prompt(kernel: runtime.Prepared) -> Prompt {
+  prompt_of(runtime.instructions(kernel), runtime.context(kernel))
+}
+
+/// `instructions`, which every session shares, then the workspace's context
+/// blocks. The memory snapshot opens the conversation instead, as the notes
+/// the model wrote for itself: it reads them in its own voice, and a memory
+/// that changed leaves the system prompt cached.
+fn prompt_of(instructions: String, context: List(types.Input)) -> Prompt {
+  let #(notes, blocks) =
+    list.partition(context, fn(input) {
+      case input {
+        types.User(text) -> string.starts_with(text, memory_block)
+        _ -> False
+      }
+    })
+  let opening =
+    list.flat_map(notes, fn(input) {
+      case input {
+        types.User(text) -> {
+          let notes = case string.split_once(text, memory_block) {
+            Ok(#(_, body)) -> string.replace(body, "\n</extension-context>", "")
+            Error(Nil) -> text
+          }
+          [
+            types.User(notes_prompt),
+            types.Assistant("<memory.md>\n" <> notes <> "\n</memory.md>"),
+          ]
+        }
+        _ -> []
+      }
+    })
+  Prompt(
+    instructions <> context_text(blocks),
+    string.byte_size(instructions),
+    opening,
+  )
+}
+
+const memory_block = "<extension-context name=\"memory\">\n"
+
+const notes_prompt =
+  "These are the notes you have written for yourself in this workspace's memory."
+
+/// The prompt's text, as compaction counts it against the window.
+fn prompt_text(prompt: Prompt) -> String {
+  prompt.instructions <> context_text(prompt.opening)
 }
 
 /// The request this loop state implies for one prepared history: its model,
 /// tools, and effort setting.
 fn request(
   state: Loop,
-  instructions: String,
+  prompt: Prompt,
   history: List(types.Input),
 ) -> types.Request {
   request_for(
@@ -1345,7 +1405,7 @@ fn request(
     state.effort,
     state.prepared,
     state.upstream.images,
-    instructions,
+    prompt,
     history,
   )
 }
@@ -1392,29 +1452,31 @@ fn request_for(
   effort: Option(String),
   kernel: runtime.Prepared,
   images: types.ImageLimits,
-  instructions: String,
+  prompt: Prompt,
   history: List(types.Input),
 ) -> types.Request {
-  let #(instructions, history) = readable(images, instructions, history)
+  let history =
+    list.append(prompt.opening, list.map(history, python_view.request_input))
+  let #(instructions, history) = readable(images, prompt.instructions, history)
   types.Request(
     model,
     Some(instructions),
     tool_results.pair(history),
     runtime.tools(kernel),
     None,
-    types.Options(..types.defaults, effort: effort),
+    types.Options(
+      ..types.defaults,
+      effort: effort,
+      shared_instructions: prompt.shared,
+    ),
   )
-}
-
-fn kernel_instructions(kernel: runtime.Prepared) -> String {
-  runtime.instructions(kernel) <> context_text(runtime.context(kernel))
 }
 
 fn context_text(context: List(types.Input)) -> String {
   context
   |> list.filter_map(fn(input) {
     case input {
-      types.User(text) -> Ok(text)
+      types.User(text) | types.Assistant(text) -> Ok(text)
       _ -> Error(Nil)
     }
   })
@@ -1505,14 +1567,14 @@ pub fn rebuild_observed(
     model,
     request_source(upstream, model),
     extension.clean_endpoint(upstream.endpoint),
-    instructions_for(pin, kernel),
+    prompt_text(prompt_for(pin, kernel)),
     original,
     upstream.images,
   ))
   let history = prepared.inputs
-  let instructions = instructions_for(settled(pin, original, history), kernel)
+  let prompt = prompt_for(settled(pin, original, history), kernel)
   let request =
-    request_for(model, effort, kernel, upstream.images, instructions, history)
+    request_for(model, effort, kernel, upstream.images, prompt, history)
   #(
     request,
     request_prefix(request, original, prepared.observation),
@@ -1632,7 +1694,7 @@ fn replayed(
     state.effort,
     state.prepared,
     state.upstream.images,
-    request_instructions(state),
+    request_prompt(state),
     list.append(current, [types.User(note.wrap("compaction", instructions))]),
   )
 }
@@ -1644,7 +1706,7 @@ fn replayed(
 /// is gone, extending the request would pay full price for all of it, tail
 /// included. A provider whose cache has no clock never counts as cached.
 fn cached(state: Loop) -> Bool {
-  let now = request(state, request_instructions(state), [])
+  let now = request(state, request_prompt(state), [])
   let head =
     requests.direct_prefix(option.unwrap(now.instructions, ""), now.tools, [])
     |> fn(prefix) { prefix.head_hash }
@@ -1701,7 +1763,7 @@ fn separate(
       state.effort,
       state.prepared,
       state.upstream.images,
-      instructions,
+      Prompt(instructions, 0, []),
       history,
     )
   types.Request(

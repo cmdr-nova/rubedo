@@ -3623,7 +3623,7 @@ export interface components {
             strategy: string | null;
             cache_marks: {
                 /** @enum {string} */
-                through: "tools" | "system" | "input";
+                through: "tools" | "shared" | "system" | "input";
                 index: components["schemas"]["Counter"] | null;
                 ttl_seconds: components["schemas"]["Counter"];
             }[];

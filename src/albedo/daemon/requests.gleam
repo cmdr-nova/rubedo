@@ -782,11 +782,12 @@ fn row_decoder() -> decode.Decoder(Row) {
   ))
 }
 
-/// A durable cache mark: `{"through":"tools"|"system"|"input",
+/// A durable cache mark: `{"through":"tools"|"shared"|"system"|"input",
 /// "index"?, "ttlSeconds"}`.
 fn cache_mark_json(mark: types.CacheMark) -> Json {
   let through = case mark.through {
     types.ToolsSpan -> [#("through", json.string("tools"))]
+    types.SharedSystemSpan -> [#("through", json.string("shared"))]
     types.SystemSpan -> [#("through", json.string("system"))]
     types.InputSpan(index) -> [
       #("through", json.string("input")),
@@ -805,6 +806,7 @@ fn marks_decoder(stored: String) -> decode.Decoder(List(types.CacheMark)) {
     use ttl_seconds <- decode.field("ttlSeconds", decode.int)
     case through {
       "tools" -> decode.success(types.ToolsSpan)
+      "shared" -> decode.success(types.SharedSystemSpan)
       "system" -> decode.success(types.SystemSpan)
       "input" -> decode.success(types.InputSpan(index))
       _ -> decode.failure(types.SystemSpan, "a cache mark span")

@@ -54,13 +54,33 @@ class MemoryTests(unittest.TestCase):
             second = app.session(workspace)
             app.prompt(second, "what do we know?").close()
             app.idle(second)
-            instructions = provider.requests[-1]["request"]["instructions"]
-            self.assertIn("Prefer narrow adapters for VioletStore", instructions)
-            self.assertIn("memory.search", instructions)
+            sent = provider.requests[-1]["request"]
+            self.assertIn("memory.search", sent["instructions"])
+            self.assertNotIn("VioletStore", sent["instructions"])
+            # The notes open the conversation in the model's own voice, after
+            # the system prompt and the workspace context.
+            turns = [(item.get("role"), item.get("content")) for item in sent["input"]]
+            asked = turns.index(
+                (
+                    "user",
+                    "These are the notes you have written for yourself in this workspace's memory.",
+                )
+            )
+            role, notes = turns[asked + 1]
+            self.assertEqual(role, "assistant")
+            self.assertTrue(
+                notes.startswith(
+                    "<memory.md>\nPrefer narrow adapters for VioletStore."
+                ),
+                notes,
+            )
+            self.assertTrue(notes.endswith("</memory.md>"), notes)
+            self.assertEqual(turns[asked + 2], ("user", "what do we know?"))
             other = app.root / "other-workspace"
             other.mkdir()
             isolated = app.session(workspace=other)
             app.prompt(isolated, "what do we know?").close()
             app.idle(isolated)
-            instructions = provider.requests[-1]["request"]["instructions"]
-            self.assertNotIn("Prefer narrow adapters for VioletStore", instructions)
+            self.assertNotIn(
+                "VioletStore", json.dumps(provider.requests[-1]["request"])
+            )

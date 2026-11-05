@@ -78,7 +78,11 @@ checks requests and notifies affected sessions after a commit.
   unlinking (or linking again) loses and repeats nothing.
 - memory: the snapshot a session opens with shows its own memory, then each
   linked member's under `## linked workspace <location>`, within the same
-  8000-character budget. `memory.read()` is this workspace's file only;
+  8000-character budget. It is not in the system prompt: the conversation
+  opens with a user line asking for the notes and the snapshot as the
+  model's own reply in `<memory.md>` (`loop.prompt_of`), after the system
+  prompt and the rest of the workspace's context, so the model reads it in
+  its own voice and a memory that changed leaves everything before it cached. `memory.read()` is this workspace's file only;
   `grep` and `search` cover the group, a linked file named
   `[<location>] memory.md`. `save`, `append` and `journal` write here.
 - work ledger: `list`, `get`, `update` and `delete` reach every member's

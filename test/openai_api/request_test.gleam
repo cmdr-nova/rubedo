@@ -17,6 +17,60 @@ fn body(protocol: types.Protocol, request: types.Request) -> String {
   string_tree.to_string(body)
 }
 
+/// Codex caches by prefix in the order instructions, tools, input: only the
+/// start every session shares stays in its instructions, and the workspace's
+/// context opens the input as a developer message, so sessions share
+/// instructions and tools. Other Responses servers get the instructions whole.
+pub fn codex_moves_workspace_context_after_the_tools_test() -> Nil {
+  let request =
+    types.Request(
+      ..openai.request("model", [types.User("hi")]),
+      instructions: Some(
+        "base prompt é\n\n<extension-context>x</extension-context>",
+      ),
+      options: types.Options(..types.defaults, shared_instructions: 14),
+    )
+  let shape = {
+    use instructions <- decode.field("instructions", decode.string)
+    use input <- decode.field(
+      "input",
+      decode.list({
+        use role <- decode.field("role", decode.string)
+        use content <- decode.field("content", decode.string)
+        decode.success(#(role, content))
+      }),
+    )
+    decode.success(#(instructions, input))
+  }
+  let assert Ok(encoded) =
+    request.encode_with_policy(
+      types.Responses,
+      types.Codex("account", "session"),
+      request,
+    )
+  let assert Ok(#(
+    "base prompt é",
+    [
+      #("developer", "<extension-context>x</extension-context>"),
+      #("user", "hi"),
+    ],
+  )) = json.parse(string_tree.to_string(encoded), shape)
+  let assert Ok(#(whole, [#("user", "hi")])) =
+    json.parse(body(types.Responses, request), shape)
+  assert whole == "base prompt é\n\n<extension-context>x</extension-context>"
+  // Chat Completions keeps the whole system prompt in its first message.
+  let assert Ok([first, ..]) =
+    json.parse(
+      body(types.ChatCompletions, request),
+      decode.field(
+        "messages",
+        decode.list(decode.field("content", decode.string, decode.success)),
+        decode.success,
+      ),
+    )
+  assert first == "base prompt é\n\n<extension-context>x</extension-context>"
+}
+
 pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() -> Nil {
   let ordinary = openai.request("model", [])
   let assert Ok(Nil) =
