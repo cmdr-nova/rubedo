@@ -246,7 +246,7 @@
         run: () => boards.openSession(session),
       }));
     const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? option(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
-    const reopen = boards.closed.map((entry) => ({ category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
+    const reopen = boards.closed.map((entry) => ({ key: `board:${entry.id}`, category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
     const actions = rank([...offered, ...jump, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
     return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
@@ -484,6 +484,37 @@
   // ¡™£¢∞§¶•ª. A field keeps other layouts' characters (⌥8 is { and ⌥2 is “ on a German Mac),
   // and a terminal keeps every alt key for its shell.
   function boardKey(event: KeyboardEvent) {
+    if (event.metaKey || event.ctrlKey) {
+      const k = event.key.toLowerCase();
+      if (!event.shiftKey && !event.altKey && (k === 'k' || event.code === 'KeyK')) {
+        event.preventDefault();
+        event.stopPropagation();
+        settingsOpen = false;
+        newOpen = false;
+        help = null;
+        paletteStart = '';
+        paletteOpen = !paletteOpen;
+        return;
+      }
+      if (event.shiftKey && !event.altKey && (k === 'p' || event.code === 'KeyP')) {
+        event.preventDefault();
+        event.stopPropagation();
+        settingsOpen = false;
+        newOpen = false;
+        help = null;
+        paletteStart = '>';
+        paletteOpen = !paletteOpen;
+        return;
+      }
+      if (!event.shiftKey && !event.altKey && event.key === ',') {
+        event.preventDefault();
+        event.stopPropagation();
+        newOpen = false;
+        paletteOpen = false;
+        openSettings();
+        return;
+      }
+    }
     if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
     if ((event.target as Element | null)?.closest('.pty-view')) return;
     if (typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key)) return;
@@ -495,27 +526,6 @@
 
   function keydown(event: KeyboardEvent) {
     if (settingsOpen) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === ',') {
-      event.preventDefault();
-      openSettings();
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      newOpen = false;
-      help = null;
-      paletteStart = '';
-      paletteOpen = !paletteOpen;
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
-      event.preventDefault();
-      newOpen = false;
-      help = null;
-      paletteStart = '>';
-      paletteOpen = !paletteOpen;
-      return;
-    }
     if (paletteOpen || gallery || newOpen || layout.focus || typing(event)) return;
     if (layoutKey(event) || undoKey(event)) return event.preventDefault();
     if (event.metaKey || event.ctrlKey) return;
