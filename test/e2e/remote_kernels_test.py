@@ -269,6 +269,10 @@ class RemoteKernelTests(unittest.TestCase):
                 "Include extra.conf\n"
             )
             (ssh_config / "extra.conf").write_text("Host included-box other-*\n")
+            (ssh_config / "known_hosts").write_text(
+                "known-box,100.64.0.9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\n"
+                "|1|hashed=|hashed= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\n"
+            )
             write(old / "python3", "#!/bin/sh\necho 3.9\n")
             app.daemon.env["PATH"] = f"{local}{os.pathsep}{app.daemon.env['PATH']}"
 
@@ -1175,9 +1179,13 @@ print('fallback stdin, output, and exit status preserved')
         self.create(f"fakehost:{self.project}")
         with self.app.api("/hosts") as response:
             hosts = json.load(response)["items"]
+        targets = [entry["target"] for entry in hosts]
         by_host = {entry["target"]: entry for entry in hosts}
-        self.assertTrue({"fakehost", "configured-box", "included-box"} <= set(by_host))
+        self.assertEqual(
+            targets[:4], ["fakehost", "configured-box", "included-box", "known-box"]
+        )
         self.assertNotIn("*", by_host)
+        self.assertNotIn("100.64.0.9", by_host)
         self.assertFalse([host for host in by_host if "*" in host])
         # Nothing was probed just to list them.
         self.assertEqual(by_host["configured-box"]["state"], "unknown")

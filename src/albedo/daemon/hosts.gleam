@@ -6,7 +6,6 @@ import albedo/harness/location
 import albedo/harness/ssh
 import gleam/list
 import gleam/result
-import gleam/string
 
 pub fn targets(sessions: List(conversation.Info)) -> List(String) {
   let recent =
@@ -17,5 +16,4 @@ pub fn targets(sessions: List(conversation.Info)) -> List(String) {
       location.ssh_target(at)
     })
   list.unique(list.append(recent, ssh.config_hosts()))
-  |> list.sort(string.compare)
 }

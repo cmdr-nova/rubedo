@@ -27,6 +27,7 @@ import glob
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -360,19 +361,46 @@ def probe(
     return {**answer, "state": "ready", "detail": ""}
 
 
+def _read_lines(path: str) -> list[str]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read().splitlines()
+    except OSError:
+        return []
+
+
+def known_hosts(ssh_dir: str | None = None) -> list[str]:
+    """Plain hostnames in ~/.ssh/known_hosts(2), skipping hashed entries,
+    markers, wildcards and raw IP addresses."""
+    base_dir = ssh_dir or os.path.expanduser("~/.ssh")
+    names: list[str] = []
+    for filename in ("known_hosts", "known_hosts2"):
+        for line in _read_lines(os.path.join(base_dir, filename)):
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", "@")):
+                continue
+            for token in stripped.split(None, 1)[0].split(","):
+                if (
+                    not token
+                    or not token[0].isalnum()
+                    or any(c in token for c in "*?!:/")
+                    or re.fullmatch(r"\d+(?:\.\d+){3}", token)
+                ):
+                    continue
+                names.append(token)
+    return list(dict.fromkeys(names))
+
+
 def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[str]:
-    """`Host` names in ~/.ssh/config and the files it includes, in order,
-    without patterns (`*`, `?`, `!`): the hosts a person can name."""
+    """`Host` names in ~/.ssh/config (and its includes) followed by plain
+    hostnames from ~/.ssh/known_hosts, in order, without patterns."""
+    top = seen is None and path is None
     path = path or os.path.expanduser("~/.ssh/config")
     seen = set() if seen is None else seen
     if path in seen:
         return []
     seen.add(path)
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return []
+    lines = _read_lines(path)
     names: list[str] = []
     for line in lines:
         words = shlex.split(line, comments=True) if line.strip() else []
@@ -388,6 +416,8 @@ def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[
                     pattern = os.path.join(os.path.expanduser("~/.ssh"), pattern)
                 for included in sorted(glob.glob(pattern)):
                     names += config_hosts(included, seen)
+    if top:
+        names += known_hosts(os.path.dirname(path))
     return list(dict.fromkeys(names))
 
 
