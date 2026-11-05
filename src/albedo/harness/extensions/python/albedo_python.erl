@@ -706,14 +706,9 @@ detached_start(S, Parent, Ref) ->
     started(lost_at(S), Parent, Ref).
 
 startup_fail(S, Parent, Ref, Error0) ->
-    %% Read before the reap removes the run directory, kernel.log with it.
-    case Error0 of
-        lost -> link_lose(S, death_note(S));
-        _ -> ok
-    end,
     Error = with_log_tail(S, Error0),
     log({kernel_startup_failed, maps:get(kernel, S), Error}),
-    reap_start(S), Parent ! {Ref, {error, Error}}.
+    reap_start(S#{lost => Error0 =:= lost}), Parent ! {Ref, {error, Error}}.
 
 %% A local kernel's stderr goes to kernel.log until its own capture starts,
 %% so a traceback at startup is there and nowhere else.
@@ -1108,9 +1103,7 @@ loop(S0) ->
 %% is a dropped connection, and the kernel is attached again.
 bridge_lost(S, ?GONE) ->
     case gone(S) of
-        true ->
-            link_lose(S, death_note(S)),
-            abandon(notice(S, S#{port => none, exited => true}));
+        true -> abandon(notice(S, S#{port => none, exited => true, lost => true}));
         false -> bridge_lost(S, refused)
     end;
 bridge_lost(S, _) ->
@@ -2015,7 +2008,8 @@ shutdown_state(S = #{target := Target}, TermMs, KillMs) ->
     %% from a cell inherit the kernel group and can outlive it.
     Kernel = case Target of none -> []; _ -> [target_spec(<<"kernel">>, Target)] end,
     Targets = Kernel ++ job_specs(maps:get(groups, Settled)),
-    Result = reap_finish(Settled, verdict(supervise(Settled, Targets, TermMs, KillMs))),
+    Supervised = supervise(Settled, Targets, TermMs, KillMs),
+    Result = reap_finish(record_lost(Settled, Supervised), verdict(Supervised)),
     {Result, Settled#{port => none}, ShutdownJobs}.
 
 abandon(S) -> report(owner_lost, shutdown(S, ?TERM_MS, ?KILL_MS)).
@@ -2234,9 +2228,23 @@ reap_start(S = #{port := Port}) ->
     %% The bridge is always this machine's process, even when it is an ssh
     %% client and the kernel runs elsewhere.
     Local = verdict(supervise(S#{remote => none}, Bridge, ?TERM_MS, ?KILL_MS)),
-    Owned = verdict(supervise(S, Kernel ++ job_specs(maps:get(groups, S)), ?TERM_MS, ?KILL_MS)),
+    Supervised = supervise(S, Kernel ++ job_specs(maps:get(groups, S)), ?TERM_MS, ?KILL_MS),
+    Owned = verdict(Supervised),
     Result = case Local of ok -> Owned; _ -> Local end,
-    report(startup_reaped, reap_finish(S, Result)).
+    report(startup_reaped, reap_finish(record_lost(S, Supervised), Result)).
+
+record_lost(S = #{lost := true, groups := Groups}, {ok, Verdicts}) ->
+    Signaled = #{Id => maps:get(Id, Groups)
+                 || #{<<"label">> := <<"job ", Id/binary>>, <<"signals">> := [_ | _]} <- Verdicts,
+                    is_map_key(Id, Groups)},
+    S1 = owns(S, Signaled),
+    link_lose(S1, death_note(S1)),
+    S1;
+record_lost(S = #{lost := true}, _) ->
+    link_lose(S, death_note(S)),
+    S;
+record_lost(S, _) ->
+    S.
 
 %% The kernel is gone for good: its durable link and run directory go too.
 reap_finish(S = #{port := Port}, Result) ->

@@ -85,7 +85,9 @@ BACKGROUND_SECONDS = max(
 )
 CELL_TASKS: dict[str, asyncio.Task[dict[str, object]]] = {}
 CELL_CAPTURES: dict[str, Capture] = {}
-CELL_STARTS: dict[str, int] = {}  # the kernel's footprint as each running cell began
+CELL_STARTS: dict[
+    str, tuple[int, float]
+] = {}  # (footprint, monotonic) as each running cell began
 BACKGROUND_RESULTS: dict[str, dict[str, object]] = {}
 READ_CELLS: set[str] = set()
 CELL_ANNOUNCER: asyncio.Task[None] | None = None
@@ -338,7 +340,10 @@ def guard_memory() -> None:
         used = albedo_memory.footprint()
         if used is None:
             return
-        for id, start in list(CELL_STARTS.items()):
+        now = time.monotonic()
+        for id, (start, began) in list(CELL_STARTS.items()):
+            if now - began < albedo_memory.INTERVAL:
+                continue
             capture = CELL_CAPTURES.get(id)
             if capture is None or capture.interruption == "memory":
                 continue  # already told; it is unwinding
@@ -738,6 +743,20 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
         # The queued cancellation already reached this cell. A delayed SIGINT
         # must not interrupt its cleanup, including the still-running job note.
         if task is not None and not task.cancelling():
+            cur = _frame
+            while cur is not None:
+                if cur.f_code is Namespace.__setitem__.__code__:
+                    ns = cur.f_locals.get("self")
+                    key = cur.f_locals.get("key")
+                    if (
+                        isinstance(ns, Namespace)
+                        and isinstance(key, str)
+                        and key not in ns.protected
+                        and "value" in cur.f_locals
+                    ):
+                        dict.__setitem__(ns, key, cur.f_locals["value"])
+                    break
+                cur = cur.f_back
             raise KeyboardInterrupt()
 
 
@@ -2067,7 +2086,7 @@ async def serve():
         )
         CELL_TASKS[capture.id] = task
         CELL_CAPTURES[capture.id] = capture
-        CELL_STARTS[capture.id] = albedo_memory.footprint() or 0
+        CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
         publish_work()
         interrupted = INTERRUPTS.pop(capture.id, None)
         if interrupted is not None:
