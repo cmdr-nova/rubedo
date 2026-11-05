@@ -85,7 +85,7 @@ pub fn shutdown_keeps_ownership_of_late_job_registrations_test() -> Nil {
     python.execute(
       kernel,
       "start",
-      library_spawn <> "import __main__ as kernel, os, subprocess, tempfile
+      library_spawn <> "import albedo_cells as kernel, os, subprocess, tempfile
 from pathlib import Path
 fd, report = tempfile.mkstemp(prefix='albedo-owned-shutdown-')
 os.close(fd)

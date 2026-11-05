@@ -26,6 +26,7 @@ import codecs
 import collections
 import contextvars
 import dataclasses
+import faulthandler
 import inspect
 import importlib
 import io
@@ -116,6 +117,14 @@ UNCHANGING = frozenset({"snapshot", "interrupt", "introspect", "job_list", "job_
 READY = threading.Event()
 
 
+def _cannot_assign_tool(name: str) -> str:
+    return f"cannot assign to kernel tool {name!r}; choose another variable name"
+
+
+def _cannot_delete_tool(name: str) -> str:
+    return f"cannot delete kernel tool {name!r}"
+
+
 class Namespace(dict[str, object]):
     """The cell global namespace; tool bindings stay locked once plugins load."""
 
@@ -125,15 +134,43 @@ class Namespace(dict[str, object]):
 
     def __setitem__(self, key: str, value: object) -> None:
         if key in self.protected and value is not dict.get(self, key):
-            raise albedo_shell.Refused(
-                f"cannot assign to kernel tool {key!r}; choose another variable name"
-            )
+            raise albedo_shell.Refused(_cannot_assign_tool(key))
         super().__setitem__(key, value)
 
     def __delitem__(self, key: str) -> None:
         if key in self.protected:
-            raise albedo_shell.Refused(f"cannot delete kernel tool {key!r}")
+            raise albedo_shell.Refused(_cannot_delete_tool(key))
         super().__delitem__(key)
+
+    def pop(self, key: object, *default: object) -> object:
+        if isinstance(key, str) and key in self.protected:
+            raise albedo_shell.Refused(_cannot_delete_tool(key))
+        return super().pop(cast(str, key), *default)
+
+    def popitem(self) -> tuple[str, object]:
+        for key in reversed(list(self)):
+            if key not in self.protected:
+                return key, super().pop(key)
+        raise KeyError("popitem(): dictionary is empty")
+
+    def setdefault(self, key: str, default: object = None) -> object:
+        if key in self:
+            return self[key]
+        self[key] = default
+        return default
+
+    def update(self, *other: object, **kwargs: object) -> None:  # type: ignore[override]
+        for key, value in dict(*other, **kwargs).items():
+            self[key] = value
+
+    def __ior__(self, other: object) -> Namespace:  # type: ignore[override]
+        self.update(other)
+        return self
+
+    def clear(self) -> None:
+        for key in list(self):
+            if key not in self.protected and key not in INJECTED:
+                super().__delitem__(key)
 
 
 NAMESPACE = Namespace({"__name__": "__main__"})
@@ -187,12 +224,34 @@ async def cleanup() -> None:
                 pass  # a disconnected owner must not prevent other cleanup callbacks
 
 
+def record_death(reason: str) -> None:
+    if DEATH_FD is not None:
+        with contextlib.suppress(OSError):
+            _ = os.write(DEATH_FD, (reason.strip() + "\n").encode("utf-8", "replace"))
+
+
+def fatal_signal(signum: int, _frame: FrameType | None) -> None:
+    if SHUTTING_DOWN:
+        return
+    try:
+        name = signal.Signals(signum).name
+    except ValueError:
+        name = f"signal {signum}"
+    record_death(f"received {name}")
+    if RUN_DIR is not None:
+        with contextlib.suppress(OSError):
+            os.unlink(os.path.join(RUN_DIR, "kernel.sock"))
+    os.killpg(os.getpid(), signal.SIGKILL)
+
+
 def die() -> None:
     """Leave the session: clean up while the loop can still run it, then kill our group.
 
     Called from the reader thread and from the main thread, never from a loop
     callback, so cleanup may await without deadlocking the interpreter.
     """
+    global SHUTTING_DOWN
+    SHUTTING_DOWN = True
     try:
         if LOOP.is_running():
             asyncio.run_coroutine_threadsafe(cleanup(), LOOP).result(CLEANUP_DEADLINE)
@@ -525,6 +584,8 @@ async def _awaited(item: Awaitable[object]) -> object:
 NATIVE = Capture("native", "native")
 NATIVE_LOCK = threading.RLock()
 NATIVE_FD = -1
+DEATH_FD: int | None = None
+SHUTTING_DOWN = False
 DECODER = codecs.getincrementaldecoder("utf-8")("replace")
 NATIVE_SINKS: dict[asyncio.Task[object], Capture] = {}
 ACTIVE_CAPTURES: set[str] = set()
@@ -723,20 +784,12 @@ def _raise_tool(
     lineno = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
     end_lineno = getattr(node, "end_lineno", lineno)
-    end_col = getattr(node, "end_col_offset", col)
-    if end_col is not None:
-        end_col += 1
+    end_col_offset = getattr(node, "end_col_offset", None)
+    end_col = col if end_col_offset is None else end_col_offset + 1
     lines = source.splitlines(keepends=True)
     line = lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
-    message = (
-        f"cannot delete kernel tool {name!r}"
-        if deleting
-        else f"cannot assign to kernel tool {name!r}; choose another variable name"
-    )
-    raise SyntaxError(
-        message,
-        (filename, lineno, col, line, end_lineno, end_col),
-    )
+    message = _cannot_delete_tool(name) if deleting else _cannot_assign_tool(name)
+    raise SyntaxError(message, (filename, lineno, col, line, end_lineno, end_col))
 
 
 def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
@@ -787,6 +840,9 @@ def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
             if node.name in protected:
                 _raise_tool(source, filename, node, node.name)
+        elif isinstance(node, ast.MatchMapping):
+            if node.rest in protected:
+                _raise_tool(source, filename, node, node.rest)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
@@ -2120,8 +2176,39 @@ class Bindings(ModuleType):
         return sorted(self.bindings)
 
 
+class CellMain(ModuleType):
+    """`sys.modules['__main__']` over the cell namespace, so `import __main__`
+    and `pickle` resolve cell definitions instead of the harness module."""
+
+    @property
+    def __dict__(self) -> dict[str, object]:  # type: ignore[override]
+        return NAMESPACE
+
+    def __getattr__(self, name: str) -> object:
+        try:
+            return NAMESPACE[name]
+        except KeyError:
+            raise AttributeError(
+                f"module '__main__' has no attribute {name!r}"
+            ) from None
+
+    def __setattr__(self, name: str, value: object) -> None:
+        NAMESPACE[name] = value
+
+    def __delattr__(self, name: str) -> None:
+        try:
+            del NAMESPACE[name]
+        except KeyError:
+            raise AttributeError(
+                f"module '__main__' has no attribute {name!r}"
+            ) from None
+
+    def __dir__(self) -> list[str]:
+        return sorted(NAMESPACE)
+
+
 def main():
-    global NATIVE_FD, QUIESCENCE
+    global DEATH_FD, NATIVE_FD, QUIESCENCE
     if os.getpgrp() != os.getpid():
         os.setsid()
     modules = open_link(sys.argv)
@@ -2149,8 +2236,18 @@ def main():
     if RUN_DIR is not None:
         threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=guard_memory, daemon=True).start()
+    if RUN_DIR is not None:
+        with contextlib.suppress(OSError):
+            DEATH_FD = os.open(
+                os.path.join(RUN_DIR, "kernel.log"),
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                0o600,
+            )
+            faulthandler.enable(DEATH_FD)
     _ = albedo_memory.install()
     _ = signal.signal(signal.SIGINT, interrupt)
+    _ = signal.signal(signal.SIGTERM, fatal_signal)
+    _ = signal.signal(signal.SIGHUP, fatal_signal)
     albedo_shell.install()  # refusals precede observational audit hooks
     albedo_trace.install(CELL.get)
     api = albedo_api.PythonApi(
@@ -2201,6 +2298,8 @@ def main():
     }
     NAMESPACE["__builtins__"] = session_builtins(bindings)
     NAMESPACE.protected.update(bindings)
+    sys.modules["albedo_cells"] = sys.modules[__name__]
+    sys.modules["__main__"] = CellMain("__main__")
     sys.modules["albedo"] = Bindings(bindings)
     # Declare our own process group; a group we do not lead is never the supervisor's target.
     pgid = os.getpgid(0)

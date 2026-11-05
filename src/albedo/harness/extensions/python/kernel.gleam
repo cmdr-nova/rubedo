@@ -422,8 +422,7 @@ pub fn stop_recorded(
       option.values([published]),
       list.filter(stages, fn(record) { record.session == session }),
     )
-  use _ <- result.try(list.try_each(records, stop_recorded_instance(store, _)))
-  link.forget_lost(store, session)
+  list.try_each(records, stop_recorded_instance(store, _))
 }
 
 pub fn stop_recorded_instance(
@@ -606,6 +605,7 @@ pub type Opened {
   /// kernel had to start from the last tree that booted instead.
   Booted(
     lost_jobs: List(#(String, String)),
+    loss_reason: Option(String),
     unreachable: Bool,
     fallback: Option(String),
   )
@@ -667,12 +667,17 @@ fn open_inner(
     Ok(kernel) -> Ok(#(kernel, Attached))
     Error(Nil) -> {
       // Read first: the new kernel's record clears what these hold.
-      let #(lost_jobs, unreachable) = case link.orphaned(store, session) {
-        Some(jobs) -> #(jobs, True)
-        None -> #(link.lost(store, session), False)
+      let #(lost_jobs, loss_reason, unreachable) = case
+        link.orphaned(store, session)
+      {
+        Some(jobs) -> #(jobs, None, True)
+        None -> {
+          let #(jobs, reason) = link.lost_with_reason(store, session)
+          #(jobs, reason, False)
+        }
       }
       let booted = fn(value: #(Kernel, link.Record), fallback) {
-        #(value.0, Booted(lost_jobs, unreachable, fallback))
+        #(value.0, Booted(lost_jobs, loss_reason, unreachable, fallback))
       }
       case boot_fresh(store, session, cwd, modules, runs, boot, False) {
         Ok(value) -> Ok(booted(value, None))
@@ -892,7 +897,10 @@ fn reattach(
         // port owner forgets what it found gone. Any other failure proves
         // nothing, so the record stays for the kernel's next attach.
         Error(Lost) -> {
-          link.lose(store, record)
+          case link.lost_with_reason(store, record.session) {
+            #([], None) -> link.lose(store, record)
+            _ -> Nil
+          }
           let _ = link.forget(store, record)
           Error(Nil)
         }

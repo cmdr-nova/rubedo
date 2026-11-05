@@ -9,7 +9,7 @@ import unittest
 from remote_kernel_test import OwnerChannel
 
 INSPECT = """
-import __main__ as kernel
+import albedo_cells as kernel
 import asyncio, sys
 
 def trace_state(id):

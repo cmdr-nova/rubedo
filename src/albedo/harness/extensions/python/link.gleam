@@ -79,6 +79,7 @@ pub type Link {
     forget: fn() -> Result(Nil, String),
     own: fn(String) -> Nil,
     orphan: fn() -> Result(Nil, String),
+    lose: fn(Option(String)) -> Nil,
   )
 }
 
@@ -334,16 +335,34 @@ fn owned_jobs(record: Record) -> List(#(String, String)) {
 /// dead before their sessions ask. `forget_session` clears it once that
 /// kernel has booted.
 pub fn lose(storage: store.Store, record: Record) -> Nil {
-  case owned_jobs(record) {
-    [] -> Nil
-    jobs -> {
-      let encoded =
+  lose_with_reason(storage, record, None)
+}
+
+pub fn lose_with_reason(
+  storage: store.Store,
+  record: Record,
+  reason: Option(String),
+) -> Nil {
+  let jobs = owned_jobs(record)
+  case jobs, reason {
+    [], None -> Nil
+    _, _ -> {
+      let jobs_json =
         json.array(jobs, fn(job) {
           json.object([
             #("id", json.string(job.0)),
             #("command", json.string(job.1)),
           ])
         })
+      let encoded =
+        case reason {
+          None -> jobs_json
+          Some(why) ->
+            json.object([
+              #("jobs", jobs_json),
+              #("reason", json.string(why)),
+            ])
+        }
         |> json.to_string
       let _ =
         store.query(storage, fn(db) {
@@ -362,11 +381,30 @@ pub fn lose(storage: store.Store, record: Record) -> Nil {
 /// The `#(id, command)` jobs the session's last kernel was running when it
 /// was found gone, if it was.
 pub fn lost(storage: store.Store, session: String) -> List(#(String, String)) {
+  lost_with_reason(storage, session).0
+}
+
+pub fn lost_with_reason(
+  storage: store.Store,
+  session: String,
+) -> #(List(#(String, String)), Option(String)) {
   let job = {
     use id <- decode.field("id", decode.string)
     use command <- decode.field("command", decode.string)
     decode.success(#(id, command))
   }
+  let entry =
+    decode.one_of(decode.map(decode.list(job), fn(jobs) { #(jobs, None) }), [
+      {
+        use jobs <- decode.optional_field("jobs", [], decode.list(job))
+        use reason <- decode.optional_field(
+          "reason",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(jobs, reason))
+      },
+    ])
   store.read(
     storage,
     "SELECT jobs FROM kernel_lost WHERE session=?",
@@ -376,9 +414,9 @@ pub fn lost(storage: store.Store, session: String) -> List(#(String, String)) {
   |> result.unwrap([])
   |> list.first
   |> result.try(fn(encoded) {
-    json.parse(encoded, decode.list(job)) |> result.replace_error(Nil)
+    json.parse(encoded, entry) |> result.replace_error(Nil)
   })
-  |> result.unwrap([])
+  |> result.unwrap(#([], None))
 }
 
 pub fn forget_lost(
@@ -696,6 +734,10 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
     forget: fn() { forget(storage, record) },
     own: fn(groups) { log(own(storage, record, groups)) },
     orphan: fn() { orphan(storage, record) },
+    lose: fn(reason) {
+      let current = find(storage, record.session) |> option.unwrap(record)
+      lose_with_reason(storage, current, reason)
+    },
   )
 }
 

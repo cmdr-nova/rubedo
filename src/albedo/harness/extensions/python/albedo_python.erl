@@ -707,18 +707,47 @@ detached_start(S, Parent, Ref) ->
 
 startup_fail(S, Parent, Ref, Error0) ->
     %% Read before the reap removes the run directory, kernel.log with it.
+    case Error0 of
+        lost -> link_lose(S, death_note(S));
+        _ -> ok
+    end,
     Error = with_log_tail(S, Error0),
     log({kernel_startup_failed, maps:get(kernel, S), Error}),
     reap_start(S), Parent ! {Ref, {error, Error}}.
 
 %% A local kernel's stderr goes to kernel.log until its own capture starts,
 %% so a traceback at startup is there and nowhere else.
-with_log_tail(#{remote := none, run_dir := RunDir}, {unavailable, Message}) ->
+read_log(#{remote := none, run_dir := RunDir}) ->
     case file:read_file(filename:join(RunDir, <<"kernel.log">>)) of
-        {ok, Log} when byte_size(Log) > 0 -> {unavailable, <<Message/binary, ": ", (log_tail(Log))/binary>>};
-        _ -> {unavailable, Message}
+        {ok, Log} when byte_size(Log) > 0 -> {ok, log_tail(Log)};
+        _ -> error
+    end;
+read_log(_) -> error.
+
+with_log_tail(S, {unavailable, Message}) ->
+    case read_log(S) of
+        {ok, Tail} -> {unavailable, <<Message/binary, ": ", Tail/binary>>};
+        error -> {unavailable, Message}
     end;
 with_log_tail(_, Error) -> Error.
+
+death_note(S) ->
+    case read_log(S) of
+        {ok, Tail} ->
+            Lines = [string:trim(L) || L <- binary:split(Tail, [<<"\n">>, <<"\r\n">>], [global])],
+            NonEmpty = [L || L <- Lines, L =/= <<>>],
+            Picked = case [L || L <- NonEmpty,
+                                binary:match(L, [<<"Fatal Python error:">>, <<"received SIG">>]) =/= nomatch] of
+                [_ | _] = Fatal -> lists:last(Fatal);
+                [] when NonEmpty =/= [] -> lists:last(NonEmpty);
+                [] -> <<>>
+            end,
+            case Picked of
+                <<>> -> none;
+                _ -> {some, 'albedo@text_scalars':take(Picked, 200)}
+            end;
+        error -> none
+    end.
 
 %% The last lines of the log that fit in LOG_TAIL bytes, as valid text.
 log_tail(Log) ->
@@ -1079,7 +1108,9 @@ loop(S0) ->
 %% is a dropped connection, and the kernel is attached again.
 bridge_lost(S, ?GONE) ->
     case gone(S) of
-        true -> abandon(notice(S, S#{port => none, exited => true}));
+        true ->
+            link_lose(S, death_note(S)),
+            abandon(notice(S, S#{port => none, exited => true}));
         false -> bridge_lost(S, refused)
     end;
 bridge_lost(S, _) ->
@@ -1938,24 +1969,25 @@ remove_stop_caller(Caller, S) ->
 %% The Gleam link: the durable outbox and host-call ledger. A storage failure
 %% is logged and never stops the kernel; the frame still goes out. Once the
 %% store is gone (its owner died) there is nothing left to record.
-link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _}}, Seq, Frame, Cell) -> guarded(S, fun() -> Persist(Seq, Frame, undropped(S), Cell) end).
-link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
-link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _}}) ->
+link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _, _}}, Seq, Frame, Cell) -> guarded(S, fun() -> Persist(Seq, Frame, undropped(S), Cell) end).
+link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _, _}}, Upto) -> guarded(S, fun() -> Ack(Upto) end).
+link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _, _}}) ->
     case guarded(S, Pending) of Frames when is_list(Frames) -> Frames; _ -> [] end.
-link_call(S = #{link := {link, _, _, _, Call, _, _, _, _, _}}, Id) ->
+link_call(S = #{link := {link, _, _, _, Call, _, _, _, _, _, _}}, Id) ->
     case guarded(S, fun() -> Call(Id) end) of
         State when State =:= fresh; State =:= answered; State =:= unknown -> State;
         _ -> fresh
     end.
-link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame, undropped(S)) end).
+link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _, _}}, Id, Seq, Frame) -> guarded(S, fun() -> Reply(Id, Seq, Frame, undropped(S)) end).
 %% The acknowledgment the outbox has not applied yet, or 0.
 undropped(#{kack := Ack, kdropped := Dropped}) when Ack > Dropped -> Ack;
 undropped(_) -> 0.
-link_record(S = #{link := {link, _, _, _, _, _, Record, _, _, _}}, Fields) ->
+link_record(S = #{link := {link, _, _, _, _, _, Record, _, _, _, _}}, Fields) ->
     guarded(S, fun() -> Record(maps:filter(fun(_, V) -> V =/= nil end, Fields)) end).
-link_forget(S = #{link := {link, _, _, _, _, _, _, Forget, _, _}}) -> guarded(S, Forget).
-link_own(S = #{link := {link, _, _, _, _, _, _, _, Own, _}}, Groups) -> guarded(S, fun() -> Own(iolist_to_binary(Groups)) end).
-link_orphan(S = #{link := {link, _, _, _, _, _, _, _, _, Orphan}}) -> guarded(S, Orphan).
+link_forget(S = #{link := {link, _, _, _, _, _, _, Forget, _, _, _}}) -> guarded(S, Forget).
+link_own(S = #{link := {link, _, _, _, _, _, _, _, Own, _, _}}, Groups) -> guarded(S, fun() -> Own(iolist_to_binary(Groups)) end).
+link_orphan(S = #{link := {link, _, _, _, _, _, _, _, _, Orphan, _}}) -> guarded(S, Orphan).
+link_lose(S = #{link := {link, _, _, _, _, _, _, _, _, _, Lose}}, Reason) -> guarded(S, fun() -> Lose(Reason) end).
 
 guarded(#{owner := Owner}, Fun) ->
     case is_process_alive(Owner) of

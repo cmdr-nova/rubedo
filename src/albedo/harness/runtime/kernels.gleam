@@ -83,8 +83,8 @@ pub fn open_with_spare(
   |> result.map(fn(opened) {
     let origin = case opened.1 {
       python.Attached -> runtime_state.Resumed
-      python.Booted(lost_jobs, unreachable, fallback) ->
-        runtime_state.Fresh(lost_jobs, unreachable, fallback)
+      python.Booted(lost_jobs, loss_reason, unreachable, fallback) ->
+        runtime_state.Fresh(lost_jobs, loss_reason, unreachable, fallback)
     }
     session_over(owner, id, cached, opened.0, origin)
   })
@@ -221,6 +221,11 @@ pub fn begin_stop(
           _ if retry -> python.stop_recorded(owner, id)
           _ -> Ok(Nil)
         }
+    })
+    use _ <- result.try(case action {
+      runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
+        link.forget_lost(owner, id)
+      _ -> Ok(Nil)
     })
     case cached, close {
       Some(cached), True -> composition.close(cached.composition)

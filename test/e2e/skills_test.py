@@ -92,8 +92,8 @@ class SkillSymlinkTests(unittest.TestCase):
             "    activation = await commands.invoke('/' + name)\n"
             "    assert 'BODY_' + name in activation['instructions'], activation\n"
             f"    assert activation['source'] == {str(self.installed)!r} + '/' + name + '/SKILL.md', activation\n"
-            "    resources = await skills.resources(name)\n"
-            "    assert 'reference.txt' in resources.resources, resources\n"
+            "    res = await skills.resources(name)\n"
+            "    assert 'reference.txt' in res.resources, res\n"
             "    page = await skills.read(name, resource='reference.txt')\n"
             "    assert page.content == 'REFERENCE_' + name, page"
         )
@@ -146,8 +146,8 @@ class SkillSymlinkTests(unittest.TestCase):
         self.probe(
             "activation = await commands.invoke('/file-linked')\n"
             f"assert activation['source'] == {str(directory / 'SKILL.md')!r}, activation\n"
-            "resources = await skills.resources('file-linked')\n"
-            "assert set(resources.resources) == {'SKILL.md', 'local.txt', 'asset.txt', 'references/reference.txt', 'other-references/reference.txt'}, resources\n"
+            "res = await skills.resources('file-linked')\n"
+            "assert set(res.resources) == {'SKILL.md', 'local.txt', 'asset.txt', 'references/reference.txt', 'other-references/reference.txt'}, res\n"
             "assert (await skills.read('file-linked', resource='local.txt')).content == 'INSTALLED_SIBLING'\n"
             "assert (await skills.read('file-linked', resource='references/reference.txt')).content == 'LINKED_RESOURCE'\n"
             "assert (await skills.read('file-linked', resource='asset.txt')).content == 'LINKED_RESOURCE'\n"

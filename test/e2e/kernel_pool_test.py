@@ -526,8 +526,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         # The cell can end before the job spawns, and only the spawn writes its
         # group into identity.json: wait for that, not for the cell.
         orphaned, orphaned_dir = self.value(
-            "import __main__\nhold = run('sleep', '120')\nawait hold._spawn()\n"
-            "(os.getpid(), __main__.RUN_DIR)"
+            "import albedo_cells\nhold = run('sleep', '120')\nawait hold._spawn()\n"
+            "(os.getpid(), albedo_cells.RUN_DIR)"
         )
         identity_path = Path(orphaned_dir) / "identity.json"
         self.assertEqual(identity_path.stat().st_mode & 0o777, 0o600)
@@ -536,8 +536,8 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.session = self.app.session()
         stale_session = self.session
         stale, stale_dir = self.value(
-            "import __main__\nhold = run('sleep', '120')\n"
-            "(os.getpid(), __main__.RUN_DIR)"
+            "import albedo_cells\nhold = run('sleep', '120')\n"
+            "(os.getpid(), albedo_cells.RUN_DIR)"
         )
         self.session = self.app.session()
         linked = self.value("sentinel = 41\nhold = run('sleep', '120')\nos.getpid()")

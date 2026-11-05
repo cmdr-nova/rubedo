@@ -211,8 +211,22 @@ fn preparation_stage(workspace: String, preparing: Bool) -> Option(String) {
   }
 }
 
-fn lost_text(jobs: List(String), cells: List(#(String, String))) -> String {
-  "python kernel restarted; earlier variables are gone, the transcript is intact"
+fn because(reason: Option(String)) -> String {
+  case reason {
+    Some(why) ->
+      " (" <> string.replace(why, "<", "") |> string.replace(">", "") <> ")"
+    None -> ""
+  }
+}
+
+fn lost_text(
+  jobs: List(String),
+  cells: List(#(String, String)),
+  reason: Option(String),
+) -> String {
+  "python kernel restarted"
+  <> because(reason)
+  <> "; earlier variables are gone, the transcript is intact"
   <> ended_counts(jobs, cells)
 }
 
@@ -296,11 +310,12 @@ fn restored_notice(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
+  reason: Option(String),
 ) -> Option(String) {
-  case lossless(saved, jobs, cells) {
+  case lossless(saved, jobs, cells) && reason == None {
     True -> None
     False -> {
-      let notice = detailed_restored_notice(saved, jobs, cells)
+      let notice = detailed_restored_notice(saved, jobs, cells, reason)
       io.println(notice)
       Some(notice)
     }
@@ -324,8 +339,11 @@ fn detailed_restored_notice(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
+  reason: Option(String),
 ) -> String {
-  "<system-note>The python kernel restarted. These variables were restored from disk: "
+  "<system-note>The python kernel restarted"
+  <> because(reason)
+  <> ". These variables were restored from disk: "
   <> names(saved.names)
   <> case saved.defs {
     [] -> ""
@@ -410,16 +428,19 @@ fn unreachable_notice(
 const unreachable_text =
   "python kernel could not be reached; a new one started without its variables and jobs"
 
-/// The reset notice; it names the jobs and cells the reset ended, if any.
+/// The reset notice; it names why the kernel died and the jobs and cells the
+/// reset ended, if any.
 fn lost_notice_for(
   jobs: List(String),
   cells: List(#(String, String)),
+  reason: Option(String),
 ) -> String {
-  case jobs, cells {
-    [], [] -> lost_notice
-    _, _ ->
+  case jobs, cells, reason {
+    [], [], None -> lost_notice
+    _, _, _ ->
       "<system-note>"
       <> lost_sentence
+      <> because(reason)
       <> "."
       <> ended_clauses(jobs, cells, "the restart")
       <> "</system-note>"
@@ -451,7 +472,7 @@ pub fn restarted(
     <> "</system-note>"
   let state =
     session_state.State(..state, notice: Some(notice))
-    |> noted(Some(lost_text(jobs, ended)))
+    |> noted(Some(lost_text(jobs, ended, None)))
   #(state, list.map(ended, fn(cell) { cell.0 }))
 }
 
@@ -461,10 +482,13 @@ fn restored_text(
   saved: python.Saved,
   jobs: List(String),
   cells: List(#(String, String)),
+  reason: Option(String),
 ) -> Option(String) {
-  use <- bool.guard(lossless(saved, jobs, cells), None)
+  use <- bool.guard(lossless(saved, jobs, cells) && reason == None, None)
   Some(
-    "python kernel restarted; restored "
+    "python kernel restarted"
+    <> because(reason)
+    <> "; restored "
     <> int.to_string(list.length(saved.names))
     <> " variables from disk"
     <> case saved.missed {
@@ -570,8 +594,8 @@ fn adopted_origin(
     runtime_state.Resumed -> resumed(state, kernel, held)
     runtime_state.Upgraded(carried) -> upgraded(state, kernel, carried)
     runtime_state.Kept -> session_state.State(..state, kernel: Some(kernel))
-    runtime_state.Fresh(lost_jobs, unreachable, fallback) ->
-      revive(state, kernel, lost_jobs, unreachable, held)
+    runtime_state.Fresh(lost_jobs, loss_reason, unreachable, fallback) ->
+      revive(state, kernel, lost_jobs, loss_reason, unreachable, held)
       |> fallen_back(fallback)
   }
 }
@@ -821,6 +845,7 @@ fn revive(
   state: session_state.State(message),
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
+  loss_reason: Option(String),
   unreachable: Bool,
   held: conversation.Held,
 ) -> session_state.State(message) {
@@ -833,7 +858,7 @@ fn revive(
   // transcript without a tool result never had a namespace to lose.
   case cleared || !held.tool_results {
     True -> session_state.State(..state, kernel: Some(kernel))
-    False -> revive_saved(state, kernel, lost_jobs, unreachable)
+    False -> revive_saved(state, kernel, lost_jobs, loss_reason, unreachable)
   }
 }
 
@@ -841,6 +866,7 @@ fn revive_saved(
   state: session_state.State(message),
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
+  loss_reason: Option(String),
   unreachable: Bool,
 ) -> session_state.State(message) {
   let #(state, ended) = end_unfinished(state)
@@ -863,15 +889,15 @@ fn revive_saved(
       adopted(
         state,
         kernel,
-        restored_notice(saved, jobs, ended),
-        restored_text(saved, jobs, ended),
+        restored_notice(saved, jobs, ended, loss_reason),
+        restored_text(saved, jobs, ended, loss_reason),
       )
     _ ->
       adopted(
         state,
         kernel,
-        Some(lost_notice_for(jobs, ended)),
-        Some(lost_text(jobs, ended)),
+        Some(lost_notice_for(jobs, ended, loss_reason)),
+        Some(lost_text(jobs, ended, loss_reason)),
       )
   }
 }

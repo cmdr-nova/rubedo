@@ -142,7 +142,7 @@ open('binary.dat', 'wb').write(b'\\0binary')
             if oldest is None:
                 oldest, oldest_trace = result["cell_id"], trace
         result, _ = self.run_cell("""
-import __main__ as kernel
+import albedo_cells as kernel
 completed = [capture for capture in kernel.ARCHIVES.values() if capture.trace.sealed]
 assert completed
 assert all(not capture.trace.before and not capture.trace.activities for capture in completed)
@@ -155,7 +155,7 @@ print('released')
     def test_late_background_edits_execute_without_changing_finalized_trace(self):
         result, trace = self.run_cell("""
 import asyncio
-import __main__ as kernel
+import albedo_cells as kernel
 late_gate = asyncio.Event()
 async def late_edit():
     await late_gate.wait()

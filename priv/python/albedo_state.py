@@ -94,6 +94,8 @@ def save_state(
         replayed = name in definitions and isinstance(
             value, (types.FunctionType, type, types.ModuleType)
         )
+        if replayed and kind == "pickle":
+            continue
         try:
             blob = dumps_within(serialiser, value, STATE_MAX_VALUE)
         except BaseException as error:
@@ -225,9 +227,12 @@ def load_state(
             output_lost = restore_kernel(saved["kernel"])
         except BaseException as error:
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
+    deferred: list[tuple[str, bytes]] = []
     for name, blob in cast(dict[str, bytes], saved.get("names", {})).items():
         try:
             namespace[name] = cast(object, serialiser.loads(blob))
+        except AttributeError:
+            deferred.append((name, blob))
         except BaseException as error:
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
@@ -258,6 +263,15 @@ def load_state(
             if name not in restored:
                 restored.append(name)
             defs.append(name)
+    for name, blob in deferred:
+        try:
+            namespace[name] = cast(object, serialiser.loads(blob))
+        except BaseException as error:
+            failed.append(
+                {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
+            )
+        else:
+            restored.append(name)
     directory = saved.get("cwd")
     if isinstance(directory, str) and os.path.isdir(directory):
         os.chdir(directory)

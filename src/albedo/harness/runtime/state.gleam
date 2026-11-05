@@ -100,6 +100,7 @@ pub type Origin {
   /// the daemon's own, which failed at startup.
   Fresh(
     lost_jobs: List(#(String, String)),
+    loss_reason: Option(String),
     unreachable: Bool,
     fallback: Option(String),
   )

@@ -104,7 +104,7 @@ class PythonToolsTests(unittest.TestCase):
     @exclusive
     def test_host_replies_preserve_escaped_call_ids_and_argument_errors(self):
         output = self.execute(
-            "kernel = sys.modules['__main__']\n"
+            "kernel = sys.modules['albedo_cells']\n"
             "key = 'host reply \" \\\\ λ\\n'\n"
             "pending = asyncio.get_running_loop().create_future()\n"
             "kernel.PENDING[key] = pending\n"
@@ -756,9 +756,9 @@ class PythonToolsTests(unittest.TestCase):
 
         # 2. Verify settled cell in cells.list() has the extracted title comment exactly without '#'
         cell_info = self.run_cell(
-            "cells = await cells.list(limit=5)\n"
-            "matching = [c['first_line'] for c in cells if c['first_line'] == 'compute aggregate report']\n"
-            "assert len(matching) == 1, [c['first_line'] for c in cells]\n"
+            "listed = await cells.list(limit=5)\n"
+            "matching = [c['first_line'] for c in listed if c['first_line'] == 'compute aggregate report']\n"
+            "assert len(matching) == 1, [c['first_line'] for c in listed]\n"
             "print('EXACT MATCH')",
             session,
         )

@@ -16,7 +16,7 @@ class JobWatchersTest(unittest.TestCase):
         self.owner.wait_for(lambda frame: frame.get("type") == "ready")
         self.cells = 0
         self.cell(
-            "import __main__ as kernel, asyncio, gc, weakref\n"
+            "import albedo_cells as kernel, asyncio, gc, weakref\n"
             "from albedo_plugins import run as runner, files as file_plugin"
         )
 

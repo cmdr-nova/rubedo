@@ -71,8 +71,17 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
     "{\"pid\":1,\"groups\":{\"b\":{\"command\":\"sleep 5\",\"service\":false},"
     <> "\"a\":{\"command\":null,\"service\":false},"
     <> "\"s\":{\"command\":\"serve\",\"service\":true}}}"
-  link.lose(ledger, link.Record(..record, owned: owned))
+  link.lose_with_reason(
+    ledger,
+    link.Record(..record, owned: owned),
+    option.Some("received SIGTERM"),
+  )
   link.lost(ledger, "s") |> should.equal([#("a", ""), #("b", "sleep 5")])
+  link.lost_with_reason(ledger, "s")
+  |> should.equal(#(
+    [#("a", ""), #("b", "sleep 5")],
+    option.Some("received SIGTERM"),
+  ))
   link.lost(ledger, "other") |> should.equal([])
   // A kernel that booted has taken the report with its own record.
   let assert Ok(_) = link.create(ledger, link.Record(..record, kernel: "k2"))

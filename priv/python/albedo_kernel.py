@@ -1,4 +1,4 @@
-"""Start a kernel: albedo_cells runs as __main__.
+"""Start a kernel from source without writing __pycache__.
 
 A script is compiled from source each time it starts; a module loads its
 cached bytecode. The kernel is long, so this keeps about 4 MB of compile
@@ -24,6 +24,6 @@ if sys.argv[1:2] == ["--run"]:
     os.dup2(log, 2)
     os.close(log)
 
-import runpy  # noqa: E402
+import albedo_cells  # noqa: E402
 
-runpy.run_module("albedo_cells", run_name="__main__", alter_sys=True)
+albedo_cells.main()

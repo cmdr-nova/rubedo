@@ -51,7 +51,7 @@ HOST_ANSWERS = {
 
 ACCOUNTING = """
 import sys as _sys, gc as _gc, json as _json
-_k = _sys.modules["__main__"]
+_k = _sys.modules["albedo_cells"]
 _gc.collect()
 _caps = list(_k.ARCHIVES.values())
 _fin = list(_k.FINISHED.values())

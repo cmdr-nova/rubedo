@@ -64,8 +64,10 @@ compile time (before any line in the cell runs) and on `NAMESPACE` at runtime â€
 while local variables inside functions or comprehensions and `from albedo import
 files` remain allowed. Preloaded standard-library modules in session builtins
 may still be shadowed and recovered with `del`. The process-wide `builtins`
-module is unchanged. Plugin instances are owned by this kernel's API, not
-module-level singletons.
+module is unchanged. `sys.modules["__main__"]` is a `ModuleType` backed by
+`NAMESPACE` (`CellMain`), so `import __main__` and `pickle` resolve cell
+definitions instead of `albedo_cells`. Plugin instances are owned by this
+kernel's API, not module-level singletons.
 
 ## file-change traces
 
@@ -839,9 +841,13 @@ Kernels stay resident while their session uses them. A resting session releases 
 
 a recorded kernel found gone (killed while the daemon was down, or dead when
 its session asks) boots a `Fresh` replacement. the dead record's job groups
-carry id and command, so `link.lose` keeps the awaited ones in `kernel_lost`
-before the record is forgotten, and `open` reads them before the replacement's
-record clears them (`Fresh(lost_jobs)`). this is needed because a starting
+carry id and command, and for a local kernel `albedo_python:death_note` reads
+why it died from `<run dir>/kernel.log` (`Fatal Python error: ...`, `received
+SIGTERM` / `received SIGHUP`, or the last non-empty log line before the run
+directory is removed), so `link.lose_with_reason` keeps both in `kernel_lost`
+(`{"jobs": [...], "reason": "..."}`; legacy array rows still decode) before the
+record is forgotten, and `open` reads them before the replacement's record
+clears them (`Fresh(lost_jobs, loss_reason, ...)`). this is needed because a starting
 daemon reattaches in the background and finds the kernel dead before its
 session asks. adopting a `Fresh` kernel in a session with history ends the
 journal's unfinished cells as interrupted (nothing of the old kernel runs) and
@@ -876,9 +882,13 @@ remote kernels, upgrades and reload swaps have no fallback (an upgrade that
 fails keeps the kernel it had).
 
 a local kernel's stderr goes to `<run dir>/kernel.log` until its own capture
-starts, and a failed boot's reap removes the run directory, so the port owner
-appends the log's last 2000 bytes to the startup error first: "python exited
-at startup: Traceback ... TypeError: ...".
+starts, and `albedo_cells.main()` keeps an open descriptor (`DEATH_FD`) on
+`<run dir>/kernel.log` for `faulthandler` and its `SIGTERM`/`SIGHUP` handler
+before redirecting fd 2 to its native capture pipe. a failed boot's reap removes
+the run directory, so the port owner appends the log's last 2000 bytes to the
+startup error first: "python exited at startup: Traceback ... TypeError: ...",
+and a crash or signal death after startup is read by `death_note` into the
+session's reset or restore notice.
 
 ## version skew
 

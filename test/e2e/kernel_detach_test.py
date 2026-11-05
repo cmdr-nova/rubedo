@@ -317,7 +317,7 @@ class KernelDetachTests(unittest.TestCase):
         # The kernel drops the daemon's connection from its side a second in.
         slept = self.cell(
             "import socket, sys, threading\n"
-            "link = sys.modules['__main__'].LINK\n"
+            "link = sys.modules['albedo_cells'].LINK\n"
             "threading.Timer(1, link.connection.shutdown, [socket.SHUT_RDWR]).start()\n"
             "threading.Event().wait(3)\nprint('woke')\nos.getpid()"
         )
