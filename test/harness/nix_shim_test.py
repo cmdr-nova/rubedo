@@ -185,7 +185,9 @@ class ShimProcessTest(unittest.TestCase):
                         text=True,
                         timeout=5,
                     ).stdout.strip()
-                    self.assertTrue(not status or status.startswith("Z"), (pid, status))
+                    # Gone, a zombie, or (macOS `E`) killed and still being torn down.
+                    ended = not status or status.startswith("Z") or "E" in status
+                    self.assertTrue(ended, (pid, status))
             finally:
                 if pidfile.exists():
                     for pid in map(int, pidfile.read_text().split()):
