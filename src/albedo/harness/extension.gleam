@@ -331,13 +331,15 @@ pub fn output_limit(
 }
 
 /// The output `window` leaves after an upper bound on `request`'s prompt,
-/// never below `output_floor`.
+/// never below `output_floor`: that bound counts bytes at three a token, so a
+/// long history with images can put it past the window while the provider's
+/// count is far below, and a 1,024 floor then cut replies off mid-thinking.
 pub fn output_room(window: Option(Int), request: types.Request) -> Option(Int) {
   use window <- option.map(window)
   int.max(window - compaction.request_upper_bound(request), output_floor)
 }
 
-const output_floor = 1024
+const output_floor = 32_768
 
 /// The output limit for a model no catalogue gives one: the median of
 /// models.dev's output limits (2,119 models, November 2026).
