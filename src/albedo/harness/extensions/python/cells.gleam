@@ -39,7 +39,7 @@ pub fn initialise(storage: store.Store) -> Result(Nil, String) {
       payload BLOB,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))
-    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
+    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE INDEX IF NOT EXISTS cells_parent ON cells(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
     ))
     store.add_columns(db, "cells", [#("start_call", "TEXT")])
   })
@@ -213,8 +213,13 @@ pub fn find_call(
 ) -> Result(Cell, String) {
   use rows <- result.try(store.read(
     storage,
-    "SELECT id FROM cells WHERE id=? OR id LIKE ? ORDER BY rowid DESC LIMIT 1",
-    [sqlight.text(base_id), sqlight.text(base_id <> "-%")],
+    // A range, not LIKE, so the primary key finds the suffixed cells.
+    "SELECT id FROM cells WHERE id=? OR (id>=? AND id<?) ORDER BY rowid DESC LIMIT 1",
+    [
+      sqlight.text(base_id),
+      sqlight.text(base_id <> "-"),
+      sqlight.text(base_id <> "."),
+    ],
     decode.field(0, decode.string, decode.success),
   ))
   use id <- result.try(

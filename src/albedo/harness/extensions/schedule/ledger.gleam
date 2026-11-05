@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS schedules (
  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at);
+CREATE INDEX IF NOT EXISTS schedules_session ON schedules(session);
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {

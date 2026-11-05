@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS webhook_event_key ON webhook_deliveries(hook,event_key) WHERE event_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(session);
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {

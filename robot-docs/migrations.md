@@ -194,7 +194,11 @@ Legacy secret-file backups and their migration notices are unchanged.
   databases have no pending entries, so subsequent startups do not decode
   transcript payloads for classification. `transcript_images` indexes
   `(session,seq)` for rows that name a stored image; the python extension's
-  `cells_images` does the same for cells.
+  `cells_images` does the same for cells. Every foreign key's child columns
+  lead an index (`cells_parent`, `transcript_calls_seq` and the session columns
+  of the smaller tables), because the writer runs with `foreign_keys=ON` and a
+  delete otherwise scans the child table once per deleted row; a 2,253-row
+  session took 45 s to delete. `session_delete_test` checks every table.
 - the existing `migrations(name,applied_at)` table remains unchanged. the exact
   markers are `image_store` and `cell_images`, recorded with `unixepoch()`.
   transcript migration skips when its marker exists; cell migration skips when
