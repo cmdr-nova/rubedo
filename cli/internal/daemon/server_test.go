@@ -367,6 +367,10 @@ func TestCheckAPIRefusesAnotherContractButNotAnUnreportedOne(t *testing.T) {
 					t.Fatalf("%s: refused=%v, want %v (%v)", step.name, mismatch, change.refused, step.err)
 				}
 			}
+			// A pass-through proxy follows the daemon whatever contract it serves.
+			if err := conn.Follow(t.Context()); err != nil {
+				t.Fatalf("follow refused: %v", err)
+			}
 		})
 	}
 }

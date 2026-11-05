@@ -30,10 +30,12 @@ import (
 const cookieName = "albedo_web"
 
 // Upstream is the daemon endpoint the proxy forwards to. *daemon.Connection
-// implements it; Refresh finds a restarted daemon.
+// implements it; Follow finds a restarted daemon whatever API it serves, since
+// the proxy passes bytes through and the browser client comes from web/dist,
+// built with the daemon rather than with this binary.
 type Upstream interface {
 	Snapshot() daemon.ConnectionSnapshot
-	Refresh(context.Context) error
+	Follow(context.Context) error
 }
 
 type Server struct {
@@ -263,7 +265,7 @@ func (s *Server) toDaemon(pr *httputil.ProxyRequest) {
 // browser's next request lands. The refusal itself still reaches the page.
 func (s *Server) observe(response *http.Response) error {
 	if response.StatusCode == http.StatusUnauthorized {
-		s.refresh()
+		_ = s.follow()
 	}
 	return nil
 }
@@ -272,14 +274,24 @@ func (s *Server) unreachable(w http.ResponseWriter, r *http.Request, err error) 
 	if r.Context().Err() != nil {
 		return
 	}
-	s.refresh()
-	writeError(w, http.StatusBadGateway, "daemon_unavailable", "the daemon did not answer: "+err.Error())
+	s.unavailable(w, err)
 }
 
-func (s *Server) refresh() {
+// unavailable answers a request the daemon did not take, after looking for a
+// restarted one so the next request lands. When none is found the answer says
+// why, rather than repeating the dead port's dial error.
+func (s *Server) unavailable(w http.ResponseWriter, err error) {
+	detail := "the daemon did not answer: " + err.Error()
+	if found := s.follow(); found != nil {
+		detail += "; looking for a restarted daemon: " + found.Error()
+	}
+	writeError(w, http.StatusBadGateway, "daemon_unavailable", detail)
+}
+
+func (s *Server) follow() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = s.upstream.Refresh(ctx)
+	return s.upstream.Follow(ctx)
 }
 
 func (s *Server) validKey(candidate string) bool {

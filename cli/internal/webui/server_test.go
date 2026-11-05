@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -30,7 +31,7 @@ type fakeUpstream struct {
 }
 
 func (f *fakeUpstream) Snapshot() daemon.ConnectionSnapshot { return f.snapshot }
-func (f *fakeUpstream) Refresh(context.Context) error {
+func (f *fakeUpstream) Follow(context.Context) error {
 	f.refreshes.Add(1)
 	return nil
 }
@@ -217,6 +218,81 @@ func TestUnreachableDaemonIsRediscovered(t *testing.T) {
 	server.ServeHTTP(response, request(http.MethodGet, "/api/sessions", server.key))
 	if response.Code != http.StatusBadGateway || upstream.refreshes.Load() != 1 {
 		t.Fatalf("status %d after %d refreshes", response.Code, upstream.refreshes.Load())
+	}
+}
+
+// A daemon restarted from a newer checkout serves another API digest than this
+// binary was built with. The proxy never decodes what it forwards, so it must
+// follow the daemon to its new port anyway; refusing left it dialling the dead
+// port with "connection refused" until albedo web itself was restarted.
+func TestProxyFollowsADaemonRestartedWithAnotherContract(t *testing.T) {
+	t.Setenv("ALBEDO_HOME", t.TempDir())
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server" {
+			_, _ = io.WriteString(w, `{"instance_id":"b","protocol":3,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"b","digest":"d","extensions":[],"quota":[],"notices":[],"api_digest":"`+strings.Repeat("0", 64)+`"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh" {
+			t.Errorf("forwarded with %q", r.Header.Get("Authorization"))
+		}
+		_, _ = io.WriteString(w, `{"sessions":[]}`)
+	}))
+	t.Cleanup(restarted.Close)
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := dead.Addr().(*net.TCPAddr).Port
+	dead.Close()
+	fresh := daemon.ConnectionSnapshot{Port: restarted.Listener.Addr().(*net.TCPAddr).Port, Token: "fresh"}
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) { return fresh, nil })
+	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
+	server, err := New(dist, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := httptest.NewRecorder()
+	server.ServeHTTP(first, request(http.MethodGet, "/api/sessions", server.key))
+	if first.Code != http.StatusBadGateway {
+		t.Fatalf("request to the dead port answered %d", first.Code)
+	}
+	second := httptest.NewRecorder()
+	server.ServeHTTP(second, request(http.MethodGet, "/api/sessions", server.key))
+	if second.Code != http.StatusOK || conn.Port() != fresh.Port {
+		t.Fatalf("after the restart: %d %s, proxy on port %d, daemon on %d", second.Code, second.Body, conn.Port(), fresh.Port)
+	}
+}
+
+// When no restarted daemon is found, the answer says why instead of only
+// repeating the dead port's dial error.
+func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
+	t.Setenv("ALBEDO_HOME", t.TempDir())
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := dead.Addr().(*net.TCPAddr).Port
+	dead.Close()
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) {
+		return daemon.ConnectionSnapshot{}, errors.New("no daemon.json")
+	})
+	server, err := New(dist, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request(http.MethodGet, "/api/sessions", server.key))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "looking for a restarted daemon: no daemon.json") {
+		t.Fatalf("%d %s", response.Code, response.Body)
 	}
 }
 

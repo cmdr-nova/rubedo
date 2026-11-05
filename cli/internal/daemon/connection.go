@@ -83,8 +83,21 @@ func (c *Connection) Update(other *Connection) {
 	c.state.Store(other.state.Load())
 }
 
-// Refresh serializes rediscovery and installs only a compatible live endpoint.
+// Refresh serializes rediscovery and installs only a compatible live endpoint
+// that serves the HTTP contract this client decodes.
 func (c *Connection) Refresh(ctx context.Context) error {
+	return c.rediscoverEndpoint(ctx, true)
+}
+
+// Follow is Refresh for a pass-through proxy, which forwards bytes it never
+// decodes: it installs a restarted daemon's address and token even when that
+// daemon serves another API digest. Refusing it would leave the proxy dialling
+// the dead daemon's port for as long as it runs.
+func (c *Connection) Follow(ctx context.Context) error {
+	return c.rediscoverEndpoint(ctx, false)
+}
+
+func (c *Connection) rediscoverEndpoint(ctx context.Context, checkAPI bool) error {
 	if c == nil {
 		return errors.New("not connected to Albedo")
 	}
@@ -114,8 +127,10 @@ func (c *Connection) Refresh(ctx context.Context) error {
 	}
 	defer attached.HTTPClient().CloseIdleConnections()
 	// A daemon restarted under this client may serve another contract.
-	if err := CheckAPI(attached); err != nil {
-		return err
+	if checkAPI {
+		if err := CheckAPI(attached); err != nil {
+			return err
+		}
 	}
 	c.Update(attached)
 	return nil

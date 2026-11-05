@@ -96,8 +96,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := s.call(r.Context(), http.MethodGet, "/extensions/artifacts/items/"+url.PathEscape(id), nil, &artifact)
 	if err != nil {
-		s.refresh()
-		writeError(w, http.StatusBadGateway, "daemon_unavailable", "the daemon did not answer: "+err.Error())
+		s.unavailable(w, err)
 		return
 	}
 	if status != http.StatusOK || subtle.ConstantTimeCompare([]byte(key), []byte(artifact.Key)) != 1 {
@@ -122,7 +121,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 	status, err = s.call(r.Context(), http.MethodPut, path, map[string]string{"kind": "message", "text": text}, nil)
 	switch {
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "daemon_unavailable", "the daemon did not answer: "+err.Error())
+		s.unavailable(w, err)
 	case status != http.StatusAccepted:
 		writeError(w, http.StatusBadGateway, "not_sent", fmt.Sprintf("the daemon refused the message (%d)", status))
 	default:

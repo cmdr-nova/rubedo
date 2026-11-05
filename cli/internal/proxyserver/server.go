@@ -128,7 +128,7 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 func (s *Server) refresh() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = s.upstream.Refresh(ctx)
+	_ = s.upstream.Follow(ctx)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
