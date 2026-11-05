@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { dismissal } from './popover';
+  import { dismissal, fitted } from './popover';
 
   // A row of controls that folds behind one button when it does not fit in
   // `room` with `keep` to spare. The row never shrinks, so its width is what
@@ -27,7 +27,7 @@
     <button class="more-button" aria-haspopup="true" aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
     </button>
-    {#if open}<div class="fold-pane" class:up>{@render children()}</div>{/if}
+    {#if open}<div class="fold-pane" class:up {@attach fitted(up)}>{@render children()}</div>{/if}
   </span>
 {:else}
   <span class="row" bind:clientWidth={shown}>{@render children()}</span>

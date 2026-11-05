@@ -2,37 +2,50 @@ import type { Attachment } from 'svelte/attachments';
 
 /**
  * Keeps a popover inside the box it must not leave: moved back across, in CSS
- * pixels (the canvas and a window's zoom scale it). Opened inside a window's
- * body (a chat's chips under its composer), which clips whatever sticks out,
- * it also gets no wider than the body and no taller than the room on the side
- * it opens to (`up` or down; a tooltip leaves `up` out and is only moved). Elsewhere the box is its window, or the board
- * when it is wider than that, so it never goes under the sidebar.
+ * pixels (the canvas and a window's zoom scale it), and capped to the vertical
+ * room inside its clipping container (`.window > .body`, `dialog`, its window,
+ * or the viewport) on the side it opens to (`up` or down; a tooltip leaves `up`
+ * out and is only moved).
  */
 export function fit(pop: HTMLElement, up?: boolean) {
   const style = pop.style;
-  style.transform = style.maxWidth = style.maxHeight = style.overflowY = '';
-  const body = pop.closest('.window > .body');
+  style.transform = style.maxWidth = '';
+  const clip = pop.closest('.window > .body, dialog');
   const rect = pop.getBoundingClientRect();
   const win = pop.closest('.window:not(.auto-height)');
   const wide = !win || rect.width > win.getBoundingClientRect().width - 16;
-  const box = (body ?? (wide ? pop.closest('main') : win) ?? document.documentElement).getBoundingClientRect();
+  const box = (clip ?? (wide ? pop.closest('main') : win) ?? document.documentElement).getBoundingClientRect();
   const scale = rect.width / pop.offsetWidth || 1;
-  const width = body ? Math.min(rect.width, box.width - 16) : rect.width;
+  const maxBoxW = Math.min(box.width, document.documentElement.clientWidth) - 16;
+  const width = clip ? Math.min(rect.width, maxBoxW) : rect.width;
   const right = rect.left + width;
-  const past = right > box.right - 8 ? box.right - 8 - right : rect.left < box.left + 8 ? box.left + 8 - rect.left : 0;
+  const rightEdge = Math.min(box.right, document.documentElement.clientWidth) - 8;
+  const leftEdge = Math.max(box.left, 0) + 8;
+  const past = right > rightEdge ? rightEdge - right : rect.left < leftEdge ? leftEdge - rect.left : 0;
   if (past) style.transform = `translateX(${Math.round(past / scale)}px)`;
-  if (!body || up === undefined) return;
-  const room = (up ? rect.bottom - box.top - 8 : box.bottom - rect.top - 8) / scale;
+  if (up === undefined) return;
+  const topEdge = Math.max(box.top, 0) + 8;
+  const bottomEdge = Math.min(box.bottom, document.documentElement.clientHeight) - 8;
+  const room = Math.max(72, (up ? rect.bottom - topEdge : bottomEdge - rect.top) / scale);
   style.maxWidth = `${Math.floor(width / scale)}px`;
-  style.maxHeight = `${Math.floor(Math.min(room, parseFloat(getComputedStyle(pop).maxHeight) || Infinity))}px`;
-  style.overflowY = 'auto';
+  style.maxHeight = style.overflowY = '';
+  style.removeProperty('--selector-height');
+  const computed = getComputedStyle(pop);
+  const cssMax = parseFloat(computed.maxHeight) || Infinity;
+  const maxH = Math.floor(Math.min(room, cssMax));
+  style.maxHeight = `${maxH}px`;
+  if (maxH < 320) style.setProperty('--selector-height', `${maxH}px`);
+  if (computed.display !== 'flex') style.overflowY = 'auto';
 }
 
-/** `fit` once the popover is on the page and has its content. */
+/** `fit` once the popover is on the page and whenever its layout box resizes. */
 export const fitted =
   (up: boolean): Attachment<HTMLElement> =>
   (pop) => {
-    queueMicrotask(() => pop.isConnected && fit(pop, up));
+    const update = () => pop.isConnected && fit(pop, up);
+    queueMicrotask(update);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
   };
 
 /** Closes a popover on a press outside it (`keep` says what counts as inside) or on Escape, taken so the chat under it keeps its own state. Returns the cleanup, for an $effect. */

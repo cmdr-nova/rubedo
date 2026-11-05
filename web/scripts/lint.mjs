@@ -22,6 +22,17 @@ const rules = [
   },
 ];
 
+// File-level invariants: a component that anchors a popover above or below a
+// button must clamp it with fit/fitted from popover.ts so it is never cut off
+// by a dialog, window body, or viewport edge.
+const fileRules = [
+  {
+    test: (text) => /(?:top|bottom):\s*calc\(100%\s*\+/.test(text) && !/\b(?:fit|fitted)\b/.test(text),
+    except: ['lib/chat/Chat.svelte'],
+    why: 'anchored popovers (top/bottom: calc(100% + ...)) must use fit or fitted from popover.ts so they stay inside their clipping container and viewport',
+  },
+];
+
 const root = new URL('../src', import.meta.url).pathname;
 
 async function* sources(dir) {
@@ -33,12 +44,19 @@ async function* sources(dir) {
 }
 
 for await (const path of sources(root)) {
-  const lines = (await readFile(path, 'utf8')).split('\n');
+  const rel = relative(root, path);
+  const text = await readFile(path, 'utf8');
+  const lines = text.split('\n');
   lines.forEach((line, at) => {
     for (const { pattern, why, except = [] } of rules) {
-      if (!pattern.test(line) || except.includes(relative(root, path))) continue;
-      console.error(`src/${relative(root, path)}:${at + 1}: ${why}`);
+      if (!pattern.test(line) || except.includes(rel)) continue;
+      console.error(`src/${rel}:${at + 1}: ${why}`);
       process.exitCode = 1;
     }
   });
+  for (const { test, why, except = [] } of fileRules) {
+    if (except.includes(rel) || !test(text)) continue;
+    console.error(`src/${rel}: ${why}`);
+    process.exitCode = 1;
+  }
 }

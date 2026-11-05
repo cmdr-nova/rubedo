@@ -3,7 +3,7 @@
   import { WINDOW_ZOOM } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { option } from '../keys';
-  import { dismissal } from '../popover';
+  import { dismissal, fitted } from '../popover';
   import { layout } from '../layout.svelte';
   import { popOut, popup } from '../popouts.svelte';
   import { prefs } from '../prefs.svelte';
@@ -78,7 +78,7 @@
     </button>
     {#if open}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the entries are buttons; this only closes the menu after one) -->
-      <div class="pane nodrag" role="menu" tabindex="-1" bind:this={pane} onclick={(event) => (event.target as Element).closest('[role="menuitem"]') && (open = false)}>
+      <div class="pane nodrag" role="menu" tabindex="-1" bind:this={pane} {@attach fitted(false)} onclick={(event) => (event.target as Element).closest('[role="menuitem"]') && (open = false)}>
         {#if meta && folded}<div class="meta folded">{@render meta()}</div>{/if}
         <div class="zoom" role="group" aria-label="Window zoom">
           <span class="label">

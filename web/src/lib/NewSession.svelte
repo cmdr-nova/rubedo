@@ -7,7 +7,7 @@
   import { bareHost, folderRequest, hostRows, parseQuery, splitHost, upQuery } from './folderQuery';
   import { homePath, rank } from './format';
   import { nextModelEffort } from './modelEffort';
-  import { keepFocus } from './popover';
+  import { dismissal, fitted, keepFocus } from './popover';
   import { sessions } from './sessions.svelte';
 
   // Starting a session as three cards, one question each: where, which
@@ -29,10 +29,17 @@
 
   let recent = $state.raw<RecentWorkspace[]>([]);
   let hosts = $state.raw<string[]>([]);
+  let hostStates = $state.raw<Record<string, string>>({});
   let listings = $state.raw<Record<string, Directory | Error | null>>({});
   let query = $state('');
   let hi = $state(0);
   let folder = $state<string | null>(null);
+  let hostOpen = $state(false);
+  let hostQuery = $state('');
+  let hostHi = $state(0);
+  let hostWrap = $state<HTMLElement>();
+
+  $effect(() => (hostOpen ? dismissal((target) => !!hostWrap?.contains(target), () => (hostOpen = false)) : undefined));
 
   let all = $state.raw<Profile[]>([]);
   let fallback = $state<string | null>(null);
@@ -53,7 +60,13 @@
   $effect(() => {
     dialog?.showModal();
     recentWorkspaces().then((found) => (recent = found), () => {});
-    knownHosts().then((found) => (hosts = found.map((host) => host.target)), () => {});
+    knownHosts().then(
+      (found) => {
+        hosts = found.map((host) => host.target);
+        hostStates = Object.fromEntries(found.map((host) => [bareKey(host.target), host.state]));
+      },
+      () => {},
+    );
     profiles()
       .then((found) => {
         all = found.profiles;
@@ -94,8 +107,80 @@
     return path.replace(/\/+$/, '').split('/').pop() || path;
   }
 
-  // Remote hosts sessions worked on count as known even when the daemon lists none.
-  const known = $derived([...new Set([...hosts, ...recent.flatMap((entry) => splitHost(entry.location)[0] ?? [])])]);
+  const bareKey = (host: string) => bareHost(host).toLowerCase();
+
+  function uniqueByBare(list: string[]): string[] {
+    const seen = new Set<string>();
+    return list.filter((h) => {
+      const key = bareKey(h);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function isOfflineHost(host: string): boolean {
+    const state = hostStates[bareKey(host)];
+    return state === 'unreachable' || state === 'unsupported' || state === 'needs_auth';
+  }
+
+  function offlineLast(list: string[]): string[] {
+    return [...list.filter((h) => !isOfflineHost(h)), ...list.filter(isOfflineHost)];
+  }
+
+  // Remote hosts sessions worked on lead, followed by the daemon's ssh config and known_hosts; offline hosts sort last.
+  const recentHosts = $derived(offlineLast(uniqueByBare(recent.flatMap((entry) => splitHost(entry.location)[0] ?? []))));
+  const known = $derived(offlineLast(uniqueByBare([...recentHosts, ...hosts])));
+  const recentBare = $derived(new Set(recentHosts.map(bareKey)));
+  const activeHost = $derived(splitHost(query)[0]);
+  const chipHosts = $derived.by(() => {
+    const base = known.slice(0, 2);
+    if (activeHost && !base.some((h) => bareKey(h) === bareKey(activeHost))) {
+      return [activeHost, ...base.slice(0, 1)];
+    }
+    return base;
+  });
+  const menuHosts = $derived.by(() => {
+    const q = hostQuery.trim();
+    const matched = rank(known, q, bareHost);
+    if (q && !q.includes('/') && !/\s/.test(q)) {
+      const clean = q.replace(/:.*$/, '');
+      const key = clean.toLowerCase();
+      if (clean && !known.some((h) => h.toLowerCase() === key || bareKey(h) === key)) {
+        return [...matched, `+${clean}`];
+      }
+    }
+    return matched;
+  });
+
+  function pickHost(target: string | null) {
+    hostOpen = false;
+    hostQuery = '';
+    hostHi = 0;
+    if (!target) {
+      setQuery('');
+      return;
+    }
+    const clean = target.startsWith('+') ? target.slice(1) : target;
+    setQuery(`${clean}:`);
+  }
+
+  function hostMenuKey(event: KeyboardEvent) {
+    const move = moveOf(event);
+    if (move) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menuHosts.length) hostHi = (hostHi + move + menuHosts.length) % menuHosts.length;
+    } else if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menuHosts[hostHi]) pickHost(menuHosts[hostHi]);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      hostOpen = false;
+    }
+  }
 
   const folderRows = $derived.by((): FolderRow[] => {
     if (parsed.kind === 'listing') {
@@ -267,6 +352,10 @@
 
   function back() {
     if (starting) return;
+    if (hostOpen) {
+      hostOpen = false;
+      return;
+    }
     if (step > 0) step--;
     else if (query) setQuery('');
     else onclose();
@@ -384,6 +473,67 @@
           {/if}
         </span>
       </label>
+      <div class="hosts">
+        <button type="button" class="chip" class:active={!activeHost && !hostOpen} onclick={() => pickHost(null)}>local</button>
+        {#each chipHosts as host (host)}
+          <button type="button" class="chip" class:active={activeHost !== null && bareKey(activeHost) === bareKey(host) && !hostOpen} onclick={() => pickHost(host)}>
+            <span class="dot" class:recent={recentBare.has(bareKey(host))}></span>
+            <span>{bareHost(host)}</span>
+          </button>
+        {/each}
+        <span class="host-more" bind:this={hostWrap}>
+          <button
+            type="button"
+            class="chip more"
+            class:active={hostOpen}
+            aria-label="more hosts"
+            aria-expanded={hostOpen}
+            onclick={() => {
+              hostOpen = !hostOpen;
+              hostQuery = '';
+              hostHi = 0;
+            }}
+          >…</button>
+          {#if hostOpen}
+            <div class="host-menu nowheel holds-wheel" role="dialog" aria-label="hosts" {@attach fitted(false)}>
+            <label class="host-search">
+              <span class="prompt" aria-hidden="true">❯</span>
+              <input
+                bind:value={hostQuery}
+                oninput={() => (hostHi = 0)}
+                onkeydown={hostMenuKey}
+                placeholder="host…"
+                spellcheck="false"
+                autocomplete="off"
+                {@attach focusOnMount}
+              />
+            </label>
+            <div class="host-list">
+              {#each menuHosts as item, i (item)}
+                {@const adding = item.startsWith('+')}
+                <button
+                  type="button"
+                  class="host-row"
+                  class:hi={i === hostHi}
+                  onpointermove={() => (hostHi = i)}
+                  onclick={() => pickHost(item)}
+                >
+                  {#if adding}
+                    <span class="plus">+</span>
+                    <span class="name">{item.slice(1)}</span>
+                  {:else}
+                    <span class="dot" class:recent={recentBare.has(bareKey(item))}></span>
+                    <span class="name">{bareHost(item)}</span>
+                  {/if}
+                </button>
+              {:else}
+                <p class="host-empty">type user@host</p>
+              {/each}
+            </div>
+            </div>
+          {/if}
+        </span>
+      </div>
       <div class="rows" class:more bind:this={list} onscroll={fade}>
         {#each folderRows as row, i (row.key)}
           <div class="row" class:hi={i === hi} role="presentation" onpointermove={() => (hi = i)}>
@@ -664,6 +814,131 @@
   input::placeholder,
   textarea::placeholder {
     color: var(--faint);
+  }
+
+  .hosts {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: calc(24px * var(--ui-scale));
+    padding: 0 9px;
+    color: var(--muted);
+    font: 500 calc(12.5px * var(--ui-scale)) var(--sans);
+    background: none;
+    border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: color-mix(in oklab, var(--text) 20%, transparent);
+  }
+  .chip.active {
+    color: var(--text);
+    background: var(--field);
+    border-color: color-mix(in oklab, var(--text) 22%, transparent);
+  }
+  .chip .dot,
+  .host-row .dot {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    background: var(--faint);
+    border-radius: 50%;
+    opacity: 0.55;
+  }
+  .chip .dot.recent,
+  .host-row .dot.recent {
+    background: var(--accent);
+    opacity: 1;
+  }
+  .host-more {
+    position: relative;
+    display: inline-flex;
+  }
+  .host-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    width: min(210px, calc(100vw - 32px));
+    max-height: 210px;
+    padding: 5px;
+    overflow: hidden;
+    background: var(--well);
+    border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
+    border-radius: 10px;
+    box-shadow: var(--shadow-raised);
+  }
+  .host-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+    padding: 5px 8px;
+    background: var(--surface);
+    border-radius: 7px;
+  }
+  .host-search .prompt,
+  .host-row .plus {
+    flex: none;
+    color: var(--accent);
+    font: 600 calc(12px * var(--ui-scale)) var(--sans);
+  }
+  .host-search input {
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    color: var(--text);
+    font: calc(13px * var(--ui-scale)) var(--sans);
+    background: none;
+    border: 0;
+    outline: none;
+  }
+  .host-list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .host-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 5px 8px;
+    color: var(--text);
+    font: calc(13px * var(--ui-scale)) var(--sans);
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .host-row.hi {
+    background: var(--hover);
+  }
+  .host-empty {
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--faint);
+    font: calc(12.5px * var(--ui-scale)) var(--sans);
   }
 
   .rows {
