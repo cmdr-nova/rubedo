@@ -1,4 +1,4 @@
-import { getShellCommand, readEntryContent, readHistory, readRequests, sendContinue, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
+import { getShellCommand, readContentBatch, readEntryContent, readHistory, readRequests, sendContinue, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -75,6 +75,41 @@ interface Turn {
   text: string;
 }
 
+/** What `#read` hands `#tail`: history's blocks, its still-open turn and speaker, and the calls and shell commands it shows. */
+interface Read {
+  blocks: Block[];
+  turn: Turn | null;
+  speaker: string;
+  called: Set<string>;
+  durable: Set<string>;
+}
+
+/**
+ * Whether two blocks hold the same values, two levels down: deeper values
+ * (an entry's content, a trace's steps) count as the same only when they are
+ * the same objects, which they are until the entry is replaced.
+ */
+function alike(a: unknown, b: unknown, depth = 2): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth === 0 || !a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => alike((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], depth - 1));
+}
+
+/**
+ * A value worked out once per entry: entries are replaced, never changed, so
+ * `#read`, which walks every entry on each change, reads it from here.
+ */
+function perEntry<K extends object, V>(compute: (key: K) => V): (key: K) => V {
+  const known = new WeakMap<K, V>();
+  return (key) => {
+    if (known.has(key)) return known.get(key)!;
+    const value = compute(key);
+    known.set(key, value);
+    return value;
+  };
+}
+
 /** The pause before your message that earns a "later" note, as in the TUI. */
 const AWAY_MS = 30 * 60_000;
 
@@ -100,13 +135,11 @@ interface Pending {
 }
 
 /** The images a user entry carries; the daemon serves each under its reference. */
-function picturesOf(entry: HistoryEntry): Picture[] {
-  return entry.content.flatMap((part) => (part.kind === 'image' && part.image.reference ? [{ src: `/api${part.image.reference.url}`, width: part.image.width, height: part.image.height }] : []));
-}
+const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
+  entry.content.flatMap((part) => (part.kind === 'image' && part.image.reference ? [{ src: `/api${part.image.reference.url}`, width: part.image.width, height: part.image.height }] : [])),
+);
 
-function textOf(content: ContentPart[]): string {
-  return content.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-}
+const textOf = perEntry((content: ContentPart[]): string => content.map((part) => (part.kind === 'text' ? part.text : '')).join(''));
 
 /** The value of a JSON field of an entry, if the page carried it inline. */
 export function jsonField(entry: HistoryEntry, field: string): unknown {
@@ -120,7 +153,7 @@ function traceOf(entry: HistoryEntry): Trace | undefined {
 }
 
 /** A python cell that raised, read from its result envelope. */
-export function failedTool(entry: HistoryEntry): boolean {
+export const failedTool = perEntry((entry: HistoryEntry): boolean => {
   const result = jsonField(entry, 'result');
   if (typeof result !== 'string') return false;
   try {
@@ -128,7 +161,7 @@ export function failedTool(entry: HistoryEntry): boolean {
   } catch {
     return false;
   }
-}
+});
 
 function progressOf(progress: any): Progress {
   return { id: progress?.call_id ?? '', call: progress?.tool_call_id ?? '', name: progress?.name ?? 'tool', title: progress?.title ?? undefined, preview: progress?.preview?.text ?? '' };
@@ -150,7 +183,23 @@ function failureLine(detail: string): string {
 
 const failureOf = (detail: string): Failure => ({ text: failureLine(detail), detail: detail.trim() });
 
-const at = (entry: HistoryEntry) => (entry.created_at ? Date.parse(entry.created_at) : 0);
+/** Entries whose text the chat shows as soon as it opens, so their references are read with their page. */
+const TEXT_KINDS = new Set(['user', 'assistant', 'thinking', 'note', 'compaction', 'shell_command']);
+
+const byPosition = (a: HistoryEntry, b: HistoryEntry) => a.position - b.position;
+
+/**
+ * `added`, sorted and new, joined to `entries` in history order. A page is
+ * older or newer than everything loaded; only a read that raced another lands
+ * in between and needs the whole list sorted.
+ */
+function joined(entries: HistoryEntry[], added: HistoryEntry[]): HistoryEntry[] {
+  if (!entries.length || added[0].position > entries.at(-1)!.position) return [...entries, ...added];
+  if (added.at(-1)!.position < entries[0].position) return [...added, ...entries];
+  return [...entries, ...added].sort(byPosition);
+}
+
+const at = perEntry((entry: HistoryEntry) => (entry.created_at ? Date.parse(entry.created_at) : 0));
 
 function shellCommandOf(value: unknown): ShellCommand | null {
   if (!value || typeof value !== 'object') return null;
@@ -186,28 +235,61 @@ function referenced(entry: HistoryEntry): boolean {
   return entry.content.some((part) => part.kind === 'reference' && !part.reference.field.startsWith('image-'));
 }
 
-/** What a tool result that just arrived made, reading its trace if the page only referenced it. */
-async function madeBy(entry: HistoryEntry): Promise<Made[]> {
-  if (entry.kind !== 'tool_result') return [];
-  const traced = entry.content.some((part) => part.kind === 'reference' && part.reference.field === 'trace') ? await hydrate(entry) : entry;
-  return madeIn(traceOf(traced));
+/** What tool results that just arrived made, reading the traces their page only referenced. */
+async function madeBy(entries: HistoryEntry[]): Promise<Made[]> {
+  const results = entries.filter((entry) => entry.kind === 'tool_result');
+  const referencing = results.filter((entry) => entry.content.some((part) => part.kind === 'reference' && part.reference.field === 'trace'));
+  const traced = new Map((await hydrateAll(referencing)).map((entry) => [entry.id, entry]));
+  return results.flatMap((entry) => madeIn(traceOf(traced.get(entry.id) ?? entry)));
 }
 
 /** Replaces an entry's references with the content they name. */
 export async function hydrate(entry: HistoryEntry): Promise<HistoryEntry> {
-  if (!referenced(entry)) return { ...entry, content_complete: true };
-  const urls = new Set(entry.content.flatMap((part) => (part.kind === 'reference' ? [part.reference.url] : [])));
+  return (await hydrateAll([entry]))[0];
+}
+
+/** The batch content route takes at most this many entries a read. */
+const BATCH = 200;
+const named = /^\/sessions\/([^/]+)\/history\/([^/?]+)$/;
+
+/**
+ * `hydrate` for many entries, in order: every reference is read through the
+ * batch content route, one walk per session and 200 entries, rather than one
+ * request per entry. A reference the route cannot name is read on its own.
+ */
+export async function hydrateAll(entries: HistoryEntry[]): Promise<HistoryEntry[]> {
+  const urls = new Set(entries.flatMap((entry) => (referenced(entry) ? entry.content.flatMap((part) => (part.kind === 'reference' && !part.reference.field.startsWith('image-') ? [part.reference.url] : [])) : [])));
+  const bySession = new Map<string, string[]>();
+  const alone: string[] = [];
+  for (const url of urls) {
+    const match = named.exec(url);
+    if (!match) alone.push(url);
+    else if (bySession.has(match[1])) bySession.get(match[1])!.push(match[2]);
+    else bySession.set(match[1], [match[2]]);
+  }
   const loaded = new Map<string, Record<string, string>>();
-  await Promise.all([...urls].map(async (url) => loaded.set(url, await readEntryContent(url))));
-  const content = entry.content.map((part): ContentPart => {
-    if (part.kind !== 'reference' || part.reference.field.startsWith('image-')) return part;
-    const { url, field } = part.reference;
-    const raw = loaded.get(url)?.[field] ?? '';
-    if (field === 'text') return { kind: 'text', text: raw };
-    if (field === 'trace') return { kind: 'trace', trace: JSON.parse(raw) };
-    return { kind: 'json', field, value: JSON.parse(raw) };
+  const reads: Promise<void>[] = alone.map(async (url) => void loaded.set(url, await readEntryContent(url)));
+  for (const [session, ids] of bySession) {
+    for (let start = 0; start < ids.length; start += BATCH) {
+      const chunk = ids.slice(start, start + BATCH);
+      reads.push(readContentBatch(session, chunk).then((fields) => {
+        for (const id of chunk) loaded.set(`/sessions/${session}/history/${id}`, fields.get(id) ?? {});
+      }));
+    }
+  }
+  await Promise.all(reads);
+  return entries.map((entry) => {
+    if (!referenced(entry)) return { ...entry, content_complete: true };
+    const content = entry.content.map((part): ContentPart => {
+      if (part.kind !== 'reference' || part.reference.field.startsWith('image-')) return part;
+      const { url, field } = part.reference;
+      const raw = loaded.get(url)?.[field] ?? '';
+      if (field === 'text') return { kind: 'text', text: raw };
+      if (field === 'trace') return { kind: 'trace', trace: JSON.parse(raw) };
+      return { kind: 'json', field, value: JSON.parse(raw) };
+    });
+    return { ...entry, content, content_complete: true };
   });
-  return { ...entry, content, content_complete: true };
 }
 
 export class Transcript {
@@ -248,14 +330,23 @@ export class Transcript {
   /** The newest request's usage, from the stream's snapshot and its usage events; null before the first. */
   usage = $state.raw<Usage | null>(null);
 
-  blocks = $derived(this.#blocks());
+  #history = $derived(this.#read());
+  blocks = $derived(this.#keep([...this.#history.blocks, ...this.#tail(this.#history)]));
   /** Whether mid-turn prose folds into the work around it. */
   #collapse = () => false;
-  groups = $derived(group(this.blocks, this.#collapse()));
+  groups = $derived(this.#keepGroups(group(this.blocks, this.#collapse())));
+  /** Last time's blocks and groups by key, which `#keep` and `#keepGroups` reuse. */
+  #shown = new Map<string, Block>();
+  #shownGroups = new Map<string, Group>();
   /** Your newest message, until a reply follows it, so the chat can say whether the model has it. */
   receipt = $derived(this.#receipt());
 
   #expanding = new Set<string>();
+  /** Entries asked to expand since the last read began, and the read that will take them. */
+  #asked = new Map<string, HistoryEntry>();
+  #expansion: Promise<void> | null = null;
+  /** The ids `entries` holds, so a page is checked against them without a pass over all of it. */
+  #ids = new Set<string>();
   #polling = false;
   #shellRefresh: AbortController | undefined;
 
@@ -271,7 +362,14 @@ export class Transcript {
     this.shellCommands = [...this.shellCommands.filter((item) => item.id !== command.id), previous ? mergeShell(previous, command) : command];
   }
 
-  async load() {
+  /** The first page's read, which a poll that starts during it waits for rather than reading the same page. */
+  #opening: Promise<void> | null = null;
+
+  load(): Promise<void> {
+    return (this.#opening ??= this.#load());
+  }
+
+  async #load() {
     try {
       const page = await readHistory(this.sessionId);
       this.#merge(await this.#hydrateText(page.items));
@@ -289,8 +387,7 @@ export class Transcript {
     const first = this.entries[0];
     if (!first || !this.more) return;
     const page = await readHistory(this.sessionId, { before: first.position });
-    const known = new Set(this.entries.map((entry) => entry.id));
-    this.#merge(await this.#hydrateText(page.items.filter((entry) => !known.has(entry.id))));
+    this.#merge(await this.#hydrateText(page.items.filter((entry) => !this.#ids.has(entry.id))));
     this.more = page.older !== null;
     this.#readFailures(true).catch(() => {});
   }
@@ -302,9 +399,9 @@ export class Transcript {
    * stop the whole chat from updating.
    */
   #merge(arrived: HistoryEntry[]): HistoryEntry[] {
-    const known = new Set(this.entries.map((entry) => entry.id));
-    const added = arrived.filter((entry) => !known.has(entry.id));
-    if (added.length) this.entries = [...this.entries, ...added].sort((a, b) => a.position - b.position);
+    const added = arrived.filter((entry) => !this.#ids.has(entry.id)).sort(byPosition);
+    for (const entry of added) this.#ids.add(entry.id);
+    if (added.length) this.entries = joined(this.entries, added);
     // Initial hydration may finish after a reset that had no loaded rows yet.
     if (this.#stop && added.some((entry) => entry.kind === 'shell_command')) void this.#refreshShells();
     return added;
@@ -318,14 +415,14 @@ export class Transcript {
     // opened; only what follows that load counts as arriving.
     const opened = !this.loading;
     try {
+      await this.#opening;
       for (;;) {
         const last = this.entries.at(-1);
         const page = await readHistory(this.sessionId, last ? { after: last.position } : {});
-        const known = new Set(this.entries.map((entry) => entry.id));
-        const fresh = page.items.filter((entry) => !known.has(entry.id));
+        const fresh = page.items.filter((entry) => !this.#ids.has(entry.id));
         if (fresh.length) {
           const hydrated = await this.#hydrateText(fresh);
-          const made = opened ? (await Promise.all(hydrated.map(madeBy))).flat() : [];
+          const made = opened ? await madeBy(hydrated) : [];
           const arrived = this.#merge(hydrated);
           if (made.length) this.made = [...this.made, ...made];
           const answered = new Set(arrived.map((entry) => entry.input_id));
@@ -532,13 +629,24 @@ export class Transcript {
     return this.entries.find((entry) => entry.turn_id === turnId)?.position ?? null;
   }
 
-  /** Puts tool entries' full arguments and output in place of their references. */
-  async expand(...entries: HistoryEntry[]) {
-    const waiting = entries.filter((entry) => !entry.content_complete && !this.#expanding.has(entry.id) && referenced(entry));
-    if (!waiting.length) return;
+  /**
+   * Puts tool entries' full arguments and output in place of their
+   * references. Asks made in the same moment, as every work group a page
+   * brings into view makes, share one batched read and one replacement.
+   */
+  expand(...entries: HistoryEntry[]): Promise<void> {
+    for (const entry of entries) if (!entry.content_complete && !this.#expanding.has(entry.id) && referenced(entry)) this.#asked.set(entry.id, entry);
+    if (!this.#asked.size) return Promise.resolve();
+    return (this.#expansion ??= new Promise((done) => setTimeout(done)).then(() => this.#expandAsked()));
+  }
+
+  async #expandAsked() {
+    const waiting = [...this.#asked.values()];
+    this.#asked.clear();
+    this.#expansion = null;
     for (const entry of waiting) this.#expanding.add(entry.id);
     try {
-      const full = new Map((await Promise.all(waiting.map(hydrate))).map((entry) => [entry.id, entry]));
+      const full = new Map((await hydrateAll(waiting)).map((entry) => [entry.id, entry]));
       this.entries = this.entries.map((candidate) => full.get(candidate.id) ?? candidate);
     } finally {
       for (const entry of waiting) this.#expanding.delete(entry.id);
@@ -557,27 +665,24 @@ export class Transcript {
   }
 
   // Fetch visible messages and bounded shell receipts up front; tool content waits.
-  #hydrateText(entries: HistoryEntry[]) {
-    return Promise.all(entries.map((entry) => (['user', 'assistant', 'thinking', 'note', 'compaction', 'shell_command'].includes(entry.kind) ? hydrate(entry) : entry)));
+  async #hydrateText(entries: HistoryEntry[]) {
+    const shown = entries.filter((entry) => TEXT_KINDS.has(entry.kind));
+    const full = new Map((await hydrateAll(shown)).map((entry) => [entry.id, entry]));
+    return entries.map((entry) => full.get(entry.id) ?? entry);
   }
 
-  #blocks(): Block[] {
+  /**
+   * The blocks history makes, and what the tail after it needs: the turn still
+   * open at its end, who spoke last, and which calls and shell commands
+   * history already shows. Live output changes with every delta, so it stays
+   * out of here: `#tail` adds it without another pass over history.
+   */
+  #read(): Read {
     const results = new Set(this.entries.flatMap((entry) => (entry.kind === 'tool_result' && entry.tool ? [entry.tool.tool_call_id] : [])));
     const blocks: Block[] = [];
     let turn = null as Turn | null;
     let previous = 0;
     let speaker = '';
-
-    // A turn signs off with a face once the next one starts or the session rests.
-    const signOff = () => {
-      const id = turn?.id;
-      const failed = id ? this.failures[id] : undefined;
-      if (failed) blocks.push({ kind: 'failure', key: `failure:${id}`, ...failed });
-      if (!turn || (!turn.answered && !turn.tools)) return;
-      const elapsedMs = Math.max(0, turn.last - turn.start);
-      const changed = { files: turn.files.size, added: turn.added, removed: turn.removed };
-      blocks.push({ kind: 'end', key: `end:${turn.id}:${turn.from}`, turnId: turn.id, from: turn.from, mood: outcome(false, false, elapsedMs), seed: turn.last, elapsedMs, tools: turn.tools, text: turn.text, changed });
-    };
 
     const liveShells = new Map(this.shellCommands.map((command) => [command.id, command]));
     for (const entry of this.entries) {
@@ -585,7 +690,7 @@ export class Transcript {
       // still sign it off before shell time starts.
       if (entry.kind === 'shell_command') {
         if (!turn || entry.turn_id === null || entry.turn_id !== turn.id) {
-          signOff();
+          blocks.push(...this.#ending(turn));
           turn = null;
         }
         speaker = 'you';
@@ -602,7 +707,7 @@ export class Transcript {
       // does not end the turn around it; that turn would sign off twice.
       const loose = entry.turn_id === null && entry.kind !== 'user';
       if (!turn || (entry.turn_id !== turn.id && !loose)) {
-        signOff();
+        blocks.push(...this.#ending(turn));
         turn = { id: entry.turn_id, from: entry.position, start: at(entry), last: at(entry), tools: 0, answered: false, files: new Set(), added: 0, removed: 0, text: '' };
       }
       turn.last = Math.max(turn.last, at(entry));
@@ -651,27 +756,76 @@ export class Transcript {
       }
       if (at(entry)) previous = at(entry);
     }
+    const called = new Set(this.entries.flatMap((entry) => (entry.kind === 'tool_call' && entry.tool ? [entry.tool.tool_call_id] : [])));
+    const durable = new Set(blocks.flatMap((block) => (block.kind === 'shell' ? [block.command.id] : [])));
+    return { blocks, turn, speaker, called, durable };
+  }
+
+  /** A turn's sign-off, once the next one starts or the session rests: its failure, then a face. */
+  #ending(turn: Turn | null): Block[] {
+    const id = turn?.id;
+    const failed = id ? this.failures[id] : undefined;
+    const ending: Block[] = failed ? [{ kind: 'failure', key: `failure:${id}`, ...failed }] : [];
+    if (!turn || (!turn.answered && !turn.tools)) return ending;
+    const elapsedMs = Math.max(0, turn.last - turn.start);
+    const changed = { files: turn.files.size, added: turn.added, removed: turn.removed };
+    ending.push({ kind: 'end', key: `end:${turn.id}:${turn.from}`, turnId: turn.id, from: turn.from, mood: outcome(false, false, elapsedMs), seed: turn.last, elapsedMs, tools: turn.tools, text: turn.text, changed });
+    return ending;
+  }
+
+  /** What follows history: the open turn's sign-off, live output, running calls and shell commands, and your sends. */
+  #tail({ turn, speaker, called, durable }: Read): Block[] {
+    const blocks: Block[] = [];
     // Text still live has not committed yet: signing off now would put the
     // sign-off above the answer, timed without it.
-    if (!this.running && !this.live.some((item) => item.text.trim())) signOff();
+    if (!this.running && !this.live.some((item) => item.text.trim())) blocks.push(...this.#ending(turn));
     for (const item of this.live) {
       if (!item.text.trim()) continue;
       if (item.kind === 'thinking') blocks.push({ kind: 'thinking', key: `live:${item.id}`, text: item.text, ms: null });
       else blocks.push({ kind: 'assistant', key: `live:${item.id}`, text: item.text, plate: speaker !== 'albedo', phase: null });
     }
     // A call whose entry has committed already shows as that entry.
-    const called = new Set(this.entries.flatMap((entry) => (entry.kind === 'tool_call' && entry.tool ? [entry.tool.tool_call_id] : [])));
     for (const item of this.progress) {
       if (!called.has(item.call)) blocks.push({ kind: 'progress', key: `progress:${item.id}`, name: item.name, title: item.title, preview: item.preview });
     }
-    const durableShells = new Set(blocks.flatMap((block) => block.kind === 'shell' ? [block.command.id] : []));
-    for (const command of this.shellCommands) if (!durableShells.has(command.id)) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
+    for (const command of this.shellCommands) if (!durable.has(command.id)) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
     for (const send of this.pending) {
       if (send.continuation && !send.error) continue;
       const images = send.images.map((image) => ({ src: image.preview }));
       blocks.push({ kind: 'user', key: `pending:${send.id}`, text: send.text, images, from: null, gap: null, at: send.at, state: send.error ? 'failed' : send.accepted ? 'sent' : 'sending', error: send.error });
     }
     return blocks;
+  }
+
+  /**
+   * `blocks` with every one equal to last time's block of its key replaced by
+   * that block, so the chat's keyed rows see the same object and redraw
+   * nothing: a fresh object would re-run each row's template, timestamps and
+   * Markdown included, on every page and every delta.
+   */
+  #keep(blocks: Block[]): Block[] {
+    const shown = new Map<string, Block>();
+    const kept = blocks.map((block) => {
+      const earlier = this.#shown.get(block.key);
+      const same = earlier && alike(earlier, block) ? earlier : block;
+      shown.set(block.key, same);
+      return same;
+    });
+    this.#shown = shown;
+    return kept;
+  }
+
+  /** `#keep` for groups: a work group whose steps are all the same objects stays the same group. */
+  #keepGroups(groups: Group[]): Group[] {
+    const shown = new Map<string, Group>();
+    const kept = groups.map((group) => {
+      const earlier = this.#shownGroups.get(group.key);
+      const same = group.kind === 'work' && earlier?.kind === 'work' && earlier.steps.length === group.steps.length && earlier.steps.every((step, index) => step === group.steps[index]) ? earlier : group;
+      shown.set(group.key, same);
+      return same;
+    });
+    this.#shownGroups = shown;
+    return kept;
   }
 }
 

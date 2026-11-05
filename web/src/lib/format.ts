@@ -7,21 +7,27 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ];
 
+// toLocaleTimeString and friends build a formatter on every call, which a
+// chat of thousands of timestamps pays for on each render.
+const timeOfDay = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const dayOfYear = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const dayWithYear = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' });
+const dateAndTime = new Intl.DateTimeFormat([], { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+
 /** When a message was sent: the time today, with the date before it when from an earlier day. */
 export function stamp(ms: number, now = Date.now()): string {
   if (!ms) return '';
   const date = new Date(ms);
   const current = new Date(now);
-  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+  const time = timeOfDay.format(date).toLowerCase();
   if (date.toDateString() === current.toDateString()) return time;
-  const day = date
-    .toLocaleDateString([], {
-      month: 'short',
-      day: 'numeric',
-      ...(date.getFullYear() !== current.getFullYear() ? { year: 'numeric' } : {}),
-    })
-    .toLowerCase();
+  const day = (date.getFullYear() !== current.getFullYear() ? dayWithYear : dayOfYear).format(date).toLowerCase();
   return `${day}, ${time}`;
+}
+
+/** The full local date and time, for a timestamp's tooltip. */
+export function fullStamp(ms: number): string {
+  return dateAndTime.format(ms);
 }
 
 /** "4m", "2h", "3d": short enough for a list row. */

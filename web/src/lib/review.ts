@@ -1,6 +1,6 @@
 import type { components } from './api.gen';
 import { readHistory, type HistoryEntry } from './api';
-import { hydrate } from './transcript.svelte';
+import { hydrateAll } from './transcript.svelte';
 
 // The changes one turn made, read from its history: every tool call's trace
 // records each file it changed with the unified diff (robot-docs/web.md).
@@ -44,15 +44,9 @@ export async function readTurn(sessionId: string, turnId: string, from: number, 
  * only the new ones.
  */
 export async function turnChanges(entries: HistoryEntry[], read = new Map<string, HistoryEntry>()): Promise<FileChanges[]> {
-  const results = await Promise.all(
-    entries
-      .filter((entry) => entry.kind === 'tool_result')
-      .map(async (entry) => {
-        const full = read.get(entry.id) ?? (await hydrate(entry));
-        read.set(entry.id, full);
-        return full;
-      }),
-  );
+  const tools = entries.filter((entry) => entry.kind === 'tool_result');
+  for (const full of await hydrateAll(tools.filter((entry) => !read.has(entry.id)))) read.set(full.id, full);
+  const results = tools.map((entry) => read.get(entry.id)!);
   const files = new Map<string, FileChanges>();
   for (const entry of results) {
     for (const part of entry.content) {

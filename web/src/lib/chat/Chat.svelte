@@ -58,7 +58,7 @@
   import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
   import type { Attached } from './attachments';
-  import { stamp } from '../format';
+  import { fullStamp, stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
   import { face, formatElapsed } from '../moods';
@@ -622,7 +622,7 @@
               <span class="user-foot">
                 {#if group.skill}<span class="skill" title="loaded the {group.skill} skill">skill · {group.skill}</span>{/if}
                 {#if group.at}
-                  <time class="stamp" datetime={new Date(group.at).toISOString()} title={new Date(group.at).toLocaleString()}>{stamp(group.at)}</time>
+                  <time class="stamp" datetime={new Date(group.at).toISOString()} title={fullStamp(group.at)}>{stamp(group.at)}</time>
                 {/if}
                 {#if transcript.receipt === group.key && group.state !== 'failed'}
                   <Receipt state={group.state} />
@@ -661,7 +661,7 @@
               </button>
             {/if}
             {#if group.seed}
-              <time class="stamp" datetime={new Date(group.seed).toISOString()} title={new Date(group.seed).toLocaleString()}>{metaText && !hasReview ? `· ${stamp(group.seed)}` : stamp(group.seed)}</time>
+              <time class="stamp" datetime={new Date(group.seed).toISOString()} title={fullStamp(group.seed)}>{metaText && !hasReview ? `· ${stamp(group.seed)}` : stamp(group.seed)}</time>
             {/if}
             {#if group.turnId && group.tools && !inline}
               <button class="act" title="trace this turn and its agents on a timeline" aria-label="trace" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>
@@ -955,6 +955,13 @@
      then jumps. */
   .thread.waiting {
     visibility: hidden;
+  }
+  /* A row off screen skips layout and paint: a long session holds tens of
+     thousands of elements, which every page read and every delta would lay
+     out again. `auto` keeps a row's last drawn height once it has been seen. */
+  .thread > :global([data-block]) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 80px;
   }
   .skeleton {
     position: absolute;

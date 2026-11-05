@@ -103,8 +103,31 @@ const allowed = {
   ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
 };
 
+/**
+ * Recent renders by source, most recent last: a chat mounting again (another
+ * board, a window reopened) shows the same messages. Bounded by characters,
+ * since a streamed reply passes through as thousands of ever longer texts.
+ */
+const rendered = new Map<string, string>();
+let renderedSize = 0;
+const RENDERED_CHARS = 4_000_000;
+
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }), allowed);
+  const known = rendered.get(text);
+  if (known !== undefined) {
+    rendered.delete(text);
+    rendered.set(text, known);
+    return known;
+  }
+  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), allowed);
+  rendered.set(text, html);
+  renderedSize += text.length + html.length;
+  for (const [oldest, gone] of rendered) {
+    if (renderedSize <= RENDERED_CHARS) break;
+    rendered.delete(oldest);
+    renderedSize -= oldest.length + gone.length;
+  }
+  return html;
 }
 
 /**
