@@ -58,11 +58,14 @@ Cells also see the common standard-library modules (`asyncio base64 collections 
 A cell may not block the kernel with `time.sleep` of a second or more: `albedo_shell` refuses it through the same audit hook that refuses raw subprocess calls, and says to start the work with `run()` and do other useful work while it runs, and when nothing else is left to give the user a status report first, then wait with `await asyncio.sleep(n)`. Job timeouts are seconds, at most a day (`albedo_api.check_timeout`): a job outlives the cell that started it, so it is not held to the cell's hour.
 
 The kernel keeps injected helpers in cell globals and in a session-private copy
-of Python's builtins. An assignment such as `files = [...]` shadows the helper;
-`del files` reveals the original binding again, including inside functions and
-later cells. The process-wide `builtins` module is unchanged. Plugin instances
-are owned by this kernel's API, not module-level singletons. This fallback is
-built once after plugins load and is not serialized with user state.
+of Python's builtins. Injected tool names (`files`, `run`, `cells`, `output`,
+etc.) are locked against assignment and deletion in cell globals — both at cell
+compile time (before any line in the cell runs) and on `NAMESPACE` at runtime —
+while local variables inside functions or comprehensions and `from albedo import
+files` remain allowed. Preloaded standard-library modules in session builtins
+may still be shadowed and recovered with `del`. The process-wide `builtins`
+module is unchanged. Plugin instances are owned by this kernel's API, not
+module-level singletons.
 
 ## file-change traces
 

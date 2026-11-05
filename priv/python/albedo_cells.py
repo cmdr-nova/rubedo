@@ -114,7 +114,29 @@ CHANGES = 0
 SAVED: tuple[str, int, tuple[int, int], dict[str, object]] | None = None
 UNCHANGING = frozenset({"snapshot", "interrupt", "introspect", "job_list", "job_read"})
 READY = threading.Event()
-NAMESPACE: dict[str, object] = {"__name__": "__main__"}
+
+
+class Namespace(dict[str, object]):
+    """The cell global namespace; tool bindings stay locked once plugins load."""
+
+    def __init__(self, initial: dict[str, object]) -> None:
+        super().__init__(initial)
+        self.protected: set[str] = set()
+
+    def __setitem__(self, key: str, value: object) -> None:
+        if key in self.protected and value is not dict.get(self, key):
+            raise albedo_shell.Refused(
+                f"cannot assign to kernel tool {key!r}; choose another variable name"
+            )
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        if key in self.protected:
+            raise albedo_shell.Refused(f"cannot delete kernel tool {key!r}")
+        super().__delitem__(key)
+
+
+NAMESPACE = Namespace({"__name__": "__main__"})
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
 CLEANUP: list[albedo_api.Cleanup] = []
 STOP_HANDLERS: list[Callable[[str], Awaitable[dict[str, object] | None]]] = []
@@ -695,6 +717,102 @@ def cell_traceback(error: BaseException) -> str:
     return CELL_FILE.sub("<cell>", "".join(report.format()))
 
 
+def _raise_tool(
+    source: str, filename: str, node: ast.AST, name: str, deleting: bool = False
+) -> None:
+    lineno = getattr(node, "lineno", 1)
+    col = getattr(node, "col_offset", 0) + 1
+    end_lineno = getattr(node, "end_lineno", lineno)
+    end_col = getattr(node, "end_col_offset", col)
+    if end_col is not None:
+        end_col += 1
+    lines = source.splitlines(keepends=True)
+    line = lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
+    message = (
+        f"cannot delete kernel tool {name!r}"
+        if deleting
+        else f"cannot assign to kernel tool {name!r}; choose another variable name"
+    )
+    raise SyntaxError(
+        message,
+        (filename, lineno, col, line, end_lineno, end_col),
+    )
+
+
+def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
+    protected = NAMESPACE.protected
+    if not protected:
+        return
+
+    def walk_module(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in protected:
+                _raise_tool(source, filename, node, node.name)
+            for dec in node.decorator_list:
+                walk_module(dec)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for default in node.args.defaults + [
+                    item for item in node.args.kw_defaults if item is not None
+                ]:
+                    walk_module(default)
+            else:
+                for base in node.bases:
+                    walk_module(base)
+                for keyword in node.keywords:
+                    walk_module(keyword.value)
+            walk_nested(node)
+            return
+        if isinstance(node, ast.Lambda):
+            for default in node.args.defaults + [
+                item for item in node.args.kw_defaults if item is not None
+            ]:
+                walk_module(default)
+            walk_nested(node.body)
+            return
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr) and sub.target.id in protected:
+                    _raise_tool(source, filename, sub.target, sub.target.id)
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            if node.id in protected:
+                _raise_tool(
+                    source, filename, node, node.id, isinstance(node.ctx, ast.Del)
+                )
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name in protected:
+                _raise_tool(source, filename, node, node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            if node.name in protected:
+                _raise_tool(source, filename, node, node.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound in protected:
+                    _raise_tool(source, filename, alias, bound)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if bound in protected and not (
+                    node.module == "albedo" and bound == alias.name
+                ):
+                    _raise_tool(source, filename, alias, bound)
+        for child in ast.iter_child_nodes(node):
+            walk_module(child)
+
+    def walk_nested(node: ast.AST) -> None:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Global):
+                for name in sub.names:
+                    if name in protected:
+                        _raise_tool(source, filename, sub, name)
+
+    for statement in tree.body:
+        walk_module(statement)
+
+
 def compile_cell(
     source: str, filename: str
 ) -> tuple[CodeType, CodeType | None, ast.Module]:
@@ -704,6 +822,7 @@ def compile_cell(
         # only ride along in the result.
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = ast.parse(source, filename=filename)
+        _guard_tools(source, tree, filename)
         original = ast.Module(body=list(tree.body), type_ignores=tree.type_ignores)
         last = tree.body[-1] if tree.body else None
         trailing = None
@@ -1977,8 +2096,8 @@ PRELOADED = (
 
 def session_builtins(bindings: dict[str, object]) -> dict[str, object]:
     """Python's builtins plus the common standard-library modules and the
-    injected bindings. Cells may shadow any of them and `del` reveals it again;
-    a binding wins over a module of the same name."""
+    injected bindings. Standard-library modules may be shadowed and `del`
+    reveals them again; injected tool bindings are locked in cell globals."""
     modules = {name: importlib.import_module(name) for name in PRELOADED}
     return vars(builtins) | modules | {"Path": pathlib.Path} | bindings
 
@@ -2077,11 +2196,11 @@ def main():
     sys.path[0] = ""
     # Plugin bindings and session objects are rebuilt on every start, never saved.
     INJECTED.update(NAMESPACE)
-    # Cell globals may shadow tools; deletion reveals the original session binding.
     bindings = {
         name: value for name, value in NAMESPACE.items() if not name.startswith("_")
     }
     NAMESPACE["__builtins__"] = session_builtins(bindings)
+    NAMESPACE.protected.update(bindings)
     sys.modules["albedo"] = Bindings(bindings)
     # Declare our own process group; a group we do not lead is never the supervisor's target.
     pgid = os.getpgid(0)

@@ -123,24 +123,38 @@ class PythonToolsTests(unittest.TestCase):
         )
 
     @exclusive
-    def test_deleting_shadowed_tools_recovers_the_original_bindings(self):
+    def test_shadowing_injected_tools_is_refused_while_locals_and_stdlib_recovery_work(
+        self,
+    ):
         (self.app.workspace / "note.txt").write_text("recovered\n")
         session = self.app.session()
+        for bad in (
+            "ran_before = True\nfiles = 1",
+            "del files",
+            "def overwrite():\n    global output\n    output = 1",
+        ):
+            self.call({"code": bad}, session)
+            failed = self.sent()
+            self.assertEqual(failed["status"], "error")
+            self.assertIn("kernel tool", failed["output"])
         output = self.run_cell(
-            "original_tools = (files, run, jobs, cells, output, show_image)\n"
-            "files, run, jobs, cells, output, show_image = range(6)\n"
-            "assert (files, run, jobs, cells, output, show_image) == tuple(range(6))\n"
-            "del files, run, jobs, cells, output, show_image\n"
-            "assert (files, run, jobs, cells, output, show_image) == original_tools\n"
-            "def recovered_read():\n    return files.read('note.txt')\n"
-            "print(recovered_read())",
-            session,
-        )["output"]
-        self.assertIn("recovered", output)
-        output = self.run_cell(
-            "assert (files, run, jobs, cells, output, show_image) == original_tools\n"
-            "print(recovered_read())\n"
-            "import builtins\nassert not hasattr(builtins, 'files')",
+            "assert 'ran_before' not in globals()\n"
+            "try:\n"
+            "    globals()['files'] = 1\n"
+            "except PermissionError as err:\n"
+            "    assert 'kernel tool' in str(err)\n"
+            "else:\n"
+            "    raise AssertionError('runtime globals() overwrite was not refused')\n"
+            "from albedo import files\n"
+            "def local_scope(files):\n"
+            "    return [output for output in (files,)]\n"
+            "assert local_scope('ok') == ['ok']\n"
+            "json = 'shadowed'\n"
+            "assert json == 'shadowed'\n"
+            "del json\n"
+            "assert json.dumps(1) == '1'\n"
+            "import builtins\nassert not hasattr(builtins, 'files')\n"
+            "print(files.read('note.txt'))",
             session,
         )["output"]
         self.assertIn("recovered", output)
