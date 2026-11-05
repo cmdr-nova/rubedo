@@ -154,20 +154,62 @@ pub fn elide_evicted(
   retained_calls: List(String),
 ) -> Result(Int, String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() { elide_rows(db, session, retained_calls) })
+    store.transaction(db, fn() {
+      elide_rows(db, session, "", [], fn(call) {
+        !list.contains(retained_calls, call)
+      })
+    })
   })
 }
 
+/// Drops the images of tool outputs written before `cutoff_ms` the way
+/// compaction drops evicted ones, and answers how many rows changed. A session
+/// `loaded` holds its history in memory, so it waits for a later sweep; the
+/// check runs on the writer, where a starting session registers itself, so
+/// none can load between the check and the commit. User uploads stay.
+pub fn elide_older_than(
+  ledger: store.Store,
+  cutoff_ms: Int,
+  loaded: fn(String) -> Bool,
+) -> Result(Int, String) {
+  use sessions <- result.try(store.read(
+    ledger,
+    "SELECT DISTINCT session FROM transcript WHERE instr(payload,CAST('stored_data' AS BLOB))>0 AND timestamp<?",
+    [sqlight.int(cutoff_ms)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  list.try_fold(sessions, 0, fn(total, session) {
+    store.query(ledger, fn(db) {
+      use <- bool.guard(loaded(session), Ok(0))
+      store.transaction(db, fn() {
+        elide_rows(
+          db,
+          session,
+          " AND timestamp<?",
+          [sqlight.int(cutoff_ms)],
+          fn(_) { True },
+        )
+      })
+    })
+    |> result.map(fn(count) { total + count })
+  })
+}
+
+/// Elides the session's tool outputs that still hold a stored image, match
+/// `condition` and whose call `drop` accepts.
 fn elide_rows(
   db: sqlight.Connection,
   session: String,
-  retained_calls: List(String),
+  condition: String,
+  arguments: List(sqlight.Value),
+  drop: fn(String) -> Bool,
 ) -> Result(Int, String) {
   use rows <- result.try(
     sqlight.query(
-      "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND instr(payload,CAST('tool_output' AS BLOB))>0",
+      "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND instr(payload,CAST('tool_output' AS BLOB))>0"
+        <> condition,
       db,
-      [sqlight.text(session)],
+      [sqlight.text(session), ..arguments],
       {
         use seq <- decode.field(0, decode.int)
         use payload <- decode.field(1, decode.bit_array)
@@ -180,9 +222,9 @@ fn elide_rows(
     list.filter_map(rows, fn(row) {
       case elide_tool_images(row.1) {
         Ok(#(call, payload, hashes)) ->
-          case list.contains(retained_calls, call) {
-            True -> Error(Nil)
-            False -> Ok(#(row.0, session <> "/" <> call, payload, hashes))
+          case drop(call) {
+            True -> Ok(#(row.0, session <> "/" <> call, payload, hashes))
+            False -> Error(Nil)
           }
         Error(_) -> Error(Nil)
       }

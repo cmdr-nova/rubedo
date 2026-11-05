@@ -8,6 +8,7 @@ import unittest
 import uuid
 
 from harness import Albedo, Provider, error, exclusive, operation_id, python, text
+from harness import wait_until
 
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
@@ -203,6 +204,82 @@ class ImageToolOutputTest(unittest.TestCase):
                 self.assertEqual(rows(recent, "transcript", shown), 1)
                 self.assertEqual(rows(recent, "cells", shown), 1)
                 self.assertEqual(rows(recent, "cells", shown_image), 0)
+        finally:
+            provider.close()
+
+    # exclusive: shortens the daemon's sweep, unload and image retention
+    @exclusive
+    def test_tool_images_past_the_retention_are_elided_and_uploads_stay(self):
+        suffix = uuid.uuid4().bytes
+        shown_image = base64.b64encode(base64.b64decode(SHOWN) + suffix).decode()
+        uploaded_image = base64.b64encode(base64.b64decode(UPLOADED) + suffix).decode()
+
+        def reply(request):
+            inputs = request["input"]
+            if inputs[-1].get("type") != "function_call_output" and "show" in str(
+                inputs[-1].get("content", "")
+            ):
+                return python(
+                    "show_image(__import__('base64').b64decode('" + shown_image + "'))"
+                )
+            return text("done")
+
+        provider = Provider(reply)
+        try:
+            with Albedo(
+                provider,
+                protocol="responses",
+                prepare=lambda app: app.env.update(
+                    ALBEDO_IDLE_SECONDS="1",
+                    ALBEDO_UNLOAD_SECONDS="1",
+                    ALBEDO_IMAGE_RETENTION_SECONDS="1",
+                ),
+            ) as app:
+                shown = hashlib.sha256(shown_image.encode()).hexdigest()
+                uploaded = hashlib.sha256(uploaded_image.encode()).hexdigest()
+                database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
+                sid = app.session()
+                app.api(
+                    f"/sessions/{sid}/inputs/{operation_id()}",
+                    {
+                        "kind": "message",
+                        "text": "keep this upload",
+                        "images": [{"mime_type": "image/png", "data": uploaded_image}],
+                    },
+                    method="PUT",
+                ).close()
+                app.idle(sid)
+                app.prompt(sid, "show").close()
+                app.idle(sid)
+
+                def stored():
+                    with sqlite3.connect(database, uri=True) as db:
+                        return {row[0] for row in db.execute("SELECT hash FROM images")}
+
+                self.assertIn(shown, stored())
+                # The session unloads once quiet; the next sweep finds it.
+                wait_until(
+                    lambda: shown not in stored(), 60, "old tool image never expired"
+                )
+                with sqlite3.connect(database, uri=True) as db:
+                    elided = db.execute(
+                        "SELECT count(*) FROM transcript WHERE session=? "
+                        "AND instr(payload, CAST(? AS BLOB))>0",
+                        (sid, MARKER),
+                    ).fetchone()[0]
+                self.assertEqual(elided, 1)
+                self.assertIn(uploaded, stored())
+                # The session still opens and answers after its images went.
+                app.prompt(sid, "after expiry").close()
+                app.idle(sid)
+                inputs = provider.requests[-1]["request"]["input"]
+                output = next(
+                    item
+                    for item in inputs
+                    if item.get("type") == "function_call_output"
+                )
+                self.assertIn(MARKER, output["output"])
+                self.assertIn(uploaded_image, json.dumps(inputs[0]))
         finally:
             provider.close()
 

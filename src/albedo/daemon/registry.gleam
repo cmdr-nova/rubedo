@@ -56,6 +56,8 @@ pub type Config {
     unload_ms: Int,
     budget_kb: Int,
     state_expiry_seconds: Int,
+    /// How old a tool output's images may get before the sweep elides them.
+    image_retention_seconds: Int,
     /// How often schedules fire and letters left undelivered are retried.
     tick_ms: Int,
   )
@@ -376,7 +378,10 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           let now = usage.now() / 1000
           let should_expire =
             now - state.last_state_expiry
-            >= state_expiry.sweep_seconds(config.state_expiry_seconds)
+            >= state_expiry.sweep_seconds(int.min(
+              config.state_expiry_seconds,
+              config.image_retention_seconds,
+            ))
           let sweep =
             maintenance.Sweep(
               home: config.home,
@@ -392,6 +397,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
               budget_kb: config.budget_kb,
               detached_ms: detached_ms,
               state_expiry_seconds: config.state_expiry_seconds,
+              image_retention_seconds: config.image_retention_seconds,
               expire_states: should_expire,
               now_seconds: now,
             )

@@ -3,6 +3,7 @@
 import albedo/actor_call
 import albedo/daemon/active_output
 import albedo/daemon/conversation
+import albedo/daemon/images
 import albedo/daemon/pastes
 import albedo/daemon/reaper
 import albedo/daemon/session
@@ -28,6 +29,7 @@ pub type Sweep {
     budget_kb: Int,
     detached_ms: Int,
     state_expiry_seconds: Int,
+    image_retention_seconds: Int,
     expire_states: Bool,
     now_seconds: Int,
   )
@@ -56,10 +58,29 @@ pub fn run(sweep: Sweep) -> Nil {
     True -> {
       expire(reports, sweep)
       prune_pastes(sweep)
+      expire_images(sweep)
     }
     False -> Nil
   }
   collect_idle()
+}
+
+/// Tool-output images older than the retention go the way compaction sends
+/// evicted ones; a session loaded right now keeps them until a later sweep.
+fn expire_images(sweep: Sweep) -> Nil {
+  let cutoff = { sweep.now_seconds - sweep.image_retention_seconds } * 1000
+  case
+    images.elide_older_than(sweep.ledger, cutoff, fn(id) {
+      session.live(id) != None
+    })
+  {
+    Ok(0) -> Nil
+    Ok(count) ->
+      io.println(
+        "image expiry: elided " <> int.to_string(count) <> " tool outputs",
+      )
+    Error(error) -> io.println_error("image expiry failed: " <> error)
+  }
 }
 
 /// Saved pastes expire on the same schedule as kernel state.

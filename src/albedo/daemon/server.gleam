@@ -782,6 +782,7 @@ pub fn main() -> Nil {
       setting("ALBEDO_KERNEL_BUDGET_MB", default_budget_mb(), 0, 1_048_576)
         * 1024,
       setting("ALBEDO_STATE_EXPIRY_SECONDS", 1_209_600, 1, 31_536_000),
+      setting("ALBEDO_IMAGE_RETENTION_SECONDS", 2_592_000, 1, 31_536_000),
       setting("ALBEDO_SCHEDULE_TICK_MS", 15_000, 50, 60_000),
     )
   // Pressure is known from the first kernel, not from the first sweep.
