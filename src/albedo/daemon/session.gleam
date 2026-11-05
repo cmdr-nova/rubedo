@@ -204,6 +204,8 @@ pub type SubmissionError {
   WorkspaceMissing(String)
   /// A run is active and this submission cannot wait for it.
   Busy
+  /// The session did not answer in time; it may still take the submission.
+  Unanswered
   Rejected(String)
 }
 
@@ -211,6 +213,7 @@ pub fn submission_error(error: SubmissionError) -> String {
   case error {
     WorkspaceMissing(path) -> "workspace not found: " <> path
     Busy -> "session is busy or message queue is full"
+    Unanswered -> "session did not answer in time"
     Rejected(message) -> message
   }
 }
@@ -1413,7 +1416,11 @@ fn call_submit(
   session: Session,
   submission: Submission,
 ) -> Result(Bool, SubmissionError) {
-  actor.call(session, 10_000, Submit(submission, _))
+  case actor_call.try_call(session, 10_000, Submit(submission, _)) {
+    Ok(outcome) -> outcome
+    Error(actor_call.TimedOut) -> Error(Unanswered)
+    Error(actor_call.CalleeDown) -> Error(Rejected("the session stopped"))
+  }
 }
 
 fn summary_state(state: State) -> Summary {

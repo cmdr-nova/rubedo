@@ -785,14 +785,15 @@ fn dispatch_mail(db: store.Store, registry: Subject(Message)) -> Nil {
     Ok(letters) ->
       list.each(letters, fn(letter) {
         let outcome =
-          actor.call(registry, 10_000, Lookup(letter.recipient, _))
+          lookup(registry, letter.recipient)
           |> result.try(fn(worker) {
             session.submit_mail(worker, letter)
             |> result.map_error(fn(error) {
               case error {
-                // A full queue drains when its turn ends; that is not a
-                // failure worth recording.
-                session.Busy -> ""
+                // A full queue drains when its turn ends, and a session that
+                // did not answer still holds the letter or gets it again
+                // (redelivery is deduplicated); neither is worth recording.
+                session.Busy | session.Unanswered -> ""
                 other -> session.submission_error(other)
               }
             })
@@ -818,25 +819,29 @@ fn dispatch_schedule(
   registry: Subject(Message),
   job: schedule.Job,
 ) -> Nil {
-  case actor.call(registry, 10_000, Lookup(job.session, _)) {
+  case lookup(registry, job.session) {
     Error(_) -> Nil
     Ok(worker) -> {
       let busy = bus.is_running(job.session)
       let delivered = case job.kind == "heartbeat" && busy {
         True -> True
-        False ->
-          session.submit(
-            worker,
-            "[scheduled "
-              <> job.kind
-              <> " #"
-              <> int.to_string(job.id)
-              <> "] "
-              <> job.prompt,
-            "schedule",
-            [],
-          )
-          |> result.is_ok
+        False -> {
+          let sent =
+            session.submit(
+              worker,
+              "[scheduled "
+                <> job.kind
+                <> " #"
+                <> int.to_string(job.id)
+                <> "] "
+                <> job.prompt,
+              "schedule",
+              [],
+            )
+          // An unanswered submit is still in the session's queue: advancing
+          // keeps the next tick from sending it twice.
+          result.is_ok(sent) || sent == Error(session.Unanswered)
+        }
       }
       case delivered {
         True -> {
