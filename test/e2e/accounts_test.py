@@ -10,7 +10,7 @@ import json
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text
+from harness import Albedo, cell_result, exclusive, latest_user, Provider, python, text
 
 SECRETS = ("fixture-access-secret", "fixture-refresh-secret")
 
@@ -43,7 +43,7 @@ class AccountsTest(unittest.TestCase):
         def script(request):
             last = request["messages"][-1]
             if last.get("role") == "tool":
-                self.results.append(json.loads(last["content"]))
+                self.results.append(cell_result(last["content"]))
                 return text("noted")
             cell = CELLS.get(latest_user(request))
             return python(cell) if cell else text("ok")

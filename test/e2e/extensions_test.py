@@ -9,7 +9,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import Albedo, cell_output, exclusive, operation_id, Provider, python, text
 
 
 SKILL = "---\nname: demo\ndescription: catalog-only fixture description\n---\nBODY_MUST_NOT_AUTOLOAD\n"
@@ -1046,7 +1046,7 @@ class ExtensionTests(unittest.TestCase):
         (request,) = self.turn("folded under rolling")
         self.assertIn("LCM summary node #", json.dumps(request["input"]))
         requests = self.turn("fold list probe", expected=2)
-        listed = json.loads(json.loads(self.output(requests[-1]))["output"])
+        listed = json.loads(cell_output(self.output(requests[-1])))
         self.assertGreater(listed["total"], 0)
         self.assertEqual(
             self.get(f"/sessions/{self.sid}/context")["compaction"]["strategy"],

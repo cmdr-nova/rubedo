@@ -718,9 +718,19 @@ def mcp_call(operation, **arguments):
     )
 
 
+def cell_result(raw):
+    """A python call's result as the model reads it: the JSON line, with
+    `output` set to the printed text after it. A call that could not run is
+    one JSON object."""
+    head, _, output = raw.partition("\n")
+    result = json.loads(head)
+    result.setdefault("output", output)
+    return result
+
+
 def cell_output(raw):
     """What a python call's output printed."""
-    return json.loads(raw)["output"]
+    return cell_result(raw)["output"]
 
 
 def prompt_text(request):

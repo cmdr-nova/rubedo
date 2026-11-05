@@ -334,8 +334,8 @@ spill and save locally, where their capture lives.
 
 ### spilled output
 
-`albedo_capture.Capture` owns spilling and byte reads. Cells spill past the 64 KiB
-preview, jobs past the 1 MiB in-memory prefix. Both retain up to `SPILL_LIMIT`
+`albedo_capture.Capture` owns spilling and byte reads. Cells spill past the 32 KiB
+result preview (`CELL_PREVIEW`), jobs past the 1 MiB in-memory prefix. Both retain up to `SPILL_LIMIT`
 (16 MiB) on disk. The first overflowing write opens a private spill file with
 all preceding bytes; subsequent writes append without buffering, so pages can
 read live output. Job completion closes the writer. Memory still holds only the
@@ -349,6 +349,25 @@ channel eviction and are pruned after `SPILL_KEEP` (14 days) on kernel boot.
 A spill creation or write failure does not interrupt the command: in-memory
 previews remain available, but pages beyond the retained prefix and whole-output
 saves refuse. Missing or shortened spill files raise visibly on reads and saves.
+
+## what the model reads
+
+A cell's result is stored as JSON for clients (`python/extension.gleam`,
+`outcome_json`). The request carries it through `python/view.gleam`: one JSON
+line holding `status`, `duration`, and only the fields that say something
+(`value` for a final expression, `cell_id` when a failure has no repair note,
+`truncated`, `repair`, `image_errors`), then the output as printed. Output
+inside JSON is escaped, which made Go source cost 28% more tokens than the same
+text raw. A call that could not run (`{"cell_id", "error"}`) is sent as stored.
+
+The output itself is trimmed of what only the kernel needs. A traceback
+(`cell_traceback`) drops the executor's frames (`albedo_cells.py`, the
+`albedo_memory` open guard) and every kernel frame except the one that raised,
+and names the cell's file `<cell>`. Compiling a cell ignores `SyntaxWarning`,
+so a regex in a plain string (`"\d"`) adds nothing. A cell has a value only
+when it ends in an expression; the coroutine an awaiting cell runs as is not
+one. A failed cell of 10 or more lines gets a one-line repair note naming
+`cells.run`; a shorter one is cheaper to resend and gets none.
 
 ## memory cap
 

@@ -251,7 +251,7 @@ class KernelWedgeTests(Wedges):
         harness.wait_until(self.wakes, 20, "the cell never finished")
         self.assertIn("status=ok", self.wakes()[-1])
         kernel = int(
-            json.loads(
+            harness.cell_result(
                 next(
                     i["output"]
                     for r in reversed(self.provider.requests)

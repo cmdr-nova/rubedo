@@ -6,7 +6,7 @@ import json
 import re
 import unittest
 
-from harness import Albedo, Provider, operation_id, python, text
+from harness import Albedo, cell_output, operation_id, Provider, python, text
 from image_limits_test import png
 
 
@@ -47,7 +47,7 @@ class RetrievalTests(unittest.TestCase):
             for item in reversed(requests[-1]["input"])
             if item.get("type") == "function_call_output"
         )
-        return json.loads(json.loads(output)["output"])
+        return json.loads(cell_output(output))
 
     def test_transcript_pages_count_matches_and_preserve_grapheme_offsets(self):
         target = self.app.session()
@@ -115,7 +115,7 @@ print('RETRIEVAL_PAGES_OK')
         )
         labels = re.findall(
             r"\[user with image/png \d+x\d+ #([0-9a-f]{8})\]",
-            json.loads(output)["output"],
+            cell_output(output),
         )
         expected = hashlib.sha256(same.encode()).hexdigest()[:8]
         self.assertEqual(labels[:2], [expected, expected], output)

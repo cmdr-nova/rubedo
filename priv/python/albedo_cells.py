@@ -7,7 +7,7 @@ import albedo_bundle
 import albedo_state
 from albedo_values import Unencodable, decode, encode
 import albedo_capture
-from albedo_capture import Capture, PREVIEW
+from albedo_capture import Capture, CELL_PREVIEW, PREVIEW
 import albedo_link
 import albedo_memory
 import albedo_spill
@@ -41,7 +41,9 @@ import tempfile
 import threading
 import time
 import traceback
+import re
 import secrets
+import warnings
 import weakref
 
 CLEANUP_DEADLINE = (
@@ -656,28 +658,69 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
             raise KeyboardInterrupt()
 
 
+KERNEL_DIRS = {
+    os.path.dirname(__file__) + os.sep,
+    os.path.dirname(os.path.realpath(__file__)) + os.sep,
+}
+# Kernel frames a cell's code passes through without either raising there.
+PASSAGES = {os.path.realpath(__file__), os.path.realpath(albedo_memory.__file__)}
+CELL_FILE = re.compile(r"<albedo:[^>\"]*>")
+
+
+def cell_traceback(error: BaseException) -> str:
+    """`error`'s traceback for the cell's author: its own and library frames,
+    plus the kernel frame that raised it, with the cell's file named `<cell>`."""
+    report = traceback.TracebackException.from_exception(error)
+    pending: list[traceback.TracebackException | None] = [report]
+    seen: list[traceback.TracebackException] = []
+    while pending:
+        part = pending.pop()
+        if part is None or any(part is done for done in seen):
+            continue
+        seen.append(part)
+        frames = list(part.stack)
+        kept = [
+            frame
+            for frame in frames
+            if not any(frame.filename.startswith(root) for root in KERNEL_DIRS)
+        ]
+        if (
+            frames
+            and frames[-1] not in kept
+            and os.path.realpath(frames[-1].filename) not in PASSAGES
+        ):
+            kept.append(frames[-1])
+        part.stack = traceback.StackSummary.from_list(kept)
+        pending += [part.__cause__, part.__context__, *(part.exceptions or [])]
+    return CELL_FILE.sub("<cell>", "".join(report.format()))
+
+
 def compile_cell(
     source: str, filename: str
 ) -> tuple[CodeType, CodeType | None, ast.Module]:
     """Compile every part before running; return the unmodified tree for state capture."""
-    tree = ast.parse(source, filename=filename)
-    original = ast.Module(body=list(tree.body), type_ignores=tree.type_ignores)
-    last = tree.body[-1] if tree.body else None
-    trailing = None
-    if isinstance(last, ast.Expr):
-        _ = tree.body.pop()
-        trailing = ast.Expression(last.value)
-    prefix = cast(
-        CodeType, compile(tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-    )
-    suffix = (
-        cast(
-            CodeType,
-            compile(trailing, filename, "eval", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
+    with warnings.catch_warnings():
+        # A regex in a plain string ("\d") runs fine; its SyntaxWarning would
+        # only ride along in the result.
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source, filename=filename)
+        original = ast.Module(body=list(tree.body), type_ignores=tree.type_ignores)
+        last = tree.body[-1] if tree.body else None
+        trailing = None
+        if isinstance(last, ast.Expr):
+            _ = tree.body.pop()
+            trailing = ast.Expression(last.value)
+        prefix = cast(
+            CodeType, compile(tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
         )
-        if trailing
-        else None
-    )
+        suffix = (
+            cast(
+                CodeType,
+                compile(trailing, filename, "eval", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
+            )
+            if trailing
+            else None
+        )
     return prefix, suffix, original
 
 
@@ -797,9 +840,12 @@ async def evaluate(
             _ = await host("cells.started", {"id": cell_id})
         if on_started is not None:
             on_started()
-        value = cast(object, eval(prefix, NAMESPACE))
-        if inspect.isawaitable(value):
-            _ = await cast(Awaitable[object], value)
+        # Only a trailing expression has a value; a cell with an await runs
+        # as a coroutine, which is not one.
+        value: object = None
+        ran = cast(object, eval(prefix, NAMESPACE))
+        if inspect.isawaitable(ran):
+            _ = await cast(Awaitable[object], ran)
         if suffix is not None:
             value = cast(object, eval(suffix, NAMESPACE))
             if inspect.isawaitable(value) and not isinstance(value, tuple(HANDLES)):
@@ -974,14 +1020,16 @@ class Cells:
                 if isinstance(failure, (KeyboardInterrupt, asyncio.CancelledError))
                 else "error"
             )
-            capture.write(traceback.format_exc())
+            capture.write(cell_traceback(failure))
             text = ""
         finally:
             _ = drain()
             _ = swap_sink(outer_sink)
             CELL.reset(token)
             if outer is not None:
-                outer.write("[cell " + cell["id"] + "]\n" + capture.read(0, PREVIEW))
+                outer.write(
+                    "[cell " + cell["id"] + "]\n" + capture.read(0, CELL_PREVIEW)
+                )
                 for image in capture.images:
                     try:
                         _ = outer.attach(image)
@@ -1000,7 +1048,7 @@ class Cells:
                     "duration": round(LOOP.time() - began, 3),
                     "output": capture.preview(status),
                     "value": text,
-                    "truncated": capture.seen > PREVIEW,
+                    "truncated": capture.seen > CELL_PREVIEW,
                     "images": capture.encoded_images(),
                 },
             },
@@ -1637,7 +1685,7 @@ async def execute_cell(
             # The kernel must still be able to report: room above the limit
             # until the result is built.
             _ = tail.enter_context(albedo_memory.headroom())
-        capture.write(traceback.format_exc())
+        capture.write(cell_traceback(error))
     finally:
         _ = drain()
         _ = swap_sink(None)
@@ -1653,7 +1701,7 @@ async def execute_cell(
         "duration": round(LOOP.time() - began, 3),
         "output": capture.preview(status) + capture.spill_note(),
         "value": value,
-        "truncated": capture.seen > PREVIEW,
+        "truncated": capture.seen > CELL_PREVIEW,
         "images": capture.encoded_images(),
         "failed": failed,
     }
@@ -1670,7 +1718,7 @@ async def finish_background(
     if done["value"]:
         capture.write("\n[result]\n" + str(done["value"]) + "\n")
         done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
-        done["truncated"] = capture.seen > PREVIEW
+        done["truncated"] = capture.seen > CELL_PREVIEW
     # Commit before the wake, so cells.info/read see the terminal outcome.
     if message.get("durable", False):
         try:
@@ -1887,7 +1935,7 @@ def background_reply(capture: Capture) -> dict[str, object]:
             "or do other work without changing variables this cell uses.]\n"
         ),
         "value": "",
-        "truncated": capture.seen > PREVIEW,
+        "truncated": capture.seen > CELL_PREVIEW,
         "images": capture.encoded_images(),
     }
 

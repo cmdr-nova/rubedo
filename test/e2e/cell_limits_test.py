@@ -1,16 +1,16 @@
 """A cell's output past the preview is spilled whole to a file, and a cell that
 pushes the kernel past its memory cap is interrupted while the namespace lives on."""
 
-import json
 import os
 import unittest
 
 from harness import (
     Albedo,
-    Provider,
     alive,
+    cell_result,
     exclusive_class,
     latest_user,
+    Provider,
     python,
     text,
     wait_until,
@@ -132,7 +132,7 @@ class CellLimitsTests(unittest.TestCase):
         def script(request):
             last = request["messages"][-1]
             if last.get("role") == "tool":
-                self.results.append(json.loads(last["content"]))
+                self.results.append(cell_result(last["content"]))
                 return text("noted")
             user = latest_user(request)
             if "large spill" in user:

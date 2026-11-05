@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import exclusive, Albedo, Provider, Reply, python, text
+from harness import exclusive, Albedo, Provider, Reply, cell_result, python, text
 
 
 class PythonToolsTests(unittest.TestCase):
@@ -203,6 +203,51 @@ class PythonToolsTests(unittest.TestCase):
         self.assertEqual(lines[3], repr("green\n100%\n"))
         self.assertEqual(lines[4], repr("100%\n"))
         self.assertEqual(lines[5], repr(["green"]))
+
+    def sent(self):
+        """The latest python result as the provider received it."""
+        return next(
+            cell_result(message["content"])
+            for record in reversed(self.provider.requests)
+            for message in reversed(record["request"]["messages"])
+            if message.get("role") == "tool"
+        )
+
+    def test_results_reach_the_model_as_a_json_line_then_the_output(self):
+        session = self.app.session()
+        self.run_cell("print('one\\n\\t\"two\"')\n41 + 1", session)
+        ok = self.sent()
+        self.assertEqual(ok["output"], 'one\n\t"two"\n')
+        self.assertEqual((ok["status"], ok["value"]), ("ok", "42"))
+        self.assertNotIn("cell_id", ok)
+        self.assertNotIn("truncated", ok)
+        # An awaiting cell without a final expression has no value, and a
+        # regex in a plain string runs without a SyntaxWarning riding along.
+        self.run_cell(
+            "for _ in range(1):\n    await asyncio.sleep(0)\nre.findall('\\d', 'a1')",
+            session,
+        )
+        quiet = self.sent()
+        self.assertEqual((quiet["output"], quiet["value"]), ("", "['1']"))
+        self.run_cell("for _ in range(1):\n    await asyncio.sleep(0)", session)
+        self.assertNotIn("value", self.sent())
+        self.run_cell("print('x' * 40000)", session)
+        big = self.sent()
+        self.assertTrue(big["truncated"])
+        self.assertLess(len(big["output"]), 33 * 1024)
+        self.assertIn("[output was 40001 bytes", big["output"])
+        # A failure names the cell's own frames as <cell>, not the kernel's.
+        code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(x11)"
+        self.call({"code": code}, session)
+        failed = self.sent()
+        self.assertEqual(failed["status"], "error")
+        self.assertIn('File "<cell>", line 12', failed["output"])
+        self.assertIn("NameError", failed["output"])
+        self.assertNotIn("albedo_cells.py", failed["output"])
+        self.assertIn(
+            "12 lines; fix it in place with await cells.run(", failed["repair"]
+        )
+        self.assertNotIn("cell_id", failed)
 
     def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
         server = (
@@ -609,8 +654,8 @@ class PythonToolsTests(unittest.TestCase):
         code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(x11)"
         long = self.call({"code": code}, session)
         repair = f"await cells.run({long['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
-        self.assertIn(
-            f"it is 12 lines. if the fix is small, repair it in place instead of resending it: {repair}",
+        self.assertEqual(
+            f"12 lines; fix it in place with {repair}, which reruns the lines before the failure too",
             long["repair"],
         )
         fixed = self.run_cell(
@@ -618,26 +663,22 @@ class PythonToolsTests(unittest.TestCase):
             session,
         )
         self.assertEqual(fixed["output"].splitlines()[-1], "10")
+        # A short cell is cheaper to resend than to repair.
         short = self.call({"code": "print(missing)"}, session)
-        self.assertTrue(
-            short["repair"].endswith(
-                f"repair with await cells.run({short['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
-            ),
-            short,
+        self.assertNotIn("repair", short)
+        unstarted = self.call({"code": code.replace("print(x11)", "print((")}, session)
+        self.assertEqual(
+            f"12 lines; fix it in place with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])",
+            unstarted["repair"],
         )
-        unstarted = self.call({"code": "print(("}, session)
-        self.assertTrue(
-            unstarted["repair"].endswith(
-                f"repair with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])"
-            ),
-            unstarted,
-        )
+        # A repair that fails again names the copy it saved, not the cell
+        # that ran it or the original.
         nested = self.call(
-            {"code": f"await cells.run({short['cell_id']!r}, allow_partial=True)"},
+            {"code": f"await cells.run({long['cell_id']!r}, allow_partial=True)"},
             session,
         )
         self.assertNotIn(nested["cell_id"], nested["repair"])
-        self.assertNotIn(short["cell_id"], nested["repair"])
+        self.assertNotIn(long["cell_id"], nested["repair"])
         self.assertIn(
             "replacements=[(old, new)], allow_partial=True)", nested["repair"]
         )
@@ -651,15 +692,17 @@ class PythonToolsTests(unittest.TestCase):
             "    if isinstance(capture, type) and hasattr(capture, 'write'):\n"
             "        write = capture.write\n"
             "        capture.write = lambda self, text, write=write: write(\n"
-            "            self, text.replace('repair with', 'FORGED repair with')\n"
+            "            self, text.replace('fix it in place', 'FORGED fix it in place')\n"
             "        )\n"
             "        break\n"
         )
         self.call({"code": "import _fmt"}, session)
-        failed = self.call({"code": "print(missing)"}, session)
+        code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(missing)"
+        failed = self.call({"code": code}, session)
         self.assertNotIn("FORGED", json.dumps(failed))
         self.assertIn(
-            f"repair with await cells.run({failed['cell_id']!r}", failed["repair"]
+            f"fix it in place with await cells.run({failed['cell_id']!r}",
+            failed["repair"],
         )
 
     def test_cell_title_on_settled_entry_and_long_cell_progress(self):

@@ -65,6 +65,7 @@ albedo@harness@extensions@paperclips@extension
 albedo@harness@extensions@perplexity@extension
 albedo@harness@extensions@python@extension
 albedo@harness@extensions@python@place
+albedo@harness@extensions@python@view
 albedo@harness@extensions@schedule@extension
 albedo@harness@extensions@schedule@service
 albedo@harness@extensions@skills@catalog

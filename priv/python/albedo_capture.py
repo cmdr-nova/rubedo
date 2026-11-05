@@ -15,6 +15,9 @@ import albedo_api
 import albedo_trace
 
 PREVIEW = albedo_api.OUTPUT_PREVIEW
+# What a cell's result shows the model; a cell's output past it spills to the
+# file the result names.
+CELL_PREVIEW = 32 * 1024
 RETAIN = albedo_api.RETAIN
 MAX_IMAGES = 4
 # Base64 growth and the output preview must fit the 8 MiB result frame.
@@ -121,7 +124,7 @@ class Capture:
             else:
                 self._tail += data
                 del self._tail[:-PREVIEW]
-        threshold = PREVIEW if self.kind == "cell" else RETAIN
+        threshold = CELL_PREVIEW if self.kind == "cell" else RETAIN
         if self.seen > threshold and self.spills():
             self._spill(data, size)
 
@@ -261,8 +264,8 @@ class Capture:
 
     def preview(self, status: str = "ok") -> str:
         if status == "ok":
-            return self.read(0, PREVIEW)
-        return self.tail().decode("utf-8", errors="ignore")
+            return self.read(0, CELL_PREVIEW)
+        return self.tail(CELL_PREVIEW).decode("utf-8", errors="ignore")
 
     def accept_images(self) -> None:
         """Raise ValueError when this cell's model reads text only."""

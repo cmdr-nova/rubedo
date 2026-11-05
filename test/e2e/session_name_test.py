@@ -8,7 +8,7 @@ daemon, its storage and a kernel's `commands` object show all of that at once.
 import json
 import unittest
 
-from harness import Albedo, Provider, latest_user, python, text, wait_until
+from harness import Albedo, cell_output, latest_user, Provider, python, text, wait_until
 
 
 def tool_output(request):
@@ -16,7 +16,7 @@ def tool_output(request):
     last = request["messages"][-1]
     if last.get("role") != "tool":
         return None
-    return json.loads(last["content"])["output"]
+    return cell_output(last["content"])
 
 
 class SessionNameTests(unittest.TestCase):

@@ -14,6 +14,7 @@ import unittest
 import urllib.error
 import zlib
 
+import harness
 from harness import (
     LOOPBACK_REMOTE,
     Albedo,
@@ -55,9 +56,9 @@ def cell_result(output):
     """The python tool's result: plain text, or the text part beside images."""
     body = output["output"]
     if isinstance(body, str):
-        return json.loads(body)
+        return harness.cell_result(body)
     [text] = [part["text"] for part in body if part.get("type") == "input_text"]
-    return json.loads(text)
+    return harness.cell_result(text)
 
 
 class ImageLimitsTest(unittest.TestCase):

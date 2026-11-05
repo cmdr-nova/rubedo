@@ -1,9 +1,8 @@
 """A clipped ripgrep search remains a bounded, truncated result instead of raising."""
 
-import json
 import unittest
 
-from harness import Albedo, Provider, latest_user, python, text
+from harness import Albedo, cell_result, latest_user, Provider, python, text
 
 
 class FilesSearchTests(unittest.TestCase):
@@ -13,7 +12,7 @@ class FilesSearchTests(unittest.TestCase):
         def script(request):
             last = request["messages"][-1]
             if last.get("role") == "tool":
-                self.results.append(json.loads(last["content"]))
+                self.results.append(cell_result(last["content"]))
                 return text("noted")
             if latest_user(request) == "bounded search":
                 return python(

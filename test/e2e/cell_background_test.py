@@ -1,18 +1,18 @@
 """Long cells detach without losing output, deadlines, or completion wakes."""
 
-import json
 import time
 import unittest
 
 from harness import (
     Albedo,
-    Provider,
-    Reply,
+    cell_result,
     exclusive_class,
-    latest_user,
-    python,
-    text,
     is_note,
+    latest_user,
+    Provider,
+    python,
+    Reply,
+    text,
 )
 
 
@@ -40,7 +40,7 @@ class CellBackgroundTests(unittest.TestCase):
             last = next(m for m in reversed(request["messages"]) if not is_note(m))
             user = latest_user(request)
             if last.get("role") == "tool":
-                result = json.loads(last["content"])
+                result = cell_result(last["content"])
                 self.results.append(result)
                 if result.get("status") == "backgrounded":
                     self.cell_id = result["cell_id"]
