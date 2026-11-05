@@ -185,26 +185,28 @@ pub fn creation(
   ledger: store.Store,
   id: String,
 ) -> Result(Option(CreationRecord), String) {
-  use rows <- result.try(
-    store.read(
-      ledger,
-      "SELECT submitted,resolved,decided_at,deleted_at FROM session_creation WHERE session_id=?",
-      [sqlight.text(id)],
-      {
-        use submitted <- decode.field(0, decode.optional(decode.string))
-        use resolved <- decode.field(1, decode.optional(decode.string))
-        use decided_at <- decode.field(2, decode.optional(decode.int))
-        use deleted_at <- decode.field(3, decode.optional(decode.int))
-        decode.success(CreationRecord(
-          submitted,
-          resolved,
-          decided_at,
-          deleted_at,
-        ))
-      },
-    ),
-  )
-  Ok(list.first(rows) |> option.from_result)
+  store.read(ledger, creation_query, [sqlight.text(id)], creation_decoder())
+  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+}
+
+/// `creation` inside a query or snapshot the caller already holds.
+pub fn creation_in(
+  db: sqlight.Connection,
+  id: String,
+) -> Result(Option(CreationRecord), String) {
+  store.rows(db, creation_query, [sqlight.text(id)], creation_decoder())
+  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+}
+
+const creation_query =
+  "SELECT submitted,resolved,decided_at,deleted_at FROM session_creation WHERE session_id=?"
+
+fn creation_decoder() -> decode.Decoder(CreationRecord) {
+  use submitted <- decode.field(0, decode.optional(decode.string))
+  use resolved <- decode.field(1, decode.optional(decode.string))
+  use decided_at <- decode.field(2, decode.optional(decode.int))
+  use deleted_at <- decode.field(3, decode.optional(decode.int))
+  decode.success(CreationRecord(submitted, resolved, decided_at, deleted_at))
 }
 
 pub fn prune_creation(ledger: store.Store) -> Result(Nil, String) {

@@ -1332,19 +1332,23 @@ fn create_checked(
   submitted: String,
   operation: operations.Request,
 ) -> Creating {
-  let checked = {
-    use prior <- result.try(conversation.creation(db, id))
-    use _ <- result.try(case prior {
-      Some(record) if record.deleted_at != None -> Error("session_deleted")
-      _ ->
-        case conversation.get(db, id) {
-          Ok(_) -> Error("session_exists")
-          Error("session not found") -> Ok(Nil)
-          Error(reason) -> Error(reason)
-        }
+  // One snapshot: the commit runs in another request's process, so separate
+  // reads could miss its session yet find its receipt, and answer this
+  // request with that request's 201.
+  let checked =
+    store.snapshot(db, fn(snapshot) {
+      use prior <- result.try(conversation.creation_in(snapshot, id))
+      use _ <- result.try(case prior {
+        Some(record) if record.deleted_at != None -> Error("session_deleted")
+        _ ->
+          case conversation.read_info(snapshot, id) {
+            Ok(_) -> Error("session_exists")
+            Error("session not found") -> Ok(Nil)
+            Error(reason) -> Error(reason)
+          }
+      })
+      operations.check_in(snapshot, operation)
     })
-    operations.check(db, operation)
-  }
   case checked {
     Error(reason) -> Decided(Error(reason))
     Ok(Some(receipt)) -> Decided(Ok(receipt))
