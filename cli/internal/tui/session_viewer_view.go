@@ -188,7 +188,10 @@ func (m SessionViewer) hints() []hint {
 	if m.HasActive {
 		esc = "back"
 	}
-	return []hint{{"↑↓", "move"}, {"tab", "switch"}, {"enter", "open"}, {"ctrl+r", "rename"}, {"ctrl+s", "pin"}, {"ctrl+a", "archive"}, {"ctrl+f", "folders"}, {"esc", esc}}
+	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
+		return []hint{{"↑↓", "move"}, {"tab", "switch"}, {"enter", "open"}, {"ctrl+f", "folders"}, {"@", "hosts"}, {"esc", esc}}
+	}
+	return []hint{{"↑↓", "move"}, {"tab", "switch"}, {"enter", "open"}, {"ctrl+r", "rename"}, {"ctrl+s", "pin"}, {"ctrl+a", "archive"}, {"ctrl+f", "folders"}, {"@", "hosts"}, {"esc", esc}}
 }
 
 // counts is how many sessions the list holds, and how many of them today.

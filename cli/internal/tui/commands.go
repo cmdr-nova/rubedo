@@ -47,7 +47,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/config", Description: "edit settings"},
 	{Name: "/tree", Description: "rewind this session to before a user message"},
 	{Name: "/fork", Description: "branch this session from a history checkpoint"},
-	{Name: "/cd", Description: "move this session to another folder"},
+	{Name: "/cd", Description: "move this session to another folder or ssh host"},
 }
 
 type CommandMenuModel struct {

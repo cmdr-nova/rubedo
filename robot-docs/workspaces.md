@@ -235,7 +235,7 @@ tree takes longer than the 2 s browsing questions get); missing it is 504.
 The ETag hashes the encoded answer, so a 304 still computes the whole diff:
 on this repository with 26 changed files that is about 50–90 ms locally.
 
-`GET /hosts` lists recent and SSH-config targets with cached probe state.
+`GET /hosts` lists recent, SSH-config and plain `known_hosts` targets in order with cached probe state (skipping hashed entries, wildcards and raw IPs).
 `POST /hosts/{host}/probe` starts or joins a probe. Clients poll `GET /hosts?target=<host>`
 until it completes, including targets absent from SSH config and session history.
 SSH sign-in remains an explicit operator action.
@@ -258,10 +258,11 @@ folder (`cli/internal/tui/folder_picker.go`, `parseQuery`):
   everything after the last slash filters, as locally. the listing comes
   from `/workspaces` with `location`; its canonical `path` and `home` fold
   rows to `chernobog:proj/albedo`.
-- hosts complete from `GET /hosts` (recent first, then ssh config), with the
-  hosts of the sessions already listed as a fallback. a bare word still
-  filters the recent folders exactly as before and only adds the hosts whose
-  name it starts, after the folders, so `cher` offers `chernobog:` without
+- hosts complete from `GET /hosts` (recent first, then ssh config and
+  `known_hosts`), with the hosts of the sessions already listed as a fallback.
+  an empty query lists known hosts under their own `hosts` rule below the
+  recent folders; a bare word filters the recent folders as before and adds the
+  hosts whose name it starts under `hosts`, so `cher` offers `chernobog:` without
   turning a local filter fuzzy. text with an `@` and no `:` can only be
   `user@host`: it lists hosts alone, fuzzy on the host part, and the typed
   user goes with the completion. tab or enter on a host completes to
