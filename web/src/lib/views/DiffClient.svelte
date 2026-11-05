@@ -85,21 +85,27 @@
   const hydrated = new Map<string, HistoryEntry>();
   let etag = '';
   let reading: Promise<void> | null = null;
+  // Which scope, turn and session a read is for: one that started before a
+  // change of them must not land its results in the new one.
+  let generation = 0;
 
   function refresh() {
     reading ??= (async () => {
+      const asked = generation;
       try {
         if (scope === 'turn' && turn) {
           const after = entries.at(-1)?.position;
           const arrived = await (after === undefined ? readTurn(sessionId, turn.turnId, turn.from) : readTurn(sessionId, turn.turnId, after + 1, false));
-          if (entries.length && !arrived.length) return;
+          if (asked !== generation || (entries.length && !arrived.length)) return;
           entries = [...entries, ...arrived];
           const [found, loaded] = await Promise.all([turnChanges(entries, hydrated), DiffView]);
+          if (asked !== generation) return;
           View = loaded;
           checkout = null;
           files = fromTurn(found);
         } else if (scope !== 'turn') {
           const [got, loaded] = await Promise.all([readChanges(sessionId, scope, etag), DiffView]);
+          if (asked !== generation) return;
           View = loaded;
           if (got) {
             etag = got.etag;
@@ -110,6 +116,7 @@
         problem = '';
         onfiles?.(files ?? []);
       } catch (failure) {
+        if (asked !== generation) return;
         problem =
           failure instanceof ApiError && failure.code === 'not_a_repository'
             ? "this folder isn't in a git or jj checkout"
@@ -118,6 +125,7 @@
               : String((failure as Error)?.message ?? failure);
       } finally {
         reading = null;
+        if (asked !== generation) refresh();
       }
     })();
     return reading;
@@ -132,6 +140,7 @@
     scope;
     turnId;
     untrack(() => {
+      generation++;
       entries = [];
       hydrated.clear();
       etag = '';
@@ -163,12 +172,17 @@
     });
   }
 
-  /** The file the top of the stream is in, for the index to light. */
+  /** The file the top of the stream is in, for the index to light: read once a frame, not on every scroll event. */
+  let following = 0;
   function follow() {
-    if (!stream) return;
-    const top = stream.scrollTop + 40;
-    const card = [...stream.querySelectorAll<HTMLElement>('[data-file]')].find((element) => element.offsetTop + element.offsetHeight > top);
-    inView = card?.dataset.file ?? null;
+    if (following) return;
+    following = requestAnimationFrame(() => {
+      following = 0;
+      if (!stream) return;
+      const top = stream.scrollTop + 40;
+      const card = [...stream.querySelectorAll<HTMLElement>('[data-file]')].find((element) => element.offsetTop + element.offsetHeight > top);
+      inView = card?.dataset.file ?? null;
+    });
   }
 
   function open(path: string) {
@@ -258,6 +272,9 @@
         before = changed;
       }
     }
+    // A diff far from the view has not mounted, so its changes are not rows
+    // yet: its top stands in for them, and landing there mounts it.
+    for (const waiting of stream.querySelectorAll<HTMLElement>('.diff[data-waiting]')) tops.push(stream.scrollTop + (waiting.getBoundingClientRect().top - origin) / scale);
     tops.sort((a, b) => a - b);
     const from = stream.scrollTop + 60;
     const target = direction > 0 ? tops.find((top) => top > from + 1) : tops.findLast((top) => top < from - 1);
@@ -658,6 +675,12 @@
   }
   .card + .card {
     margin-top: 10px;
+  }
+  /* A card off screen skips layout and paint, so a diff mounting as it comes
+     near lays out its own card rather than the whole stream again. */
+  .card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 400px;
   }
   .card header {
     position: sticky;

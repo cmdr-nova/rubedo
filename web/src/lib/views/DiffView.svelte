@@ -24,6 +24,19 @@
 
   let container = $state<HTMLElement>();
   let view = $state.raw<FileDiff>();
+  // Pierre highlights a diff on the main thread as it mounts, so a review of
+  // a hundred files would draw them all in one task. A diff mounts once it
+  // comes near the view, holding its height in lines until then.
+  let near = $state(false);
+  const rows = $derived(diff.split('\n').length);
+  const commenting = $derived(!!oncomment);
+
+  $effect(() => {
+    if (!container || near) return;
+    const observer = new IntersectionObserver(([seen]) => (near ||= seen.isIntersecting), { root: scroller(container), rootMargin: '1500px 0px' });
+    observer.observe(container);
+    return () => observer.disconnect();
+  });
 
   $effect(() => {
     diffs.set(key, { path, change, diff });
@@ -35,7 +48,7 @@
   const parsed = $derived(processFile(/^(---|diff )/m.test(diff) ? diff : `--- a/${path}\n+++ b/${path}\n${diff}`, { cacheKey: `${path}:${diff.length}:${hash(diff)}` }));
 
   $effect(() => {
-    if (!container) return;
+    if (!container || !near) return;
     const wrap = prefs.wrapCode;
     const created = new FileDiff({
       theme: { dark: 'pierre-dark', light: 'pierre-light' },
@@ -45,7 +58,7 @@
       disableFileHeader: true,
       hunkSeparators: 'line-info',
       lineDiffType: 'word',
-      enableGutterUtility: !!oncomment,
+      enableGutterUtility: commenting,
       // A finished pick must not stay selected: the margin button keeps to a
       // standing selection, so the next comment would land on the old lines.
       onGutterUtilityClick: (range) => {
@@ -70,7 +83,6 @@
         --diffs-line-height: 19px;
       }`,
     });
-    created.render({ fileDiff: untrack(() => parsed), containerWrapper: container });
     view = created;
     return () => {
       created.cleanUp();
@@ -87,6 +99,12 @@
     view.render({ fileDiff: parsed, containerWrapper: container });
   });
 
+  /** The nearest ancestor that scrolls, which the diff comes into view in. */
+  function scroller(element: HTMLElement): HTMLElement | null {
+    for (let at = element.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+    return null;
+  }
+
   function hash(text: string) {
     let h = 0;
     for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
@@ -94,11 +112,14 @@
   }
 </script>
 
-<div class="diff" data-diff={key} bind:this={container}></div>
+<div class="diff" data-diff={key} data-waiting={near ? null : ''} style:height={near ? null : `${rows * 19}px`} bind:this={container}></div>
 
 <style>
   .diff {
     overflow: hidden;
     border-radius: 10px;
+  }
+  .diff[data-waiting] {
+    background: var(--well);
   }
 </style>
