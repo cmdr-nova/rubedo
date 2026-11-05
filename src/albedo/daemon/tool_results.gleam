@@ -3,6 +3,7 @@
 import albedo/daemon/message_content
 import albedo/daemon/transcript
 import albedo/openai_api/types
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -63,6 +64,8 @@ pub fn settle_entries(
   entries: List(transcript.Entry),
 ) -> #(List(transcript.Entry), List(#(Int, Int))) {
   let settled = settle(entries, fn(entry) { entry.input })
+  // `settle` hands back the list itself when nothing moves.
+  use <- bool.guard(settled == entries, #(entries, []))
   let pairs = list.zip(entries, settled)
   let placed =
     list.map(pairs, fn(pair) {

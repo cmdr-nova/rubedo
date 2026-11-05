@@ -1449,13 +1449,35 @@ pub fn load_entries_through(
   id: String,
   upper: Int,
 ) -> Result(List(transcript.Entry), String) {
-  use rows <- result.try(load_source_pages(store, id, -1, upper, []))
-  let last = list.last(rows) |> result.map(fn(row) { row.source.seq })
-  case upper, last {
-    0, Error(_) -> Ok(list.map(rows, fn(row) { row.entry }))
-    _, Ok(last) if last == upper -> Ok(list.map(rows, fn(row) { row.entry }))
-    _, _ -> Error("the transcript read ended before its committed boundary")
+  use pages <- result.try(source_pages(store, id, -1, upper, []))
+  let newest = case pages {
+    [page, ..] -> list.last(page) |> result.map(fn(row) { row.0 })
+    [] -> Error(Nil)
   }
+  use <- bool.guard(
+    newest != Ok(upper) && !{ upper == 0 && newest == Error(Nil) },
+    Error("the transcript read ended before its committed boundary"),
+  )
+  // Newest first, so each image fit reaches the rows before it as they are
+  // decoded; prepending leaves the entries chronological.
+  let read = images.reader(store)
+  list.try_fold(pages, #([], image_fit.replacements()), fn(acc, page) {
+    list.try_fold(list.reverse(page), acc, fn(acc, row) {
+      let #(entries, replacements) = acc
+      use sourced <- result.map(sourced_entry(id, row, read))
+      let entry =
+        transcript.Entry(
+          ..sourced.entry,
+          input: image_fit.apply_replacements(sourced.entry.input, replacements),
+        )
+      let replacements = case unpack_fit(row.1, read) {
+        Ok(fit) -> image_fit.add(replacements, fit)
+        Error(_) -> replacements
+      }
+      #([entry, ..entries], replacements)
+    })
+  })
+  |> result.map(fn(acc) { acc.0 })
 }
 
 /// The calls no tool result answers, oldest first: the ones a crash cut off.
@@ -1880,26 +1902,39 @@ pub fn load_sources(
       |> result.map(fn(rows) { list.first(rows) |> result.unwrap(-1) })
     }),
   )
-  load_source_pages(store, id, -1, upper, [])
+  use pages <- result.try(source_pages(store, id, -1, upper, []))
+  let read = images.reader(store)
+  pages
+  |> list.reverse
+  |> list.flatten
+  |> list.try_map(fn(row) {
+    sourced_entry(id, row, read)
+    |> result.map(fn(entry) { #(entry, unpack_fit(row.1, read)) })
+  })
+  |> result.map(fitted)
 }
 
 /// A loaded row, and the image fit it is when it is one.
 type LoadedRow =
   #(transcript.SourcedEntry, Result(transcript.ImageFit, Nil))
 
+type SourceRow =
+  #(Int, BitArray, Option(Int), Option(String), Option(Int), Option(String))
+
 /// Rows per store round trip. A transcript is read a page at a time so a
 /// reader only ever holds one page of raw rows.
 const load_page_rows = 128
 
-/// The reader sends the stored rows, whose payloads cross processes as
-/// shared binaries; they are decoded here, in the process that asked.
-fn load_source_pages(
+/// The stored rows through `upper`, newest page first, each page oldest row
+/// first. The reader sends them undecoded, so their payloads cross processes
+/// as shared binaries and are decoded in the process that asked.
+fn source_pages(
   store: store.Store,
   id: String,
   after: Int,
   upper: Int,
-  pages: List(List(LoadedRow)),
-) -> Result(List(transcript.SourcedEntry), String) {
+  pages: List(List(SourceRow)),
+) -> Result(List(List(SourceRow)), String) {
   let page =
     store.snapshot(store, fn(db) {
       store.rows(
@@ -1914,27 +1949,15 @@ fn load_source_pages(
         source_row(),
       )
     })
-  let read = images.reader(store)
-  let page = {
-    use rows <- result.try(page)
-    use entries <- result.try(
-      list.try_map(rows, fn(row) {
-        sourced_entry(id, row, read)
-        |> result.map(fn(entry) { #(entry, unpack_fit(row.1, read)) })
-      }),
-    )
-    Ok(#(entries, list.last(rows) |> result.map(fn(row) { row.0 })))
-  }
   // New rows may land between pages; the captured upper bound keeps one view.
-  case page {
-    Error(error) -> Error(error)
-    Ok(#(entries, Ok(last))) ->
-      case list.length(entries) == load_page_rows {
-        True -> load_source_pages(store, id, last, upper, [entries, ..pages])
-        False -> Ok(fitted(list.flatten(list.reverse([entries, ..pages]))))
+  use rows <- result.try(page)
+  case list.last(rows) {
+    Error(_) -> Ok(pages)
+    Ok(row) ->
+      case list.length(rows) == load_page_rows {
+        True -> source_pages(store, id, row.0, upper, [rows, ..pages])
+        False -> Ok([rows, ..pages])
       }
-    Ok(#(entries, Error(_))) ->
-      Ok(fitted(list.flatten(list.reverse([entries, ..pages]))))
   }
 }
 

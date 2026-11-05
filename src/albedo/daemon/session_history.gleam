@@ -34,7 +34,9 @@ pub fn tag_unknown_provider(
   entries: List(transcript.Entry),
   provider: String,
 ) -> List(transcript.Entry) {
+  let tagged = list.all(entries, fn(entry) { entry.provider != None })
   case provider {
+    _ if tagged -> entries
     "" -> entries
     provider ->
       list.map(entries, fn(entry) {
@@ -139,7 +141,7 @@ pub fn ensure_history(
         state.info.provider,
         entries,
       ))
-      Ok(session_state.State(..state, history: Some(history)))
+      Ok(session_state.State(..state, history: Some(list.reverse(history))))
     }
   }
 }
@@ -157,11 +159,11 @@ pub fn opening_inputs(
   conversation.load_entries_through(ledger, session, upper)
   |> result.map(fn(entries) { tool_results.settle_entries(entries).0 })
   |> result.try(attributed(ledger, session, provider, _))
-  |> result.try(projection.for_model(_, provider, protocol))
+  |> result.try(projection.for_model_chronological(_, provider, protocol))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
 }
 
-/// Chronological `entries` newest first, each under the profile that owns it.
+/// Chronological `entries`, each under the profile that owns it.
 fn attributed(
   ledger: store.Store,
   session: String,
@@ -172,7 +174,6 @@ fn attributed(
   entries
   |> follow_renames(renames)
   |> tag_unknown_provider(provider)
-  |> list.reverse
 }
 
 pub fn remember(

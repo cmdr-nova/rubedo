@@ -636,7 +636,12 @@ pub fn start(
                   protocol,
                   upper,
                 )
-                |> result.try(loop.run(worker, run_id, _, 0))
+                |> result.try(fn(inputs) {
+                  // The decoded rows are garbage now; the request built next
+                  // need not stack on them.
+                  let _ = collect_garbage()
+                  loop.run(worker, run_id, inputs, 0)
+                })
               None, _ -> Error("cancelled before the turn began")
             }
           // A background call never starts here; start_background owns it.

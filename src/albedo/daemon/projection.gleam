@@ -21,7 +21,15 @@ pub fn for_model(
 ) -> Result(List(types.Input), String) {
   newest_first
   |> list.reverse
-  |> project(provider, protocol, [], empty_chat())
+  |> for_model_chronological(provider, protocol)
+}
+
+pub fn for_model_chronological(
+  entries: List(transcript.Entry),
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(types.Input), String) {
+  project(entries, provider, protocol, [], empty_chat())
 }
 
 fn project(
