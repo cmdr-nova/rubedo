@@ -148,7 +148,7 @@ pub fn ensure_history(
 
 /// The model inputs of the transcript through `upper`, the boundary a turn's
 /// opening commit left, for a worker to send. It reads the rows itself and
-/// projects them once; it writes nothing, so settled results stay in memory.
+/// projects them once, saving any result it had to move beside its call.
 pub fn opening_inputs(
   ledger: store.Store,
   session: String,
@@ -157,7 +157,12 @@ pub fn opening_inputs(
   upper: Int,
 ) -> Result(List(types.Input), String) {
   conversation.load_entries_through(ledger, session, upper)
-  |> result.map(fn(entries) { tool_results.settle_entries(entries).0 })
+  |> result.try(fn(entries) {
+    // Transcripts saved before results were kept beside their calls.
+    let #(entries, moves) = tool_results.settle_entries(entries)
+    conversation.move_rows(ledger, session, moves)
+    |> result.replace(entries)
+  })
   |> result.try(attributed(ledger, session, provider, _))
   |> result.try(projection.for_model_chronological(_, provider, protocol))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
