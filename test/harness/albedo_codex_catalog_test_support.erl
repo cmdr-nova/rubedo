@@ -4,7 +4,9 @@
 -include_lib("kernel/include/file.hrl").
 
 temporary_home() ->
-    Home = filename:join("/tmp", "albedo-codex-catalog-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    %% The counter restarts with each VM; the pid keeps a failed run's leftovers apart.
+    Name = "albedo-codex-catalog-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive])),
+    Home = filename:join("/tmp", Name),
     ok = file:make_dir(Home),
     unicode:characters_to_binary(Home).
 cleanup(Home) -> ok = file:del_dir_r(Home), nil.
