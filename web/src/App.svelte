@@ -502,12 +502,16 @@
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
+      newOpen = false;
+      help = null;
       paletteStart = '';
       paletteOpen = !paletteOpen;
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
       event.preventDefault();
+      newOpen = false;
+      help = null;
       paletteStart = '>';
       paletteOpen = !paletteOpen;
       return;

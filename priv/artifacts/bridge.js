@@ -583,6 +583,17 @@
         params: { deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode, x: event.clientX, y: event.clientY }
       });
     }, { passive: false });
+    window.addEventListener('keydown', function (event) {
+      if (!event.ctrlKey && !event.metaKey) return;
+      var k = (event.key || '').toLowerCase();
+      if (k === 'k' || k === ',' || (event.shiftKey && k === 'p')) {
+        event.preventDefault();
+        send({
+          method: 'albedo/key',
+          params: { key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey }
+        });
+      }
+    });
   }
 
   if (embedded) {

@@ -256,6 +256,22 @@ export class PageHost {
         return;
       case 'albedo/wheel':
         return this.#wheel(params);
+      case 'albedo/key':
+        if (typeof params?.key === 'string') {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: params.key,
+              code: typeof params.code === 'string' ? params.code : '',
+              ctrlKey: !!params.ctrlKey,
+              metaKey: !!params.metaKey,
+              shiftKey: !!params.shiftKey,
+              altKey: !!params.altKey,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }
+        return;
       case 'albedo/pointed':
         this.pointed = pointed(params);
         return;
