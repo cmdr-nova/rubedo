@@ -22,6 +22,7 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.Selection != nil {
 			selected := msg.Selection
 			m.ActiveSession.Model, m.Chat.Model = selected.Model, selected.Model
+			m.ActiveSession.CyberAccess, m.Chat.CyberAccess = selected.CyberAccess, selected.CyberAccess
 			m.ActiveSession.Effort, m.Chat.Effort = selected.Effort, selected.Effort
 			m.ActiveSession.Provider, m.Chat.Provider = selected.Provider, selected.Provider
 			m.ActiveSession.Protocol = selected.Protocol
@@ -179,6 +180,10 @@ func (m *AppModel) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
 }
 
 func (m *AppModel) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
+	return m.changeModelAccessCmd(model, provider, effort, nil, gen)
+}
+
+func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *string, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID, currentProvider, etag string
 	if hasSession {
@@ -198,7 +203,7 @@ func (m *AppModel) changeModelCmd(model, provider, effort string, gen int) tea.C
 			}
 			provider, model = resolved, selected
 		}
-		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, daemon.ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: etag, DefaultETag: providersETag, MakeDefault: true})
+		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, daemon.ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: etag, DefaultETag: providersETag, MakeDefault: true, CyberAccess: access})
 		if selection.Model == "" {
 			return modelChangedMsg{Err: err, SessionID: sessionID, Gen: gen}
 		}

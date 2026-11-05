@@ -637,6 +637,7 @@ fn daemon(
         provider.protocol,
         None,
         False,
+        None,
       )
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },

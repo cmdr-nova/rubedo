@@ -57,6 +57,7 @@ pub fn change(
       "model",
       "effort",
       "fast",
+      "cyber_access",
       "context_window",
       "preferences",
       "selection",
@@ -89,6 +90,7 @@ pub fn change(
           "model",
           "effort",
           "fast",
+          "cyber_access",
           "context_window",
           "preferences",
           "selection",
@@ -112,6 +114,22 @@ pub fn change(
             decode.optional(http_api.bounded_string(100, False)),
           ))
           use fast <- decode.then(optional_edit("fast", decode.bool))
+          use cyber_access <- decode.then(optional_edit(
+            "cyber_access",
+            decode.optional(
+              decode.string
+              |> decode.then(fn(value) {
+                case value {
+                  "daybreak_blue" -> decode.success(value)
+                  _ ->
+                    decode.failure(
+                      value,
+                      "cyber_access must be daybreak_blue or null",
+                    )
+                }
+              }),
+            ),
+          ))
           use context_window <- decode.then(optional_edit(
             "context_window",
             decode.optional(http_api.context_window()),
@@ -145,6 +163,7 @@ pub fn change(
               model,
               effort,
               fast,
+              cyber_access,
               context_window,
               preferences.0,
               preferences.1,
@@ -192,6 +211,7 @@ pub fn encode(value: session_configuration.Configuration) -> json.Json {
     }),
     #("effort", json.nullable(value.effort, json.string)),
     #("fast", json.bool(value.fast)),
+    #("cyber_access", json.nullable(value.cyber_access, json.string)),
     #("context_window", json.nullable(value.context_window, json.int)),
     #("preferences", preferences(value.preferences, False)),
     #("selection", selection(value.selection)),

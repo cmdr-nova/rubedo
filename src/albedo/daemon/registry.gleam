@@ -222,6 +222,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             None,
             effort,
             False,
+            None,
           )
         case
           string.trim(info.model) != ""
@@ -670,13 +671,51 @@ pub fn start(
             |> result.try(child_models.resolve(host, config.home, _, model))
           }
           case op {
-            agents.Models(id) ->
-              Ok(
-                agents.AvailableModels(case conversation.get(ledger, id) {
-                  Ok(info) -> child_models.available(host, config.home, info)
-                  Error(_) -> []
-                }),
-              )
+            agents.Models(id, intent) -> {
+              use info <- result.try(conversation.get(ledger, id))
+              let choices = child_models.available(host, config.home, info)
+              case intent {
+                None -> Ok(agents.AvailableModels(choices))
+                Some("daybreak_blue") ->
+                  list.try_fold(choices, [], fn(found, choice) {
+                    use #(provider, model) <- result.try(child_models.resolve(
+                      host,
+                      config.home,
+                      info,
+                      choice,
+                    ))
+                    case provider.extension {
+                      "codex" ->
+                        case
+                          runtime.cyber_access(
+                            host,
+                            info.id,
+                            config.home,
+                            provider.name,
+                            provider.extension,
+                            model,
+                            provider.protocol,
+                          )
+                        {
+                          Ok(True) -> Ok([choice, ..found])
+                          Ok(False) -> Ok(found)
+                          Error(reason) ->
+                            Error(
+                              "cannot verify Daybreak Blue for "
+                              <> choice
+                              <> ": "
+                              <> reason,
+                            )
+                        }
+                      _ -> Ok(found)
+                    }
+                  })
+                  |> result.map(fn(found) {
+                    agents.AvailableModels(list.reverse(found))
+                  })
+                Some(_) -> Error("unsupported cyber_access")
+              }
+            }
             agents.Switch(caller, id, model) -> {
               use info <- result.try(conversation.get(ledger, id))
               use #(provider, model) <- result.try(child_models.resolve_switch(
@@ -698,13 +737,35 @@ pub fn start(
                 agents.RestartedKernel(session.kernel_restart_json(report))
               })
             }
-            agents.Spawn(parent, _, _, model) ->
-              actor.call(self, 60_000, AgentOp(
-                op,
-                Some(resolve(parent, model)),
-                _,
-              ))
+            agents.Spawn(parent, _, _, model, intent) -> {
+              let choice = resolve(parent, model)
+              let checked = case choice, intent {
+                Ok(#(provider, selected)), Some("daybreak_blue") ->
+                  case
+                    runtime.cyber_access(
+                      host,
+                      parent,
+                      config.home,
+                      provider.name,
+                      provider.extension,
+                      selected,
+                      provider.protocol,
+                    )
+                  {
+                    Ok(True) -> choice
+                    Ok(False) ->
+                      Error(
+                        "Daybreak Blue unavailable for selected account/model",
+                      )
+                    Error(reason) ->
+                      Error("cannot verify Daybreak Blue: " <> reason)
+                  }
+                _, None -> choice
+                _, Some(_) -> Error("unsupported cyber_access")
+              }
+              actor.call(self, 60_000, AgentOp(op, Some(checked), _))
               |> result.try(run_agent_plan(self, _))
+            }
             agents.Start(caller, _, _, model, _, _) ->
               actor.call(self, 60_000, AgentOp(
                 op,
@@ -981,6 +1042,7 @@ fn create_peer(
         selected_model,
       )),
       fast: False,
+      cyber_access: None,
     )
   let role = string.trim(role)
   Ok(CreateAgent(
@@ -1011,6 +1073,7 @@ fn create_child(
   name: String,
   task: String,
   choice: child_models.Choice,
+  cyber_access: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use #(cached, _) <- result.try(
@@ -1043,6 +1106,7 @@ fn create_child(
       protocol: provider.protocol,
       effort: extension.default_effort(efforts),
       fast: False,
+      cyber_access: cyber_access,
     )
   Ok(CreateAgent(
     commit: fn() {
@@ -1131,9 +1195,9 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _) -> #(
+    agents.Spawn(parent, name, task, _, intent) -> #(
       state,
-      create_child(state, parent, name, task, choice),
+      create_child(state, parent, name, task, choice, intent),
     )
     agents.Start(caller, task, name, _, cwd, role) -> #(
       state,
@@ -1181,7 +1245,7 @@ fn agent_op(
     }
     // The agents seam answers these itself; listing can wait on endpoints,
     // and a restart on the kernel.
-    agents.Models(_) | agents.Switch(..) | agents.RestartKernel(..) -> #(
+    agents.Models(..) | agents.Switch(..) | agents.RestartKernel(..) -> #(
       state,
       Error("answered outside the registry"),
     )
@@ -1361,6 +1425,7 @@ fn create_checked(
           model,
           effort,
           _,
+          cyber_access,
         ) -> {
           use workspace <- result.try(
             location.workspace(workspace)
@@ -1405,6 +1470,7 @@ fn create_checked(
             None,
             effort,
             False,
+            cyber_access,
           ))
         }
         session_creation.AcpSession(workspace, _, _) -> {
@@ -1431,6 +1497,7 @@ fn create_checked(
             None,
             effort,
             False,
+            None,
           ))
         }
         session_creation.ForkSession(source, _, _name) -> {
@@ -1476,6 +1543,7 @@ fn create_checked(
               last_assistant_at: None,
               effort: effort,
               fast: False,
+              cyber_access: None,
             ),
           )
         }
@@ -1489,7 +1557,7 @@ fn create_checked(
         Ok(info) -> {
           let resolved = conversation.resolved_creation(info)
           let name = case intent {
-            session_creation.NewSession(_, name, _, _, _, _)
+            session_creation.NewSession(_, name, _, _, _, _, _)
             | session_creation.ForkSession(_, _, name) -> name
             session_creation.ChildSession(_, _, name, _, _, _, _) -> Some(name)
             session_creation.AcpSession(..) -> None

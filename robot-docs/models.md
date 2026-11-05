@@ -142,6 +142,33 @@ Codex asks the ChatGPT backend which models it offers each signed-in account: `G
 
 A Codex lookup answers for the ChatGPT endpoint with the backend's own facts: the default window (`context_window`), the maximum a raised cap gives (`max_context_window`, when larger), input kinds, and reasoning efforts, including levels models.dev does not list. Codex advertises `ultra` as a virtual tier that cannot be requested; the catalog excludes it from new responses and existing cached lists. models.dev's `openai` entry fills in what the backend leaves out, such as the output limit. A model the backend does not report falls back to that `openai` entry. `/effort`, session defaults, and model switches use this same selection.
 
+## Daybreak Blue in terminal clients
+
+The existing-session `/model` picker reads `/models` with both the exact
+`provider_profile` and `session`. A supported row adds a separate **Daybreak
+Blue** choice alongside Standard, both carrying the same canonical model ID.
+Unknown status is explained in the highlighted model's details; verified
+ineligibility adds no notice or search alias. Seed/fallback and manually typed
+IDs are Standard-only. Catalog reads justify showing an option, never admission:
+the daemon validates the account/model on selection and before every request.
+
+The chat header, picker's current selection, and CLI session JSON retain saved
+`cyber_access: "daybreak_blue"` even if eligibility cannot now be verified. This
+is saved intent, not a claim of current entitlement. Selecting Standard explicitly
+clears it. The default-model save still saves only model/effort; new sessions
+start Standard.
+
+`albedo --prompt ... [--session ID] --cyber-access=daybreak_blue|standard` and
+`albedo new [workspace] --cyber-access=daybreak_blue|standard` opt in or explicitly
+clear mode. No other values (including Red) are accepted. An existing-session
+access-only selection keeps the canonical model; model plus access is one
+conditional PATCH. No-change prompts and ordinary resume preserve saved mode.
+New Blue creation includes the mode in the immutable creation intent, checked
+against its exact future UUID/account before allocating the session. A lost ACK
+recovers only matching intent, including mode. Unsupported or unknown Blue
+fails closed, never sends an ordinary fallback request. `albedo models` continues
+to print canonical `provider/model` IDs without mode suffixes.
+
 ## choosing a model from the command line
 
 `albedo models` prints `provider/model` for every configured provider, the active provider first and each provider's default model first. `albedo -p <prompt> --model <model>` takes either spelling the agents' `spawn(model=...)` takes: `provider/model`, or a bare id, served by the active provider when it offers it and otherwise by the one provider that does. Only exact ids match; an id no provider lists, or one several list, is refused before a session is created. A new session starts on the model; with `--session`, `PATCH /sessions/{session_id}?view=configuration` with the observed validator switches that session without making the model the default for new sessions, which `/model` does.
@@ -205,3 +232,7 @@ A model whose catalog entry lists its inputs without `image` (the provider's own
 An image cut short is refused the same way, whatever the model: a PNG whose chunks stop before IEND, or a JPEG with no end-of-image marker after its frame header, still has a readable header, but the provider cannot decode it and would refuse every later request that carries it. `show_image` raises `ValueError: this 49152-byte image/png stops before its IEND chunk: ...` at the call, and `image.inspect`, which every attach path goes through, refuses it again; history loads check only headers, so an image already stored stays loadable.
 
 History can still hold images over the limit: ones an earlier, looser provider accepted before a model switch, or ones from before limits were declared. At the start of each model step, before the request is prepared, the loop has `albedo-render --fit EDGE` scale each such image down (aspect kept, Lanczos; a JPEG stays JPEG, anything else becomes PNG) and appends an image fit row to the transcript (`transcript.ImageFit`): the copy, stored in `images` like any payload, the original's payload hash, and a user note from origin `image scaled` (`An earlier image was scaled from WxH to WxH to fit this model's EDGEpx edge limit; the transcript keeps the original.`). Loading the history applies each fit to every row before it, so the transcript alone says what any request carried: provider request rows, `/context`, forks, and restarts all see the copy, and a fork from before the fit row starts from the original. Readers that only show rows see the fit as its note, which the chat shows once. The original row is never rewritten. A fit is permanent: switching back to a looser provider keeps the copy (fitting per edge is a TODO in `daemon/image_fit.gleam`). Snapcompact frames never need fitting, because they are rendered to fit. Without `albedo-render` the turn fails before sending, naming the binary, rather than getting the provider's 400.
+
+## Account-scoped Daybreak Blue
+
+Daybreak Blue is not a new model ID or a global models.dev fact. Codex `catalog.gleam` decodes `available_access_programs.cyber` from the authenticated `/backend-api/codex/models` response per account. Its one-hour entry binds to a fingerprint of the exact bearer; stale/changed bearers refresh, and legacy/missing cyber metadata gets one unconditional no-ETag refetch. Model listing resolves one selected account/bearer snapshot per `/models` request, with at most one forced refresh for any number of legacy rows; each missing row remains unknown while known eligible/ineligible rows stay distinct. Refresh failure means unknown, not unsupported. A successful response that explicitly excludes Blue means unsupported. Request-time Codex checks the current attempted account, bearer, and canonical model after each rotation and errors rather than silently sending an ordinary request. Only Codex Responses includes `access_programs.cyber=daybreak_blue` in the wire body. The explicit saved intent is session-wide for model inference, including auto-summary and background model requests: they must carry Blue and fail closed before inference if its current account/model is unverified. The web_search tool is an explicit exception: its separate search query is ordinary/Standard inference (and may fall through to another configured search provider), not a Blue session model request. Do not send Blue-only text in a search query assuming Blue protections; chat, auto-summary, and background session requests never downgrade.

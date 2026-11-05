@@ -91,11 +91,13 @@ func (m *AppModel) applySessionFacts(msg sessionFactsMsg) {
 	session.ETag, session.FamilyRevision = read.ETag, read.FamilyRevision
 	session.Model, session.Effort, session.Provider, session.Fast = read.Model, read.Effort, read.Provider, read.Fast
 	session.ContextWindow = read.ContextWindow
+	session.CyberAccess = read.CyberAccess
 	if profile, known := m.Profiles.Providers[session.Provider]; known {
 		session.Protocol = profile.Protocol
 	}
 	m.updateSession(session)
 	m.Chat.Model, m.Chat.Effort, m.Chat.Provider, m.Chat.Fast = session.Model, session.Effort, session.Provider, session.Fast
+	m.Chat.CyberAccess = session.CyberAccess
 	// The footer otherwise keeps the window its own read found.
 	if windowChanged && read.ContextWindow != nil {
 		tokens := int(*read.ContextWindow)

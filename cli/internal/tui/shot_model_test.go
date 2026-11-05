@@ -33,6 +33,16 @@ func init() {
 	tab := key(tea.KeyTab, 0)
 	registerShots("model",
 		shotState{"list", pickerShot()},
+		shotState{"blue-chat-saved", blueChatShot("daybreak_blue")},
+		shotState{"blue-chat-standard", blueChatShot("")},
+		shotState{"blue-supported", bluePickerShot("supported", "", "", false, "")},
+		shotState{"blue-ineligible", bluePickerShot("unsupported", "", "", false, "")},
+		shotState{"blue-unknown", bluePickerShot("unknown", "", "", false, "")},
+		shotState{"blue-saved", bluePickerShot("supported", "daybreak_blue", "", false, "")},
+		shotState{"blue-saved-unknown", bluePickerShot("unknown", "daybreak_blue", "", false, "")},
+		shotState{"blue-filter", bluePickerShot("supported", "", "daybreak blue", false, "")},
+		shotState{"blue-pending", bluePickerShot("supported", "", "daybreak blue", true, "")},
+		shotState{"blue-refused", bluePickerShot("supported", "", "daybreak blue", false, "Daybreak Blue unavailable for selected account/model")},
 		shotState{"compact-saved", pickerShot(down, down)},
 		shotState{"compact-editing", pickerShot(edit)},
 		shotState{"compact-typed", pickerShot(edit, text("100k"))},
@@ -59,6 +69,34 @@ func init() {
 			m.Error = operationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
 		}))},
 	)
+}
+
+func blueChatShot(access string) func(int, int) string {
+	return func(width, height int) string {
+		conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+		session := &daemon.Session{ID: "shot-session", Workspace: "/work/albedo", Provider: "codex", Model: "gpt-5-codex", Effort: "high", CyberAccess: access}
+		m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+		defer m.Close()
+		m.SetSize(width, height)
+		return m.View()
+	}
+}
+
+func bluePickerShot(status, saved, query string, pending bool, failure string) func(int, int) string {
+	return func(width, height int) string {
+		m := NewModelPickerModel(nil, pickerProfiles, "gpt-5-codex", "codex", "high")
+		defer m.Close()
+		m.SessionID, m.CyberAccess = "shot-session", saved
+		m.SetSize(width, height)
+		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "codex", Models: []daemon.Model{
+			{ID: "gpt-5-codex", CyberStatus: status, CyberDetail: "Selected account could not be verified; retry when connected.", Efforts: reasoning, Context: 272000},
+		}})
+		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{{ID: "gpt-5", CyberStatus: "unsupported", Efforts: reasoning, Context: 400000}}})
+		m.search.SetValue(query)
+		m.refilter(true)
+		m.Saving, m.Error = pending, failure
+		return m.View()
+	}
 }
 
 func pickerShot(keys ...tea.Msg) func(int, int) string {

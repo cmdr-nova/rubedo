@@ -2037,7 +2037,11 @@ type Model struct {
 	CapKey ID `json:"cap_key"`
 
 	// CompactAt The window the user saved for this model, below its own; null or absent follows the model.
-	CompactAt              *Counter `json:"compact_at,omitempty" nullable:"true"`
+	CompactAt   *Counter `json:"compact_at,omitempty" nullable:"true"`
+	CyberAccess *struct {
+		Detail *string `json:"detail,omitempty"`
+		Status string  `json:"status"`
+	} `json:"cyber_access,omitempty"`
 	DefaultContextTokens   *Counter `json:"default_context_tokens" nullable:"true"`
 	EffectiveContextTokens *Counter `json:"effective_context_tokens" nullable:"true"`
 	Efforts                []struct {
@@ -2109,7 +2113,10 @@ type ModelSettingsResource struct {
 // NewSessionIntent defines model for NewSessionIntent.
 type NewSessionIntent struct {
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
-	ContextWindow   *int64  `json:"context_window,omitempty" nullable:"true"`
+	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
+
+	// CyberAccess Explicit Blue at creation; null or omission selects standard.
+	CyberAccess     *string `json:"cyber_access,omitempty" nullable:"true"`
 	Effort          *string `json:"effort" nullable:"true"`
 	Kind            string  `json:"kind"`
 	Model           *ID     `json:"model" nullable:"true"`
@@ -2123,7 +2130,10 @@ type NewSessionIntent struct {
 // NewSessionRequest Examples: {"kind":"new","workspace":"/workspace/project"}
 type NewSessionRequest struct {
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
-	ContextWindow   *int64  `json:"context_window,omitempty" nullable:"true"`
+	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
+
+	// CyberAccess Explicit Blue at creation; null or omission selects standard.
+	CyberAccess     *string `json:"cyber_access,omitempty" nullable:"true"`
 	Effort          *string `json:"effort,omitempty" nullable:"true"`
 	Kind            string  `json:"kind"`
 	Model           *ID     `json:"model,omitempty" nullable:"true"`
@@ -2902,6 +2912,7 @@ type Session struct {
 	Creation        *Creation      `json:"creation" nullable:"true"`
 	CurrentProgress []ToolProgress `json:"current_progress"`
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
+	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
 	Depth           int64          `json:"depth"`
 	Effort          *string        `json:"effort" nullable:"true"`
 
@@ -2990,8 +3001,11 @@ type SessionCompactedEvent struct {
 // SessionConfiguration Examples: {"effort":null,"fast":false,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
 type SessionConfiguration struct {
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
-	ContextWindow *int64  `json:"context_window,omitempty" nullable:"true"`
-	Effort        *string `json:"effort" nullable:"true"`
+	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
+
+	// CyberAccess Explicit session-scoped Codex Blue intent; null sends ordinary requests.
+	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
+	Effort      *string `json:"effort" nullable:"true"`
 
 	// Fast Provider fast-mode setting; defaults off and may affect billing.
 	Fast bool `json:"fast"`
@@ -3167,8 +3181,11 @@ type SessionPatch struct {
 	CatalogRevision *ID `json:"catalog_revision,omitempty"`
 
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
-	ContextWindow *int64  `json:"context_window,omitempty" nullable:"true"`
-	Effort        *string `json:"effort,omitempty" nullable:"true"`
+	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
+
+	// CyberAccess Select Blue for this session; null explicitly clears it.
+	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
+	Effort      *string `json:"effort,omitempty" nullable:"true"`
 
 	// Fast Enable provider fast mode; enabling requires a supported capability and may affect billing.
 	Fast *bool `json:"fast,omitempty"`
@@ -3283,6 +3300,7 @@ type SessionSummary struct {
 	CreatedAt       *Timestamp     `json:"created_at" nullable:"true"`
 	CurrentProgress []ToolProgress `json:"current_progress"`
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
+	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
 	Depth           int64          `json:"depth"`
 	Effort          *string        `json:"effort" nullable:"true"`
 	Fast            bool           `json:"fast"`
@@ -4272,10 +4290,16 @@ type ListModelsParams struct {
 	Host            *string `form:"host,omitempty" json:"host,omitempty"`
 	Model           *ID     `form:"model,omitempty" json:"model,omitempty"`
 	ProviderProfile *ID     `form:"provider_profile,omitempty" json:"provider_profile,omitempty"`
-	Provider        *ID     `form:"provider,omitempty" json:"provider,omitempty"`
-	Endpoint        *string `form:"endpoint,omitempty" json:"endpoint,omitempty"`
-	Limit           *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next            *Next   `form:"next,omitempty" json:"next,omitempty"`
+
+	// Session Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account.
+	Session *ID `form:"session,omitempty" json:"session,omitempty"`
+
+	// Initial true permits preview with a new future session ID; requires provider_profile and session. Existing session IDs are rejected.
+	Initial  *string `form:"initial,omitempty" json:"initial,omitempty"`
+	Provider *ID     `form:"provider,omitempty" json:"provider,omitempty"`
+	Endpoint *string `form:"endpoint,omitempty" json:"endpoint,omitempty"`
+	Limit    *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Next     *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // GetServerParams defines parameters for GetServer.
@@ -12238,6 +12262,30 @@ func NewListModelsRequest(server string, params *ListModelsParams) (*http.Reques
 		if params.ProviderProfile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider_profile", *params.ProviderProfile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Session != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "session", *params.Session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Initial != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "initial", *params.Initial, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

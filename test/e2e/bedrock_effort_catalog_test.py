@@ -130,12 +130,14 @@ class BedrockEffortCatalogTests(unittest.TestCase):
     def test_profile_catalog_list_manual_and_legacy_are_consistent(self):
         [generic] = self.models(provider="bedrock", model=KNOWN)
         self.assertEqual(self.efforts(generic), GENERIC)
+        self.assertEqual(generic["cyber_access"]["status"], "unsupported")
         rows = {row["id"]: row for row in self.models(provider_profile="converse")}
         self.assertEqual(set(rows), {KNOWN, UNKNOWN, OPAQUE})
         for model, expected in ((KNOWN, VERIFIED), (UNKNOWN, []), (OPAQUE, [])):
             with self.subTest(model=model):
                 [manual] = self.models(provider_profile="converse", model=model)
                 self.assertEqual(manual, rows[model])
+                self.assertEqual(manual["cyber_access"]["status"], "unsupported")
                 self.assertEqual(self.efforts(manual), expected)
                 # Only effort changes. Existing catalog windows remain facts.
                 [prior] = self.models(

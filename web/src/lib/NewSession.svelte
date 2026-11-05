@@ -18,7 +18,7 @@
 
   // `inside` is a listed folder you can open; the listed folder itself has it false.
   type FolderRow = { key: string; name: string; note: string; location: string | null; complete: string; inside?: boolean };
-  type ModelRow = { key: string; profile: string; model: string; efforts: string[] | null };
+  type ModelRow = { key: string; profile: string; model: string; efforts: string[] | null; cyberAccess: null | "daybreak_blue"; blueReason: string | null };
 
   const QUESTIONS = ['where to?', 'which model?', 'what should we do?'];
   const USED = 3;
@@ -51,9 +51,11 @@
 
   let text = $state('');
   let starting = $state(false);
+  let choiceLocked = $state(false);
   let problem = $state('');
   let made: Session | null = null;
   const sendId = uuidv7();
+  const futureSessionId = uuidv7();
 
   onDestroy(keepFocus());
 
@@ -71,9 +73,12 @@
       .then(async (found) => {
         const entries = await Promise.all(
           found.profiles.map((p) =>
-            models(p.id).then(
+            models(p.id, futureSessionId, true).then(
               (items) => [p.id, items] as const,
-              () => [p.id, [] as Model[]] as const,
+              (error) => {
+                problem = `Could not verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
+                return [p.id, [] as Model[]] as const;
+              },
             ),
           ),
         );
@@ -230,7 +235,7 @@
   }
 
   function choose(row: FolderRow | undefined) {
-    if (!row) return;
+    if (!row || choiceLocked) return;
     if (!row.location) return setQuery(row.complete);
     folder = row.location;
     step = 1;
@@ -264,14 +269,19 @@
 
   const profileOf = (id: string) => all.find((p) => p.id === id);
 
-  function rowOf(profile: string, model: string): ModelRow {
+  function rowOf(profile: string, model: string, blue = false): ModelRow {
     const entry = catalog[profile]?.find((m) => m.id === model);
-    return { key: `${profile}/${model}`, profile, model, efforts: entry ? entry.efforts.map((e) => e.id) : null };
+    return { key: `${profile}/${model}${blue ? ":daybreak_blue" : ""}`, profile, model, efforts: entry ? entry.efforts.map((e) => e.id) : null, cyberAccess: blue ? "daybreak_blue" : null, blueReason: !blue && entry?.cyber_access?.status === "unknown" ? entry.cyber_access.detail ?? "Catalog metadata is unavailable" : null };
+  }
+
+  function rowsOf(profile: string, model: string): ModelRow[] {
+    const entry = catalog[profile]?.find((m) => m.id === model);
+    return [rowOf(profile, model), ...(entry?.cyber_access?.status === "supported" ? [rowOf(profile, model, true)] : [])];
   }
 
   // Each profile's catalogue, or its configured model until that arrives.
   const everyModel = $derived(
-    all.flatMap((p) => (catalog[p.id]?.length ? catalog[p.id].map((m) => rowOf(p.id, m.id)) : p.model ? [rowOf(p.id, p.model)] : [])),
+    all.flatMap((p) => (catalog[p.id]?.length ? catalog[p.id].flatMap((m) => rowsOf(p.id, m.id)) : p.model ? [rowOf(p.id, p.model)] : [])),
   );
 
   const preset = $derived(fallback ? profileOf(fallback) : undefined);
@@ -284,7 +294,7 @@
       const key = `${profile}/${model}`;
       if (!profile || !model || keys.has(key) || !profileOf(profile)) return;
       keys.add(key);
-      rows.push(rowOf(profile, model));
+      rows.push(...rowsOf(profile, model));
     };
     for (const session of [...sessions.list].sort((a, b) => (b.activity_at ?? '').localeCompare(a.activity_at ?? ''))) {
       if (rows.length >= USED) break;
@@ -297,7 +307,7 @@
 
   const modelRows = $derived(
     filter.trim()
-      ? rank(everyModel, filter, (row) => [row.model, row.profile])
+      ? rank(everyModel, filter, (row) => [row.model, row.cyberAccess ? "Daybreak Blue" : row.blueReason ? "Daybreak Blue unverified" : "Standard", row.profile])
       : [...lead, ...everyModel.filter((row) => !lead.some((first) => first.key === row.key))],
   );
   const mhi = $derived(Math.max(0, modelRows.findIndex((row) => row.key === (highlighted ?? (filter.trim() ? null : defaultKey)))));
@@ -311,7 +321,7 @@
   const shownEffort = $derived(effortOf(current));
 
   function pickModel(row: ModelRow | undefined) {
-    if (!row) return;
+    if (!row || choiceLocked) return;
     picked = row;
     effort = effortOf(row);
     step = 2;
@@ -348,6 +358,7 @@
   });
 
   function goto(card: number) {
+    if (choiceLocked) return;
     step = card;
     setQuery('');
     filter = '';
@@ -356,6 +367,7 @@
 
   function back() {
     if (starting) return;
+    if (choiceLocked) return onclose();
     if (hostOpen) {
       hostOpen = false;
       return;
@@ -368,15 +380,16 @@
   async function start() {
     if (!folder || !picked || starting) return;
     starting = true;
+    choiceLocked = true;
     problem = '';
     try {
-      made ??= await createSession(folder, { provider_profile: picked.profile, model: picked.model, effort: pickedEffort });
+      made ??= await createSession(folder, { provider_profile: picked.profile, model: picked.model, effort: pickedEffort, cyber_access: picked.cyberAccess }, futureSessionId);
       if (text.trim()) await sendMessage(made.id, sendId, text);
       await sessions.refresh();
       onclose();
       boards.openSession(made);
     } catch (error) {
-      problem = String((error as Error).message ?? error);
+      problem = `${String((error as Error).message ?? error)}. Retry this choice, or close to choose another.`;
       starting = false;
     }
   }
@@ -424,7 +437,7 @@
         <span class="bit where">
           {#if folder}
             <span class="fixed">in</span>
-            <button type="button" class="pick" onclick={() => goto(0)}>
+            <button type="button" class="pick" disabled={choiceLocked} onclick={() => goto(0)}>
               <span class="u">{nameOf(folder)}{folderHost ? ` on ${bareHost(folderHost)}` : ''}</span>
             </button>
           {:else}
@@ -435,8 +448,8 @@
           <span class="bit using">
             {#if picked}
               <span class="fixed">using</span>
-              <button type="button" class="pick" onclick={() => goto(1)}>
-                <span class="u">{picked.model}</span>{#if pickedEffort}<span class="u fixed">:{pickedEffort}</span>{/if}
+              <button type="button" class="pick" disabled={choiceLocked} onclick={() => goto(1)}>
+                <span class="u">{picked.model}{picked.cyberAccess ? " · Daybreak Blue" : ""}</span>{#if pickedEffort}<span class="u fixed">:{pickedEffort}</span>{/if}
               </button>
             {:else}
               <span class="now">using …</span>
@@ -587,9 +600,10 @@
           </div>
         {:else}
           {#each modelRows as row, i (row.key)}
-            <button type="button" class="row" class:hi={i === mhi} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
-              <span class="name">{row.model}</span>
+            <button type="button" class="row" class:hi={i === mhi} class:reason={!!row.blueReason} title={row.cyberAccess ? "Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades." : row.blueReason ?? undefined} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
+              <span class="name">{row.model}{row.cyberAccess ? " · Daybreak Blue" : ""}</span>
               <span class="note">{row.profile}</span>
+              {#if row.blueReason}<span class="availability">Blue access could not be verified: {row.blueReason}. Standard remains available.</span>{/if}
             </button>
           {:else}
             <p class="empty">no models match</p>
@@ -973,6 +987,8 @@
     height: calc(31px * var(--ui-scale));
     border-radius: 10px;
   }
+  .row.reason { height: auto; min-height: calc(31px * var(--ui-scale)); flex-wrap: wrap; padding-block: 6px; }
+  .availability { flex-basis: 100%; color: var(--muted); font-size: calc(11px * var(--ui-scale)); line-height: 1.4; white-space: normal; }
 
   .pickrow,
   button.row {

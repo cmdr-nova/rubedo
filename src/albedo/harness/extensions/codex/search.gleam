@@ -85,7 +85,8 @@ pub fn run(
   ))
 }
 
-fn body(model: String, text: String) -> json.Json {
+/// Search is a separate Standard Responses request; it never inherits a session's Blue model-inference intent.
+pub fn body(model: String, text: String) -> json.Json {
   json.object([
     #("model", json.string(model)),
     #("instructions", json.string(web_search.instructions)),

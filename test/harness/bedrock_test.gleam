@@ -527,6 +527,7 @@ pub fn reused_upstream_refreshes(
       types.ChatCompletions,
       None,
       False,
+      None,
     ))
   // Invalid model deliberately stops before HTTP, after authentication.
   let invalid = request("llama", [types.User("hello")])

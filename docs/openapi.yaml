@@ -2745,6 +2745,19 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/ID'
+      - name: session
+        in: query
+        required: false
+        description: Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account.
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: initial
+        in: query
+        required: false
+        description: true permits preview with a new future session ID; requires provider_profile and session. Existing session IDs are rejected.
+        schema:
+          type: string
+          enum: ['true']
       - name: provider
         in: query
         required: false
@@ -7831,6 +7844,9 @@ components:
           - type: 'null'
         fast:
           type: boolean
+        cyber_access:
+          type: [string, 'null']
+          enum: [daybreak_blue, null]
         status:
           $ref: '#/components/schemas/SessionStatus'
         preview:
@@ -8073,6 +8089,10 @@ components:
         fast:
           type: boolean
           description: Provider fast-mode setting; defaults off and may affect billing.
+        cyber_access:
+          type: [string, 'null']
+          enum: [daybreak_blue, null]
+          description: Explicit session-scoped Codex Blue intent; null sends ordinary requests.
         context_window:
           description: Tokens this session compacts against instead of the model's catalogued window. Null uses
             the model's window.
@@ -8149,6 +8169,10 @@ components:
         fast:
           type: boolean
           description: Enable provider fast mode; enabling requires a supported capability and may affect billing.
+        cyber_access:
+          type: [string, 'null']
+          enum: [daybreak_blue, null]
+          description: Select Blue for this session; null explicitly clears it.
         context_window:
           description: Tokens this session compacts against instead of the model's catalogued window. Null uses
             the model's window.
@@ -8222,6 +8246,10 @@ components:
             minimum: 1
             maximum: 100000000
           - type: 'null'
+        cyber_access:
+          type: [string, 'null']
+          enum: [daybreak_blue, null]
+          description: Explicit Blue at creation; null or omission selects standard.
       required: [kind, workspace]
       additionalProperties: false
       examples:
@@ -8260,6 +8288,10 @@ components:
             minimum: 1
             maximum: 100000000
           - type: 'null'
+        cyber_access:
+          type: [string, 'null']
+          enum: [daybreak_blue, null]
+          description: Explicit Blue at creation; null or omission selects standard.
       required: [kind, workspace, name, provider_profile, model, effort]
       additionalProperties: false
     ForkSessionRequest:
@@ -11288,6 +11320,16 @@ components:
     Model:
       type: object
       properties:
+        cyber_access:
+          type: object
+          properties:
+            status:
+              type: string
+              enum: [supported, unsupported, unknown]
+            detail:
+              type: string
+          required: [status]
+          additionalProperties: false
         id:
           $ref: '#/components/schemas/ID'
         label:

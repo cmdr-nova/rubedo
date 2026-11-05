@@ -148,6 +148,47 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
   Nil
 }
 
+pub fn codex_blue_wire_is_explicit_and_independent_of_fast_test() -> Nil {
+  let ordinary = openai.request("canonical-model", [])
+  let policy = types.Codex("account", "session")
+  let encoded = fn(request) {
+    string_tree.to_string(result.unwrap(
+      request.encode_with_policy(types.Responses, policy, request),
+      string_tree.from_string(""),
+    ))
+  }
+  let assert Ok(None) =
+    json.parse(encoded(ordinary), {
+      use _ <- decode.field("model", decode.string)
+      use programs <- decode.optional_field(
+        "access_programs",
+        None,
+        decode.optional(decode.dynamic),
+      )
+      decode.success(programs)
+    })
+  let blue =
+    types.Request(
+      ..ordinary,
+      options: types.Options(
+        ..types.defaults,
+        cyber_access: Some("daybreak_blue"),
+        service_tier: Some("priority"),
+      ),
+    )
+  let assert Ok(#("canonical-model", "daybreak_blue", "priority")) =
+    json.parse(encoded(blue), {
+      use model <- decode.field("model", decode.string)
+      use cyber <- decode.then(decode.at(
+        ["access_programs", "cyber"],
+        decode.string,
+      ))
+      use tier <- decode.field("service_tier", decode.string)
+      decode.success(#(model, cyber, tier))
+    })
+  Nil
+}
+
 pub fn replay_preserves_unknown_fields_and_refuses_other_protocol_test() -> Result(
   string_tree.StringTree,
   types.Error,

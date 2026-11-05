@@ -310,6 +310,7 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     parallel,
     option.or(effort, nested_effort),
     None,
+    None,
     format,
     True,
     True,

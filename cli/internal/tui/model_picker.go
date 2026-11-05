@@ -20,7 +20,8 @@ type ModelPickerSelectMsg struct {
 	Model    string
 	Provider string
 	// Effort is the chosen reasoning level. Empty lets the daemon choose.
-	Effort string
+	Effort      string
+	CyberAccess string
 }
 
 // ModelPickerCapsMsg asks the app to save a change to a model's context. The
@@ -62,7 +63,7 @@ type profileCatalog struct {
 // modelRow is a row you can pick: a profile's model, or the search text sent
 // to a profile as a model id.
 type modelRow struct {
-	profile string
+	profile, cyberAccess string
 	// hits are the byte offsets of the id's characters the search matched.
 	hits  []int
 	model daemon.Model
@@ -73,7 +74,7 @@ func (r modelRow) key() string {
 	if r.typed {
 		return "typed\x00" + r.profile
 	}
-	return r.profile + "\x00" + r.model.ID
+	return r.profile + "\x00" + r.model.ID + "\x00" + r.cyberAccess
 }
 
 type ModelPickerModel struct {
@@ -89,6 +90,7 @@ type ModelPickerModel struct {
 	editing bool
 	// The session's selection when the picker opened.
 	Profile, Model, Effort string
+	SessionID, CyberAccess string
 	Error                  string
 	rows                   []modelRow
 
@@ -179,12 +181,12 @@ func (m ModelPickerModel) Init() tea.Cmd {
 }
 
 func (m ModelPickerModel) listCmd(c profileCatalog) tea.Cmd {
-	conn, ctx, generation := m.Conn, m.readCtx, m.Generation
+	conn, ctx, generation, sessionID := m.Conn, m.readCtx, m.Generation, m.SessionID
 	return func() tea.Msg {
 		if conn == nil {
 			return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Err: errors.New("daemon connection unavailable")}
 		}
-		models, err := daemon.ListProfileModels(ctx, conn, c.settings)
+		models, err := daemon.ListSessionProfileModels(ctx, conn, sessionID, c.name)
 		return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Models: models, Err: err}
 	}
 }
@@ -309,7 +311,11 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		for j, model := range c.models {
 			seeds[j] = model.ID
 		}
-		c.models = mergeModels(seeds, msg.Models)
+		listed := msg.Models
+		if msg.Err != nil {
+			listed = nil
+		}
+		c.models = mergeModels(seeds, listed)
 		m.refilter(false)
 		return m, nil
 
@@ -346,7 +352,7 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 				return m, nil
 			}
 			m.Error = ""
-			choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r)}
+			choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r), CyberAccess: r.cyberAccess}
 			return m, func() tea.Msg { return choice }
 		case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 			m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])

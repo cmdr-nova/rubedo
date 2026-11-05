@@ -84,7 +84,7 @@ export function readRequests(sessionId: string, after = 0, limit = 200, signal?:
 }
 
 /** One session as the daemon has it now, without its history. */
-export function getSession(sessionId: string, signal?: AbortSignal): Promise<Session> {
+export function getSession(sessionId: string, signal?: AbortSignal): Promise<components['schemas']['Session']> {
   return get(`/sessions/${sessionId}?tail=0`, signal);
 }
 
@@ -406,12 +406,12 @@ export async function profiles(): Promise<{ fallback: string | null; profiles: P
 export type Model = components['schemas']['Model'];
 
 /** A profile's whole catalogue, every page of it. */
-export async function models(profile: string): Promise<Model[]> {
+export async function models(profile: string, sessionId?: string, initial = false): Promise<Model[]> {
   const items: Model[] = [];
   let next: string | null = null;
   do {
     const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
-    const page: Page<Model> = await get(`/models?provider_profile=${encodeURIComponent(profile)}${query}`);
+    const page: Page<Model> = await get(`/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}${initial ? "&initial=true" : ""}${query}`);
     items.push(...page.items);
     next = page.next;
   } while (next);
@@ -431,13 +431,27 @@ export async function providerModels(extension: string, endpoint?: string): Prom
   return items;
 }
 
-export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'>;
+export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'> & { cyber_access?: null | 'daybreak_blue' };
 export type SessionConfiguration = components['schemas']['SessionConfiguration'];
 
 /** Starts a session in a folder; null choices take the defaults. */
-export function createSession(workspace: string, choice: Choice): Promise<Session> {
+export async function createSession(workspace: string, choice: Choice, sessionId = uuidv7()): Promise<Session> {
   // If-None-Match makes the PUT a create: it never replaces a session.
-  return request<Session>('PUT', `/sessions/${uuidv7()}`, { body: { kind: 'new', workspace, ...choice }, headers: { 'if-none-match': '*' } });
+  try {
+    return await request<Session>('PUT', `/sessions/${sessionId}`, { body: { kind: 'new', workspace, ...choice }, headers: { 'if-none-match': '*' } });
+  } catch (error) {
+    // A lost response may follow a committed creation. Never allocate another
+    // identity or reuse an existing one without proving the submitted intent.
+    const existing = await getSession(sessionId).catch(() => null);
+    const submitted = existing?.creation?.submitted;
+    if (existing && submitted?.kind === 'new' && submitted.workspace === workspace &&
+        submitted.name === null && submitted.context_window == null &&
+        submitted.provider_profile === choice.provider_profile &&
+        submitted.model === choice.model &&
+        submitted.effort === (choice.effort ?? null) &&
+        (submitted.cyber_access ?? null) === (choice.cyber_access ?? null)) return existing;
+    throw error;
+  }
 }
 
 /** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */

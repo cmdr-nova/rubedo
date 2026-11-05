@@ -25,13 +25,20 @@ func (c modelColumns) cluster() int {
 	return c.slots + 5 + c.label
 }
 
+func (r modelRow) displayID() string {
+	if r.cyberAccess == "daybreak_blue" {
+		return r.model.ID + " · Daybreak Blue"
+	}
+	return r.model.ID
+}
+
 func (m ModelPickerModel) layout(width int) modelColumns {
 	var c modelColumns
 	for _, r := range m.rows {
 		if r.typed {
 			continue
 		}
-		c.name = max(c.name, ansi.StringWidth(r.model.ID))
+		c.name = max(c.name, ansi.StringWidth(r.displayID()))
 		c.slots = max(c.slots, len(effortSteps(r.model.Efforts)))
 		for _, level := range r.model.Efforts {
 			c.label = max(c.label, ansi.StringWidth(level))
@@ -66,9 +73,9 @@ func (m ModelPickerModel) tag(r modelRow) string {
 	switch {
 	case r.typed:
 		return ""
-	case r.profile == m.Profile && r.model.ID == m.Model:
+	case r.profile == m.Profile && r.model.ID == m.Model && r.cyberAccess == m.CyberAccess:
 		return "current"
-	case r.model.ID == m.catalog(r.profile).settings.Model:
+	case r.cyberAccess == "" && r.model.ID == m.catalog(r.profile).settings.Model:
 		return "default"
 	}
 	return ""
@@ -92,7 +99,11 @@ func (m ModelPickerModel) View() string {
 
 // selection is the session's profile, model and effort for the title.
 func (m ModelPickerModel) selection() string {
-	model := DefaultStyles.Muted.Render(m.Model)
+	label := m.Model
+	if m.CyberAccess == "daybreak_blue" {
+		label += " · Daybreak Blue (current)"
+	}
+	model := DefaultStyles.Muted.Render(label)
 	if m.Effort != "" {
 		model += DefaultStyles.Faint.Render(":" + m.Effort)
 	}
@@ -167,7 +178,7 @@ func (m ModelPickerModel) row(r modelRow, selected bool, width int, cols modelCo
 	if r.typed {
 		line += nameStyle.Render(ansi.Truncate(r.model.ID, max(1, width/2), "…")) + DefaultStyles.Faint.Render("  on "+r.profile)
 	} else {
-		line += markedCell(r.model.ID, r.hits, cols.name, nameStyle)
+		line += markedCell(r.displayID(), r.hits, cols.name, nameStyle)
 		if cols.cluster() > 0 {
 			line += "  " + m.ladder(r, selected, cols)
 		}
@@ -369,7 +380,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 		return paneBox([]string{"", DefaultStyles.Muted.Render("nothing matches"), DefaultStyles.Faint.Render("Type a model ID to use it as entered")}, inner, width, height)
 	}
 	var lines []string
-	for _, l := range svWrap(r.model.ID, inner, 2) {
+	for _, l := range svWrap(r.displayID(), inner, 2) {
 		lines = append(lines, DefaultStyles.Bold.Render(l))
 	}
 	meta := []string{DefaultStyles.Muted.Render(r.profile)}
@@ -393,6 +404,9 @@ func (m ModelPickerModel) details(width, height int) []string {
 	if r.typed {
 		note(r.profile + " does not list this id, so it is sent as typed and the daemon picks the effort.")
 	} else {
+		if r.model.CyberStatus == "unknown" {
+			note("Daybreak Blue could not be verified. " + r.model.CyberDetail)
+		}
 		facts := m.facts(r)
 		if levels := r.model.Efforts; len(levels) > 0 {
 			chosen := m.effort(r)
@@ -413,7 +427,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 		}
 	}
 	lines = append(lines, "")
-	note("enter switches this session and makes it the default for new sessions.")
+	note("enter switches this session and saves its model/effort as the default. New sessions start Standard.")
 	return paneBox(lines, inner, width, height)
 }
 

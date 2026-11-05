@@ -40,6 +40,8 @@ pub fn extension() -> extension.Extension {
         resolve,
         Some(fast_mode),
       )),
+      extension.CyberAccessPlugin(blue_mode),
+      extension.CyberCatalogPlugin(blue_catalog),
       extension.LoginPlugin(login()),
       extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.SearchPlugin(web_search.Provider("codex", "ChatGPT", search)),
@@ -164,6 +166,31 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
   }
 }
 
+fn blue_catalog(
+  context: extension.ModelContext,
+) -> Result(List(#(String, Option(Bool))), String) {
+  use access <- result.try(account(
+    context.home,
+    context.session,
+    context.profile,
+  ))
+  catalog.blue_statuses(context.home, access.token, access.account_id)
+}
+
+fn blue_mode(context: extension.ModelContext) -> Result(Bool, String) {
+  use access <- result.try(account(
+    context.home,
+    context.session,
+    context.profile,
+  ))
+  catalog.blue_model(
+    context.home,
+    access.token,
+    access.account_id,
+    context.model,
+  )
+}
+
 fn resolve(
   context: extension.ModelContext,
 ) -> Option(Result(extension.Upstream, String)) {
@@ -183,6 +210,7 @@ fn resolve(
         context.session,
         context.profile,
         context.fast,
+        context.cyber_access,
         openai_api.stream,
       ),
       client_for(access, context.session),
@@ -234,7 +262,7 @@ pub fn pool(
   stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(types.Client) {
-  profile_pool_with_fast(home, session, "", fast, stream)
+  profile_pool_with_fast(home, session, "", fast, None, stream)
 }
 
 /// The profile's pinned account, explicit rotation, or single plain account.
@@ -245,7 +273,7 @@ pub fn profile_pool(
   stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(types.Client) {
-  profile_pool_with_fast(home, session, profile, False, stream)
+  profile_pool_with_fast(home, session, profile, False, None, stream)
 }
 
 fn profile_pool_with_fast(
@@ -253,6 +281,7 @@ fn profile_pool_with_fast(
   session: String,
   profile: String,
   fast: Bool,
+  cyber_access: Option(String),
   stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(types.Client) {
@@ -264,6 +293,9 @@ fn profile_pool_with_fast(
     same: rotation.same_client,
     stream: fn(client, request, on_event) {
       request_for_mode(home, client, request, fast)
+      |> result.try(fn(request) {
+        request_for_cyber(home, client, request, cyber_access)
+      })
       |> result.try(fn(request) { stream(client, request, on_event) })
     },
     reject: fn(client) {
@@ -310,6 +342,61 @@ fn request_for_mode(
           options: types.Options(..request.options, service_tier: None),
         ),
       )
+  }
+}
+
+fn request_for_cyber(
+  home: String,
+  client: types.Client,
+  request: types.Request,
+  intent: Option(String),
+) -> Result(types.Request, types.Error) {
+  request_for_cyber_with(home, client, request, intent, catalog.blue_model)
+}
+
+/// Per-attempt Blue gate; the verifier is injectable for offline rotation tests.
+pub fn request_for_cyber_with(
+  home: String,
+  client: types.Client,
+  request: types.Request,
+  intent: Option(String),
+  verify: fn(String, String, String, String) -> Result(Bool, String),
+) -> Result(types.Request, types.Error) {
+  case intent, client.policy {
+    None, _ ->
+      Ok(
+        types.Request(
+          ..request,
+          options: types.Options(..request.options, cyber_access: None),
+        ),
+      )
+    Some("daybreak_blue"), types.Codex(account_id, _) ->
+      case verify(home, client.api_key, account_id, request.model) {
+        Ok(eligible) ->
+          case eligible {
+            True ->
+              Ok(
+                types.Request(
+                  ..request,
+                  options: types.Options(
+                    ..request.options,
+                    cyber_access: Some("daybreak_blue"),
+                  ),
+                ),
+              )
+            False ->
+              Error(types.InvalidRequest(
+                "Daybreak Blue unavailable for attempted ChatGPT account/model",
+              ))
+          }
+        Error(reason) ->
+          Error(types.InvalidRequest(
+            "cannot verify Daybreak Blue for attempted ChatGPT account: "
+            <> reason,
+          ))
+      }
+    _, _ ->
+      Error(types.InvalidRequest("Daybreak Blue requires a Codex account"))
   }
 }
 

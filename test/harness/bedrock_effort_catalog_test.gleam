@@ -185,6 +185,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
       types.ChatCompletions,
       None,
       False,
+      None,
     ))
   upstream
 }

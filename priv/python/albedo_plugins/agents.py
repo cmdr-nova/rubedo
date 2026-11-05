@@ -75,6 +75,7 @@ class Agent:
         evidence_bar: str | None = None,
         falsifier: str | None = None,
         verifier: str | None = None,
+        cyber_access: str | None = None,
     ) -> "Agent":
         """Start a child with `task`. Returns at once; its answer comes as mail."""
         if self.id != agents.self.id:
@@ -105,6 +106,10 @@ class Agent:
         payload: dict[str, object] = {"task": brief, "name": name, "model": model}
         if verifier is not None:
             payload["verifier"] = verifier.strip()
+        if cyber_access is not None:
+            if cyber_access != "daybreak_blue":
+                raise ValueError("cyber_access must be daybreak_blue or None")
+            payload["cyber_access"] = cyber_access
         return _agent(cast(dict, await _act("agents.spawn", payload)))
 
     async def children(self) -> list["Agent"]:
@@ -271,8 +276,13 @@ def _brief(
     return "\n\n".join(parts)
 
 
-async def _offered() -> list[str]:
-    models = [str(model) for model in cast(list, await host("agents.models", {}))]
+async def _offered(cyber_access: str | None = None) -> list[str]:
+    arguments: dict[str, object] = (
+        {"cyber_access": cyber_access} if cyber_access else {}
+    )
+    models = [
+        str(model) for model in cast(list, await host("agents.models", arguments))
+    ]
     if all("/" in model for model in models):
         return models
     # An older daemon lists bare ids for the caller's own profile.
@@ -291,11 +301,13 @@ def _listed(model: str, models: list[str]) -> bool:
 class Agents:
     self: Agent
 
-    async def models(self) -> list[str]:
-        """Models a child may run on. Required once before spawning."""
+    async def models(self, *, cyber_access: str | None = None) -> list[str]:
+        """Canonical choices; daybreak_blue filters to advertised account-scoped Blue models."""
+        if cyber_access not in (None, "daybreak_blue"):
+            raise ValueError("cyber_access must be daybreak_blue or None")
         global _models_seen
         _models_seen = True
-        return await _offered()
+        return await _offered(cyber_access)
 
     async def start(
         self,

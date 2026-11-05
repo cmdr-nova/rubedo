@@ -4,6 +4,7 @@ These offline real-daemon scenarios cover adapters without fast mode, conditiona
 state updates, and the account-specific Codex tier cache without live requests.
 """
 
+import hashlib
 import json
 import time
 import threading
@@ -160,6 +161,9 @@ class CodexFastModeTests(unittest.TestCase):
                         "acct-one": {
                             "fetchedAt": now,
                             "clientVersion": "1.2.3",
+                            "accessHash": hashlib.sha256(b"dummy-access")
+                            .hexdigest()
+                            .upper(),
                             "models": [
                                 {
                                     "slug": "fixture-codex",
@@ -195,6 +199,11 @@ class CodexFastModeTests(unittest.TestCase):
                     "protocol": "responses",
                     "accountId": "one",
                 },
+                "codex-unpinned": {
+                    "extension": "codex",
+                    "model": "fixture-codex",
+                    "protocol": "responses",
+                },
             },
         )
         app.__enter__()
@@ -210,6 +219,177 @@ class CodexFastModeTests(unittest.TestCase):
             route, body, method="PATCH", headers={"If-Match": etag}
         ) as response:
             return json.load(response)
+
+    def test_blue_capability_and_configuration_are_account_bound_and_persisted(self):
+
+        def prepare_blue(app):
+            self.prepare_codex(app)
+            path = app.home / "codex-models.json"
+            cache = json.loads(path.read_text())
+            entry = cache["accounts"]["acct-one"]
+            entry["accessHash"] = hashlib.sha256(b"dummy-access").hexdigest().upper()
+            entry["models"][0]["cyber_programs"] = ["daybreak_blue"]
+            path.write_text(json.dumps(cache))
+
+        app = self.app_with_codex(prepare=prepare_blue)
+        session = app.session()
+        route = f"/sessions/{session}?view=configuration"
+        query = (
+            f"/models?provider_profile=codex-fixture&model=fixture-codex"
+            f"&session={session}"
+        )
+        with app.api(query) as response:
+            [model] = json.load(response)["items"]
+        self.assertEqual(model["cyber_access"]["status"], "supported")
+
+        self.patch_configuration(
+            app,
+            session,
+            {"provider_profile": "codex-fixture", "model": "fixture-codex"},
+        )
+        saved = self.patch_configuration(
+            app, session, {"cyber_access": "daybreak_blue"}
+        )
+        self.assertEqual(saved["resource"]["value"]["cyber_access"], "daybreak_blue")
+        initial_id = operation_id()
+        with app.api(
+            f"/models?provider_profile=codex-fixture&model=fixture-codex&session={initial_id}&initial=true"
+        ) as response:
+            [preview] = json.load(response)["items"]
+        self.assertEqual(preview["cyber_access"]["status"], "supported")
+        with self.assertRaises(urllib.error.HTTPError) as existing:
+            app.api(
+                f"/models?provider_profile=codex-fixture&model=fixture-codex&session={session}&initial=true"
+            )
+        self.assertEqual(existing.exception.code, 400)
+        with app.api(
+            f"/sessions/{initial_id}",
+            {
+                "kind": "new",
+                "workspace": str(app.workspace),
+                "provider_profile": "codex-fixture",
+                "model": "fixture-codex",
+                "cyber_access": "daybreak_blue",
+            },
+            method="PUT",
+            headers={"If-None-Match": "*"},
+        ) as response:
+            self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
+        app.restart()
+        with app.api(route) as response:
+            self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
+            etag = response.headers["ETag"]
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            app.api(
+                route,
+                {"cyber_access": "daybreak_red"},
+                method="PATCH",
+                headers={"If-Match": etag},
+            )
+        self.assertEqual(refused.exception.code, 400)
+        with app.api(route) as response:
+            self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
+            self.assertEqual(response.headers["ETag"], etag)
+        cleared = self.patch_configuration(app, session, {"cyber_access": None})
+        self.assertIsNone(cleared["resource"]["value"]["cyber_access"])
+
+    def test_blue_initial_preview_matches_unpinned_account_at_creation(self):
+        import hashlib
+
+        def prepare_dual(app):
+            self.prepare_codex(app)
+            app.store_secrets(
+                "accounts",
+                {
+                    "openai-codex": [
+                        {
+                            "type": "oauth",
+                            "_albedo_account_id": label,
+                            "access": f"dummy-{label}",
+                            "refresh": f"refresh-{label}",
+                            "accountId": f"acct-{label}",
+                            "expires": 9999999999999,
+                        }
+                        for label in ("one", "two")
+                    ]
+                },
+            )
+            path = app.home / "codex-models.json"
+            cache = json.loads(path.read_text())
+            source = cache["accounts"].pop("acct-one")
+            cache["accounts"] = {
+                f"acct-{label}": {
+                    **source,
+                    "accessHash": hashlib.sha256(f"dummy-{label}".encode())
+                    .hexdigest()
+                    .upper(),
+                    "models": [
+                        {
+                            **source["models"][0],
+                            "cyber_programs": ["daybreak_blue"]
+                            if label == "one"
+                            else [],
+                        }
+                    ],
+                }
+                for label in ("one", "two")
+            }
+            path.write_text(json.dumps(cache))
+
+        app = self.app_with_codex(prepare=prepare_dual)
+
+        def account_slot(identity):
+            value = 0x811C9DC5
+            for byte in identity.encode():
+                value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+            return value % 2
+
+        first = operation_id()
+        second = first[:-1] + ("1" if ord(first[-1]) % 2 == 0 else "0")
+        self.assertNotEqual(account_slot(first), account_slot(second))
+        blue_id, ordinary_id = (
+            (first, second) if account_slot(first) == 0 else (second, first)
+        )
+        for session_id, status in (
+            (blue_id, "supported"),
+            (ordinary_id, "unsupported"),
+        ):
+            with app.api(
+                f"/models?provider_profile=codex-unpinned&model=fixture-codex"
+                f"&session={session_id}&initial=true"
+            ) as response:
+                [model] = json.load(response)["items"]
+            self.assertEqual(model["cyber_access"]["status"], status)
+        body = {
+            "kind": "new",
+            "workspace": str(app.workspace),
+            "provider_profile": "codex-unpinned",
+            "model": "fixture-codex",
+            "cyber_access": "daybreak_blue",
+        }
+        with app.api(
+            f"/sessions/{blue_id}", body, method="PUT", headers={"If-None-Match": "*"}
+        ) as response:
+            self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            app.api(
+                f"/sessions/{ordinary_id}",
+                body,
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            )
+        self.assertEqual(refused.exception.code, 503)
+        self.assertIn(
+            "Daybreak Blue unavailable for selected account/model",
+            refused.exception.read().decode(),
+        )
+        with app.api(
+            f"/sessions/{operation_id()}",
+            {**body, "cyber_access": None},
+            method="PUT",
+            headers={"If-None-Match": "*"},
+        ) as response:
+            self.assertIsNone(json.load(response)["cyber_access"])
 
     def test_implemented_check_keeps_legacy_metadata_unknown(self):
         def prepare_legacy(app):

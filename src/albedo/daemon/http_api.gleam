@@ -561,8 +561,9 @@ pub fn creation(
     req,
     [
       "kind", "workspace", "name", "provider_profile", "model", "effort",
-      "context_window", "source_session_id", "checkpoint_id", "parent_id",
-      "address", "initial_input_id", "task", "client_id", "mcp_servers",
+      "context_window", "cyber_access", "source_session_id", "checkpoint_id",
+      "parent_id", "address", "initial_input_id", "task", "client_id",
+      "mcp_servers",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
@@ -578,7 +579,7 @@ pub fn creation(
         req,
         [
           "kind", "workspace", "name", "provider_profile", "model", "effort",
-          "context_window",
+          "context_window", "cyber_access",
         ],
         {
           use workspace <- decode.field("workspace", bounded_string(4096, True))
@@ -591,6 +592,23 @@ pub fn creation(
             None,
             decode.optional(context_window()),
           )
+          use cyber_access <- decode.optional_field(
+            "cyber_access",
+            None,
+            decode.optional(
+              decode.string
+              |> decode.then(fn(value) {
+                case value {
+                  "daybreak_blue" -> decode.success(value)
+                  _ ->
+                    decode.failure(
+                      value,
+                      "cyber_access must be daybreak_blue or null",
+                    )
+                }
+              }),
+            ),
+          )
           decode.success(creation.NewSession(
             workspace,
             name,
@@ -598,6 +616,7 @@ pub fn creation(
             model,
             effort,
             window,
+            cyber_access,
           ))
         },
       )

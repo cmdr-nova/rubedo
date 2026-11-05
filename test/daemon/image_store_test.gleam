@@ -54,6 +54,7 @@ fn session(id: String) -> conversation.Info {
     None,
     None,
     False,
+    None,
   )
 }
 

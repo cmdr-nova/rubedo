@@ -13,10 +13,10 @@ import (
 )
 
 type Model struct {
-	ID, Label, CapKey           string
-	Efforts, Input              []string
-	Context, MaxContext, Output int
-	Raised                      bool
+	ID, Label, CapKey, CyberStatus, CyberDetail string
+	Efforts, Input                              []string
+	Context, MaxContext, Output                 int
+	Raised                                      bool
 	// CompactAt is the tokens every session compacts this model at; zero
 	// follows the model's window.
 	CompactAt int
@@ -29,9 +29,13 @@ type CompactAtResult struct {
 	ContextWindow *int64
 	Message, ETag string
 }
-type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag string }
-type ModelSelectionRequest struct{ Model, Provider, Effort, ETag, AttachmentToken string }
+type ModelSelection struct{ Provider, Model, Protocol, Effort, ETag, DefaultETag, CyberAccess string }
+type ModelSelectionRequest struct {
+	CyberAccess                                    *string // nil leaves mode implicit; empty explicitly selects Standard.
+	Model, Provider, Effort, ETag, AttachmentToken string
+}
 type ModelChangeRequest struct {
+	CyberAccess                                *string
 	Model, Provider, Effort, ETag, DefaultETag string
 	MakeDefault                                bool
 }
@@ -54,6 +58,15 @@ func ListProfileModels(ctx context.Context, conn *Connection, profile config.Set
 		return listModels(ctx, conn, protocol.ListModelsParams{ProviderProfile: &profile.ProfileName})
 	}
 	return ListModels(ctx, conn, profile.Extension, profile.BaseURL)
+}
+
+// ListSessionProfileModels binds capability metadata to this session's exact account.
+// Generic profile catalog results must never be used to offer a Blue action.
+func ListSessionProfileModels(ctx context.Context, conn *Connection, session, profile string) ([]Model, error) {
+	if session == "" || profile == "" {
+		return nil, fieldError("session model catalog scope")
+	}
+	return listModels(ctx, conn, protocol.ListModelsParams{Session: &session, ProviderProfile: &profile})
 }
 func ListModels(ctx context.Context, conn *Connection, provider, endpoint string) ([]Model, error) {
 	params := protocol.ListModelsParams{Provider: &provider}
@@ -81,6 +94,9 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 				return fieldError("model")
 			}
 			model := Model{ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
+			if row.CyberAccess != nil {
+				model.CyberStatus, model.CyberDetail = row.CyberAccess.Status, value(row.CyberAccess.Detail)
+			}
 			for _, effort := range row.Efforts {
 				model.Efforts = append(model.Efforts, effort.ID)
 			}
@@ -95,7 +111,13 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 }
 
 func SelectModel(ctx context.Context, conn *Connection, id string, request ModelSelectionRequest) (ModelSelection, error) {
-	body := map[string]any{"model": request.Model}
+	body := map[string]any{}
+	if request.Model != "" {
+		body["model"] = request.Model
+	}
+	if request.CyberAccess != nil {
+		body["cyber_access"] = optionalText(*request.CyberAccess)
+	}
 	if request.Provider != "" {
 		body["provider_profile"] = request.Provider
 	}
@@ -110,13 +132,13 @@ func SelectModel(ctx context.Context, conn *Connection, id string, request Model
 		headers.Set("Albedo-Attachment-Token", request.AttachmentToken)
 	}
 	session, err := patchSessionWithHeaders(ctx, conn, id, headers, body)
-	return ModelSelection{Provider: session.Provider, Model: session.Model, Protocol: session.Protocol, Effort: session.Effort, ETag: session.ETag}, err
+	return ModelSelection{Provider: session.Provider, Model: session.Model, Protocol: session.Protocol, Effort: session.Effort, CyberAccess: session.CyberAccess, ETag: session.ETag}, err
 }
 func ChangeModel(ctx context.Context, conn *Connection, id string, request ModelChangeRequest) (ModelSelection, error) {
 	if request.MakeDefault && request.DefaultETag == "" {
 		return ModelSelection{}, fieldError("provider settings validator")
 	}
-	selection, err := SelectModel(ctx, conn, id, ModelSelectionRequest{Model: request.Model, Provider: request.Provider, Effort: request.Effort, ETag: request.ETag})
+	selection, err := SelectModel(ctx, conn, id, ModelSelectionRequest{Model: request.Model, Provider: request.Provider, Effort: request.Effort, ETag: request.ETag, CyberAccess: request.CyberAccess})
 	if err != nil {
 		return selection, err
 	}

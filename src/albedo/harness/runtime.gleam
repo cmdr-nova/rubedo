@@ -1676,9 +1676,64 @@ pub fn fast_mode(
           protocol,
           effort,
           False,
+          None,
         ),
       )
   }
+}
+
+/// Resolve one account/bearer capability snapshot for a whole model-list request.
+/// Missing metadata is None (unknown), not an unsupported model.
+pub fn cyber_catalog(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(#(String, Option(Bool))), String) {
+  use selected <- result.try(enabled_for(runtime, session))
+  extension.cyber_catalog(
+    selected,
+    extension.ModelContext(
+      home,
+      session,
+      profile,
+      provider,
+      "",
+      protocol,
+      None,
+      False,
+      None,
+    ),
+  )
+}
+
+/// Check account-specific Blue advertisement without starting a kernel.
+pub fn cyber_access(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  protocol: types.Protocol,
+) -> Result(Bool, String) {
+  use selected <- result.try(enabled_for(runtime, session))
+  extension.cyber_access(
+    selected,
+    extension.ModelContext(
+      home,
+      session,
+      profile,
+      provider,
+      model,
+      protocol,
+      None,
+      False,
+      None,
+    ),
+  )
 }
 
 pub fn upstream(
@@ -1691,6 +1746,7 @@ pub fn upstream(
   protocol: types.Protocol,
   effort: Option(String),
   fast: Bool,
+  cyber_access: Option(String),
 ) -> Result(extension.Upstream, String) {
   use edge <- result.try(case profile {
     "" -> Ok(None)
@@ -1709,6 +1765,7 @@ pub fn upstream(
       protocol,
       effort,
       fast,
+      cyber_access,
     )
   use _ <- result.try(case fast {
     False -> Ok(Nil)
@@ -1720,6 +1777,11 @@ pub fn upstream(
         extension.FastUnknown(reason) ->
           Error("cannot verify fast mode: " <> reason)
       }
+  })
+  use _ <- result.try(case cyber_access {
+    None -> Ok(Nil)
+    Some("daybreak_blue") -> Ok(Nil)
+    Some(_) -> Error("unsupported cyber_access")
   })
   use upstream <- result.map(extension.upstream(selected, context))
   let info =

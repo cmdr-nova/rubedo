@@ -266,6 +266,7 @@ pub type ModelContext {
     effort: Option(String),
     /// Whether this session explicitly requested provider fast mode.
     fast: Bool,
+    cyber_access: Option(String),
   )
 }
 
@@ -387,6 +388,14 @@ pub type Plugin {
   ModelsPlugin(catalog: ModelCatalog)
   /// A provider turns one tagged saved profile into its upstream.
   ModelProviderPlugin(provider: ModelProvider)
+  /// Authenticated capability for the exact selected account; unavailable is False,
+  /// a failed verification is Error. Only Codex contributes Blue.
+  CyberAccessPlugin(check: fn(ModelContext) -> Result(Bool, String))
+  /// One authenticated account snapshot for all models in a picker page.
+  /// None is unverified metadata; never infer unsupported from a missing field.
+  CyberCatalogPlugin(
+    check: fn(ModelContext) -> Result(List(#(String, Option(Bool))), String),
+  )
   /// A browser sign-in the daemon runs on behalf of clients.
   LoginPlugin(login: oauth.Login)
   /// Sign-ins named at request time, such as one per configured MCP server.
@@ -1257,6 +1266,50 @@ pub fn fast_mode(
   |> result.unwrap(FastUnknown(
     "no enabled model provider extension handles this profile",
   ))
+}
+
+pub fn cyber_catalog(
+  installed: List(Extension),
+  context: ModelContext,
+) -> Result(List(#(String, Option(Bool))), String) {
+  installed
+  |> list.find_map(fn(item) {
+    case item.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        item.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            CyberCatalogPlugin(check) -> Ok(check(context))
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(Error(
+    "no enabled model provider extension verifies Daybreak Blue",
+  ))
+}
+
+pub fn cyber_access(
+  installed: List(Extension),
+  context: ModelContext,
+) -> Result(Bool, String) {
+  installed
+  |> list.find_map(fn(item) {
+    case item.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        item.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            CyberAccessPlugin(check) -> Ok(check(context))
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(Ok(False))
 }
 
 pub fn upstream(
