@@ -560,6 +560,7 @@ pub fn start(
         home: home,
         self: self,
         history: None,
+        results_settled: False,
         latest_usage: latest_usage,
         activity: activity,
         pending_switch: None,
@@ -3586,7 +3587,7 @@ fn turn_ready(state: State) -> #(State, Bool) {
 }
 
 fn owes_results(state: State) -> Bool {
-  session_history.unanswered(state) != []
+  !state.results_settled && session_history.unanswered(state) != []
 }
 
 /// `kernel_or_park` for a turn: the state when it can start now, else `work`
@@ -4491,6 +4492,7 @@ fn prepare_turn_pipeline(
   )
   // `turn_ready` holds the turn for a kernel when calls need recovering.
   let recovered = case state.kernel {
+    Some(_) if state.results_settled -> []
     Some(held) ->
       session_history.recover_pending(
         state.host,
@@ -4758,6 +4760,14 @@ fn finished_turn(
   // A webhook or wake refused while this run held the session can
   // be admitted now.
   mail.waiting()
+  let state =
+    session_state.State(
+      ..state,
+      results_settled: case run.work, run.cancelled, outcome, persisted {
+        turn.Turn(..), False, Ok(_), Ok(_) -> True
+        _, _, _, _ -> state.results_settled
+      },
+    )
   let state = case run.work, run.cancelled, outcome, persisted {
     _, _, _, Error(error) ->
       session_state.emit(

@@ -10,7 +10,7 @@ import json
 import unittest
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, text
+from harness import Albedo, Provider, python, text
 
 
 class TurnHistoryTests(unittest.TestCase):
@@ -45,6 +45,58 @@ class TurnHistoryTests(unittest.TestCase):
             self.assertLess(
                 sent.index("queued-note-5520"), sent.index("second-turn-9183")
             )
+
+    def test_a_turn_after_a_rewind_pairs_every_call_with_its_output(self):
+        requests = []
+
+        def script(request):
+            requests.append(request)
+            outputs = [
+                i for i in request["input"] if i.get("type") == "function_call_output"
+            ]
+            asked = json.dumps(request["input"][-1])
+            if "run-a-cell-2207" in asked and not outputs:
+                return python("print('cell-out-6612')")
+            return text("done")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            for prompt in ("run-a-cell-2207", "second-3390", "third-8841"):
+                app.prompt(session, prompt).close()
+                app.idle(session)
+            with app.api(f"/sessions/{session}/history?view=checkpoints") as response:
+                items = json.load(response)["items"]
+            checkpoint = next(
+                item["checkpoint_id"]
+                for item in items
+                if item["preview"]["text"] == "third-8841"
+            )
+            with app.api(
+                f"/sessions/{session}/rewind",
+                {"checkpoint_id": checkpoint},
+                method="POST",
+            ) as response:
+                json.load(response)
+            sent_before = len(requests)
+            app.prompt(session, "fourth-5150").close()
+            app.idle(session)
+            first = requests[sent_before]["input"]
+            calls = {i["call_id"] for i in first if i.get("type") == "function_call"}
+            outputs = {
+                i["call_id"]: json.dumps(i["output"])
+                for i in first
+                if i.get("type") == "function_call_output"
+            }
+            self.assertTrue(calls, first)
+            self.assertEqual(calls, set(outputs), first)
+            for output in outputs.values():
+                self.assertIn("cell-out-6612", output)
+            sent = json.dumps(first)
+            self.assertNotIn("interrupted, no output", sent)
+            self.assertNotIn("third-8841", sent)
+            self.assertEqual(sent.count("fourth-5150"), 1)
 
 
 if __name__ == "__main__":

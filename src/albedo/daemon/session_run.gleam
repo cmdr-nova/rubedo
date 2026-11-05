@@ -667,6 +667,11 @@ pub fn start(
   session_state.State(
     ..state,
     history: None,
+    // A turn may leave calls unanswered until it ends cleanly.
+    results_settled: case work {
+      turn.Turn(..) -> False
+      _ -> state.results_settled
+    },
     activity: turn.Running(run),
     context: case work {
       turn.Compaction(..) | turn.Background(_) | turn.Summary(..) ->

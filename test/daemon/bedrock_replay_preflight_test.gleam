@@ -163,6 +163,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     home: home,
     self: process.new_subject(),
     history: Some([]),
+    results_settled: False,
     latest_usage: None,
     activity: turn.Resting,
     pending_switch: None,

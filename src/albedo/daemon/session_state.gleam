@@ -62,6 +62,10 @@ pub type State(message) {
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),
+    /// No tool call in the transcript lacks its result: known once a turn
+    /// ends cleanly, until the next turn starts. While False, admission scans
+    /// the transcript for calls a crash cut off.
+    results_settled: Bool,
     latest_usage: Option(usage.Metadata),
     activity: turn.Activity,
     pending_switch: Option(PendingSwitch),
