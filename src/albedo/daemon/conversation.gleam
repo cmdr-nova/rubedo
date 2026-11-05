@@ -1483,14 +1483,109 @@ pub fn load_entries_through(
 }
 
 /// The calls no tool result answers, oldest first: the ones a crash cut off.
+/// A turn starts only once those are answered, so only the newest turn can
+/// hold any: the read goes back from the newest row and stops at a row of an
+/// older turn, rather than decoding the whole transcript.
 pub fn unanswered_tool_calls(
   ledger: store.Store,
   session: String,
 ) -> Result(List(types.ToolCall), String) {
-  scan_items(ledger, session, False, [], fn(pending, input) {
-    Continue(tool_results.still_open(pending, input))
-  })
-  |> result.map(list.reverse)
+  open_back(
+    ledger,
+    session,
+    9_223_372_036_854_775_807,
+    Open(None, set.new(), set.new(), []),
+  )
+}
+
+/// A backward read of the newest turn: its id once a row names one, the calls
+/// a later result answers, the call ids already counted, and the calls found
+/// open, oldest first.
+type Open {
+  Open(
+    turn: Option(String),
+    answered: set.Set(String),
+    counted: set.Set(String),
+    calls: List(types.ToolCall),
+  )
+}
+
+fn open_back(
+  ledger: store.Store,
+  session: String,
+  before: Int,
+  open: Open,
+) -> Result(List(types.ToolCall), String) {
+  use rows <- result.try(
+    store.snapshot(ledger, fn(db) {
+      store.rows(
+        db,
+        "SELECT seq,payload,turn_id FROM transcript WHERE session=? AND seq<? AND (row_class IS NULL OR row_class='other') ORDER BY seq DESC LIMIT ?",
+        [
+          sqlight.text(session),
+          sqlight.int(before),
+          sqlight.int(scan_page_rows),
+        ],
+        {
+          use seq <- decode.field(0, decode.int)
+          use payload <- decode.field(1, decode.bit_array)
+          use turn <- decode.field(2, decode.optional(decode.string))
+          decode.success(#(seq, payload, turn))
+        },
+      )
+    }),
+  )
+  let full = list.length(rows) == scan_page_rows
+  case open_rows(rows, open), list.last(rows) {
+    Continue(open), Ok(#(seq, _, _)) if full ->
+      open_back(ledger, session, seq, open)
+    Continue(open), _ | Stop(open), _ -> Ok(open.calls)
+  }
+}
+
+fn open_rows(
+  rows: List(#(Int, BitArray, Option(String))),
+  open: Open,
+) -> FoldStep(Open) {
+  case rows {
+    [] -> Continue(open)
+    [#(_, _, Some(turn)), ..] if open.turn != None && open.turn != Some(turn) ->
+      Stop(open)
+    [#(_, payload, turn), ..rest] -> {
+      let open = case open.turn {
+        None -> Open(..open, turn: turn)
+        Some(_) -> open
+      }
+      case unpack(payload, unread) {
+        Error(_) -> open_rows(rest, open)
+        Ok(input) -> open_rows(rest, open_input(open, input))
+      }
+    }
+  }
+}
+
+/// `open` after the input before the ones read: a result answers its call,
+/// and a call no later result answers is open.
+fn open_input(open: Open, input: types.Input) -> Open {
+  case input {
+    types.ToolOutput(id, _, _) ->
+      Open(..open, answered: set.insert(open.answered, id))
+    types.Replay(_) ->
+      list.fold(list.reverse(events.calls(input)), open, fn(open, call) {
+        case
+          set.contains(open.answered, call.id)
+          || set.contains(open.counted, call.id)
+        {
+          True -> open
+          False ->
+            Open(..open, counted: set.insert(open.counted, call.id), calls: [
+              call,
+              ..open.calls
+            ])
+        }
+      })
+    _ -> open
+  }
 }
 
 /// The newest assistant text a person was shown.

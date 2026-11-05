@@ -3,11 +3,54 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import time
+import unittest
 
-from harness import exclusive
+from harness import Albedo, Provider, exclusive, prompt_text, python, text, wait_until
 from stream_support import StreamProbe
 
 from integration_support import IntegrationScenario
+
+
+class CutOffCallTests(unittest.TestCase):
+    # exclusive: crashes the daemon
+    @exclusive
+    def test_a_call_a_crash_cut_off_is_answered_by_its_kernel_after_older_turns(self):
+        def reply(request):
+            messages = request["messages"]
+            if messages[-1].get("role") != "user" or not prompt_text(request):
+                return text("done")
+            prompt = prompt_text(request)
+            if prompt.startswith("earlier"):
+                return python(f"print({prompt!r})")
+            if prompt == "cut":
+                return python(
+                    "import asyncio, pathlib\npathlib.Path('started').write_text('')\n"
+                    "await asyncio.sleep(3)"
+                )
+            return text("after")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            session = app.session()
+            for index in range(2):
+                app.prompt(session, f"earlier {index}").close()
+                app.idle(session)
+            app.prompt(session, "cut").close()
+            wait_until((app.workspace / "started").exists, 30, "the cell never started")
+            app.restart(crash=True)
+            start = len(provider.requests)
+            app.prompt(session, "after").close()
+            app.idle(session, timeout=60)
+            outputs = [
+                str(message.get("content"))
+                for record in provider.requests[start:]
+                for message in record["request"]["messages"]
+                if message.get("role") == "tool"
+            ]
+            # The kernel answers for the cell (with its id); a call nobody
+            # recovered would carry the request's stand-in instead.
+            self.assertIn('"cell_id"', outputs[-1], outputs)
 
 
 class ExecutionRecoveryTests(IntegrationScenario):

@@ -314,6 +314,9 @@ its live kernel or parks the request behind `kernel_or_park`, and refuses it onc
 the run is cancelled. The adoption notice (restored or lost namespace) reaches
 the model as a user note after that call's result. A turn whose transcript ends
 in unanswered calls still waits for the kernel, which alone can recover them.
+A turn starts only once those are answered, so only the newest turn can hold
+any: `conversation.unanswered_tool_calls` reads back from the newest row and
+stops at a row of an older turn, rather than decoding the whole transcript.
 
 Each model request arms a rest timer: once the wait passes `rest_ms` (3 s) with
 no tool call, the kernel is released through the resting release's guards (no
