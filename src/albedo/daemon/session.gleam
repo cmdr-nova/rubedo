@@ -605,6 +605,8 @@ pub fn start(
         output_published_at: clock.monotonic_ms(),
         publish_output: PublishOutput,
         landed: Landed,
+        writing: 0,
+        captures: [],
       )
     // Background jobs and cells wake through their kernel host routes; the
     // registered closure lands a completion notice as an ordinary submit, so
@@ -1675,7 +1677,13 @@ fn handle(
     }
     FlushShell -> actor.continue(flush_shell(state))
     ReadCapture(reply) -> answer(state, reply, capture_state(state))
-    CaptureIn(db, reply) -> answer(state, reply, capture_in(state, db))
+    CaptureIn(db, reply) ->
+      actor.continue(answer_captures(
+        session_state.State(..state, captures: [
+          fn(state) { process.send(reply, capture_in(state, db)) },
+          ..state.captures
+        ]),
+      ))
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
     ReadStatus(reply) -> answer(state, reply, status_state(state))
     KernelJobs ->
@@ -2454,7 +2462,11 @@ fn handle(
         }
       }
     }
-    Landed(continue) -> actor.continue(continue(state))
+    Landed(continue) -> {
+      let state =
+        continue(session_state.State(..state, writing: state.writing - 1))
+      actor.continue(answer_captures(state))
+    }
     // Inputs that wait for the turn to end stay queued; the run's end starts
     // the next turn with them.
     DrainSteering(id, answer, ack) -> {
@@ -5832,7 +5844,19 @@ fn admission_committed(
     }
   }
   process.send(committed, result)
-  actor.continue(state)
+  actor.continue(answer_captures(state))
+}
+
+fn answer_captures(state: State) -> State {
+  case state.writing == 0 && state.admitting == 0, state.captures {
+    True, [_, ..] as waiting -> {
+      let state =
+        session_state.flush_output(session_state.State(..state, captures: []))
+      list.each(list.reverse(waiting), fn(capture) { capture(state) })
+      state
+    }
+    _, _ -> state
+  }
 }
 
 fn interrupt_waiting(
