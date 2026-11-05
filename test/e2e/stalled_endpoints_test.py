@@ -138,6 +138,9 @@ class StalledEndpointsTests(unittest.TestCase):
         self.asked_together()
         self.assertLess(elapsed, CEILING_SECONDS)
 
+    # exclusive: another test's spawn on the shared daemon asks this parent's
+    # endpoint before its delay is set, so it answers at once
+    @exclusive
     def test_a_slow_parent_endpoint_is_asked_with_the_stalled_ones(self):
         parent = self.app.session()
         self.parent.delay = 3
