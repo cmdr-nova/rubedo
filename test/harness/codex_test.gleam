@@ -1,5 +1,6 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
 import albedo/clock
+import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/rotation
 import albedo/openai_api
@@ -14,6 +15,13 @@ import gleeunit/should
 
 const credentials =
   "{\"accounts\":{\"openai-codex\":[{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0xIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTEifX0.s\",\"refresh\":\"refresh-1\",\"expires\":9999999999999,\"accountId\":\"account-1\",\"accountUserId\":\"seat-1\"},{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0yIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTIifX0.s\",\"refresh\":\"refresh-2\",\"expires\":9999999999999,\"accountId\":\"account-2\",\"accountUserId\":\"seat-2\"}]}}"
+
+/// The access tokens `credentials` holds for each account.
+const account_1_access =
+  "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0xIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTEifX0.s"
+
+const account_2_access =
+  "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0yIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTIifX0.s"
 
 const reversed_credentials =
   "{\"accounts\":{\"openai-codex\":[{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0yIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTIifX0.s\",\"refresh\":\"refresh-2\",\"expires\":9999999999999,\"accountId\":\"account-2\",\"accountUserId\":\"seat-2\"},{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0xIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTEifX0.s\",\"refresh\":\"refresh-1\",\"expires\":9999999999999,\"accountId\":\"account-1\",\"accountUserId\":\"seat-1\"}]}}"
@@ -150,8 +158,11 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
           #(
             "accounts",
             json.object([
-              #("account-1", cached_fast_model(now, "priority")),
-              #("account-2", cached_fast_model(now, "fast")),
+              #(
+                "account-1",
+                cached_fast_model(now, "priority", account_1_access),
+              ),
+              #("account-2", cached_fast_model(now, "fast", account_2_access)),
             ]),
           ),
         ]),
@@ -203,10 +214,11 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
   cleanup(root)
 }
 
-fn cached_fast_model(now: Int, tier_id: String) -> json.Json {
+fn cached_fast_model(now: Int, tier_id: String, access: String) -> json.Json {
   json.object([
     #("fetchedAt", json.int(now)),
     #("clientVersion", json.string("1.2.3")),
+    #("accessHash", json.string(catalog.access_hash(access))),
     #(
       "models",
       json.array(

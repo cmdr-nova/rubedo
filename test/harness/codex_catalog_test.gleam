@@ -87,6 +87,7 @@ pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
               json.object([
                 #("fetchedAt", json.int(now)),
                 #("clientVersion", json.string("1.2.3")),
+                #("accessHash", json.string(catalog.access_hash("access"))),
                 #(
                   "models",
                   json.array(
@@ -117,6 +118,7 @@ pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
               json.object([
                 #("fetchedAt", json.int(now)),
                 #("clientVersion", json.string("1.2.3")),
+                #("accessHash", json.string(catalog.access_hash("access"))),
                 #(
                   "models",
                   json.array(
@@ -136,6 +138,7 @@ pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
               json.object([
                 #("fetchedAt", json.int(now)),
                 #("clientVersion", json.string("1.2.3")),
+                #("accessHash", json.string(catalog.access_hash("access"))),
                 #(
                   "models",
                   json.array(
@@ -152,6 +155,7 @@ pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
               json.object([
                 #("fetchedAt", json.int(now)),
                 #("clientVersion", json.string("1.2.3")),
+                #("accessHash", json.string(catalog.access_hash("access"))),
                 #(
                   "models",
                   json.array(
@@ -300,7 +304,9 @@ pub fn version_check_precedes_fresh_entry_and_same_version_returns_without_write
   let home = temporary_home()
   seed(
     home,
-    "{\"clientVersion\":\"1.0.0\",\"versionCheckedAt\":1000,\"accounts\":{\"account\":{\"fetchedAt\":1999,\"clientVersion\":\"1.0.0\",\"etag\":\"old\",\"models\":[{\"slug\":\"old\"}]}}}",
+    "{\"clientVersion\":\"1.0.0\",\"versionCheckedAt\":1000,\"accounts\":{\"account\":{\"fetchedAt\":1999,\"clientVersion\":\"1.0.0\",\"accessHash\":\""
+      <> catalog.access_hash("access")
+      <> "\",\"etag\":\"old\",\"models\":[{\"slug\":\"old\"}]}}}",
   )
   let before = read(home)
   script([response(200, "{\"version\":\"1.0.0\"}")])
@@ -390,7 +396,7 @@ pub fn blue_capability_tracks_exact_account_and_bearer_test() -> Nil {
   let assert [#(_, restored_headers)] = calls()
   let assert False =
     list.any(restored_headers, fn(header) { header.0 == "if-none-match" })
-  script([Error(Nil)])
+  script([response(200, "{\"version\":\"1.2.3\"}"), Error(Nil)])
   let assert Error("Codex model list request failed") =
     catalog.blue_models_at(home, "bearer-one", "account-one", 3_700_005, get)
   cleanup(home)
@@ -464,7 +470,7 @@ pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_tes
       Some("daybreak_blue"),
       verify,
     )
-  script([Error(Nil)])
+  script([response(200, "{\"version\":\"1.2.3\"}"), Error(Nil)])
   let failure_verify = fn(home, bearer, account, model) {
     catalog.blue_model_at(home, bearer, account, model, 3_700_001, get)
   }

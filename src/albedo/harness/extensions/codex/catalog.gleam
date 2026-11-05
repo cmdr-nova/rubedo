@@ -405,7 +405,9 @@ fn blue_models_from_cache(
   }
 }
 
-fn access_hash(access: String) -> String {
+/// The hash an entry stores of the token that fetched it: an entry stored
+/// under another token is refetched.
+pub fn access_hash(access: String) -> String {
   crypto.hash(crypto.Sha256, bit_array.from_string(access))
   |> bit_array.base16_encode
 }
