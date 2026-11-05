@@ -68,14 +68,18 @@
       () => {},
     );
     profiles()
-      .then((found) => {
+      .then(async (found) => {
+        const entries = await Promise.all(
+          found.profiles.map((p) =>
+            models(p.id).then(
+              (items) => [p.id, items] as const,
+              () => [p.id, [] as Model[]] as const,
+            ),
+          ),
+        );
+        catalog = Object.fromEntries(entries);
         all = found.profiles;
         fallback = found.fallback ?? found.profiles[0]?.id ?? null;
-        for (const p of found.profiles)
-          models(p.id).then(
-            (items) => (catalog = { ...catalog, [p.id]: items }),
-            () => {},
-          );
       })
       .catch((error) => (problem = String((error as Error).message ?? error)));
   });
@@ -497,7 +501,6 @@
           {#if hostOpen}
             <div class="host-menu nowheel holds-wheel" role="dialog" aria-label="hosts" {@attach fitted(false)}>
             <label class="host-search">
-              <span class="prompt" aria-hidden="true">❯</span>
               <input
                 bind:value={hostQuery}
                 oninput={() => (hostHi = 0)}
@@ -507,6 +510,10 @@
                 autocomplete="off"
                 {@attach focusOnMount}
               />
+              <svg class="prompt" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
             </label>
             <div class="host-list">
               {#each menuHosts as item, i (item)}
@@ -573,14 +580,21 @@
         </span>
       </label>
       <div class="rows" class:more bind:this={list} onscroll={fade}>
-        {#each modelRows as row, i (row.key)}
-          <button type="button" class="row" class:hi={i === mhi} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
-            <span class="name">{row.model}</span>
-            <span class="note">{row.profile}</span>
-          </button>
+        {#if !all.length}
+          <div class="loading" role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>loading models…</span>
+          </div>
         {:else}
-          <p class="empty">{all.length ? 'no models match' : 'loading models…'}</p>
-        {/each}
+          {#each modelRows as row, i (row.key)}
+            <button type="button" class="row" class:hi={i === mhi} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
+              <span class="name">{row.model}</span>
+              <span class="note">{row.profile}</span>
+            </button>
+          {:else}
+            <p class="empty">no models match</p>
+          {/each}
+        {/if}
       </div>
       <div class="effort" class:bare={!current?.efforts?.length}>
         {#if current?.efforts?.length}
@@ -1059,6 +1073,29 @@
     font-size: calc(12px * var(--ui-scale));
     background: color-mix(in oklab, var(--text) 11%, transparent);
     border-radius: 999px;
+  }
+  .loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: auto 0;
+    color: var(--muted);
+    font-size: calc(12.5px * var(--ui-scale));
+  }
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border: 1.8px solid color-mix(in oklab, var(--text) 16%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 680ms linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .empty {
     margin: 0;

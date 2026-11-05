@@ -3,7 +3,7 @@
 
   // Filterable picker card shared by the command palette (⌘K), the model
   // selector, and the new-session folder picker: a solid `--well` card with a
-  // `--surface` search pill (`❯` prompt and inset focus ring) at the top, a
+  // `--surface` search pill (search icon and inset focus ring) at the top, a
   // scrollable list body, and an optional footer slot.
   let {
     query = $bindable(''),
@@ -52,7 +52,6 @@
     </div>
   {:else}
     <label class="head">
-      <span class="prompt" aria-hidden="true">❯</span>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         bind:this={input}
@@ -67,6 +66,10 @@
         aria-controls={ariaControls}
         aria-activedescendant={ariaActivedescendant}
       />
+      <svg class="prompt" viewBox="0 0 16 16" width="13.5" height="13.5" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
     </label>
   {/if}
 
@@ -121,11 +124,8 @@
     box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--surface) 45%, var(--accent) 55%);
   }
   .prompt {
+    flex: none;
     color: var(--accent);
-    font-family: var(--mono);
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 700;
-    line-height: 1;
   }
   .head input {
     flex: 1;

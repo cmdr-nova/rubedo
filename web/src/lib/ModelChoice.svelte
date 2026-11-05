@@ -48,27 +48,27 @@
   onMount(() => {
     profiles()
       .then(async (found) => {
+        const entries = await Promise.all(
+          found.profiles.map((p) =>
+            models(p.id).then(
+              (items) => [p.id, items] as const,
+              () => [p.id, [] as Model[]] as const,
+            ),
+          ),
+        );
+        const loaded = Object.fromEntries(entries);
+        byProfile = loaded;
         all = found.profiles;
         if (!profile) {
           const def = found.profiles.find((p) => p.id === found.fallback) ?? found.profiles[0];
           if (def) {
             profile = def.id;
-            model ??= def.model;
+            model ??= def.model ?? loaded[def.id]?.[0]?.id ?? null;
             effort ??= def.effort;
           }
+        } else if (!model && loaded[profile]?.[0]) {
+          model = loaded[profile][0].id;
         }
-        await Promise.all(
-          found.profiles.map((p) =>
-            models(p.id)
-              .then((items) => {
-                byProfile = { ...byProfile, [p.id]: items };
-                if (profile === p.id && !model && items[0]) model = items[0].id;
-              })
-              .catch(() => {
-                byProfile = { ...byProfile, [p.id]: [] };
-              }),
-          ),
-        );
       })
       .catch((error) => (problem = String((error as Error).message ?? error)))
       .finally(() => (loading = false));
@@ -225,47 +225,54 @@
   ariaLabel="models"
   {autofocus}
   onkeydown={keydown}
-  foot={efforts.length ? effortFoot : undefined}
+  foot={!loading && efforts.length ? effortFoot : undefined}
 >
-  {#each groups as group (group.profile.id)}
-    <div class="group-head">
-      <span>{group.profile.id}</span>
-      <span class="count">{group.items.length}</span>
+  {#if loading}
+    <div class="loading" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>loading models…</span>
     </div>
-    {#each group.items as item (`${item.profile}:${item.model.id}`)}
-      {@const isCurrent = currentProfile !== null
-        ? item.profile === currentProfile && item.model.id === currentModel
-        : item.profile === profile && item.model.id === model}
-      {@const isSelected = item.profile === profile && item.model.id === model}
-      {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
-      <button
-        type="button"
-        role="option"
-        class="row"
-        class:selected={isSelected}
-        class:highlighted={item.flatIndex === highlighted && (keyed || query.trim().length > 0)}
-        aria-selected={isSelected}
-        onpointerenter={() => (highlighted = item.flatIndex)}
-        onclick={() => selectRow(item.profile, item.model)}
-      >
-        <span class="name">
-          <span class="id">
-            {#each splitSegments(item.model.id, item.hits) as seg}
-              {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
-            {/each}
-          </span>
-          {#if isCurrent}
-            <span class="tag current">current</span>
-          {/if}
-        </span>
-        {#if ctx}
-          <span class="ctx">{shortCount(ctx)}</span>
-        {/if}
-      </button>
-    {/each}
   {:else}
-    <p class="empty">{loading ? 'loading models…' : 'no models match'}</p>
-  {/each}
+    {#each groups as group (group.profile.id)}
+      <div class="group-head">
+        <span>{group.profile.id}</span>
+        <span class="count">{group.items.length}</span>
+      </div>
+      {#each group.items as item (`${item.profile}:${item.model.id}`)}
+        {@const isCurrent = currentProfile !== null
+          ? item.profile === currentProfile && item.model.id === currentModel
+          : item.profile === profile && item.model.id === model}
+        {@const isSelected = item.profile === profile && item.model.id === model}
+        {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
+        <button
+          type="button"
+          role="option"
+          class="row"
+          class:selected={isSelected}
+          class:highlighted={item.flatIndex === highlighted && (keyed || query.trim().length > 0)}
+          aria-selected={isSelected}
+          onpointerenter={() => (highlighted = item.flatIndex)}
+          onclick={() => selectRow(item.profile, item.model)}
+        >
+          <span class="name">
+            <span class="id">
+              {#each splitSegments(item.model.id, item.hits) as seg}
+                {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
+              {/each}
+            </span>
+            {#if isCurrent}
+              <span class="tag current">current</span>
+            {/if}
+          </span>
+          {#if ctx}
+            <span class="ctx">{shortCount(ctx)}</span>
+          {/if}
+        </button>
+      {/each}
+    {:else}
+      <p class="empty">no models match</p>
+    {/each}
+  {/if}
   {#if problem}<p class="problem">{problem}</p>{/if}
 </SearchCard>
 
@@ -373,6 +380,30 @@
     font-family: var(--mono);
     font-size: calc(11px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
+  }
+  .loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 100%;
+    min-height: 180px;
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border: 1.8px solid color-mix(in oklab, var(--text) 16%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 680ms linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .empty {
     margin: 0;
