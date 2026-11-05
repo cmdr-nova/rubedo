@@ -181,13 +181,11 @@ pub fn encode_for_mode(
         #("stream", json.bool(True)),
       ],
       metadata,
-      [
-        #("context_management", context_management),
-        #(
-          "system",
-          json.preprocessed_array(system_blocks(auth, request, first_user)),
-        ),
-      ],
+      [#("context_management", context_management)],
+      case system_blocks(auth, request, first_user) {
+        [] -> []
+        blocks -> [#("system", json.preprocessed_array(blocks))]
+      },
     ])
   let fields = case request.tools, hosted {
     [], [] -> fields
@@ -486,8 +484,10 @@ fn push(history: History, role: String, blocks: List(Json)) -> History {
   }
 }
 
-/// Premium models answer a headerless 429 unless the identity leads the
-/// system prompt, Console keys included; only subscriptions carry billing.
+/// Subscriptions carry the billing block and Claude Code identity; `sk-ant-api`
+/// keys keep the identity so Claude Code-scoped keys do not 429 on premium
+/// models, while `sk-ant-usr-` subscriber keys omit it so they are not
+/// rejected as interactive Claude Code sessions.
 fn system_blocks(
   auth: Auth,
   request: types.Request,
@@ -502,15 +502,31 @@ fn system_blocks(
     True -> cached_text_block
     False -> text_block(_, False)
   }
-  list.append(billing, case request.instructions, shared_split(request) {
-    Some(_), Some(#(shared, rest)) -> [
-      text_block(identity, False),
-      head(shared),
-      head(rest),
-    ]
-    Some(text), None -> [text_block(identity, False), head(text)]
-    None, _ -> [head(identity)]
-  })
+  case uses_claude_code_identity(auth) {
+    True ->
+      list.append(billing, case request.instructions, shared_split(request) {
+        Some(_), Some(#(shared, rest)) -> [
+          text_block(identity, False),
+          head(shared),
+          head(rest),
+        ]
+        Some(text), None -> [text_block(identity, False), head(text)]
+        None, _ -> [head(identity)]
+      })
+    False ->
+      case request.instructions, shared_split(request) {
+        Some(_), Some(#(shared, rest)) -> [head(shared), head(rest)]
+        Some(text), None -> [head(text)]
+        None, _ -> []
+      }
+  }
+}
+
+fn uses_claude_code_identity(auth: Auth) -> Bool {
+  case auth {
+    Subscription(..) -> True
+    ApiKey(key) -> !string.starts_with(key, "sk-ant-usr-")
+  }
 }
 
 /// The system prompt split after the start every session shares, when a
@@ -586,7 +602,10 @@ const tail_ttl_seconds = 3600
 /// prompt, and through the last input unless it is a replayed assistant turn,
 /// which carries no mark. Four, Anthropic's most. A request that asks for no
 /// cache write carries none.
-pub fn cache_marks(request: types.Request) -> List(types.CacheMark) {
+pub fn cache_marks(
+  auth: Auth,
+  request: types.Request,
+) -> List(types.CacheMark) {
   use <- bool.guard(!request.options.cache, [])
   let tools = case request.tools {
     [] -> []
@@ -595,6 +614,10 @@ pub fn cache_marks(request: types.Request) -> List(types.CacheMark) {
   let shared = case shared_split(request) {
     Some(_) -> [types.CacheMark(types.SharedSystemSpan, head_ttl_seconds)]
     None -> []
+  }
+  let system = case uses_claude_code_identity(auth), request.instructions {
+    False, None -> []
+    _, _ -> [types.CacheMark(types.SystemSpan, head_ttl_seconds)]
   }
   let tail = case list.last(request.input) {
     Ok(types.Replay(_)) | Error(Nil) -> []
@@ -605,12 +628,7 @@ pub fn cache_marks(request: types.Request) -> List(types.CacheMark) {
       ),
     ]
   }
-  list.flatten([
-    tools,
-    shared,
-    [types.CacheMark(types.SystemSpan, head_ttl_seconds)],
-    tail,
-  ])
+  list.flatten([tools, shared, system, tail])
 }
 
 fn head_cache() -> #(String, Json) {

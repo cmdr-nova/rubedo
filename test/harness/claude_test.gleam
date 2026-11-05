@@ -808,7 +808,11 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
     ),
   ]
   use request <- list.each(requests)
-  use auth <- list.each([subscription, wire.ApiKey("sk-ant-test")])
+  use auth <- list.each([
+    subscription,
+    wire.ApiKey("sk-ant-test"),
+    wire.ApiKey("sk-ant-usr-test"),
+  ])
   {
     let assert Ok(openai_api.Exchange(body: body, ..)) =
       wire.encode(no_files_home, auth, limited(request))
@@ -866,7 +870,7 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
         input,
       ])
     let declared =
-      wire.cache_marks(request)
+      wire.cache_marks(auth, request)
       |> list.map(fn(mark) { #(mark.through, mark.ttl_seconds) })
     assert declared == encoded
     assert { encoded == [] } == !request.options.cache
@@ -930,8 +934,8 @@ fn marker_decoder() -> decode.Decoder(option.Option(Int)) {
 }
 
 /// A Console key bills per token, so it drops the subscription's billing
-/// block, metadata and OAuth shape, but premium models answer a headerless 429
-/// unless the Claude Code identity still leads the system prompt.
+/// block, metadata and OAuth shape; `sk-ant-api` keys keep the Claude Code
+/// identity while `sk-ant-usr-` subscriber keys omit it.
 pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
   List(String),
   List(decode.DecodeError),
@@ -939,7 +943,7 @@ pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
   let request =
     types.Request(
       "claude-opus-5-5",
-      None,
+      Some("You are albedo."),
       [types.User("hi")],
       [],
       None,
@@ -963,7 +967,20 @@ pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
     )
   }
   let assert Ok(True) = absent("metadata")
-  let assert Ok(["You are Claude Code, Anthropic's official CLI for Claude."]) =
+  let assert Ok(usr_exchange) =
+    wire.encode(no_files_home, wire.ApiKey("sk-ant-usr-test"), limited(request))
+  let usr_text = sent(usr_exchange.body)
+  assert !string.contains(usr_text, "Claude Code")
+  let assert Ok(usr_value) = json.parse(usr_text, decode.dynamic)
+  let assert Ok(["You are albedo."]) =
+    decode.run(
+      usr_value,
+      decode.at(["system"], decode.list(decode.at(["text"], decode.string))),
+    )
+  let assert Ok([
+    "You are Claude Code, Anthropic's official CLI for Claude.",
+    "You are albedo.",
+  ]) =
     decode.run(
       value,
       decode.at(["system"], decode.list(decode.at(["text"], decode.string))),

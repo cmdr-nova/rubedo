@@ -177,7 +177,7 @@ fn resolve(
       }
     },
     fn() { Some(owner) },
-    wire.cache_marks,
+    wire.cache_marks(auth, _),
     types.anthropic_images,
     extension.NoCeiling,
   ))
