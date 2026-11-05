@@ -115,6 +115,21 @@ open('binary.dat', 'wb').write(b'\\0binary')
                 )
                 self.assertEqual(parent_trace["changes"], [])
 
+    def test_scratch_files_in_temporary_directories_stay_out_of_changes(self):
+        _, trace = self.run_cell(
+            """
+import os, tempfile
+scratch = tempfile.mkdtemp()
+open(os.path.join(scratch, 'scratch.txt'), 'w').write('noise\\n')
+checkout = tempfile.mkdtemp()
+os.mkdir(os.path.join(checkout, '.git'))
+open(os.path.join(checkout, 'kept.txt'), 'w').write('edit\\n')
+open('here.txt', 'w').write('work\\n')
+"""
+        )
+        changed = {change["path"].split("/")[-1] for change in trace["changes"]}
+        self.assertEqual(changed, {"kept.txt", "here.txt"})
+
     def assert_changes(self, trace):
         changes = {change["path"].split("/")[-1]: change for change in trace["changes"]}
         self.assertNotIn("temporary.txt", changes)

@@ -71,7 +71,11 @@ kernel's API, not module-level singletons.
 
 ## file-change traces
 
-Every session records bounded unified diffs. ACP sessions additionally retain whole-file
+Every session records bounded unified diffs of the files a cell writes, except scratch:
+a file in a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm`, `tempfile.gettempdir()`)
+that is outside the kernel's working directory and outside any git or jj checkout
+(`albedo_trace.scratch`) is left out, so a long turn's throwaway files neither bury its
+edits nor use up the 16 files a cell traces. ACP sessions additionally retain whole-file
 before/after text in `cell_traces` for editor diff rendering and replay: a small edit
 can store roughly twice the file size, up to 256 KiB of snapshot text per trace,
 until session deletion. Ordinary sessions do not produce or store these snapshots.

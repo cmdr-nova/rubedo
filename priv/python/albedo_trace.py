@@ -10,6 +10,7 @@ from typing import Protocol, TypeVar, cast
 import albedo_shell
 import contextlib
 import contextvars
+import functools
 from enum import Enum, auto
 import os
 import shlex
@@ -109,7 +110,7 @@ class Trace:
         self.before.pop(source, None)
 
     def writing(self, path: str) -> None:
-        if self.sealed or path in self.before:
+        if self.sealed or path in self.before or scratch(path):
             return
         if len(self.before) >= 16:
             self.truncated = True
@@ -245,6 +246,40 @@ class Trace:
             raise RuntimeError("trace must be sealed before release")
         self.before.clear()
         self.activities.clear()
+
+
+@functools.cache
+def _temporary() -> tuple[str, ...]:
+    # Where tempfile.gettempdir() looks, read without calling it: it opens a
+    # probe file under a lock, and that open would come back to this hook.
+    roots = {"/tmp", "/var/tmp", "/dev/shm"}
+    roots |= {
+        os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)
+    }
+    return tuple({os.path.realpath(root).rstrip(os.sep) or os.sep for root in roots})
+
+
+def scratch(path: str) -> bool:
+    """Whether a write is scratch rather than an edit: in a temporary directory,
+    outside the kernel's working directory and outside any git or jj checkout.
+    A long turn writes many such files, and diffing them only buries the edits."""
+    real = os.path.realpath(path)
+    root = next((root for root in _temporary() if real.startswith(root + os.sep)), None)
+    if root is None:
+        return False
+    try:
+        if real.startswith(os.path.realpath(os.getcwd()) + os.sep):
+            return False
+    except OSError:
+        pass
+    folder = os.path.dirname(real)
+    while folder.startswith(root + os.sep):
+        if os.path.exists(os.path.join(folder, ".git")) or os.path.exists(
+            os.path.join(folder, ".jj")
+        ):
+            return False
+        folder = os.path.dirname(folder)
+    return True
 
 
 def snapshot(path: str) -> str | SnapshotState:
