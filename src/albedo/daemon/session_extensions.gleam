@@ -2,6 +2,7 @@
 
 import albedo/daemon/bus
 import albedo/daemon/events as view
+import albedo/daemon/session_history
 import albedo/daemon/session_namespace
 import albedo/daemon/session_prompt
 import albedo/daemon/session_state
@@ -69,7 +70,12 @@ fn apply(
         }
         runtime_state.Applied(kernel, loaded_revision, runtime_warnings) -> {
           let state = case kernel {
-            Some(kernel) -> session_namespace.adopt(state, kernel)
+            Some(kernel) ->
+              session_namespace.adopt(
+                state,
+                kernel,
+                session_history.held(state.history),
+              )
             None -> state
           }
           let state =

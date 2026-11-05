@@ -1,6 +1,8 @@
 //// Persistence and user-visible lifecycle notices for a session's Python namespace.
 
+import albedo/daemon/conversation
 import albedo/daemon/events as view
+import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
@@ -8,7 +10,6 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/ssh
-import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
 import gleam/erlang/process
@@ -550,11 +551,12 @@ pub fn noted(
 pub fn adopt(
   state: session_state.State(message),
   kernel: runtime.Session,
+  held: conversation.Held,
 ) -> session_state.State(message) {
   // Watching and publishing are one step: a client that kept the old kernel's
   // job count must not wait for the next job to start to see it end.
   session_state.State(..state, released: None)
-  |> adopted_origin(kernel)
+  |> adopted_origin(kernel, held)
   |> watch_kernel
   |> announce_kernel
 }
@@ -562,13 +564,14 @@ pub fn adopt(
 fn adopted_origin(
   state: session_state.State(message),
   kernel: runtime.Session,
+  held: conversation.Held,
 ) -> session_state.State(message) {
   case runtime.origin(kernel) {
-    runtime_state.Resumed -> resumed(state, kernel)
+    runtime_state.Resumed -> resumed(state, kernel, held)
     runtime_state.Upgraded(carried) -> upgraded(state, kernel, carried)
     runtime_state.Kept -> session_state.State(..state, kernel: Some(kernel))
     runtime_state.Fresh(lost_jobs, unreachable, fallback) ->
-      revive(state, kernel, lost_jobs, unreachable)
+      revive(state, kernel, lost_jobs, unreachable, held)
       |> fallen_back(fallback)
   }
 }
@@ -674,13 +677,14 @@ fn resumed_text(running: Running) -> String {
 fn resumed(
   state: session_state.State(message),
   kernel: runtime.Session,
+  held: conversation.Held,
 ) -> session_state.State(message) {
   let running = still_running(state, kernel)
   // A session with history is told the kernel carried on even when nothing
   // runs, so it need not probe its variables; what still runs must not be
   // mistaken for what the restart killed.
-  let notice = case running, state.history {
-    Running([], []), None | Running([], []), Some([]) -> state.notice
+  let notice = case running, held.rows {
+    Running([], []), False -> state.notice
     _, _ -> Some(resumed_notice(running))
   }
   session_state.State(..state, kernel: Some(kernel), notice: notice)
@@ -801,7 +805,7 @@ pub fn upgrade(
   report: runtime.KernelUpgrade,
 ) -> session_state.State(message) {
   case report.session {
-    Some(kernel) -> adopt(state, kernel)
+    Some(kernel) -> adopt(state, kernel, session_history.held(state.history))
     None -> {
       let _ = option.map(state.kernel, forget)
       session_state.State(..state, kernel: None) |> announce_kernel
@@ -818,29 +822,18 @@ fn revive(
   kernel: runtime.Session,
   lost_jobs: List(#(String, String)),
   unreachable: Bool,
+  held: conversation.Held,
 ) -> session_state.State(message) {
   let cleared = case state.notice {
     Some(notice) ->
       notice == lost_notice || string.contains(notice, restarted_sentence)
     None -> False
   }
-  case cleared, state.history {
-    True, _ -> session_state.State(..state, kernel: Some(kernel))
-    _, None | _, Some([]) -> session_state.State(..state, kernel: Some(kernel))
-    // A lazy kernel's first boot comes after its turn is committed: a
-    // transcript without a tool result never had a namespace to lose.
-    False, Some(entries) ->
-      case list.any(entries, fn(entry) { is_tool_output(entry.input) }) {
-        False -> session_state.State(..state, kernel: Some(kernel))
-        True -> revive_saved(state, kernel, lost_jobs, unreachable)
-      }
-  }
-}
-
-fn is_tool_output(input: types.Input) -> Bool {
-  case input {
-    types.ToolOutput(..) -> True
-    _ -> False
+  // A lazy kernel's first boot comes after its turn is committed: a
+  // transcript without a tool result never had a namespace to lose.
+  case cleared || !held.tool_results {
+    True -> session_state.State(..state, kernel: Some(kernel))
+    False -> revive_saved(state, kernel, lost_jobs, unreachable)
   }
 }
 

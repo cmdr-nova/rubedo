@@ -123,23 +123,28 @@ fn step(scan: Scan, input: types.Input, index: Int) -> Scan {
 
 /// The calls in `inputs` that no following tool result has answered yet.
 pub fn unanswered(inputs: List(types.Input)) -> List(types.ToolCall) {
-  list.fold(inputs, [], fn(pending, input) {
-    case input {
-      types.Replay(_) ->
-        list.fold(message_content.calls(input), pending, fn(pending, call) {
-          [
-            call,
-            ..list.filter(pending, fn(open: types.ToolCall) {
-              open.id != call.id
-            })
-          ]
-        })
-      types.ToolOutput(id, _, _) ->
-        list.filter(pending, fn(open: types.ToolCall) { open.id != id })
-      _ -> pending
-    }
-  })
+  list.fold(inputs, [], still_open)
   |> list.reverse
+}
+
+/// `pending`, newest first, after the next chronological input: the calls it
+/// makes are open and the result it carries closes its call.
+pub fn still_open(
+  pending: List(types.ToolCall),
+  input: types.Input,
+) -> List(types.ToolCall) {
+  case input {
+    types.Replay(_) ->
+      list.fold(message_content.calls(input), pending, fn(pending, call) {
+        [
+          call,
+          ..list.filter(pending, fn(open: types.ToolCall) { open.id != call.id })
+        ]
+      })
+    types.ToolOutput(id, _, _) ->
+      list.filter(pending, fn(open: types.ToolCall) { open.id != id })
+    _ -> pending
+  }
 }
 
 /// The result a request carries for a call whose output nothing carries.

@@ -19,7 +19,6 @@ import albedo/daemon/history
 import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/mail
-import albedo/daemon/message_content
 import albedo/daemon/operations
 import albedo/daemon/requests
 import albedo/daemon/session_activity
@@ -3561,9 +3560,6 @@ fn prepare_submission(
     editor_ready(state)
     |> result.map_error(Rejected),
   )
-  use state <- result.try(
-    session_history.ensure_history(state) |> result.map_error(Rejected),
-  )
   use #(state, client) <- result.try(
     session_provider.configured_client(state) |> result.map_error(Rejected),
   )
@@ -3579,11 +3575,18 @@ fn prepare_submission(
 /// a crash interrupted, which only the kernel can recover.
 fn turn_ready(state: State) -> #(State, Bool) {
   let #(state, kernel) = session_namespace.ready(state)
-  let state = session_history.ensure_history(state) |> result.unwrap(state)
-  case session_history.needs_kernel(state.history) {
-    True -> #(state, kernel != None)
-    False -> #(state, session_state.composition(state) != None)
+  case kernel, session_state.composition(state) {
+    Some(_), Some(_) -> #(state, True)
+    kernel, composition ->
+      case owes_results(state) {
+        True -> #(state, kernel != None)
+        False -> #(state, composition != None)
+      }
   }
+}
+
+fn owes_results(state: State) -> Bool {
+  session_history.unanswered(state) != []
 }
 
 /// `kernel_or_park` for a turn: the state when it can start now, else `work`
@@ -3596,10 +3599,7 @@ fn turn_or_park(state: State, work: Message) -> Result(State, State) {
       case turn_ready(state) {
         #(state, True) -> Ok(state)
         #(state, False) ->
-          case
-            option.is_none(state.booting)
-            && !session_history.needs_kernel(state.history)
-          {
+          case option.is_none(state.booting) && !owes_results(state) {
             True -> Error(request_composition(state, work))
             False -> Error(park(state, work))
           }
@@ -3879,11 +3879,12 @@ fn request_kernel(state: State) -> Nil {
 /// parked work. Queued letters are not lost: they stay undelivered, and the
 /// dispatcher offers them again.
 /// Adopting revives saved variables only for a session with history, so the
-/// history is loaded first, as the old synchronous open did.
+/// transcript is asked what it holds first.
 fn adopt(state: State, kernel: runtime.Session) -> State {
-  session_history.ensure_history(state)
-  |> result.unwrap(state)
-  |> session_namespace.adopt(kernel)
+  let held =
+    conversation.held(runtime.ledger(state.host), state.info.id)
+    |> result.unwrap(conversation.Held(False, False))
+  session_namespace.adopt(state, kernel, held)
   |> session_prompt.reconcile_prompt
 }
 
@@ -4090,18 +4091,11 @@ fn answered(state: State, posted: List(Result(mail.Letter, String))) -> State {
 
 /// The newest assistant text in this session's transcript.
 fn last_words(state: State) -> #(State, Option(String)) {
-  case session_history.ensure_history(state) {
-    Error(_) -> #(state, None)
-    Ok(state) -> #(
-      state,
-      option.unwrap(state.history, [])
-        |> list.find_map(fn(entry) {
-          message_content.visible_assistant_text(entry.input)
-          |> option.to_result(Nil)
-        })
-        |> option.from_result,
-    )
-  }
+  #(
+    state,
+    conversation.last_assistant_text(runtime.ledger(state.host), state.info.id)
+      |> result.unwrap(None),
+  )
 }
 
 /// Whether this session's durable family member has been closed.
@@ -4355,6 +4349,7 @@ fn compact(
       Some(strategy) -> Ok(strategy)
       None -> Error("no compaction strategy is enabled")
     })
+    use state <- result.try(session_history.ensure_history(state))
     use history <- result.try(projected_inputs(state))
     use _ <- result.try(case history {
       [] -> Error("no conversation history to compact")
@@ -4388,7 +4383,7 @@ fn compact(
         state,
         kernel,
         client,
-        history,
+        session_run.Given(history),
         turn.Compaction(
           reply,
           turn.CompactionReport(..report, effective_strategy: Some(strategy)),
@@ -4499,7 +4494,7 @@ fn prepare_turn_pipeline(
     Some(held) ->
       session_history.recover_pending(
         state.host,
-        state.history,
+        session_history.unanswered(state),
         held,
         client.images,
       )
@@ -4514,10 +4509,6 @@ fn prepare_turn_pipeline(
       session_submission.inputs(submissions),
     )
     |> with_notice(state.notice)
-  use history <- result.try(
-    projected_inputs(session_history.remember(state, accepted, 0))
-    |> result.map_error(fn(err) { #(state, Rejected(err)) }),
-  )
   let run_id = mail.new_id()
   let #(ledger, session, provider, cwd) = #(
     runtime.ledger(state.host),
@@ -4564,7 +4555,6 @@ fn prepare_turn_pipeline(
     Opening(
       kernel,
       client,
-      history,
       run_id,
       submissions,
       accepted,
@@ -4579,7 +4569,6 @@ type Opening {
   Opening(
     kernel: runtime.Prepared,
     client: extension.Upstream,
-    history: List(types.Input),
     run_id: String,
     submissions: List(Submission),
     accepted: List(types.Input),
@@ -4590,9 +4579,15 @@ type Opening {
 /// Starts the turn's worker and queues the commit of its inputs; the worker
 /// waits for that commit, so the session goes on answering meanwhile.
 fn start_turn(state: State, opening: Opening) -> State {
-  let Opening(kernel, client, history, run_id, submissions, accepted, commit) =
-    opening
-  start_worker(state, kernel, client, history, turn.Turn(None, False), run_id)
+  let Opening(kernel, client, run_id, submissions, accepted, commit) = opening
+  start_worker(
+    state,
+    kernel,
+    client,
+    session_run.ThroughOpening,
+    turn.Turn(None, False),
+    run_id,
+  )
   |> session_state.write_then(commit, fn(state, committed) {
     opened(state, run_id, submissions, accepted, committed)
   })
@@ -4610,7 +4605,7 @@ fn opened(
   case committed, turn.owner(state.activity, run_id) {
     Ok(#(timestamp, boundary)), run -> {
       case run {
-        Some(run) -> turn.open(run)
+        Some(run) -> turn.open(run, boundary.upper)
         None -> Nil
       }
       session_state.State(..state, notice: None)
@@ -5046,7 +5041,7 @@ fn start_summary(
           stirred(state),
           kernel,
           client,
-          inputs,
+          session_run.Given(inputs),
           turn.Summary(instructions, last, out),
           mail.new_id(),
           run_messages(),
@@ -5346,7 +5341,7 @@ fn start_worker(
   state: State,
   kernel: runtime.Prepared,
   client: extension.Upstream,
-  model_history: List(types.Input),
+  history: session_run.History,
   work: turn.Work,
   run_id: String,
 ) -> State {
@@ -5356,7 +5351,7 @@ fn start_worker(
     state,
     kernel,
     client,
-    model_history,
+    history,
     work,
     run_id,
     run_messages(),

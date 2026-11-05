@@ -9,6 +9,7 @@ import albedo/daemon/mail
 import albedo/harness/compaction
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
@@ -159,26 +160,34 @@ pub fn select_stop(
   )
 }
 
-/// Lets a turn's worker begin: the inputs it answers are committed.
-pub fn open(run: Run) -> Nil {
-  open_run(run.pid)
+/// Lets a turn's worker begin: the inputs it answers are committed, and
+/// `upper` is the transcript's newest seq right after that commit.
+pub fn open(run: Run, upper: Int) -> Nil {
+  open_run(run.pid, upper)
 }
 
 @external(erlang, "albedo_session", "open_run")
-fn open_run(worker: process.Pid) -> Nil
+fn open_run(worker: process.Pid, upper: Int) -> Nil
 
-/// Whether the session opened this worker's turn; False once its latch went up
-/// first.
-pub fn await_open(stop: Latch) -> Bool {
-  process.new_selector()
-  |> process.select_record(
-    tag: atom.create("albedo_run_open"),
-    fields: 0,
-    mapping: fn(_) { True },
-  )
-  |> select_stop(False)
-  |> process.selector_receive_forever
-  && !raised(stop)
+/// The boundary the session opened this worker's turn at; None once its latch
+/// went up first.
+pub fn await_open(stop: Latch) -> Option(Int) {
+  let opened =
+    process.new_selector()
+    |> process.select_record(
+      tag: atom.create("albedo_run_open"),
+      fields: 1,
+      mapping: fn(message) {
+        decode.run(message, decode.at([1], decode.int))
+        |> option.from_result
+      },
+    )
+    |> select_stop(None)
+    |> process.selector_receive_forever
+  case raised(stop) {
+    True -> None
+    False -> opened
+  }
 }
 
 pub type Activity {

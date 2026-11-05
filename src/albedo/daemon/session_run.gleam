@@ -5,6 +5,7 @@ import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/requests
+import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/store
@@ -509,11 +510,20 @@ fn delivery_client(
   })
 }
 
+/// What a run's worker sends the model as history.
+pub type History {
+  /// Inputs the session projected before starting it.
+  Given(List(types.Input))
+  /// The transcript through the turn's opening commit, which the worker reads
+  /// and projects itself once the session opens the turn.
+  ThroughOpening
+}
+
 pub fn start(
   state: session_state.State(message),
   prepared: runtime.Prepared,
   client: extension.Upstream,
-  model_history: List(types.Input),
+  history: History,
   work: turn.Work,
   run_id: String,
   messages: Messages(message),
@@ -530,6 +540,15 @@ pub fn start(
     _ -> client
   }
   let client = stoppable(client, owner, stop)
+  let #(session, provider, protocol) = #(
+    state.info.id,
+    state.info.provider,
+    state.info.protocol,
+  )
+  let given = case history {
+    Given(inputs) -> inputs
+    ThroughOpening -> []
+  }
   // The worker's closures must capture these fields, never `state`: a spawn
   // copies everything its closure references, and the session state carries
   // the loaded transcript.
@@ -603,12 +622,22 @@ pub fn start(
       process.send(
         owner,
         messages.finished(run_id, case work {
-          turn.Compaction(..) -> loop.compact(worker, model_history)
-          // The session opens the turn once its inputs are committed.
+          turn.Compaction(..) -> loop.compact(worker, given)
+          // The session opens the turn once its inputs are committed; the
+          // history read then is at least that commit's.
           turn.Turn(..) ->
-            case turn.await_open(stop) {
-              True -> loop.run(worker, run_id, model_history, 0)
-              False -> Error("cancelled before the turn began")
+            case turn.await_open(stop), history {
+              Some(_), Given(inputs) -> loop.run(worker, run_id, inputs, 0)
+              Some(upper), ThroughOpening ->
+                session_history.opening_inputs(
+                  ledger,
+                  session,
+                  provider,
+                  protocol,
+                  upper,
+                )
+                |> result.try(loop.run(worker, run_id, _, 0))
+              None, _ -> Error("cancelled before the turn began")
             }
           // A background call never starts here; start_background owns it.
           turn.Background(_) ->
@@ -618,7 +647,7 @@ pub fn start(
           turn.Summary(instructions, last, reply) -> {
             process.send(
               reply,
-              loop.summarize_branch(worker, model_history, instructions)
+              loop.summarize_branch(worker, given, instructions)
                 |> result.map(fn(text) { #(text, last) }),
             )
             Ok(Nil)
@@ -627,7 +656,7 @@ pub fn start(
       )
     })
   let run = turn.new_run(run_id, pid, process.monitor(pid), stop, work)
-  // The worker holds the projected history it runs on; the session's copy is
+  // The worker holds or reads the history it runs on; the session's copy is
   // released until the next load, since every commit is durable first.
   process.send(owner, messages.collect)
   session_state.State(

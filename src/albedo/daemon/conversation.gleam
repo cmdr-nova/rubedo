@@ -1442,6 +1442,152 @@ pub fn load_entries(
   |> result.map(fn(rows) { list.map(rows, fn(row) { row.entry }) })
 }
 
+/// The entries through seq `upper`, which must be the session's newest row
+/// when it was committed: an error when the read ends anywhere else.
+pub fn load_entries_through(
+  store: store.Store,
+  id: String,
+  upper: Int,
+) -> Result(List(transcript.Entry), String) {
+  use rows <- result.try(load_source_pages(store, id, -1, upper, []))
+  let last = list.last(rows) |> result.map(fn(row) { row.source.seq })
+  case upper, last {
+    0, Error(_) -> Ok(list.map(rows, fn(row) { row.entry }))
+    _, Ok(last) if last == upper -> Ok(list.map(rows, fn(row) { row.entry }))
+    _, _ -> Error("the transcript read ended before its committed boundary")
+  }
+}
+
+/// The calls no tool result answers, oldest first: the ones a crash cut off.
+pub fn unanswered_tool_calls(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(types.ToolCall), String) {
+  scan_items(ledger, session, False, [], fn(pending, input) {
+    Continue(tool_results.still_open(pending, input))
+  })
+  |> result.map(list.reverse)
+}
+
+/// The newest assistant text a person was shown.
+pub fn last_assistant_text(
+  ledger: store.Store,
+  session: String,
+) -> Result(Option(String), String) {
+  scan_items(ledger, session, True, None, fn(_, input) {
+    case events.visible_assistant_text(input) {
+      Some(text) -> Stop(Some(text))
+      None -> Continue(None)
+    }
+  })
+}
+
+/// What a kernel adopting this session needs to know about its transcript.
+pub type Held {
+  Held(rows: Bool, tool_results: Bool)
+}
+
+pub fn held(ledger: store.Store, session: String) -> Result(Held, String) {
+  use boundary <- result.try(snapshot(ledger, session))
+  use <- bool.guard(boundary.upper == 0, Ok(Held(False, False)))
+  scan_items(ledger, session, False, False, fn(_, input) {
+    case input {
+      types.ToolOutput(..) -> Stop(True)
+      _ -> Continue(False)
+    }
+  })
+  |> result.map(Held(True, _))
+}
+
+/// Rows per page of `scan_items`.
+const scan_page_rows = 64
+
+/// Folds the session's provider items and tool results, the rows of class
+/// `other`, oldest or newest first. Each page is decoded on its reader and
+/// only `acc` comes back, so the caller never holds the transcript. Images are
+/// not read; rows that do not decode are skipped.
+fn scan_items(
+  ledger: store.Store,
+  session: String,
+  newest_first: Bool,
+  acc: a,
+  step: fn(a, types.Input) -> FoldStep(a),
+) -> Result(a, String) {
+  let position = case newest_first {
+    True -> 9_223_372_036_854_775_807
+    False -> -1
+  }
+  scan_pages(ledger, session, newest_first, position, acc, step)
+}
+
+fn scan_pages(
+  ledger: store.Store,
+  session: String,
+  newest_first: Bool,
+  position: Int,
+  acc: a,
+  step: fn(a, types.Input) -> FoldStep(a),
+) -> Result(a, String) {
+  let #(bound, order) = case newest_first {
+    True -> #("seq<?", "DESC")
+    False -> #("seq>?", "")
+  }
+  let page =
+    store.snapshot(ledger, fn(db) {
+      use rows <- result.map(
+        store.rows(
+          db,
+          "SELECT seq,payload FROM transcript WHERE session=? AND "
+            <> bound
+            <> " AND (row_class IS NULL OR row_class='other') ORDER BY seq "
+            <> order
+            <> " LIMIT ?",
+          [
+            sqlight.text(session),
+            sqlight.int(position),
+            sqlight.int(scan_page_rows),
+          ],
+          {
+            use seq <- decode.field(0, decode.int)
+            use payload <- decode.field(1, decode.bit_array)
+            decode.success(#(seq, payload))
+          },
+        ),
+      )
+      #(
+        scan_rows(rows, acc, step),
+        list.last(rows),
+        list.length(rows) == scan_page_rows,
+      )
+    })
+  case page {
+    Error(error) -> Error(error)
+    Ok(#(Stop(acc), _, _)) -> Ok(acc)
+    Ok(#(Continue(acc), Ok(#(last, _)), True)) ->
+      scan_pages(ledger, session, newest_first, last, acc, step)
+    Ok(#(Continue(acc), _, _)) -> Ok(acc)
+  }
+}
+
+fn scan_rows(
+  rows: List(#(Int, BitArray)),
+  acc: a,
+  step: fn(a, types.Input) -> FoldStep(a),
+) -> FoldStep(a) {
+  case rows {
+    [] -> Continue(acc)
+    [#(_, payload), ..rest] ->
+      case unpack(payload, unread) {
+        Error(_) -> scan_rows(rest, acc, step)
+        Ok(input) ->
+          case step(acc, input) {
+            Continue(acc) -> scan_rows(rest, acc, step)
+            stop -> stop
+          }
+      }
+  }
+}
+
 /// Captured append boundary shared by metadata and range reads.
 pub type Snapshot {
   Snapshot(session: String, upper: Int, continuation_upper: Int)
@@ -1741,11 +1887,12 @@ pub fn load_sources(
 type LoadedRow =
   #(transcript.SourcedEntry, Result(transcript.ImageFit, Nil))
 
-/// Rows per store round trip. A transcript is read a page at a time so the
-/// raw rows and their decoded entries are only ever live for one page, not
-/// the whole transcript at once.
+/// Rows per store round trip. A transcript is read a page at a time so a
+/// reader only ever holds one page of raw rows.
 const load_page_rows = 128
 
+/// The reader sends the stored rows, whose payloads cross processes as
+/// shared binaries; they are decoded here, in the process that asked.
 fn load_source_pages(
   store: store.Store,
   id: String,
@@ -1755,8 +1902,7 @@ fn load_source_pages(
 ) -> Result(List(transcript.SourcedEntry), String) {
   let page =
     store.snapshot(store, fn(db) {
-      let read = fn(hash) { images.read(db, hash) }
-      use rows <- result.try(store.rows(
+      store.rows(
         db,
         "SELECT seq,payload,timestamp,provider,thought_ms,phase FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
         [
@@ -1766,15 +1912,19 @@ fn load_source_pages(
           sqlight.int(load_page_rows),
         ],
         source_row(),
-      ))
-      use entries <- result.try(
-        list.try_map(rows, fn(row) {
-          sourced_entry(id, row, read)
-          |> result.map(fn(entry) { #(entry, unpack_fit(row.1, read)) })
-        }),
       )
-      Ok(#(entries, list.last(rows) |> result.map(fn(row) { row.0 })))
     })
+  let read = images.reader(store)
+  let page = {
+    use rows <- result.try(page)
+    use entries <- result.try(
+      list.try_map(rows, fn(row) {
+        sourced_entry(id, row, read)
+        |> result.map(fn(entry) { #(entry, unpack_fit(row.1, read)) })
+      }),
+    )
+    Ok(#(entries, list.last(rows) |> result.map(fn(row) { row.0 })))
+  }
   // New rows may land between pages; the captured upper bound keeps one view.
   case page {
     Error(error) -> Error(error)

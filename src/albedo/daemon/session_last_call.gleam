@@ -91,7 +91,8 @@ fn rebuild(
   case last {
     None -> Ok(#(state, None))
     Some(#(turn, pings)) -> {
-      use state <- result.try(session_history.ensure_history(state))
+      // Read for this rebuild only; the session keeps no copy.
+      use loaded <- result.try(session_history.ensure_history(state))
       use #(state, upstream) <- result.try(session_provider.configured_client(
         state,
       ))
@@ -103,7 +104,7 @@ fn rebuild(
           && turn.profile == state.info.provider
           && turn.provider == through
         -> {
-          use carried <- result.try(before(state.history, seq))
+          use carried <- result.try(before(loaded.history, seq))
           use inputs <- result.try(session_history.projected_for(
             Some(carried),
             state.info.provider,

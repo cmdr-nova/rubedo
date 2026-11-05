@@ -260,9 +260,12 @@ pub fn pin_changed_prompt(
     Some(#(old_instructions, old_context)), Some(#(instructions, context))
       if old_instructions != instructions || old_context != context
     -> {
-      use state <- result.try(session_history.ensure_history(state))
-      case state.history {
-        Some([_, ..]) -> {
+      use boundary <- result.try(conversation.snapshot(
+        runtime.ledger(state.host),
+        state.info.id,
+      ))
+      case boundary.upper > 0 {
+        True -> {
           let #(pinned, head) = case state.pin {
             loop.Pinned(prompt, head) -> #(prompt, head)
             loop.Unpinned -> #(
@@ -296,7 +299,7 @@ pub fn pin_changed_prompt(
             "; the cached system prompt remains until compaction",
           ))
         }
-        _ -> Ok(#(state, ""))
+        False -> Ok(#(state, ""))
       }
     }
     _, _ -> Ok(#(state, ""))

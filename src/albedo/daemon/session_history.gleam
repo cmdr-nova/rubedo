@@ -8,6 +8,7 @@ import albedo/daemon/image_fit
 import albedo/daemon/message_content
 import albedo/daemon/projection
 import albedo/daemon/session_state
+import albedo/daemon/store
 import albedo/daemon/tool_results
 import albedo/daemon/transcript
 import albedo/harness/runtime
@@ -17,10 +18,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-
-fn raw_inputs(entries: List(transcript.Entry)) -> List(types.Input) {
-  list.map(entries, fn(entry) { entry.input })
-}
 
 pub fn projected_for(
   history: Option(List(transcript.Entry)),
@@ -92,28 +89,37 @@ pub fn rename_profiles(
   )
 }
 
-/// Whether the transcript ends with calls no result answers, which only the
-/// kernel that ran them can recover.
-pub fn needs_kernel(history: Option(List(transcript.Entry))) -> Bool {
-  case history {
-    Some(history) ->
-      tool_results.unanswered(history |> list.reverse |> raw_inputs) != []
-    None -> False
-  }
+/// The calls no result answers, which only the kernel that ran them can
+/// recover. A transcript that cannot be read owes none.
+pub fn unanswered(state: session_state.State(message)) -> List(types.ToolCall) {
+  conversation.unanswered_tool_calls(runtime.ledger(state.host), state.info.id)
+  |> result.unwrap([])
 }
 
 pub fn recover_pending(
   host: runtime.Runtime,
-  history: Option(List(transcript.Entry)),
+  calls: List(types.ToolCall),
   kernel: runtime.Session,
   images: types.ImageLimits,
 ) -> List(#(types.Input, Bool)) {
-  let inputs = case history {
-    Some(history) -> history |> list.reverse |> raw_inputs
-    None -> []
+  list.map(calls, runtime.recover(host, kernel, _, images))
+}
+
+/// What a kernel adopting the session learns of a transcript it holds.
+pub fn held(history: Option(List(transcript.Entry))) -> conversation.Held {
+  case history {
+    None | Some([]) -> conversation.Held(False, False)
+    Some(entries) ->
+      conversation.Held(
+        True,
+        list.any(entries, fn(entry) {
+          case entry.input {
+            types.ToolOutput(..) -> True
+            _ -> False
+          }
+        }),
+      )
   }
-  tool_results.unanswered(inputs)
-  |> list.map(runtime.recover(host, kernel, _, images))
 }
 
 pub fn ensure_history(
@@ -124,26 +130,49 @@ pub fn ensure_history(
     None -> {
       let ledger = runtime.ledger(state.host)
       use entries <- result.try(conversation.load_entries(ledger, state.info.id))
-      use renames <- result.try(conversation.profile_renames(
-        ledger,
-        state.info.id,
-      ))
       // Transcripts saved before results were kept beside their calls.
       let #(entries, moves) = tool_results.settle_entries(entries)
       use _ <- result.try(conversation.move_rows(ledger, state.info.id, moves))
-      Ok(
-        session_state.State(
-          ..state,
-          history: Some(
-            entries
-            |> follow_renames(renames)
-            |> tag_unknown_provider(state.info.provider)
-            |> list.reverse,
-          ),
-        ),
-      )
+      use history <- result.try(attributed(
+        ledger,
+        state.info.id,
+        state.info.provider,
+        entries,
+      ))
+      Ok(session_state.State(..state, history: Some(history)))
     }
   }
+}
+
+/// The model inputs of the transcript through `upper`, the boundary a turn's
+/// opening commit left, for a worker to send. It reads the rows itself and
+/// projects them once; it writes nothing, so settled results stay in memory.
+pub fn opening_inputs(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+) -> Result(List(types.Input), String) {
+  conversation.load_entries_through(ledger, session, upper)
+  |> result.map(fn(entries) { tool_results.settle_entries(entries).0 })
+  |> result.try(attributed(ledger, session, provider, _))
+  |> result.try(projection.for_model(_, provider, protocol))
+  |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
+}
+
+/// Chronological `entries` newest first, each under the profile that owns it.
+fn attributed(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  entries: List(transcript.Entry),
+) -> Result(List(transcript.Entry), String) {
+  use renames <- result.map(conversation.profile_renames(ledger, session))
+  entries
+  |> follow_renames(renames)
+  |> tag_unknown_provider(provider)
+  |> list.reverse
 }
 
 pub fn remember(

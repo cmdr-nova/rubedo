@@ -1,5 +1,5 @@
 -module(albedo_session).
--export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0, wake_run/1, open_run/1]).
+-export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0, wake_run/1, open_run/2]).
 kill(Pid) -> exit(Pid,kill), nil.
 %% Monotonic: idle time must not move when the wall clock does.
 %% The saved job book (`.jobs.json`, robot-docs/kernel.md) goes with its state.
@@ -48,6 +48,6 @@ wake_run(Pid) ->
     nil.
 
 %% Lets a turn's worker past its start once the turn's inputs are committed.
-open_run(Pid) ->
-    Pid ! {albedo_run_open},
+open_run(Pid, Upper) ->
+    Pid ! {albedo_run_open, Upper},
     nil.
