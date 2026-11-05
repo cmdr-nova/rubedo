@@ -162,6 +162,7 @@ export function startPopup(board: Board, { board: from, id, pane }: NonNullable<
       const saved = JSON.parse(event.newValue);
       if (['system', 'light', 'dark'].includes(saved.theme)) prefs.theme = saved.theme;
       prefs.compactBars = saved.compactBars === true;
+      prefs.closeNotes = saved.closeNotes === true;
       prefs.dots = saved.dots !== false;
       prefs.palettes = { light: readPalette(saved.palettes?.light, 'light'), dark: readPalette(saved.palettes?.dark, 'dark') };
       if (saved.fonts) prefs.fonts = saved.fonts;

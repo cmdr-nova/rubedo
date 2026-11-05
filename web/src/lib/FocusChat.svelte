@@ -170,7 +170,7 @@
 
   <div class="body" bind:this={body} style:--share={share}>
     {#if panel}
-      <aside class="desk" class:hidden={!shown} aria-label="desk">
+      <aside class="desk" class:hidden={!shown} class:slim={prefs.compactBars} aria-label="desk">
         <div class="tabs" role="tablist" aria-label="on the desk">
           {#each tabs as tab (keyOf(tab))}
             {@const key = keyOf(tab)}
@@ -454,6 +454,21 @@
   .drop:hover {
     color: var(--text);
     background: var(--hover);
+  }
+  .slim .tabs {
+    padding: 2px 4px 0;
+  }
+  .slim .tab {
+    border-radius: 7px 7px 0 0;
+  }
+  .slim .tab > button[role='tab'] {
+    height: 22px;
+    padding: 0 3px 0 9px;
+  }
+  .slim .drop {
+    width: 18px;
+    height: 18px;
+    margin-right: 3px;
   }
   .view {
     position: relative;

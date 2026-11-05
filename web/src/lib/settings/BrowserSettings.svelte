@@ -308,9 +308,16 @@
     <label class="toggle">
       <span>
         <span class="label">compact title bars</span>
-        <span class="note">windows get a thin bar with just the title. a chat's model, artifacts, jobs and the rest move under its composer.</span>
+        <span class="note">windows and tabs get a thin bar. a chat's model, artifacts, jobs and the rest move under its composer.</span>
       </span>
       <input type="checkbox" role="switch" aria-label="compact title bars" bind:checked={prefs.compactBars} />
+    </label>
+    <label class="toggle">
+      <span>
+        <span class="label">close notes on send</span>
+        <span class="note">sent notes close right away instead of staying on the canvas until dismissed.</span>
+      </span>
+      <input type="checkbox" role="switch" aria-label="close notes on send" bind:checked={prefs.closeNotes} />
     </label>
     <label class="toggle">
       <span>

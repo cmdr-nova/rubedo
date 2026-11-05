@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Board } from '../board.svelte';
+  import { prefs } from '../prefs.svelte';
   import NameField from './NameField.svelte';
   import TileView from './TileView.svelte';
   import { tileTitle } from './title';
@@ -36,7 +37,7 @@
   });
 </script>
 
-<div class="tabs" data-tile={tabs.id}>
+<div class="tabs" class:slim={prefs.compactBars} data-tile={tabs.id}>
   <div class="strip" role="tablist" aria-label="tabs" bind:this={strip} {@attach sideways}>
     {#each tabs.children as child (child.id)}
       {@const name = tileTitle(child, board.windows)}
@@ -164,6 +165,23 @@
   .drop:hover {
     color: var(--text);
     background: var(--hover);
+  }
+  /* As tall as a compact title bar (nodes/WindowFrame.svelte) and section header (tiles/SectionHead.svelte). */
+  .slim .strip {
+    padding: 2px 4px 0;
+  }
+  .slim .tab {
+    min-width: 88px;
+    border-radius: 7px 7px 0 0;
+  }
+  .slim .tab > button[role='tab'] {
+    height: 22px;
+    padding: 0 3px 0 9px;
+  }
+  .slim .drop {
+    width: 18px;
+    height: 18px;
+    margin-right: 3px;
   }
   /* The shown window joins its tab: square where they meet, and no shadow of its own inside the sheet. */
   .view {

@@ -55,7 +55,7 @@
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
-  import { compose, drafts } from '../notes';
+  import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
   import type { Attached } from './attachments';
   import { stamp } from '../format';
@@ -461,7 +461,7 @@
     const board = boards.board;
     if (!board || !going.length) return void transcript.send(text, images);
     transcript.send(compose(board, going, text), images);
-    for (const note of going) board.updateNote(note.id, { sent: true });
+    finishNotes(board, going);
   }
 
   // Slash commands: skills and command inputs join the transcript like a

@@ -3,6 +3,7 @@ import { artifacts } from './artifacts.svelte';
 import { sessions } from './sessions.svelte';
 import type { Board, NoteWindow } from './board.svelte';
 import { place } from './format';
+import { prefs } from './prefs.svelte';
 import { tidy } from './quote';
 
 // Sending notes: each says what it was tied to, then what was written. Notes
@@ -83,6 +84,14 @@ export function compose(board: Board, notes: NoteWindow[], lead = ''): string {
   return [lead.trim(), ...notes.map((note) => part(board, note))].filter(Boolean).join('\n\n');
 }
 
+/** Marks sent notes as sent, or closes them when `prefs.closeNotes` is on. */
+export function finishNotes(board: Board, notes: NoteWindow[]): void {
+  for (const note of notes) {
+    if (prefs.closeNotes) board.remove(note.id);
+    else board.updateNote(note.id, { sent: true, alone: false });
+  }
+}
+
 /** Sends notes, one message per session, with an optional opening line; marks them sent. */
 export async function sendNotes(board: Board, notes: NoteWindow[], lead = ''): Promise<void> {
   const bySession = new Map<string, NoteWindow[]>();
@@ -92,7 +101,7 @@ export async function sendNotes(board: Board, notes: NoteWindow[], lead = ''): P
   }
   for (const [session, group] of bySession) {
     await sendMessage(session, uuidv7(), compose(board, group, lead));
-    for (const note of group) board.updateNote(note.id, { sent: true, alone: false });
+    finishNotes(board, group);
   }
 }
 
