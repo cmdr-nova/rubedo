@@ -51,7 +51,7 @@
   import { busy } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { popped } from '../board.svelte';
-  import { ApiError, copyText, getShellCommand, interruptSession, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
+  import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
@@ -81,7 +81,10 @@
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
-  import { catalogue, invoke, type Command } from '../commands';
+  import { catalogue, cdCommand, invoke, type Command } from '../commands';
+  import { cdTarget, splitHost } from '../folderQuery';
+  import { CdQuestion } from './cd.svelte';
+  import CdDialog from './CdDialog.svelte';
   import type { Panel } from './panel';
 
   // On the canvas a chat is a window, whose reviews, artifacts and notes open
@@ -469,6 +472,7 @@
   let commands = $state<Command[]>([]);
   let answer = $state<{ name: string; text: string; failed: boolean } | null>(null);
   let refreshCommands = $state<() => void>(() => {});
+  const offered = $derived([...commands, cdCommand]);
   $effect(() => {
     const id = sessionId;
     const controller = new AbortController();
@@ -519,6 +523,7 @@
 
   async function command(chosen: Command, rest: string) {
     answer = null;
+    if (chosen === cdCommand) return cd(rest);
     try {
       const outcome = await invoke(sessionId, chosen, rest, uuidv7());
       if (outcome) answer = { name: chosen.slash_name, text: chosen.delivery === 'mutation' ? 'done' : describe(outcome.result), failed: false };
@@ -528,6 +533,66 @@
       answer = { name: chosen.slash_name, text: String((error as Error).message ?? error), failed: true };
     }
   }
+
+  // /cd as the terminal runs it: a folder here moves the session at once; one
+  // on another host asks whether the whole agent moves to that host's daemon.
+  let question = $state<CdQuestion | null>(null);
+
+  async function cd(typed: string) {
+    if (!session) return;
+    if (!typed) {
+      answer = { name: '/cd', text: 'type a folder: /cd path, or /cd host:/path', failed: false };
+      return;
+    }
+    const target = cdTarget(session.workspace, typed);
+    if (splitHost(target)[0]) {
+      question?.close();
+      question = new CdQuestion(sessionId, target);
+      return;
+    }
+    await moveTo(target);
+  }
+
+  /** Moves the session to another folder on this daemon, its kernel where that folder is; a ~ folder is named by the daemon first. */
+  async function moveTo(target: string) {
+    try {
+      const [host, path] = splitHost(target);
+      await moveWorkspace(sessionId, host || path.startsWith('/') ? target : (await browse(target)).directory);
+      sessions.refresh();
+    } catch (error) {
+      answer = { name: '/cd', text: String((error as Error).message ?? error), failed: true };
+    }
+  }
+
+  function closeQuestion() {
+    question?.close();
+    question = null;
+  }
+
+  /** No: the kernel alone goes to the folder's host, as /cd always did. */
+  function answerNo() {
+    const target = question!.target;
+    closeQuestion();
+    void moveTo(target);
+  }
+
+  onMount(() => () => question?.close());
+
+  // The list learns the session moved as soon as the move does.
+  $effect(() => {
+    if (question?.phase === 'moved') sessions.refresh();
+  });
+
+  // A moved session's daemon home there, read from its move once.
+  let movedHome = $state<string | null>(null);
+  $effect(() => {
+    const transfer = session?.moved?.transfer_id;
+    movedHome = null;
+    if (!transfer) return;
+    const controller = new AbortController();
+    readMove(transfer, controller.signal).then((move) => (movedHome = move.target_home)).catch(() => {});
+    return () => controller.abort();
+  });
 
   /** A command's answer as text: its message when it has one, else the JSON. */
   function describe(result: unknown): string {
@@ -749,7 +814,19 @@
         </section>
       {/if}
     {/if}
-    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} {commands} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    {#if session?.moved}
+      {@const moved = session.moved}
+      <section class="moved" aria-label="moved session">
+        <p><span class="arrow" aria-hidden="true">↗</span> moved to {moved.host} · <span class="where">{moved.workspace}</span></p>
+        <p class="faint">open it there: <code>albedo web</code> on {moved.host}{movedHome ? ` (albedo home ${movedHome})` : ''}</p>
+      </section>
+    {:else if question?.hidden}
+      <section class="moving" role="status">
+        <span>moving to {question.host} · {question.progress}</span>
+        <button onclick={() => question && (question.hidden = false)}>show</button>
+      </section>
+    {/if}
+    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} commands={offered} locked={session?.moved ? `this session moved to ${session.moved.host}; new messages go to it there` : ''} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
   {#if inline && shown}
     {@const open = shown}
@@ -770,6 +847,10 @@
     </section>
   {/if}
 </div>
+
+{#if question}
+  <CdDialog {question} onclose={closeQuestion} onno={answerNo} />
+{/if}
 
 {#snippet tools()}
   {#if session}
@@ -1375,6 +1456,51 @@
     font-size: calc(11.5px * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .moved,
+  .moving {
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    font-size: calc(12.5px * var(--canvas-scale));
+    background: var(--well);
+    border-radius: 12px;
+  }
+  .moved p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .moved .arrow {
+    color: var(--accent);
+  }
+  .moved .where,
+  .moved code {
+    font-family: var(--mono);
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  .moved .faint {
+    margin-top: 2px;
+    color: var(--faint);
+  }
+  .moving {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    color: var(--muted);
+  }
+  .moving span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .moving button {
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
   }
   .answer {
     margin-bottom: 8px;

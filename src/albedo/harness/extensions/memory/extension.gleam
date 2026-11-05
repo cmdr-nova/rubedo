@@ -11,6 +11,7 @@ import albedo/harness/links
 import albedo/harness/rpc
 import albedo/transfer
 import gleam/bit_array
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -164,7 +165,8 @@ fn import_files(
   seconds: Int,
 ) -> Result(Nil, String)
 
-/// The moved workspace's memory files, named `memory/<relative path>`.
+/// The moved workspace's memory files, named `memory/<relative path>`, merged
+/// into the destination workspace's memory at activation.
 fn transfer_adapter() -> transfer.Adapter {
   let files = fn(scope: transfer.Scope) {
     use snapshot <- result.map(export_snapshot(scope.workspace))
@@ -172,5 +174,47 @@ fn transfer_adapter() -> transfer.Adapter {
       transfer.Contents("memory/" <> file.0, bit_array.from_string(file.1))
     })
   }
-  transfer.Adapter(..transfer.declare("memory", [], []), files: files)
+  transfer.Adapter(
+    ..transfer.declare("memory", [], []),
+    files: files,
+    install: install,
+  )
 }
+
+/// Imports the staged files as the origin workspace's snapshot. A retry of
+/// the same transfer skips what an earlier attempt committed.
+fn install(
+  scope: transfer.Scope,
+  origin: transfer.Origin,
+  staged: List(transfer.Staged),
+) -> Result(List(String), String) {
+  use files <- result.try(
+    list.try_map(staged, fn(file) {
+      use relative <- result.try(case file.name {
+        "memory/" <> relative -> Ok(relative)
+        name -> Error("not a memory file: " <> name)
+      })
+      use bytes <- result.try(
+        read_file(file.path)
+        |> result.replace_error("cannot read staged " <> file.name),
+      )
+      bit_array.to_string(bytes)
+      |> result.map(fn(text) { #(relative, text) })
+      |> result.replace_error("staged " <> file.name <> " is not UTF-8")
+    }),
+  )
+  case files {
+    [] -> Ok([])
+    _ ->
+      import_snapshot(
+        scope.workspace,
+        origin.daemon,
+        origin.transfer,
+        Snapshot(origin.workspace, files),
+      )
+      |> result.replace([])
+  }
+}
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, dynamic.Dynamic)

@@ -1156,7 +1156,7 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
     store,
     "SELECT "
       <> info_columns
-      <> " FROM sessions ORDER BY activity_seq DESC,rowid DESC",
+      <> " FROM sessions WHERE stage!='importing' ORDER BY activity_seq DESC,rowid DESC",
     [],
     info_decoder(),
   )
@@ -1166,7 +1166,7 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
 pub fn activity(store: store.Store) -> Result(List(#(String, Int)), String) {
   store.read(
     store,
-    "SELECT id,COALESCE(activity_at,created_at,0) FROM sessions",
+    "SELECT id,COALESCE(activity_at,created_at,0) FROM sessions WHERE stage!='importing'",
     [],
     {
       use id <- decode.field(0, decode.string)
@@ -1180,11 +1180,14 @@ pub fn get(store: store.Store, id: String) -> Result(Info, String) {
   store.snapshot(store, read_info(_, id))
 }
 
-/// `get` inside a query the caller already holds.
+/// `get` inside a query the caller already holds. A session a transfer is
+/// still importing (`daemon/transfers`) is not found until it activates.
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
   store.one(
     db,
-    "SELECT " <> info_columns <> " FROM sessions WHERE id=?",
+    "SELECT "
+      <> info_columns
+      <> " FROM sessions WHERE id=? AND stage!='importing'",
     [sqlight.text(id)],
     info_decoder(),
     "session not found",

@@ -1,0 +1,620 @@
+"""Activating a staged move on the target: the imported session goes live
+whole, numbered after the target's own rows, or not at all.
+
+The shared daemon is the source and a peer daemon the target; the test pumps
+segments between them as the move's transport does. The target already has
+sessions of its own, so every imported number moves by a non-zero offset, and
+the owners' own readers must still resolve them: history pages, a rewind to a
+remapped position, a shell capture found by its history position, a fold's
+expansion, the moved memory note, and a new turn.
+"""
+
+from contextlib import closing
+import hashlib
+import json
+import re
+import shlex
+import sqlite3
+import statistics
+import struct
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from harness import (
+    Albedo,
+    Provider,
+    operation_id,
+    peer_daemon,
+    python,
+    text,
+    wait_until,
+)
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
+
+NOTE = "a note the target must receive"
+
+
+class Refused(Exception):
+    def __init__(self, code, body):
+        super().__init__(f"{code}: {body}")
+        self.code = code
+        self.body = body
+
+
+def request(
+    daemon, method, path, data=None, content_type="application/json", extra=None
+):
+    headers = {"Authorization": f"Bearer {daemon.connection['token']}", **(extra or {})}
+    if data is not None:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(
+        daemon.base + path, data=data, method=method, headers=headers
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return response.read()
+    except urllib.error.HTTPError as failure:
+        raise Refused(failure.code, json.loads(failure.read())) from None
+
+
+def answer(daemon, method, path, body=None, headers=None):
+    data = None if body is None else json.dumps(body).encode()
+    return json.loads(request(daemon, method, path, data, extra=headers))
+
+
+def refusal(call):
+    try:
+        call()
+    except Refused as refused:
+        return refused.code, refused.body
+    raise AssertionError("the request was not refused")
+
+
+def cells(data):
+    """Decodes one exported row's typed cells (the codec's framing)."""
+    values, at = [], 0
+    while at < len(data):
+        tag = data[at]
+        at += 1
+        if tag == 0:
+            values.append(None)
+        elif tag == 1:
+            values.append(struct.unpack(">q", data[at : at + 8])[0])
+            at += 8
+        elif tag == 2:
+            values.append(struct.unpack(">d", data[at : at + 8])[0])
+            at += 8
+        else:
+            size = struct.unpack(">I", data[at : at + 4])[0]
+            raw = data[at + 4 : at + 4 + size]
+            values.append(raw.decode() if tag == 3 else raw)
+            at += 4 + size
+    return values
+
+
+def encode(values):
+    parts = []
+    for value in values:
+        if value is None:
+            parts.append(b"\0")
+        elif isinstance(value, int):
+            parts.append(b"\1" + struct.pack(">q", value))
+        elif isinstance(value, float):
+            parts.append(b"\2" + struct.pack(">d", value))
+        else:
+            raw = value.encode() if isinstance(value, str) else value
+            tag = b"\3" if isinstance(value, str) else b"\4"
+            parts.append(tag + struct.pack(">I", len(raw)) + raw)
+    row = b"".join(parts)
+    return struct.pack(">I", len(row)) + row
+
+
+def rows(segment):
+    at = 0
+    while at < len(segment):
+        size = struct.unpack(">I", segment[at : at + 4])[0]
+        yield cells(segment[at + 4 : at + 4 + size])
+        at += 4 + size
+
+
+class ActivationTests(unittest.TestCase):
+    def setUp(self):
+        self.script = {}
+
+        def reply(request):
+            last = request["input"][-1]
+            if last.get("type") == "function_call_output":
+                return text("done")
+            said = json.dumps(last.get("content", ""))
+            for marker, cell in self.script.items():
+                if marker in said:
+                    return python(cell)
+            return text("summary of the older conversation")
+
+        self.provider = Provider(reply)
+        self.addCleanup(self.provider.close)
+        self.app = Albedo(self.provider, protocol="responses")
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+        profile = self.app.profile
+
+        def configure(daemon):
+            config = {
+                "providers": {
+                    profile: {
+                        "extension": "openai",
+                        "baseUrl": self.provider.url,
+                        "apiKey": "fixture-key",
+                        "model": "fixture-model",
+                        "protocol": "responses",
+                    }
+                },
+                "active": profile,
+            }
+            (daemon.home / "config.json").write_text(json.dumps(config))
+
+        self.target = peer_daemon("activation-target", prepare=configure)
+        self.destination = Path(tempfile.mkdtemp(prefix="moved-", dir=self.target.root))
+        self.neighbour = self.target_session()
+
+    # ---- helpers -----------------------------------------------------------
+
+    def target_session(self):
+        session = operation_id()
+        answer(
+            self.target,
+            "PUT",
+            f"/sessions/{session}",
+            {
+                "kind": "new",
+                "workspace": str(self.destination),
+                "provider_profile": self.app.profile,
+            },
+            {"If-None-Match": "*"},
+        )
+        self.say(self.target, session, "hello from the target's own session")
+        return session
+
+    def say(self, daemon, session, words):
+        started = time.monotonic()
+        answer(
+            daemon,
+            "PUT",
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {"kind": "message", "text": words},
+        )
+        admitted = time.monotonic() - started
+        self.settle(daemon, session)
+        return admitted
+
+    def settle(self, daemon, session):
+        def idle():
+            try:
+                snapshot = answer(daemon, "GET", f"/sessions/{session}?tail=0")
+            except Refused as refused:
+                if refused.code != 503:
+                    raise
+                return False
+            return (
+                snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]
+            )
+
+        wait_until(idle, 30, f"session {session} did not settle")
+
+    def history(self, daemon, session):
+        return answer(daemon, "GET", f"/sessions/{session}/history")["items"]
+
+    def shell(self, session, command):
+        command_id = operation_id()
+        path = f"/sessions/{session}/shell-commands/{command_id}"
+        self.app.api(path, {"command": command}, method="PUT").close()
+
+        def done():
+            with self.app.api(path) as response:
+                shell = json.load(response)["shell_command"]
+            return shell["status"] != "running" and shell["history_seq"] is not None
+
+        wait_until(done, 15, f"shell command {command_id} did not finish")
+        return command_id
+
+    def folded_session(self):
+        """Images, a cell, a memory note, a shell capture longer than its
+        excerpt, and a coding-lcm fold."""
+        self.script = {
+            "run a cell": "print('kernel ran')",
+            "remember this": f"memory.append({NOTE!r})",
+        }
+        session = self.app.session()
+        self.app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {
+                "kind": "message",
+                "text": "look at this " + "x" * 6000,
+                "images": [{"mime_type": "image/png", "data": PNG}],
+            },
+            method="PUT",
+        ).close()
+        self.app.idle(session)
+        self.shell_id = self.shell(
+            session,
+            shlex.join(
+                [
+                    sys.executable,
+                    "-c",
+                    'import sys; sys.stdout.write("h"*70000+"captured-tail")',
+                ]
+            ),
+        )
+        for prompt in ("run a cell", "remember this", "second", "third", "fourth"):
+            self.app.prompt(session, prompt + " " + "x" * 6000).close()
+            self.app.idle(session)
+        with self.app.api(
+            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}
+        ) as response:
+            self.assertEqual(json.load(response)["state"], "compacted")
+        self.app.idle(session)
+        return session
+
+    def export(self, transfer, session):
+        return request(
+            self.app.daemon,
+            "POST",
+            f"/transfers/{transfer}/export",
+            json.dumps({"session_id": session}).encode(),
+        )
+
+    def fetch(self, transfer, index, size):
+        data = b""
+        while len(data) < size:
+            data += request(
+                self.app.daemon,
+                "GET",
+                f"/transfers/{transfer}/export/segments/{index}?offset={len(data)}",
+            )
+        return data
+
+    def send(self, transfer, index, data):
+        for offset in range(0, len(data), 524288):
+            request(
+                self.target,
+                "PUT",
+                f"/transfers/{transfer}/import/segments/{index}?offset={offset}",
+                data[offset : offset + 524288],
+                "application/octet-stream",
+            )
+
+    def stage(self, transfer, manifest_text, segments):
+        """Stages the manifest into the destination, sends every segment's
+        bytes and readies it."""
+        query = urllib.parse.urlencode({"workspace": str(self.destination)})
+        request(
+            self.target, "PUT", f"/transfers/{transfer}/import?{query}", manifest_text
+        )
+        for index, data in enumerate(segments):
+            self.send(transfer, index, data)
+        status = answer(self.target, "POST", f"/transfers/{transfer}/import/ready")
+        self.assertEqual(status["state"], "ready")
+
+    def moved(self, session):
+        """Exports `session`, stages and readies it on the target."""
+        transfer, manifest, segments = self.exported(session)
+        self.stage(transfer, json.dumps(manifest).encode(), segments)
+        return transfer, manifest, segments
+
+    def activate(self, transfer):
+        return answer(self.target, "POST", f"/transfers/{transfer}/import/activate")
+
+    def status(self, transfer):
+        return answer(self.target, "GET", f"/transfers/{transfer}/import")
+
+    def until(self, transfer, states, seconds=120):
+        seen = {}
+
+        def reached():
+            seen.update(self.status(transfer))
+            return seen["state"] in states
+
+        wait_until(reached, seconds, f"transfer {transfer} stayed {seen}")
+        return seen
+
+    def receipt(self, transfer):
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            return json.loads(
+                db.execute(
+                    "SELECT activation FROM transfers WHERE id=? AND role='import'",
+                    (transfer,),
+                ).fetchone()[0]
+            )
+
+    def target_rows(self, table, session):
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            return db.execute(
+                f"SELECT count(*) FROM {table} WHERE session=?", (session,)
+            ).fetchone()[0]
+
+    def segment(self, manifest, owner, name):
+        return next(
+            (i, s)
+            for i, s in enumerate(manifest["segments"])
+            if s["owner"] == owner and s["name"] == name
+        )
+
+    def enlarged(self, session, extra):
+        """A real export of `session` whose transcript segment is padded with
+        `extra` copies of its first row, numbered after its last: an import
+        large enough to take many batches."""
+        transfer, manifest, segments = self.exported(session)
+        index, segment = self.segment(manifest, "core", "transcript")
+        columns = segment["columns"]
+        found = list(rows(segments[index]))
+        seq = columns.index("seq")
+        top = max(row[seq] for row in found)
+        template = found[0]
+        padding = b"".join(
+            encode([top + 1 + n if i == seq else v for i, v in enumerate(template)])
+            for n in range(extra)
+        )
+        data = segments[index] + padding
+        segments[index] = data
+        segment.update(
+            rows=segment["rows"] + extra,
+            bytes=len(data),
+            digest=hashlib.sha256(data).hexdigest(),
+        )
+        return transfer, manifest, segments
+
+    def exported(self, session):
+        transfer = operation_id()
+        manifest = json.loads(self.export(transfer, session))
+        segments = [
+            self.fetch(transfer, index, segment["bytes"])
+            for index, segment in enumerate(manifest["segments"])
+        ]
+        return transfer, manifest, segments
+
+    # ---- tests -------------------------------------------------------------
+
+    def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self):
+        session = self.folded_session()
+        before = self.history(self.app.daemon, session)
+        transfer, manifest, _ = self.moved(session)
+        # Ready is still inert.
+        code, _ = refusal(lambda: request(self.target, "GET", f"/sessions/{session}"))
+        self.assertEqual(code, 404)
+
+        accepted = self.activate(transfer)
+        self.assertIn(accepted["state"], ("importing", "installing", "active"))
+        done = self.until(transfer, {"active"})
+        self.assertIsNone(done["error"])
+        self.assertEqual(done["session_id"], session)
+        self.assertEqual(done["rows"]["done"], done["rows"]["total"])
+        self.assertEqual(self.activate(transfer)["state"], "active")
+
+        # One offset per sequence, recorded; the staged segments are gone.
+        offsets = {
+            o["sequence"]: o["offset"] for o in self.receipt(transfer)["offsets"]
+        }
+        self.assertGreater(offsets["transcript"], 0)
+        self.assertFalse(
+            (self.target.home / "transfers" / transfer / "import").exists()
+        )
+
+        # History reads the same, at shifted positions.
+        after = self.history(self.target, session)
+
+        def shape(items):
+            # What each item says: its kind and every text in it. Ids, sizes
+            # and addresses name positions, which moved.
+            def texts(value):
+                if isinstance(value, dict):
+                    return [
+                        t
+                        for key, part in value.items()
+                        for t in ([part] if key == "text" else texts(part))
+                    ]
+                if isinstance(value, list):
+                    return [t for part in value for t in texts(part)]
+                return []
+
+            return [(i["kind"], texts(i)) for i in items]
+
+        self.assertEqual(shape(after), shape(before))
+        self.assertTrue(any(said for _, said in shape(after)))
+        image = re.search(r'"(/sessions/[^"]+/history/\d+/image-0)"', json.dumps(after))
+        assert image is not None
+        self.assertGreater(len(request(self.target, "GET", image.group(1))), 0)
+        moved = [i["position"] - offsets["transcript"] for i in after]
+        self.assertEqual(moved, [i["position"] for i in before])
+        configuration = answer(
+            self.target, "GET", f"/sessions/{session}?view=configuration"
+        )
+        self.assertEqual(configuration["workspace"], str(self.destination))
+
+        # The shell capture is found by its shifted history position, and its
+        # file, beyond the excerpt, moved with it.
+        shell = answer(
+            self.target, "GET", f"/sessions/{session}/shell-commands/{self.shell_id}"
+        )["shell_command"]
+        item = next(i for i in after if i["kind"] == "shell_command")
+        self.assertEqual(shell["history_seq"], item["position"])
+        page = answer(
+            self.target,
+            "GET",
+            f"/sessions/{session}/shell-commands/{self.shell_id}/output?offset=69990",
+        )
+        self.assertIn("captured-tail", json.dumps(page))
+
+        # A new turn runs there: the fold expands and the note is in memory.
+        self.script = {
+            "after the move": "page = await lcm.list()\n"
+            "node = page['folds'][-1]['id']\n"
+            "print(await lcm.expand(node))\n"
+            "print(memory.read())",
+        }
+        sent = len(self.provider.requests)
+        self.say(self.target, session, "after the move")
+        output = json.dumps(self.provider.requests[-1]["request"]["input"])
+        self.assertGreater(len(self.provider.requests), sent)
+        self.assertIn("look at this", output)
+        self.assertIn(NOTE, output)
+
+        # A rewind cuts at a remapped position.
+        checkpoints = answer(
+            self.target, "GET", f"/sessions/{session}/history?view=checkpoints"
+        )["items"]
+        cut = next(
+            c["checkpoint_id"]
+            for c in checkpoints
+            if c["preview"]["text"].startswith("third")
+        )
+        answer(
+            self.target, "POST", f"/sessions/{session}/rewind", {"checkpoint_id": cut}
+        )
+        users = [
+            json.dumps(i.get("content"))
+            for i in self.history(self.target, session)
+            if i["kind"] == "user"
+        ]
+        self.assertTrue(any("second" in u for u in users))
+        self.assertFalse(any("third" in u for u in users))
+
+    def test_activation_waits_for_ready_and_refuses_a_held_key(self):
+        session = self.app.session()
+        taken = operation_id()
+        self.app.api(
+            f"/sessions/{session}/inputs/{taken}",
+            {"kind": "message", "text": "an input whose id the target holds"},
+            method="PUT",
+        ).close()
+        self.app.idle(session)
+        transfer, manifest, segments = self.exported(session)
+        query = urllib.parse.urlencode({"workspace": str(self.destination)})
+        text = json.dumps(manifest).encode()
+        request(self.target, "PUT", f"/transfers/{transfer}/import?{query}", text)
+        code, body = refusal(lambda: self.activate(transfer))
+        self.assertEqual((code, body["code"]), (409, "transfer_state"))
+        for index, data in enumerate(segments):
+            self.send(transfer, index, data)
+        answer(self.target, "POST", f"/transfers/{transfer}/import/ready")
+
+        # An unrelated target session already used that operation id.
+        answer(
+            self.target,
+            "PUT",
+            f"/sessions/{self.neighbour}/inputs/{taken}",
+            {"kind": "message", "text": "the same id, here first"},
+        )
+        self.settle(self.target, self.neighbour)
+        self.activate(transfer)
+        refused = self.until(transfer, {"ready"})
+        self.assertEqual(refused["error"]["code"], "transfer_collision")
+        self.assertIn("core/operations", refused["error"]["detail"])
+        self.assertEqual(self.target_rows("transcript", session), 0)
+        code, _ = refusal(lambda: request(self.target, "GET", f"/sessions/{session}"))
+        self.assertEqual(code, 404)
+
+    def test_a_large_import_resumes_after_a_crash_and_others_keep_writing(self):
+        session = self.app.session()
+        self.app.prompt(session, "a small session to pad").close()
+        self.app.idle(session)
+        transfer, manifest, segments = self.enlarged(session, 30000)
+        total = self.segment(manifest, "core", "transcript")[1]["rows"]
+        self.stage(transfer, json.dumps(manifest).encode(), segments)
+
+        quiet = [self.say(self.target, self.neighbour, f"quiet {n}") for n in range(20)]
+        self.activate(transfer)
+        busy = []
+        while self.status(transfer)["state"] == "importing" and len(busy) < 20:
+            busy.append(self.say(self.target, self.neighbour, f"busy {len(busy)}"))
+        for name, latencies in (("without", quiet), ("during", busy)):
+            ordered = sorted(latencies)
+            print(
+                f"admission {name} import: n={len(ordered)} "
+                f"p50={statistics.median(ordered) * 1000:.1f}ms "
+                f"p99={ordered[-1] * 1000:.1f}ms"
+            )
+        self.assertGreater(len(busy), 0)
+
+        status = self.status(transfer)
+        if status["state"] == "importing":
+            self.target.restart(crash=True)
+        done = self.until(transfer, {"active"})
+        self.assertIsNone(done["error"])
+        self.assertEqual(self.target_rows("transcript", session), total)
+        preview = answer(self.target, "GET", f"/sessions/{session}?tail=0")["preview"]
+        self.assertEqual(preview["transcript_count"], total)
+
+    def test_a_cancel_removes_what_was_applied(self):
+        session = self.app.session()
+        self.app.prompt(session, "a session to cancel").close()
+        self.app.idle(session)
+        transfer, manifest, segments = self.enlarged(session, 20000)
+        self.stage(transfer, json.dumps(manifest).encode(), segments)
+        self.activate(transfer)
+        wait_until(
+            lambda: self.status(transfer)["rows"]["done"] > 0,
+            60,
+            "activation applied nothing",
+        )
+        request(self.target, "DELETE", f"/transfers/{transfer}/import")
+        self.until(transfer, {"cancelled"})
+        self.assertEqual(self.target_rows("transcript", session), 0)
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            self.assertIsNone(
+                db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone()
+            )
+        self.assertFalse(
+            (self.target.home / "transfers" / transfer / "import").exists()
+        )
+
+    def test_an_install_interrupted_before_the_flip_resumes_without_reapplying(self):
+        session = self.folded_session()
+        transfer, manifest, segments = self.moved(session)
+        staged = self.target.home / "transfers" / transfer / "import"
+        kept = {path.name: path.read_bytes() for path in staged.iterdir()}
+        self.activate(transfer)
+        self.until(transfer, {"active"})
+        counts = {
+            table: self.target_rows(table, session)
+            for table in ("transcript", "provider_requests", "shell_commands")
+        }
+        capture = self.target.home / "shell-output" / session / self.shell_id
+
+        def interrupted(_daemon):
+            # As a crash after the last batch and before the flip leaves it.
+            staged.mkdir(parents=True)
+            for name, data in kept.items():
+                (staged / name).write_bytes(data)
+            capture.unlink()
+            path = self.target.home / "albedo.sqlite"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    "UPDATE transfers SET state='installing' WHERE id=? AND role='import'",
+                    (transfer,),
+                )
+                db.execute(
+                    "UPDATE sessions SET stage='importing' WHERE id=?", (session,)
+                )
+                db.commit()
+
+        self.target.restart(prepare=lambda: interrupted(self.target))
+        self.until(transfer, {"active"})
+        self.assertTrue(capture.exists())
+        for table, count in counts.items():
+            self.assertEqual(self.target_rows(table, session), count, table)
+        self.assertFalse(staged.exists())
+        self.say(self.target, session, "still answers after the resumed install")
+
+
+if __name__ == "__main__":
+    unittest.main()

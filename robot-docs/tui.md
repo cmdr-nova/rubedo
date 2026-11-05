@@ -107,6 +107,18 @@ each screen calls `registerShots("<screen>", states...)` from its `shot_<screen>
 
 cover every state a person would want to look at: the list, a filter typed, no match, each confirm, loading, empty, load failed, a notice, a form open. look at the sheets after a layout change; text dumps hid a patchwork selection and a collapsed footer that the pictures showed at once.
 
+## the /cd question
+
+`/cd host:/path`, typed or picked in `/folders`, asks one question when the folder is on another host (`cd_question.go`, `cd_move.go`); a local `/cd` moves as it always did. The box is centred over the dimmed screen (`overlay`), 60 columns, or the width less two under 64. It names the folder, asks "Copy memory and move the agent to this machine's daemon?", and says faintly that no runs only the model's python kernel there while the agent loop stays here.
+
+- **yes** moves the whole session to that host's daemon (`POST /sessions/{id}/move`, then `GET /transfers/{id}` every half second). It is highlighted once `GET /transfers/preflight` says the target can take it, unless a key already moved the highlight. while the preflight is out it reads "checking host"; when it says no, yes is "unavailable" with the reason under it and ↑↓ skips it.
+- **no** is today's remote kernel (`moveCmd`), and works while the check is still out.
+- keys: ↑↓ (or tab) move, enter does the highlighted line, esc changes nothing, every other key is ignored. while moving, esc hides the box and the chat's status line carries the progress; a failure brings the box back with the error, enter retries under a new transfer id.
+
+When the move is active this TUI opens the session on the new daemon at once (`attach`): `cli/internal/attach` reads the target daemon's `daemon.json` (its albedo home from the transfer, else `~/.albedo`) over ssh into memory, adds `-O forward -L` to the host's ControlMaster (the same master and control path rules as `priv/python/albedo_ssh.py`), and attaches through the forwarded port. The token never reaches argv or disk. Every step has a deadline (ssh connects in 10 s, the whole attach in 60 s), so a target that does not answer ends in the chat's banner, never a hang. The attached view is a second `AppModel` (`nested`) that takes every message until it quits; quitting it returns to this daemon's session list, and the forward is cancelled then (`-O cancel`), or when the TUI exits.
+
+A moved session keeps a read-only record here (`Session.Moved`). Its list row reads "moved to host" with ↗, its pane names the target workspace, and its chat shows a banner above the composer: where it went and `enter open it there`; a failed attach shows the error and the albedo home under it. Enter carries a draft along; a slash command still runs here. Gallery states: `cd/*`.
+
 ## User shell commands
 
 A human composer input beginning with `!` is submitted to the daemon shell resource (`!echo "foobar"` runs the text after the prefix). This is an explicit user action, not a slash command or model tool: assistant replies, notes, mail, and replayed text are never dispatched. Other prompt and slash-command parsing is unchanged. A rejected or uncertain submission keeps the composer draft; its client UUIDv7 is reused for a retry, and the client queries that same resource after an ambiguous response.

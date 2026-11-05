@@ -11,28 +11,15 @@ import os
 import stat
 import json
 import sqlite3
-import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
-from harness import Albedo, Daemon, Provider, operation_id, python, text
+from harness import Albedo, Provider, operation_id, peer_daemon, python, text
 
 # A valid PNG, so the session's history references a stored image.
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
-
-_target = None
-_target_lock = threading.Lock()
-
-
-def target_daemon():
-    """One private target daemon for this module's tests."""
-    global _target
-    with _target_lock:
-        if _target is None:
-            _target = Daemon("transfer-target")
-            _target.boot()
-        return _target
 
 
 class Refused(Exception):
@@ -84,7 +71,7 @@ class TransferTests(unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-        self.target = target_daemon()
+        self.target = peer_daemon("transfer-target")
 
     def source_rows(self, table, session):
         path = self.app.home / "albedo.sqlite"
@@ -150,8 +137,9 @@ class TransferTests(unittest.TestCase):
                 offset += len(chunk)
 
     def stage(self, transfer, text):
+        query = urllib.parse.urlencode({"workspace": str(self.target.root)})
         return json.loads(
-            request(self.target, "PUT", f"/transfers/{transfer}/import", text)
+            request(self.target, "PUT", f"/transfers/{transfer}/import?{query}", text)
         )
 
     def ready(self, transfer):

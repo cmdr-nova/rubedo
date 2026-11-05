@@ -325,7 +325,7 @@ pub fn pending(db: store.Store, limit: Int) -> Result(List(Letter), String) {
     db,
     "SELECT "
       <> columns
-      <> " FROM mail WHERE delivered_at IS NULL AND delivery_owner='mail' AND NOT EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL) ORDER BY created_at,id LIMIT ?",
+      <> " FROM mail WHERE delivered_at IS NULL AND delivery_owner='mail' AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL) ORDER BY created_at,id LIMIT ?",
     [sqlight.int(limit)],
     decoder(),
   )

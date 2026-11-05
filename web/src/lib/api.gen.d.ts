@@ -4,6 +4,83 @@
  */
 
 export interface paths {
+    "/transfers/protocol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The session transfer protocol this daemon speaks
+         * @description A source's preflight reads it through the relay before it exports anything.
+         */
+        get: operations["getTransferProtocol"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a session could move to another daemon now
+         * @description Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol, a session mid-turn or one that already moved is available false with the reason, not an error.
+         */
+        get: operations["getTransferPreflight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{transfer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a move this daemon drives */
+        get: operations["getTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a session and its same-workspace descendants to another host's daemon
+         * @description The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+         */
+        post: operations["moveSessionToDaemon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/transfers/{transfer_id}/export": {
         parameters: {
             query?: never;
@@ -56,11 +133,15 @@ export interface paths {
         get: operations["getTransferImport"];
         /**
          * Stage a source's manifest, inactive
-         * @description Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+         * @description Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
          */
         put: operations["stageTransfer"];
         post?: never;
-        delete?: never;
+        /**
+         * Cancel an import that is not live yet
+         * @description Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
+         */
+        delete: operations["cancelTransferImport"];
         options?: never;
         head?: never;
         patch?: never;
@@ -100,6 +181,26 @@ export interface paths {
          * @description A segment that fails its digest or framing is dropped and named, to be sent again.
          */
         post: operations["readyTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{transfer_id}/import/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a ready import live, in bounded batches
+         * @description Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+         */
+        post: operations["activateTransfer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1741,6 +1842,52 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        TransferPreflight: {
+            available: boolean;
+            /** @description Why the move is unavailable, in words for a person. */
+            reason: string | null;
+            target_daemon: components["schemas"]["TransferTargetDaemon"];
+            /** @description The move's size, when known before export. */
+            bytes: number | null;
+            /** @description The session and its same-workspace descendants, which move together. */
+            sessions: components["schemas"]["ID"][];
+        };
+        TransferTargetDaemon: {
+            host: string;
+            protocol: number | null;
+            home: string | null;
+        };
+        Move: {
+            id: string;
+            session_id: components["schemas"]["ID"];
+            /** @description [user@]host:/absolute/path */
+            target: string;
+            /** @enum {string} */
+            state: "checking" | "exporting" | "copying" | "activating" | "active" | "failed";
+            /** @description Why the move waits, such as a turn still running or the target out of reach. */
+            reason: string | null;
+            progress: components["schemas"]["MoveProgress"];
+            error: components["schemas"]["MoveError"] | null;
+            target_session_id: string | null;
+            target_home: string | null;
+            /** @description What the target could not restore, such as the python namespace. */
+            lost: string[];
+        };
+        MoveProgress: {
+            bytes_done: number;
+            bytes_total: number;
+        };
+        MoveError: {
+            code: string;
+            detail: string;
+        };
+        SessionMoved: {
+            host: string;
+            /** @description [user@]host:/absolute/path */
+            workspace: string;
+            transfer_id: string;
+            at: components["schemas"]["Timestamp"];
+        };
         TransferManifest: {
             protocol: number;
             id: string;
@@ -1765,10 +1912,28 @@ export interface components {
             }[];
         };
         TransferStatus: {
-            /** @enum {string} */
-            state: "staging" | "ready";
+            /**
+             * @description importing and installing are still inert; active is live.
+             * @enum {string}
+             */
+            state: "staging" | "ready" | "importing" | "installing" | "active" | "cancelling" | "cancelled";
             bytes: number;
             received: number[];
+            rows: {
+                done: number;
+                total: number;
+            };
+            /** @description The root session */
+            session_id: string;
+            /** @description This daemon's home. */
+            home: string;
+            /** @description What could not be restored, such as "python namespace". */
+            lost: string[];
+            /** @description Why activation last stopped; a retry resumes it. */
+            error: {
+                code: string;
+                detail: string;
+            } | null;
         };
         /** @description The interactive terminal session was closed and its process group ended. */
         TerminalClose: {
@@ -2575,6 +2740,8 @@ export interface components {
             cursor: components["schemas"]["Cursor"] | null;
             /** @description Present only for ACP-owned sessions. Attachment state is read separately from the session capture. */
             acp?: components["schemas"]["ACPState"];
+            /** @description Set once the session moved to another daemon; it then refuses new input (409 session_moved). */
+            moved?: components["schemas"]["SessionMoved"] | null;
         };
         /**
          * @example {
@@ -5829,6 +5996,113 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getTransferProtocol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This daemon's transfer protocol. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        protocol: number;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+        };
+    };
+    getTransferPreflight: {
+        parameters: {
+            query: {
+                session_id: components["schemas"]["ID"];
+                target: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a move there would find. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferPreflight"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+        };
+    };
+    getTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+        };
+    };
+    moveSessionToDaemon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    transfer_id: string;
+                    /** @description [user@]host:/absolute/path */
+                    target: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The move, started or as it stands. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+        };
+    };
     getTransferExport: {
         parameters: {
             query?: never;
@@ -5940,7 +6214,10 @@ export interface operations {
     };
     stageTransfer: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The absolute path on this host the sessions activate into. */
+                workspace: string;
+            };
             header?: never;
             path: {
                 transfer_id: string;
@@ -5968,6 +6245,31 @@ export interface operations {
             415: components["responses"]["Problem415"];
             422: components["responses"]["Problem422"];
             507: components["responses"]["Problem507"];
+        };
+    };
+    cancelTransferImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import, cancelling. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferStatus"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
         };
     };
     putTransferSegment: {
@@ -6017,6 +6319,32 @@ export interface operations {
         responses: {
             /** @description The staged transfer. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferStatus"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+        };
+    };
+    activateTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import, activating. */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -16,6 +16,8 @@ a test that restarts it, changes its settings or fails hands the next one a
 fresh daemon. ``daemon_resource(name, make)`` gives the tests on one private
 daemon one fake server, so its address in their settings stays the same.
 ``providers={}`` leaves it unconfigured.
+``peer_daemon(name)`` boots a second daemon for the running test, on any lane:
+its own home, from the same snapshot, discarded when the test ends.
 Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
 daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
 validate readiness without listing or formatting every stored session; scenarios
@@ -884,6 +886,32 @@ def current_daemon():
     return daemon
 
 
+def peer_daemon(name, prepare=None):
+    """Boot and return a second daemon the running test owns, such as the
+    target of a move: a private home on the run's daemon snapshot, offline,
+    without a standby, stopping with this process. ``prepare(daemon)`` runs
+    before it boots. The runner discards it when the test ends, failed or not."""
+    current_daemon()
+    peer = Daemon(name)
+    peer.env["ALBEDO_STANDBY"] = "0"
+    peer.boot_action = prepare
+    # Owned before it boots, so a boot that fails half way is still discarded.
+    _current.peers.append(peer)
+    peer.boot()
+    return peer
+
+
+def failure_log(daemon, offset):
+    """The daemon's log from offset on, then each peer's, read before
+    teardown removes their homes."""
+    tails = [log_tail(daemon.home / "daemon.log", offset)]
+    for peer in _current.peers:
+        tail = log_tail(peer.home / "daemon.log")
+        if tail:
+            tails.append(f"peer daemon {peer.root.name}:\n{tail}")
+    return "\n".join(tail for tail in tails if tail)
+
+
 @contextlib.contextmanager
 def on_daemon(daemon):
     """Run fixtures created on this thread against daemon."""
@@ -891,12 +919,14 @@ def on_daemon(daemon):
     _current.daemon = daemon
     _current.fixtures = []
     _current.providers = []
+    _current.peers = []
     try:
         yield daemon
     finally:
         _current.daemon = previous
         _current.fixtures = []
         _current.providers = []
+        _current.peers = []
 
 
 def finish_test():
@@ -917,6 +947,8 @@ def finish_test():
         else:
             daemon.discard()
     finally:
+        for peer in _current.peers:
+            peer.discard()
         for provider in _current.providers:
             provider.release()
     if failures:

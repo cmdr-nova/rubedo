@@ -58,7 +58,7 @@ def execute(test, daemon):
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(test)
         if not result.wasSuccessful():
             # Capture before private teardown removes the daemon's home.
-            setattr(result, "daemon_log", harness.log_tail(log, offset))
+            setattr(result, "daemon_log", harness.failure_log(daemon, offset))
         try:
             harness.finish_test()
         except Exception:

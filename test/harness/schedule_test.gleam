@@ -11,7 +11,7 @@ pub fn schedules_are_session_scoped_and_advance_once_test() -> Nil {
   let assert Ok(db) =
     store.start(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY); INSERT INTO sessions VALUES('a'),('b');",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('a'),('b');",
     )
   let assert Ok(_) = ledger.initialise(db)
   let assert Ok(first) =

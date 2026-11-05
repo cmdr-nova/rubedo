@@ -47,9 +47,15 @@ func stripPrivateMarks(s string) string {
 // View draws the active screen. The chat strips its own row marks as it builds
 // a frame (and caches the result), so only other screens need the scan here.
 func (m *AppModel) View() tea.View {
+	if m.attachedTo != nil {
+		return m.attachedTo.app.View()
+	}
 	content := m.content()
 	if m.State != AppStateChat {
 		content = stripPrivateMarks(content)
+	}
+	if m.cd != nil && !m.cd.hidden {
+		content = overlay(content, m.cd.view(m.Width), m.Width, m.Height)
 	}
 	v := tea.NewView(content)
 	v.WindowTitle = windowTitle(m.titleMode, m.ActiveSession)

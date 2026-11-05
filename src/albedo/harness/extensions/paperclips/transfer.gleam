@@ -1,15 +1,13 @@
 //// Vents filed by moved sessions.
 
-import albedo/transfer.{Table}
+import albedo/transfer.{RowId, Shift, Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 
 pub fn adapter() -> transfer.Adapter {
-  transfer.declare(
-    "paperclips",
-    [
-      Table("paperclips", 1, scope, []),
-    ],
-    [],
+  transfer.Adapter(
+    ..transfer.declare("paperclips", [Table("paperclips", 1, scope, [])], []),
+    shifts: [Shift("paperclips", "id", RowId("paperclips"))],
+    workspaces: [#("paperclips", "cwd")],
   )
 }

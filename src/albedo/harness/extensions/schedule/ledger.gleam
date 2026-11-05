@@ -101,12 +101,13 @@ pub fn get(db: store.Store, session: String, id: Int) -> Result(Job, String) {
   ])
 }
 
+/// Due jobs, leaving out sessions a transfer is still importing.
 pub fn due(db: store.Store, time: Int) -> Result(List(Job), String) {
   store.read(
     db,
     "SELECT "
       <> columns
-      <> " FROM schedules WHERE next_at<=? ORDER BY next_at LIMIT 25",
+      <> " FROM schedules WHERE next_at<=? AND session NOT IN (SELECT id FROM sessions WHERE stage='importing') ORDER BY next_at LIMIT 25",
     [sqlight.int(time)],
     decoder(),
   )

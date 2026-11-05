@@ -584,7 +584,7 @@ pub fn pending_in(
 pub fn pending_sessions(ledger: store.Store) -> Result(List(String), String) {
   store.read(
     ledger,
-    "SELECT session FROM pending_inputs GROUP BY session ORDER BY MIN(seq)",
+    "SELECT session FROM pending_inputs WHERE session NOT IN (SELECT id FROM sessions WHERE stage='importing') GROUP BY session ORDER BY MIN(seq)",
     [],
     decode.field(0, decode.string, decode.success),
   )

@@ -478,6 +478,33 @@ async function patchConfiguration(sessionId: string, change: SessionConfigPatch)
   return resource?.value;
 }
 
+/** Moves a session to another folder, as the terminal's /cd does: on the same daemon, its kernel on that folder's host. */
+export async function moveWorkspace(sessionId: string, workspace: string): Promise<void> {
+  const session = await getSession(sessionId);
+  await request('PATCH', `/sessions/${sessionId}?view=configuration`, {
+    body: { workspace, family_revision: session.family_revision },
+    headers: { 'content-type': 'application/merge-patch+json', 'if-match': session.configuration_resource.etag },
+  });
+}
+
+export type TransferPreflight = components['schemas']['TransferPreflight'];
+export type Move = components['schemas']['Move'];
+export type SessionMoved = components['schemas']['SessionMoved'];
+
+/** Whether the session could move to the daemon on target's host now; the daemon answers within about ten seconds. */
+export function preflightMove(sessionId: string, target: string, signal?: AbortSignal): Promise<TransferPreflight> {
+  return get(`/transfers/preflight?${new URLSearchParams({ session_id: sessionId, target })}`, signal);
+}
+
+/** Starts moving the session to target's daemon, or answers the move already under `transferId`. */
+export function startMove(sessionId: string, transferId: string, target: string): Promise<Move> {
+  return request('POST', `/sessions/${sessionId}/move`, { body: { transfer_id: transferId, target } });
+}
+
+export function readMove(transferId: string, signal?: AbortSignal): Promise<Move> {
+  return get(`/transfers/${transferId}`, signal);
+}
+
 /** A session's current choice of profile, model and effort. */
 export function sessionChoice(sessionId: string): Promise<Choice> {
   return get<Choice>(`/sessions/${sessionId}?view=configuration`);

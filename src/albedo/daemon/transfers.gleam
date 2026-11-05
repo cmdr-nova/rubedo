@@ -51,9 +51,20 @@ pub type Manifest {
   )
 }
 
-/// A staged import: its state and how many bytes of each segment arrived.
+/// A staged import: its state, how many bytes of each segment arrived, how
+/// many rows activation applied of how many, its root session, what could
+/// not be restored and the last error, if any.
 pub type Status {
-  Status(state: String, received: List(Int), bytes: Int)
+  Status(
+    state: String,
+    received: List(Int),
+    bytes: Int,
+    rows: Int,
+    rows_total: Int,
+    session: String,
+    lost: List(String),
+    error: Option(Refusal),
+  )
 }
 
 /// Inactive staging older than this is removed.
@@ -68,7 +79,15 @@ pub const schema =
   "CREATE TABLE IF NOT EXISTS transfers(id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('export','import')),intent TEXT NOT NULL,state TEXT NOT NULL,manifest TEXT NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(id,role));"
 
 pub fn initialise(ledger: store.Store, home: String) -> Result(Nil, String) {
-  use _ <- result.try(store.query(ledger, store.exec(_, schema)))
+  use _ <- result.try(
+    store.query(ledger, fn(db) {
+      use _ <- result.try(store.exec(db, schema))
+      store.add_columns(db, "transfers", [
+        #("workspace", "TEXT"),
+        #("activation", "TEXT"),
+      ])
+    }),
+  )
   expire(ledger, home)
 }
 
@@ -112,7 +131,8 @@ pub fn export(
           use #(root, workspace, sessions) <- result.try(scope(db, session))
           use watermark <- result.try(watermark(db, sessions))
           let scope = transfer.Scope(home, sessions, workspace)
-          use rows <- result.try(export_rows(db, adapters, scope, dir))
+          use images <- result.try(images(db, adapters, scope))
+          use rows <- result.try(export_rows(db, adapters, scope, images, dir))
           use files <- result.try(export_files(
             adapters,
             scope,
@@ -182,7 +202,9 @@ pub fn export_chunk(
   |> native
 }
 
-fn scope(
+/// The session and its same-workspace descendants: the root's id and
+/// workspace and every id, or `session_busy` naming one mid-turn.
+pub fn scope(
   db: sqlight.Connection,
   session: String,
 ) -> Result(#(String, String, List(String)), Refusal) {
@@ -231,11 +253,27 @@ fn watermark(
   |> native
 }
 
+/// The image hashes every owner's rows name, for `transfer_images(hash)`.
+fn images(
+  db: sqlight.Connection,
+  adapters: List(Adapter),
+  scope: transfer.Scope,
+) -> Result(List(String), Refusal) {
+  list.try_map(adapters, fn(adapter) {
+    adapter.images(db, scope)
+    |> result.map_error(fn(reason) {
+      Refusal("export_failed", adapter.name <> " images: " <> reason)
+    })
+  })
+  |> result.map(fn(hashes) { list.unique(list.flatten(hashes)) })
+}
+
 /// Every owner's tables, owners in order and each owner's tables as declared.
 fn export_rows(
   db: sqlight.Connection,
   adapters: List(Adapter),
   scope: transfer.Scope,
+  images: List(String),
   dir: String,
 ) -> Result(List(Entry), Refusal) {
   adapters
@@ -253,6 +291,7 @@ fn export_rows(
         db,
         scope.sessions,
         scope.workspace,
+        images,
         path,
         unbounded,
       ))
@@ -303,14 +342,16 @@ fn export_files(
 
 // ---- target ----------------------------------------------------------------
 
-/// Stages `manifest`, refusing what this daemon cannot take before any byte
-/// arrives. A repeat with the same manifest answers the current status.
+/// Stages `manifest` to activate into `workspace`, refusing what this daemon
+/// cannot take before any byte arrives. A repeat with the same manifest and
+/// workspace answers the current status.
 pub fn stage(
   ledger: store.Store,
   home: String,
   adapters: List(Adapter),
   id: String,
   text: String,
+  workspace: String,
 ) -> Result(Status, Refusal) {
   use _ <- result.try(valid_id(id))
   use manifest <- result.try(decode_manifest(text))
@@ -318,7 +359,11 @@ pub fn stage(
     manifest.id != id,
     Error(Refusal("invalid_manifest", "the manifest names another transfer")),
   )
-  let intent = digest_text(text)
+  use <- bool.guard(
+    !string.starts_with(workspace, "/"),
+    Error(Refusal("invalid_request", "workspace must be an absolute path")),
+  )
+  let intent = digest_text(text <> "\n" <> workspace)
   use prior <- result.try(receipt(ledger, id, "import"))
   case prior {
     Some(#(prior_intent, _, _)) if prior_intent == intent ->
@@ -326,7 +371,7 @@ pub fn stage(
     Some(_) ->
       Error(Refusal(
         "transfer_conflict",
-        "this transfer id already staged a different manifest",
+        "this transfer id already staged a different manifest or workspace",
       ))
     None -> {
       use _ <- result.try(
@@ -343,7 +388,7 @@ pub fn stage(
       use _ <- result.try(
         store.write(
           ledger,
-          "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at) VALUES(?,'import',?,'staging',?,?,?,?)",
+          "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at,workspace) VALUES(?,'import',?,'staging',?,?,?,?,?)",
           [
             sqlight.text(id),
             sqlight.text(intent),
@@ -351,6 +396,7 @@ pub fn stage(
             sqlight.int(bytes),
             sqlight.int(now),
             sqlight.int(now),
+            sqlight.text(workspace),
           ],
         )
         |> native,
@@ -601,34 +647,935 @@ fn settle(
   }
 }
 
+/// What the import holds now, and how far activation got.
 pub fn status(
   ledger: store.Store,
   home: String,
   id: String,
 ) -> Result(Status, Refusal) {
-  use #(state, manifest) <- result.try(staged(ledger, id))
+  use found <- result.try(imported(ledger, id))
+  let entries = found.manifest.entries
   let received =
-    list.index_map(manifest.entries, fn(entry, index) {
-      case is_regular(segment_path(home, id, "import", index, ".seg")) {
-        True -> entry.segment.bytes
-        False -> file_size(segment_path(home, id, "import", index, ".part"))
+    list.index_map(entries, fn(entry, index) {
+      case
+        found.state,
+        is_regular(segment_path(home, id, "import", index, ".seg"))
+      {
+        "staging", False ->
+          file_size(segment_path(home, id, "import", index, ".part"))
+        _, _ -> entry.segment.bytes
       }
     })
-  Ok(Status(state, received, total_bytes(manifest)))
+  let counts =
+    list.map(entries, fn(entry) {
+      case entry.kind {
+        Rows -> entry.segment.rows
+        File -> 0
+      }
+    })
+  let total = int.sum(counts)
+  let activation = found.activation
+  let before = int.sum(list.take(counts, activation.segment))
+  let current =
+    list.drop(counts, activation.segment) |> list.first |> result.unwrap(0)
+  let rows = case found.state {
+    "importing" -> before + activation.cursor.rows
+    "installing" | "active" -> total
+    "cancelling" -> before + current - activation.cursor.rows
+    _ -> 0
+  }
+  Ok(Status(
+    found.state,
+    received,
+    total_bytes(found.manifest),
+    rows,
+    total,
+    found.manifest.root,
+    activation.lost,
+    activation.error,
+  ))
 }
 
 fn staged(
   ledger: store.Store,
   id: String,
 ) -> Result(#(String, Manifest), Refusal) {
-  use prior <- result.try(receipt(ledger, id, "import"))
-  case prior {
-    None -> Error(not_found())
-    Some(#(_, state, text)) -> {
-      use manifest <- result.try(decode_manifest(text))
-      Ok(#(state, manifest))
+  imported(ledger, id)
+  |> result.map(fn(found) { #(found.state, found.manifest) })
+}
+
+// ---- activation ------------------------------------------------------------
+//
+// A ready import becomes live in bounded batches, each its own short commit
+// among the target's other writes. The imported sessions carry stage
+// `importing` from the batch that inserts them until the commit that makes
+// them live, and every core reader that lists, opens, admits or delivers to a
+// session skips that stage, so nothing sees or runs a partial import. The
+// receipt's `activation` records the offsets and the cursor, changed only in
+// the transaction that does the work it records.
+
+/// Rows and bytes one batch applies at most.
+const batch_rows = 256
+
+const batch_bytes = 1_048_576
+
+type Activation {
+  Activation(
+    offsets: Option(List(#(String, Int))),
+    segment: Int,
+    cursor: codec.Cursor,
+    lost: List(String),
+    error: Option(Refusal),
+  )
+}
+
+type Imported {
+  Imported(
+    state: String,
+    manifest: Manifest,
+    workspace: String,
+    activation: Activation,
+  )
+}
+
+fn fresh() -> Activation {
+  Activation(None, 0, codec.Cursor(0, 0), [], None)
+}
+
+/// Starts or resumes making a ready import live. Answers at once; the work
+/// runs in its own process, one per transfer, and `status` follows it.
+/// `adopt` is told each session once it is live.
+pub fn activate(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  adopt: fn(String) -> Nil,
+) -> Result(Status, Refusal) {
+  use found <- result.try(imported(ledger, id))
+  use _ <- result.try(case found.state {
+    "staging" ->
+      Error(Refusal(
+        "transfer_state",
+        "the transfer is still staging; it activates once ready",
+      ))
+    "cancelling" | "cancelled" ->
+      Error(Refusal("transfer_state", "the transfer is " <> found.state))
+    "ready" ->
+      store.write(
+        ledger,
+        "UPDATE transfers SET state='importing',activation=?,updated_at=? WHERE id=? AND role='import' AND state='ready'",
+        [
+          sqlight.text(encode_activation(fresh())),
+          sqlight.int(clock.system_ms()),
+          sqlight.text(id),
+        ],
+      )
+      |> native
+    _ -> Ok(Nil)
+  })
+  start(ledger, home, adapters, id, adopt)
+  status(ledger, home, id)
+}
+
+/// Stops an import that is not live yet and removes what it applied, last
+/// segment first, then its files. Refused once the import is installing.
+pub fn cancel(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  adopt: fn(String) -> Nil,
+) -> Result(Status, Refusal) {
+  use found <- result.try(imported(ledger, id))
+  let now = clock.system_ms()
+  use _ <- result.try(case found.state, found.activation.offsets {
+    "staging", _ | "ready", _ | "importing", None ->
+      store.write(
+        ledger,
+        "UPDATE transfers SET state='cancelled',updated_at=? WHERE id=? AND role='import' AND state=?",
+        [sqlight.int(now), sqlight.text(id), sqlight.text(found.state)],
+      )
+      |> native
+    "importing", Some(_) ->
+      store.write(
+        ledger,
+        "UPDATE transfers SET state='cancelling',activation=?,updated_at=? WHERE id=? AND role='import' AND state='importing'",
+        [
+          sqlight.text(encode_activation(
+            Activation(
+              ..found.activation,
+              segment: list.length(found.manifest.entries) - 1,
+              cursor: codec.Cursor(0, 0),
+              error: None,
+            ),
+          )),
+          sqlight.int(now),
+          sqlight.text(id),
+        ],
+      )
+      |> native
+    "cancelling", _ | "cancelled", _ -> Ok(Nil)
+    state, _ ->
+      Error(Refusal(
+        "transfer_state",
+        "the transfer is " <> state <> "; a live import is not cancelled",
+      ))
+  })
+  start(ledger, home, adapters, id, adopt)
+  status(ledger, home, id)
+}
+
+/// After a restart: resumes every activation or cancel left mid-way, and
+/// removes the staged files of imports that finished.
+pub fn resume(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  adopt: fn(String) -> Nil,
+) -> Result(Nil, String) {
+  use rows <- result.try(
+    store.read(
+      ledger,
+      "SELECT id,state FROM transfers WHERE role='import' AND state IN ('importing','installing','cancelling','active','cancelled')",
+      [],
+      {
+        use id <- decode.field(0, decode.string)
+        use state <- decode.field(1, decode.string)
+        decode.success(#(id, state))
+      },
+    ),
+  )
+  list.try_each(rows, fn(row) {
+    case row.1 {
+      "active" | "cancelled" -> remove_tree(directory(home, row.0, "import"))
+      _ -> Ok(start(ledger, home, adapters, row.0, adopt))
+    }
+  })
+}
+
+fn start(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  adopt: fn(String) -> Nil,
+) -> Nil {
+  let _ = run_once(id, fn() { work(ledger, home, adapters, id, adopt) })
+  Nil
+}
+
+fn work(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  adopt: fn(String) -> Nil,
+) -> Nil {
+  let step =
+    protect.attempt(fn() { advance(ledger, home, adapters, id, adopt) })
+    |> result.map_error(fn(crash) { Refusal("import_failed", crash) })
+    |> result.flatten
+  case step {
+    Ok(True) -> work(ledger, home, adapters, id, adopt)
+    Ok(False) -> Nil
+    Error(refusal) -> {
+      let _ = failed(ledger, id, refusal)
+      Nil
     }
   }
+}
+
+/// Does the next step of the import; `True` while more remains.
+fn advance(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  adopt: fn(String) -> Nil,
+) -> Result(Bool, Refusal) {
+  use found <- result.try(imported(ledger, id))
+  case found.state, found.activation.offsets {
+    "importing", None ->
+      case prepare(ledger, home, adapters, id, found) {
+        Error(Refusal(code, _) as refusal)
+          if code == "transfer_collision" || code == "transfer_unsupported"
+        -> unready(ledger, id, refusal) |> result.replace(False)
+        other -> other |> result.replace(True)
+      }
+    "importing", Some(_) ->
+      transact(ledger, id, "importing", fn(db, found) {
+        insert_step(db, home, adapters, id, found)
+      })
+    "installing", _ -> {
+      use more <- result.try(install(ledger, home, adapters, id, found))
+      list.each(found.manifest.sessions, adopt)
+      Ok(more)
+    }
+    "cancelling", _ ->
+      transact(ledger, id, "cancelling", fn(db, found) {
+        discard_step(db, home, adapters, id, found)
+      })
+    "active", _ | "cancelled", _ ->
+      native(remove_tree(directory(home, id, "import")))
+      |> result.replace(False)
+    _, _ -> Ok(False)
+  }
+}
+
+/// Reads every row segment once, before anything is applied: a row whose
+/// key this daemon already holds refuses the import, naming its table. Then
+/// takes one offset per sequence, the target's highest number so far, and
+/// reserves the numbers the import brings above it, so rows other sessions
+/// add meanwhile land past them.
+fn prepare(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+) -> Result(Nil, Refusal) {
+  let sequences =
+    adapters
+    |> list.flat_map(fn(adapter) { adapter.shifts })
+    |> list.map(fn(shift) { shift.sequence })
+    |> list.unique
+  use surveyed <- result.try(
+    store.snapshot(ledger, fn(db) {
+      use highest <- result.try(
+        found.manifest.entries
+        |> list.index_map(fn(entry, index) { #(index, entry) })
+        |> list.try_map(fn(indexed) {
+          survey(db, home, adapters, id, found, indexed.0, indexed.1)
+        }),
+      )
+      use tables <- result.try(
+        list.try_map(sequences, fn(sequence) {
+          store.rows(
+            db,
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            [sqlight.text(sequence_table(sequence))],
+            decode.field(0, decode.string, decode.success),
+          )
+          |> result.map(fn(sql) { #(sequence, sql) })
+          |> native
+        }),
+      )
+      Ok(#(list.flatten(highest), tables))
+    }),
+  )
+  let #(highest, tables) = surveyed
+  let reserved =
+    list.map(tables, fn(table) {
+      let #(sequence, sql) = table
+      let top =
+        highest
+        |> list.filter(fn(seen) { seen.0 == sequence })
+        |> list.fold(0, fn(top, seen) { int.max(top, seen.1) })
+      #(sequence, sql, top)
+    })
+  use _ <- result.try(
+    list.try_each(reserved, fn(item) {
+      case item {
+        #(sequence, [sql], top) if top > 0 ->
+          case string.contains(string.uppercase(sql), "AUTOINCREMENT") {
+            True -> Ok(Nil)
+            False ->
+              Error(Refusal(
+                "transfer_unsupported",
+                sequence_table(sequence)
+                  <> " numbers rows without AUTOINCREMENT, so imported numbers cannot be reserved",
+              ))
+          }
+        _ -> Ok(Nil)
+      }
+    }),
+  )
+  transact(ledger, id, "importing", fn(db, current) {
+    case current.activation.offsets {
+      Some(_) -> Ok(#("importing", current.activation))
+      None -> {
+        use offsets <- result.try(
+          list.try_map(reserved, fn(item) {
+            let #(sequence, sql, top) = item
+            case sql {
+              [] -> Ok(#(sequence_key(sequence), 0))
+              _ -> reserve(db, sequence, top)
+            }
+          }),
+        )
+        Ok(#(
+          "importing",
+          Activation(..current.activation, offsets: Some(offsets), error: None),
+        ))
+      }
+    }
+  })
+  |> result.replace(Nil)
+}
+
+/// One segment's survey: the highest number of each sequence it holds.
+fn survey(
+  db: sqlight.Connection,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+  index: Int,
+  entry: Entry,
+) -> Result(List(#(transfer.Sequence, Int)), Refusal) {
+  case entry {
+    Entry(File, _) -> Ok([])
+    Entry(Rows, segment) -> {
+      let named = segment.owner <> "/" <> segment.name
+      use adapter <- result.try(
+        owner(adapters, segment.owner)
+        |> result.map_error(Refusal("import_failed", _)),
+      )
+      use #(maxima, held) <- result.try(
+        codec.survey(
+          db,
+          segment_path(home, id, "import", index, ".seg"),
+          segment,
+          changes(adapter, segment.name, fn(_) { 0 }, found),
+          !list.contains(adapter.shared, segment.name),
+        )
+        |> result.map_error(fn(reason) {
+          Refusal("import_failed", named <> ": " <> reason)
+        }),
+      )
+      use <- bool.guard(
+        held,
+        Error(Refusal(
+          "transfer_collision",
+          named
+            <> " here already holds a row with the same key as one the move brings; nothing was imported",
+        )),
+      )
+      Ok(
+        list.filter_map(maxima, fn(seen) {
+          list.find(adapter.shifts, fn(shift) {
+            shift.table == segment.name && shift.column == seen.0
+          })
+          |> result.map(fn(shift) { #(shift.sequence, seen.1) })
+        }),
+      )
+    }
+  }
+}
+
+/// The offset for `sequence`: the highest number its table has used. Raises
+/// the table's AUTOINCREMENT counter past `top` imported numbers.
+fn reserve(
+  db: sqlight.Connection,
+  sequence: transfer.Sequence,
+  top: Int,
+) -> Result(#(String, Int), String) {
+  let table = sequence_table(sequence)
+  use offset <- result.try(store.one(
+    db,
+    "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name=?),0),COALESCE((SELECT MAX(rowid) FROM \""
+      <> table
+      <> "\"),0))",
+    [sqlight.text(table)],
+    decode.field(0, decode.int, decode.success),
+    "sequence unavailable",
+  ))
+  let through = offset + top
+  use _ <- result.try(
+    store.run(db, "UPDATE sqlite_sequence SET seq=?2 WHERE name=?1 AND seq<?2", [
+      sqlight.text(table),
+      sqlight.int(through),
+    ]),
+  )
+  use _ <- result.try(
+    store.run(
+      db,
+      "INSERT INTO sqlite_sequence(name,seq) SELECT ?1,?2 WHERE ?2>0 AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?1)",
+      [sqlight.text(table), sqlight.int(through)],
+    ),
+  )
+  Ok(#(sequence_key(sequence), offset))
+}
+
+/// Applies one batch of the current row segment, moving to the next segment
+/// when it is done, and to installing after the last.
+fn insert_step(
+  db: sqlight.Connection,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+) -> Result(#(String, Activation), String) {
+  let activation = Activation(..found.activation, error: None)
+  case list.drop(found.manifest.entries, activation.segment) {
+    [] ->
+      Ok(#(
+        "installing",
+        Activation(..activation, segment: 0, cursor: codec.Cursor(0, 0)),
+      ))
+    [Entry(File, _), ..] -> Ok(#("importing", next(activation, 1)))
+    [Entry(Rows, segment), ..] -> {
+      use adapter <- result.try(owner(adapters, segment.owner))
+      use cursor <- result.try(
+        codec.insert(
+          db,
+          segment_path(home, id, "import", activation.segment, ".seg"),
+          segment,
+          changes(adapter, segment.name, offset(activation), found),
+          list.contains(adapter.shared, segment.name),
+          activation.cursor,
+          batch_rows,
+          batch_bytes,
+        )
+        |> result.map_error(fn(reason) {
+          segment.owner <> "/" <> segment.name <> ": " <> reason
+        }),
+      )
+      use _ <- result.try(case segment.owner, segment.name {
+        "core", "sessions" ->
+          store.run(
+            db,
+            "UPDATE sessions SET stage='importing' WHERE id IN (SELECT value FROM json_each(?))",
+            [sqlight.text(sessions_json(found))],
+          )
+        _, _ -> Ok(Nil)
+      })
+      case cursor.rows >= segment.rows {
+        True -> Ok(#("importing", next(activation, 1)))
+        False -> Ok(#("importing", Activation(..activation, cursor: cursor)))
+      }
+    }
+  }
+}
+
+/// Removes one batch of what the import applied, from the last segment back.
+fn discard_step(
+  db: sqlight.Connection,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+) -> Result(#(String, Activation), String) {
+  let activation = found.activation
+  case activation.segment < 0 {
+    True -> Ok(#("cancelled", next(activation, 0)))
+    False ->
+      case list.drop(found.manifest.entries, activation.segment) {
+        [Entry(Rows, segment), ..] -> {
+          use adapter <- result.try(owner(adapters, segment.owner))
+          case list.contains(adapter.shared, segment.name) {
+            True -> Ok(#("cancelling", next(activation, -1)))
+            False -> {
+              use cursor <- result.try(codec.discard(
+                db,
+                segment_path(home, id, "import", activation.segment, ".seg"),
+                segment,
+                changes(adapter, segment.name, offset(activation), found),
+                activation.cursor,
+                batch_rows,
+                batch_bytes,
+              ))
+              case cursor.rows >= segment.rows {
+                True -> Ok(#("cancelling", next(activation, -1)))
+                False ->
+                  Ok(#("cancelling", Activation(..activation, cursor: cursor)))
+              }
+            }
+          }
+        }
+        _ -> Ok(#("cancelling", next(activation, -1)))
+      }
+  }
+}
+
+/// Runs every owner's install for its staged files, still inert, then makes
+/// the sessions live in one commit. An install that fails leaves the import
+/// installing, to be repeated; installs repeat nothing they finished.
+fn install(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+) -> Result(Bool, Refusal) {
+  let scope = transfer.Scope(home, found.manifest.sessions, found.workspace)
+  let origin =
+    transfer.Origin(found.manifest.origin, id, found.manifest.workspace)
+  let staged =
+    found.manifest.entries
+    |> list.index_map(fn(entry, index) { #(index, entry) })
+    |> list.filter_map(fn(indexed) {
+      case indexed.1 {
+        Entry(File, segment) ->
+          Ok(#(
+            segment.owner,
+            transfer.Staged(
+              segment.name,
+              segment_path(home, id, "import", indexed.0, ".seg"),
+            ),
+          ))
+        Entry(Rows, _) -> Error(Nil)
+      }
+    })
+  use lost <- result.try(
+    list.try_fold(adapters, [], fn(lost, adapter) {
+      case list.key_filter(staged, adapter.name) {
+        [] -> Ok(lost)
+        files ->
+          protect.guarded(fn() { adapter.install(scope, origin, files) })
+          |> result.map(list.append(lost, _))
+          |> result.map_error(fn(reason) {
+            Refusal("install_failed", adapter.name <> ": " <> reason)
+          })
+      }
+    }),
+  )
+  transact(ledger, id, "installing", fn(db, current) {
+    use _ <- result.try(store.run(
+      db,
+      // The transcript insert trigger counted every imported row on top of
+      // the count the sessions row arrived with.
+      "UPDATE sessions SET stage='idle',activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage='importing'",
+      [sqlight.text(sessions_json(current))],
+    ))
+    Ok(#(
+      "active",
+      Activation(..current.activation, lost: list.unique(lost), error: None),
+    ))
+  })
+}
+
+/// Runs `step` in one write transaction with the receipt read inside it,
+/// when the import is still in `state`, and records the state and activation
+/// it answers. Another state means someone moved it on: the caller looks
+/// again.
+fn transact(
+  ledger: store.Store,
+  id: String,
+  state: String,
+  step: fn(sqlight.Connection, Imported) ->
+    Result(#(String, Activation), String),
+) -> Result(Bool, Refusal) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use found <- result.try(imported_in(db, id))
+      case found {
+        Some(found) if found.state == state -> {
+          use #(next, activation) <- result.try(step(db, found))
+          store.run(
+            db,
+            "UPDATE transfers SET state=?,activation=?,updated_at=? WHERE id=? AND role='import'",
+            [
+              sqlight.text(next),
+              sqlight.text(encode_activation(activation)),
+              sqlight.int(clock.system_ms()),
+              sqlight.text(id),
+            ],
+          )
+        }
+        _ -> Ok(Nil)
+      }
+    })
+  })
+  |> result.replace(True)
+  |> result.map_error(Refusal("import_failed", _))
+}
+
+/// Records why the import stopped; its state stays, for a retry to resume.
+fn failed(
+  ledger: store.Store,
+  id: String,
+  refusal: Refusal,
+) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use found <- result.try(imported_in(db, id))
+      case found {
+        Some(found) ->
+          store.run(
+            db,
+            "UPDATE transfers SET activation=?,updated_at=? WHERE id=? AND role='import'",
+            [
+              sqlight.text(encode_activation(
+                Activation(..found.activation, error: Some(refusal)),
+              )),
+              sqlight.int(clock.system_ms()),
+              sqlight.text(id),
+            ],
+          )
+        None -> Ok(Nil)
+      }
+    })
+  })
+}
+
+/// A refusal found before anything was applied sends the import back to
+/// ready, naming why.
+fn unready(
+  ledger: store.Store,
+  id: String,
+  refusal: Refusal,
+) -> Result(Nil, Refusal) {
+  store.write(
+    ledger,
+    "UPDATE transfers SET state='ready',activation=?,updated_at=? WHERE id=? AND role='import' AND state='importing'",
+    [
+      sqlight.text(encode_activation(
+        Activation(..fresh(), error: Some(refusal)),
+      )),
+      sqlight.int(clock.system_ms()),
+      sqlight.text(id),
+    ],
+  )
+  |> native
+}
+
+/// Applies one whole row segment in `db`, with `offset` for each sequence:
+/// what activation does a batch at a time, for an owner's tests.
+pub fn apply_segment(
+  db: sqlight.Connection,
+  adapters: List(Adapter),
+  path: String,
+  segment: Segment,
+  offset: fn(transfer.Sequence) -> Int,
+  source: String,
+  destination: String,
+) -> Result(Nil, String) {
+  use adapter <- result.try(owner(adapters, segment.owner))
+  let changes = changes_for(adapter, segment.name, offset, source, destination)
+  apply_from(
+    db,
+    path,
+    segment,
+    changes,
+    list.contains(adapter.shared, segment.name),
+    codec.Cursor(0, 0),
+  )
+}
+
+fn apply_from(
+  db: sqlight.Connection,
+  path: String,
+  segment: Segment,
+  changes: codec.Changes,
+  keep: Bool,
+  cursor: codec.Cursor,
+) -> Result(Nil, String) {
+  case cursor.rows >= segment.rows {
+    True -> Ok(Nil)
+    False -> {
+      use next <- result.try(codec.insert(
+        db,
+        path,
+        segment,
+        changes,
+        keep,
+        cursor,
+        batch_rows,
+        batch_bytes,
+      ))
+      apply_from(db, path, segment, changes, keep, next)
+    }
+  }
+}
+
+fn owner(adapters: List(Adapter), name: String) -> Result(Adapter, String) {
+  list.find(adapters, fn(adapter) { adapter.name == name })
+  |> result.replace_error("this daemon has no extension " <> name)
+}
+
+fn changes(
+  adapter: Adapter,
+  table: String,
+  offset: fn(transfer.Sequence) -> Int,
+  found: Imported,
+) -> codec.Changes {
+  changes_for(adapter, table, offset, found.manifest.workspace, found.workspace)
+}
+
+/// What `adapter` declares for `table`'s cells, with each sequence's offset.
+fn changes_for(
+  adapter: Adapter,
+  table: String,
+  offset: fn(transfer.Sequence) -> Int,
+  source: String,
+  destination: String,
+) -> codec.Changes {
+  codec.Changes(
+    list.filter_map(adapter.shifts, fn(shift) {
+      case shift.table == table {
+        True -> Ok(#(shift.column, offset(shift.sequence)))
+        False -> Error(Nil)
+      }
+    }),
+    list.filter_map(adapter.rewrites, fn(rewrite) {
+      case rewrite.table == table {
+        True -> Ok(#(rewrite.column, rewrite.rewrite(_, offset)))
+        False -> Error(Nil)
+      }
+    }),
+    list.filter_map(adapter.workspaces, fn(cell) {
+      case cell.0 == table {
+        True -> Ok(cell.1)
+        False -> Error(Nil)
+      }
+    }),
+    source,
+    destination,
+  )
+}
+
+fn offset(activation: Activation) -> fn(transfer.Sequence) -> Int {
+  let offsets = option.unwrap(activation.offsets, [])
+  fn(sequence) {
+    list.key_find(offsets, sequence_key(sequence)) |> result.unwrap(0)
+  }
+}
+
+fn next(activation: Activation, step: Int) -> Activation {
+  Activation(
+    ..activation,
+    segment: activation.segment + step,
+    cursor: codec.Cursor(0, 0),
+  )
+}
+
+fn sequence_table(sequence: transfer.Sequence) -> String {
+  case sequence {
+    transfer.Transcript -> "transcript"
+    transfer.RowId(table) -> table
+  }
+}
+
+fn sequence_key(sequence: transfer.Sequence) -> String {
+  case sequence {
+    transfer.Transcript -> "transcript"
+    transfer.RowId(table) -> "rowid:" <> table
+  }
+}
+
+fn sessions_json(found: Imported) -> String {
+  json.array(found.manifest.sessions, json.string) |> json.to_string
+}
+
+fn imported(ledger: store.Store, id: String) -> Result(Imported, Refusal) {
+  store.read(ledger, imported_sql, [sqlight.text(id)], imported_row())
+  |> native
+  |> result.try(fn(rows) {
+    case rows {
+      [] -> Error(not_found())
+      [row, ..] ->
+        decode_imported(row) |> result.map_error(Refusal("storage", _))
+    }
+  })
+}
+
+fn imported_in(
+  db: sqlight.Connection,
+  id: String,
+) -> Result(Option(Imported), String) {
+  use rows <- result.try(store.rows(
+    db,
+    imported_sql,
+    [sqlight.text(id)],
+    imported_row(),
+  ))
+  case rows {
+    [] -> Ok(None)
+    [row, ..] -> decode_imported(row) |> result.map(Some)
+  }
+}
+
+const imported_sql =
+  "SELECT state,manifest,workspace,activation FROM transfers WHERE id=? AND role='import'"
+
+fn imported_row() -> decode.Decoder(
+  #(String, String, Option(String), Option(String)),
+) {
+  use state <- decode.field(0, decode.string)
+  use manifest <- decode.field(1, decode.string)
+  use workspace <- decode.field(2, decode.optional(decode.string))
+  use activation <- decode.field(3, decode.optional(decode.string))
+  decode.success(#(state, manifest, workspace, activation))
+}
+
+fn decode_imported(
+  row: #(String, String, Option(String), Option(String)),
+) -> Result(Imported, String) {
+  let #(state, text, workspace, activation) = row
+  use manifest <- result.try(
+    decode_manifest(text) |> result.map_error(fn(refusal) { refusal.detail }),
+  )
+  use activation <- result.try(case activation {
+    None -> Ok(fresh())
+    Some(text) ->
+      json.parse(text, activation_decoder())
+      |> result.replace_error("the transfer's activation record does not parse")
+  })
+  Ok(Imported(
+    state,
+    manifest,
+    option.unwrap(workspace, manifest.workspace),
+    activation,
+  ))
+}
+
+fn encode_activation(activation: Activation) -> String {
+  json.object([
+    #(
+      "offsets",
+      json.nullable(
+        activation.offsets,
+        json.array(_, fn(offset) {
+          json.object([
+            #("sequence", json.string(offset.0)),
+            #("offset", json.int(offset.1)),
+          ])
+        }),
+      ),
+    ),
+    #("segment", json.int(activation.segment)),
+    #("rows", json.int(activation.cursor.rows)),
+    #("bytes", json.int(activation.cursor.bytes)),
+    #("lost", json.array(activation.lost, json.string)),
+    #(
+      "error",
+      json.nullable(activation.error, fn(refusal) {
+        json.object([
+          #("code", json.string(refusal.code)),
+          #("detail", json.string(refusal.detail)),
+        ])
+      }),
+    ),
+  ])
+  |> json.to_string
+}
+
+fn activation_decoder() -> decode.Decoder(Activation) {
+  let offset = {
+    use sequence <- decode.field("sequence", decode.string)
+    use offset <- decode.field("offset", decode.int)
+    decode.success(#(sequence, offset))
+  }
+  let refusal = {
+    use code <- decode.field("code", decode.string)
+    use detail <- decode.field("detail", decode.string)
+    decode.success(Refusal(code, detail))
+  }
+  use offsets <- decode.field("offsets", decode.optional(decode.list(offset)))
+  use segment <- decode.field("segment", decode.int)
+  use rows <- decode.field("rows", decode.int)
+  use bytes <- decode.field("bytes", decode.int)
+  use lost <- decode.field("lost", decode.list(decode.string))
+  use error <- decode.field("error", decode.optional(refusal))
+  decode.success(Activation(
+    offsets,
+    segment,
+    codec.Cursor(rows, bytes),
+    lost,
+    error,
+  ))
 }
 
 /// Removes inactive transfers untouched for seven days, files then receipt.
@@ -702,7 +1649,7 @@ fn total_bytes(manifest: Manifest) -> Int {
 
 /// Transfer ids are client-chosen; they name a directory, so only a uuid-like
 /// spelling is taken.
-fn valid_id(id: String) -> Result(Nil, Refusal) {
+pub fn valid_id(id: String) -> Result(Nil, Refusal) {
   let ok =
     string.byte_size(id) >= 8
     && string.byte_size(id) <= 64
@@ -857,3 +1804,7 @@ fn private(path: String) -> Result(Nil, String)
 
 @external(erlang, "albedo_transfers", "is_regular")
 fn is_regular(path: String) -> Bool
+
+/// Runs `work` in a new process unless one already runs for `key`.
+@external(erlang, "albedo_transfers", "run_once")
+fn run_once(key: String, work: fn() -> Nil) -> Bool

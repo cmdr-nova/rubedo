@@ -373,6 +373,8 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 		glyph, iconStyle = "◆ ", DefaultStyles.Agent
 	case sec == secPinned:
 		glyph, iconStyle = "★ ", DefaultStyles.Agent
+	case s.Moved != nil:
+		glyph = "↗ "
 	case warm(s, now):
 		glyph, iconStyle = "● ", DefaultStyles.Success
 	}
@@ -387,7 +389,11 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 		if selected {
 			ms = lipgloss.NewStyle()
 		}
-		line += gap + st(ms).Render(svCell(cmp.Or(sessionText(s.Model), "—"), cols.model, false))
+		model := cmp.Or(sessionText(s.Model), "—")
+		if s.Moved != nil {
+			ms, model = DefaultStyles.Faint, "↗ "+sessionText(s.Moved.Host)
+		}
+		line += gap + st(ms).Render(svCell(model, cols.model, false))
 	}
 	if cols.workspace > 0 {
 		ws := DefaultStyles.Muted
@@ -453,7 +459,11 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 	if c := m.previews[s.ID]; c != nil && !c.loading && !c.err {
 		meta = append(meta, DefaultStyles.Faint.Render(fmt.Sprintf("%d messages", s.TranscriptCount)))
 	}
-	top = append(top, strings.Join(meta, DefaultStyles.Decor.Render(" · ")), DefaultStyles.Decor.Render(strings.Repeat("─", inner)))
+	top = append(top, strings.Join(meta, DefaultStyles.Decor.Render(" · ")))
+	if s.Moved != nil {
+		top = append(top, DefaultStyles.Muted.Render("moved to "+sessionText(s.Moved.Host))+DefaultStyles.Faint.Render(" · "+sessionText(s.Moved.Workspace)))
+	}
+	top = append(top, DefaultStyles.Decor.Render(strings.Repeat("─", inner)))
 	bottom := m.transcript(s, inner, max(0, height-len(top)-1))
 	return paneBox(append(top, bottom...), inner, width, height)
 }

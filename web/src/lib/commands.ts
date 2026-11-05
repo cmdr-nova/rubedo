@@ -19,6 +19,21 @@ export interface Outcome {
   result: unknown;
 }
 
+/**
+ * /cd, which the client runs itself as the terminal does: a folder here
+ * moves the session at once, one on another host asks first whether the
+ * whole agent should move to that host's daemon (chat/cd.svelte.ts).
+ */
+export const cdCommand: Command = {
+  id: 'web:cd',
+  command_id: 'web:cd',
+  slash_name: '/cd',
+  description: 'move this session to another folder or ssh host',
+  arguments: [{ name: 'folder', label: 'folder', type: 'text', required: false, default: null, choices: [], minimum: null, maximum: null, description: 'a path, or host:/path' }],
+  caller_permissions: ['human'],
+  delivery: 'input',
+};
+
 /** Human commands from the loaded composition, or native declarations before its first load. */
 export async function catalogue(sessionId: string, signal?: AbortSignal): Promise<Command[]> {
   const commands: Command[] = [];

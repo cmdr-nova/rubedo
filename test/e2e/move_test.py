@@ -1,0 +1,334 @@
+"""Moving a session to another daemon, driven by the source daemon.
+
+The source's PATH holds a loopback ssh that runs each command locally with
+the "remote" host's ALBEDO_HOME set to the peer daemon's home (or to a fake
+older daemon's), so the relay the move stages and runs over ssh reads that
+daemon's daemon.json and calls it, as it would on vassago. A host named
+`gone` cannot be reached. A test that creates the `stall` switch holds the
+relay at the first segment it forwards, so the source daemon can be stopped
+mid-copy.
+"""
+
+import http.server
+import json
+import os
+import shlex
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+from contextlib import closing
+from pathlib import Path
+
+from harness import Albedo, Provider, exclusive_class, operation_id, peer_daemon, text
+
+FAKE_SSH = """#!/bin/sh
+printf '%s\\n' "$*" >> {log}
+query=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) shift 2 ;;
+    -G) query=1; shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+target=$1
+shift
+[ -n "$query" ] && exit 0
+if [ "$target" = gone ]; then
+  echo "ssh: connect to host gone port 22: Connection refused" >&2
+  exit 255
+fi
+daemon_home=$(cat {hosts}/"$target")
+run=
+case "$*" in
+  *albedo_transfer_relay*) [ -e {stall} ] && run="python3 {hold}" ;;
+esac
+exec env -i HOME={home} ALBEDO_HOME="$daemon_home" PATH={path} SHELL=/bin/sh $run /bin/sh -c "$*"
+"""
+
+# Runs the relay command, passing its frames through until the first segment
+# chunk, where it says so and holds until released (or a minute passes).
+HOLD = """
+import os, subprocess, sys, time
+child = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE)
+source, frames = sys.stdin.buffer, 0
+while True:
+    header = source.read(4)
+    if len(header) < 4:
+        break
+    payload = source.read(int.from_bytes(header, "big"))
+    if frames % 2 == 0 and b"/import/segments/" in payload:
+        open({stalled!r}, "w").close()
+        deadline = time.monotonic() + 60
+        while not os.path.exists({release!r}) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    frames += 1
+    child.stdin.write(header + payload)
+    child.stdin.flush()
+child.stdin.close()
+sys.exit(child.wait())
+"""
+
+
+class OldDaemon(http.server.BaseHTTPRequestHandler):
+    """A daemon from before this transfer protocol: it answers protocol 0."""
+
+    seen: list[str] = []
+
+    def do_GET(self):
+        self.seen.append(f"GET {self.path}")
+        body = json.dumps({"protocol": 0}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_PUT(self):
+        self.seen.append(f"PUT {self.path}")
+        self.send_response(500)
+        self.end_headers()
+
+    do_POST = do_PUT
+
+    def log_message(self, format, *args):
+        pass
+
+
+def write(path, content):
+    path.write_text(content)
+    path.chmod(0o755)
+
+
+def wait_for(predicate, timeout=60, message="condition not met"):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise AssertionError(message)
+
+
+# exclusive: sets the daemon's PATH for the loopback ssh, and one test
+# restarts the source daemon
+@exclusive_class
+class MoveTests(unittest.TestCase):
+    remote_home: Path
+    hosts: Path
+    ssh_log: Path
+    stall: Path
+    stalled: Path
+    release: Path
+
+    def setUp(self):
+        self.target = peer_daemon("move-target")
+
+        def prepare(app):
+            # The switches and logs are this test's; the ssh on the daemon's
+            # PATH, and the host's home the daemon remembers, stay put for the
+            # class's tests and are rewritten to point here.
+            root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+            self.remote_home = app.root / "remote-home"
+            self.hosts = root / "hosts"
+            self.ssh_log = root / "ssh.log"
+            self.stall = root / "stall"
+            self.stalled = root / "stalled"
+            self.release = root / "release"
+            self.hosts.mkdir()
+            local, remote = app.root / "local-bin", root / "remote-bin"
+            for directory in (self.remote_home, local, remote):
+                directory.mkdir(exist_ok=True)
+            real = shutil.which("python3") or sys.executable
+            os.symlink(real, remote / "python3")
+            hold = root / "hold.py"
+            hold.write_text(
+                HOLD.format(stalled=str(self.stalled), release=str(self.release))
+            )
+            path = app.daemon.env["PATH"]
+            write(
+                local / "ssh",
+                FAKE_SSH.format(
+                    log=self.ssh_log,
+                    hosts=self.hosts,
+                    stall=self.stall,
+                    hold=hold,
+                    home=self.remote_home,
+                    path=shlex.quote(f"{remote}{os.pathsep}{path}"),
+                ),
+            )
+            app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
+
+        self.provider = Provider(lambda _request: text("done"))
+        self.addCleanup(self.provider.close)
+        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+        self.addCleanup(lambda: self.release.touch())
+        (self.hosts / "vassago").write_text(str(self.target.home))
+        self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
+
+    def session(self):
+        session = self.app.session()
+        self.app.prompt(session, "hello").close()
+        self.app.idle(session)
+        return session
+
+    def preflight(self, session, target):
+        query = urllib.parse.urlencode({"session_id": session, "target": target})
+        with self.app.api("/transfers/preflight?" + query) as response:
+            return json.load(response)
+
+    def move(self, session, transfer, target):
+        with self.app.api(
+            f"/sessions/{session}/move", {"transfer_id": transfer, "target": target}
+        ) as response:
+            self.assertEqual(response.status, 202)
+            return json.load(response)
+
+    def read(self, transfer):
+        with self.app.api(f"/transfers/{transfer}") as response:
+            return json.load(response)
+
+    def settled(self, transfer, timeout=90):
+        return wait_for(
+            lambda: (
+                (move := self.read(transfer))["state"] in ("active", "failed") and move
+            ),
+            timeout,
+            f"move did not settle: {self.read(transfer)}",
+        )
+
+    def exported(self, transfer):
+        path = self.app.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            return db.execute(
+                "SELECT count(*) FROM transfers WHERE id=?", (transfer,)
+            ).fetchone()[0]
+
+    def test_a_session_moves_and_the_source_copy_refuses_input(self):
+        session = self.session()
+        target = f"vassago:{self.destination}"
+        found = self.preflight(session, target)
+        self.assertTrue(found["available"], found)
+        self.assertIsNone(found["reason"])
+        self.assertEqual(found["sessions"], [session])
+        self.assertEqual(found["target_daemon"]["host"], "vassago")
+        self.assertEqual(found["target_daemon"]["home"], str(self.target.home))
+        self.assertIsInstance(found["target_daemon"]["protocol"], int)
+
+        transfer = operation_id()
+        started = self.move(session, transfer, target)
+        self.assertEqual(started["session_id"], session)
+        self.assertEqual(started["target"], target)
+        # A repeat answers the same move.
+        self.assertEqual(self.move(session, transfer, target)["id"], transfer)
+
+        moved = self.settled(transfer)
+        self.assertEqual(moved["state"], "active", moved)
+        self.assertIsNone(moved["error"])
+        self.assertEqual(moved["target_session_id"], session)
+        self.assertEqual(moved["target_home"], str(self.target.home))
+        progress = moved["progress"]
+        self.assertGreater(progress["bytes_total"], 0)
+        self.assertEqual(progress["bytes_done"], progress["bytes_total"])
+
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            record = json.load(response)["moved"]
+        self.assertEqual(record["host"], "vassago")
+        self.assertEqual(record["workspace"], target)
+        self.assertEqual(record["transfer_id"], transfer)
+        with self.app.api("/sessions") as response:
+            [listed] = [s for s in json.load(response)["items"] if s["id"] == session]
+        self.assertEqual(listed["moved"], record)
+
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            self.app.prompt(session, "still here?")
+        self.assertEqual(refused.exception.code, 409)
+        problem = json.load(refused.exception)
+        self.assertEqual(problem["code"], "session_moved")
+        self.assertIn("vassago", problem["detail"])
+
+        with self.target.api(f"/sessions/{session}?tail=0") as response:
+            arrived = json.load(response)
+        self.assertEqual(arrived["workspace"], str(self.destination))
+        self.assertIsNone(arrived["moved"])
+        # The target's token stays on the target: never in an ssh command line.
+        self.assertNotIn(self.target.connection["token"], self.ssh_log.read_text())
+
+    def test_a_target_on_another_protocol_is_refused_before_export(self):
+        OldDaemon.seen = []
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OldDaemon)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        old_home = self.remote_home / "old-albedo"
+        old_home.mkdir()
+        (old_home / "daemon.json").write_text(
+            json.dumps({"port": server.server_address[1], "token": "old-token"})
+        )
+        (self.hosts / "vassago").write_text(str(old_home))
+        session = self.session()
+        target = f"vassago:{self.destination}"
+
+        found = self.preflight(session, target)
+        self.assertFalse(found["available"], found)
+        self.assertEqual(found["target_daemon"]["protocol"], 0)
+        self.assertIn("vassago runs transfer protocol 0, this daemon", found["reason"])
+        self.assertIn("update albedo on vassago", found["reason"])
+
+        transfer = operation_id()
+        self.move(session, transfer, target)
+        failed = self.settled(transfer)
+        self.assertEqual(failed["state"], "failed", failed)
+        self.assertEqual(failed["error"]["code"], "transfer_protocol")
+        self.assertEqual(failed["error"]["detail"], found["reason"])
+        self.assertEqual(self.exported(transfer), 0)
+        self.assertFalse((self.app.home / "transfers" / transfer).exists())
+        self.assertEqual(set(OldDaemon.seen), {"GET /transfers/protocol"})
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            self.assertIsNone(json.load(response)["moved"])
+
+    def test_an_unreachable_target_is_unavailable_with_ssh_words(self):
+        session = self.session()
+        began = time.monotonic()
+        found = self.preflight(session, "gone:/srv/project")
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertFalse(found["available"])
+        self.assertIn("Connection refused", found["reason"])
+        self.assertEqual(found["target_daemon"]["host"], "gone")
+        self.assertIsNone(found["target_daemon"]["protocol"])
+
+    def test_a_move_resumes_its_copy_after_the_source_daemon_restarts(self):
+        session = self.session()
+        target = f"vassago:{self.destination}"
+        self.stall.touch()
+        transfer = operation_id()
+        self.move(session, transfer, target)
+        wait_for(self.stalled.exists, message="the relay never forwarded a segment")
+        self.assertEqual(self.read(transfer)["state"], "copying")
+        self.stall.unlink()
+        self.app.restart(crash=True)
+        # The restarted daemon reads the ledger, not a client, and goes on.
+        self.assertIn(self.read(transfer)["state"], ("copying", "activating", "active"))
+        moved = self.settled(transfer)
+        self.assertEqual(moved["state"], "active", moved)
+        relays = [
+            line
+            for line in self.ssh_log.read_text().splitlines()
+            if "albedo_transfer_relay" in line
+        ]
+        self.assertGreaterEqual(len(relays), 2)
+        with self.target.api(f"/sessions/{session}?tail=0") as response:
+            self.assertEqual(json.load(response)["id"], session)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -436,6 +436,9 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 			if msg.Args == "" || m.ActiveSession == nil {
 				return m.openFolderPicker(nil), true
 			}
+			if target, remote := cdTarget(m.ActiveSession.Workspace, msg.Args); remote {
+				return m.askCD(target, nil), true
+			}
 			return moveCmd(daemonFolders{conn: m.Conn, condition: m.sessionCondition}, m.ActiveSession.ID, m.ActiveSession.Workspace, msg.Args, nil), true
 		case "/context":
 			return m.openContextInspector(), true

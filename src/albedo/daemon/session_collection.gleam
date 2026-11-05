@@ -88,7 +88,7 @@ pub fn ids(
     let #(where, arguments, _) = selection
     store.rows(
       db,
-      "SELECT s.id FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE 1=1"
+      "SELECT s.id FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.stage!='importing'"
         <> where,
       arguments,
       decode.field(0, decode.string, decode.success),
@@ -219,7 +219,7 @@ fn select_in(
       db,
       "SELECT s.id,s.opens,"
         <> activity
-        <> " FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE 1=1"
+        <> " FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.stage!='importing'"
         <> where
         <> cursor.0
         <> " ORDER BY "

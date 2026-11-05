@@ -437,7 +437,7 @@ open_bridge(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) 
         none ->
             {albedo_process_name:python(Python, "bridge"), [<<"-u">>, Bridge | Args], Cd,
              clean_environment(), []};
-        {some, {remote, {commands, _, Command, _, _, _, _}, _}} ->
+        {some, {remote, {commands, _, Command, _, _, _, _, _}, _}} ->
             Spec = case Mode of
                 start -> #{argv => Args, cwd => Cd};
                 attach -> #{argv => Args}
@@ -2058,7 +2058,7 @@ supervise(_, [], _, _) -> {ok, []};
 supervise(S, Targets, TermMs, KillMs) ->
     Request = iolist_to_binary(json:encode(#{targets => Targets, term_ms => TermMs, kill_ms => KillMs})),
     case S of
-        #{remote := {some, {remote, {commands, _, _, Signal, _, _, _}, Host}}} ->
+        #{remote := {some, {remote, {commands, _, _, Signal, _, _, _, _}, Host}}} ->
             {Ssh, Argv, _, Env} = ssh_command(S, Signal),
             case run_helper(Ssh, Argv, Env, ?REMOTE_HELPER_WAIT, [Request, $\n]) of
                 {error, Reason} -> {error, iolist_to_binary([<<"ending the kernel on ">>, Host, <<" over ssh failed, so its own grace exit is left to end it: ">>, Reason])};
@@ -2119,7 +2119,7 @@ run_helper(Exe, Args, Env, Wait, Input) ->
 %% ssh to a remote kernel's host, running one of the commands albedo_ssh.py
 %% built for it: the executable, its arguments, the local directory and the
 %% environment. Nothing is quoted here.
-ssh_command(#{remote := {some, {remote, {commands, [Ssh | Options], _, _, _, _, AuthSock}, _}}}, Command) ->
+ssh_command(#{remote := {some, {remote, {commands, [Ssh | Options], _, _, _, _, _, AuthSock}, _}}}, Command) ->
     Exe = case os:find_executable(binary_to_list(Ssh)) of
         false -> Ssh;
         Found -> unicode:characters_to_binary(Found)
@@ -2132,7 +2132,7 @@ ssh_command(#{remote := {some, {remote, {commands, [Ssh | Options], _, _, _, _, 
 
 %% A remote kernel's run directory goes with a short ssh command; the kernel
 %% exits within a second of it disappearing, as a local one does.
-remove_run_dir(S = #{remote := {some, {remote, {commands, _, _, _, Remove, _, _}, _}}, run_dir := RunDir}) ->
+remove_run_dir(S = #{remote := {some, {remote, {commands, _, _, _, Remove, _, _, _}, _}}, run_dir := RunDir}) ->
     {Ssh, Argv, _, Env} = ssh_command(S, Remove),
     _ = run_helper(Ssh, Argv, Env, ?REMOTE_HELPER_WAIT, [RunDir, $\n]),
     ok;

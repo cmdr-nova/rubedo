@@ -2,6 +2,10 @@
 
 `extension.gleam` exposes `export_snapshot(workspace)` and
 `import_snapshot(target, origin, transfer_id, snapshot)` for daemon transfer.
+Its transfer adapter carries the files as `memory/<relative path>` and, at
+activation, imports them into the destination workspace under the source
+workspace's label, keyed by the origin daemon and transfer id, so a resumed
+activation installs nothing twice.
 A `Snapshot` holds the source workspace label and relative UTF-8 file contents.
 Only this workspace's `memory.md` and `journal/YYYY-MM-DD.md` are exported;
 linked workspaces are not included. Empty memory is omitted. Empty journal

@@ -112,7 +112,7 @@ func (m ChatModel) inputRows() int {
 		return 4 // breathing room, title, choices, keyboard hint; no composer
 	}
 	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value())))
-	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth()))
+	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth()))
 }
 
 // chipHeight is the rows the attachment strip takes above the composer.

@@ -183,7 +183,8 @@ and the [OpenAPI](../docs/openapi.yaml) `transfers` tag.
   own `transfer.gleam`, registered with `extension.TransferPlugin` (installed
   extensions count whether or not they are enabled). a `transfer.Table` names
   the table, a version, a filter over the `transfer_scope(id)` and
-  `transfer_workspace(path)` views, and the tables its rows depend on; a
+  `transfer_workspace(path)` views (and `transfer_images(hash)`, the hashes
+  every owner's `images` names), and the tables its rows depend on; a
   `transfer.Excluded` gives a one-line reason. an owner may also carry files
   (`Adapter.files`). `test/harness/transfer_coverage_test.py` fails for a
   table that nobody declared, so a new table cannot be left behind silently.
@@ -216,10 +217,123 @@ and the [OpenAPI](../docs/openapi.yaml) `transfers` tag.
   segment_invalid`, `segment 3 (core/transcript): …`) to be sent again. a
   ready import is still inactive: no session row, turn, schedule, hook or bot
   exists for it until activation.
+- **destination**: staging names it, `PUT /transfers/{id}/import?workspace=/abs`
+  (required); it is part of the staged intent, so the same manifest into
+  another workspace is `409 transfer_conflict`. every owner lists the columns
+  holding a workspace path (`Adapter.workspaces`): a cell equal to the source
+  workspace, or a path under it, becomes the destination on import.
+- **activation** (`POST /transfers/{id}/import/activate`, `202`, then poll
+  `GET /transfers/{id}/import`): `ready` -> `importing` -> `installing` ->
+  `active`. it runs in its own process, one per transfer, and a repeat answers
+  the status without applying anything twice; before `ready` it is `409
+  transfer_state`. rows go in bounded batches (256 rows or 1 MiB), each its own
+  short commit among the target's other writes, so a large import never holds
+  the writer other sessions use. the imported sessions are inert until the
+  last commit: their rows carry `stage='importing'` from the batch that
+  inserts them, and `conversation.read_info`, the session lists, pending-input
+  recovery and mail delivery skip that stage, as do the schedule due scan,
+  webhook intake and the discord manager, so nothing lists, opens, admits,
+  fires or delivers to a partial import.
+  - **before any row**: one pass over every row segment refuses the import
+    when a row's unique key (shifted and rewritten columns aside) already
+    exists here, sending it back to `ready` with error `transfer_collision`
+    naming the table and nothing applied. the same pass finds the highest
+    number of each sequence the import brings.
+  - **offsets**: one per sequence (`transfer.Sequence`): `Transcript` is the
+    target's highest `transcript.seq`, `RowId(t)` table `t`'s highest rowid
+    (both counting `sqlite_sequence`). each source number `n` becomes
+    `n + offset`; zero, negatives and NULL are sentinels and stay. the commit
+    that records the offsets raises `sqlite_sequence` past every number the
+    import brings, so rows other sessions add meanwhile land above them; a
+    `RowId` table must be `AUTOINCREMENT` (`transfer_unsupported` otherwise).
+    owners declare `Shift`s for number columns and `Rewrite`s for payloads
+    that embed numbers. the core shifts transcript positions in `transcript`,
+    `transcript_calls`, `transcript_quarantine`, `submission_events`,
+    `continuation_markers`, `operations.committed_seq`,
+    `shell_commands.history_seq`, `session_profile_renames.through_seq` and
+    `provider_requests.seq`, and its own ids in `pending_inputs.seq` and
+    `provider_requests.id`; its payloads embed no positions.
+  - **references**: a nullable column declared `ON DELETE SET NULL` whose
+    row this daemon lacks becomes NULL, as on a delete (`mail.sender` for a
+    letter from a session that stayed behind). a root that was another
+    session's child arrives as a root.
+  - **receipt**: the `transfers` row's `activation` holds the offsets, the
+    segment and byte cursor, what was lost and the last error. each batch
+    advances it in its own transaction, so a crash resumes from the last
+    committed batch when the daemon starts (`transfers.resume`), and a failed
+    batch keeps its state with `error` set for a retry to resume.
+  - **installing**: each owner's `install(scope, origin, staged)` places its
+    files, still inert: the core copies shell captures to
+    `shell-output/<session>/<id>` and kernel state to `kernels/<session>.state`
+    (a state it cannot place is reported in `lost` as `python namespace`);
+    memory imports its snapshot. installs must repeat nothing they finished,
+    since a crash here runs them again; one that fails leaves the import
+    `installing` with the error and nothing live.
+  - **live**: one commit sets the sessions `idle`, at the top of the activity
+    order, and the receipt `active` with `lost`. then the staged segments are
+    deleted; the receipt and its manifest stay.
+- **cancel** (`DELETE /transfers/{id}/import`, `202`, poll until `cancelled`):
+  before any row it only drops the files. once rows went in it removes them
+  in batches, last segment first, each row by its primary or first unique key
+  (one row equal in every column for a table without one), leaving shared
+  content-addressed rows. refused (`409 transfer_state`) from `installing`
+  on.
 - **retention**: a transfer's receipt is one `transfers` row per role.
   inactive staging and exports untouched for seven days are removed at
   startup and when another transfer is staged. once activation commits, its
   segments are deleted and only the receipt and manifest stay.
+
+### the move driver
+
+the source daemon drives a move (`daemon/moves.gleam`, routes in
+`http_moves.gleam`), so a client that closes does not stop it and the tui
+and web only read its progress.
+
+- **preflight** (`GET /transfers/preflight?session_id=&target=host:/abs`)
+  answers within about ten seconds and is `available: false` with words for
+  a person rather than an error: the session already moved, a session in
+  scope mid-turn, ssh's own words from the host probe (`can't reach gone:
+  ssh: connect to host gone port 22: Connection refused`), no daemon on the
+  host, or a daemon there on another transfer protocol (`vassago runs
+  transfer protocol 0, this daemon 1; update albedo on vassago`). a daemon
+  from before moves has no `GET /transfers/protocol` and counts as 0.
+- **the relay**: the driver probes the host as a remote kernel does (the
+  same ControlMaster and staged bundle) and runs one ssh to it with the
+  probe's `relay` command, `albedo_transfer_relay.py` from the bundle. the
+  relay reads `daemon.json` from the host's `$ALBEDO_HOME` (default
+  `~/.albedo`) and forwards framed calls to that loopback daemon with its
+  token, so the token never leaves the host or reaches a command line.
+  frames are 4-byte big-endian lengths: a hello, then a JSON header and the
+  raw body each way per call.
+- **the move** (`POST /sessions/{id}/move` with `{transfer_id, target}`,
+  `202`; a repeat answers it as it stands, another session or target under
+  the id is `409 transfer_conflict`, a second move of a session in flight
+  `409 move_in_progress`) is one `moves` row. its driver goes `checking`
+  (the protocol again, then waits for every session in scope to be at rest,
+  `reason` naming the one mid-turn), `exporting` (the export, then staging
+  it there with `?workspace=` the destination), `copying` (each segment
+  from where the target's status says it ends, `progress` after every
+  chunk), `activating` (activate, then polling the import until it is
+  `active`; nothing is activated before the target says ready) and
+  `active`. `GET /transfers/{id}` reads it. a target out of reach (a laptop
+  asleep, wifi gone) is retried with backoff up to every 30 s for as long
+  as it takes, `reason` saying so; a step the target fails (a 5xx, a
+  segment to send again) is retried five times; a refusal ends the move as
+  `failed` with the target's code and detail. a daemon that restarts starts
+  a driver for every unfinished move from its recorded state
+  (`moves.resume`); one driver per move holds a claim.
+- **moved**: once active, every session in scope gets `sessions.moved`
+  (`{host, workspace, transfer_id, at}`), shown as `moved` in session
+  representations, and refuses new input with `409 session_moved` naming
+  the host. its history stays readable here. its schedules, webhooks and
+  discord binding on this daemon stay armed until the disarm checklist (a
+  later piece) exists.
+
+**next step, not built yet**: a *new* session whose folder is picked on another
+host that runs a reachable daemon (the TUI's and the web's New Session) should
+ask the same question and, on yes, create the session directly on that daemon
+and open it there, rather than creating it here with a remote kernel. ana asked
+for this; today New Session always creates it here.
 
 ## browsing
 

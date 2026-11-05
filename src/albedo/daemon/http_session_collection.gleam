@@ -6,6 +6,7 @@ import albedo/daemon/http_api
 import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/http_wire
+import albedo/daemon/moves
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/session_collection
@@ -225,9 +226,12 @@ pub fn read(
               durable,
               live,
               usage.now(),
-              http_session_resource.acp_field(
-                runtime.ledger(host),
-                durable.info.id,
+              list.append(
+                http_session_resource.acp_field(
+                  runtime.ledger(host),
+                  durable.info.id,
+                ),
+                moves.moved_field(runtime.ledger(host), durable.info.id),
               ),
             ))
           }),

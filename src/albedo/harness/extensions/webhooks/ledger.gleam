@@ -862,7 +862,7 @@ pub fn accept(
         }
         use credentials <- result.try(query(
           connection,
-          "SELECT session,name,secret,signature_header,signature_prefix FROM webhook_hooks WHERE id=? AND enabled=1",
+          "SELECT session,name,secret,signature_header,signature_prefix FROM webhook_hooks WHERE id=? AND enabled=1 AND session NOT IN (SELECT id FROM sessions WHERE stage='importing')",
           [sqlight.text(id)],
           cred_decoder,
         ))

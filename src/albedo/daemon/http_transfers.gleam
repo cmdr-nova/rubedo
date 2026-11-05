@@ -1,11 +1,10 @@
-//// Transfer routes: a source exports, a target stages and verifies. Both
-//// answer under the daemon token; no route here activates anything.
+//// Transfer routes: a source exports, a target stages, verifies and
+//// activates. All answer under the daemon token.
 
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
-import albedo/harness/extension
 import albedo/harness/runtime
 import albedo/transfer
 import gleam/bit_array
@@ -26,8 +25,10 @@ pub const manifest_limit = 4_194_304
 /// The largest segment chunk a target takes.
 pub const chunk_limit = transfer.chunk_bytes
 
-fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
-  [core_transfer.adapter(), ..extension.transfers(runtime.installed(host))]
+/// Every owner's transfer declarations: the core's, then each installed
+/// extension's.
+pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
+  core_transfer.adapters(host)
 }
 
 fn failure(refusal: transfers.Refusal) -> http_api.Failure {
@@ -39,7 +40,8 @@ fn failure(refusal: transfers.Refusal) -> http_api.Failure {
     | "transfer_state"
     | "segment_incomplete"
     | "segment_conflict"
-    | "segment_invalid" -> 409
+    | "segment_invalid"
+    | "transfer_collision" -> 409
     "transfer_version" | "transfer_unsupported" -> 422
     "transfer_space" | "transfer_quota" -> 507
     "invalid_request" | "invalid_manifest" -> 400
@@ -134,7 +136,8 @@ pub fn export_chunk(
   })
 }
 
-/// `PUT /transfers/{id}/import` with the source's manifest as the body.
+/// `PUT /transfers/{id}/import?workspace=` with the source's manifest as the
+/// body; `workspace` is the absolute path the sessions activate into.
 pub fn stage(
   config: registry.Config,
   registry: Subject(registry.Message),
@@ -142,14 +145,26 @@ pub fn stage(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
+    use parameters <- result.try(http_api.parameters(req, ["workspace"]))
+    use workspace <- result.try(
+      list.key_find(parameters, "workspace")
+      |> result.replace_error(http_api.invalid("workspace is required")),
+    )
     use _ <- result.try(http_api.json_body(req))
     use text <- result.try(
       bit_array.to_string(req.body)
       |> result.replace_error(http_api.invalid("manifest is not UTF-8")),
     )
     use host <- result.try(host(registry))
-    transfers.stage(runtime.ledger(host), config.home, adapters(host), id, text)
-    |> result.map(status)
+    transfers.stage(
+      runtime.ledger(host),
+      config.home,
+      adapters(host),
+      id,
+      text,
+      workspace,
+    )
+    |> result.map(status(config, _))
     |> result.map_error(failure)
   })
 }
@@ -163,7 +178,7 @@ pub fn staged(
   answer({
     use host <- result.try(host(registry))
     transfers.status(runtime.ledger(host), config.home, id)
-    |> result.map(status)
+    |> result.map(status(config, _))
     |> result.map_error(failure)
   })
 }
@@ -187,7 +202,7 @@ pub fn receive(
       offset,
       req.body,
     )
-    |> result.map(status)
+    |> result.map(status(config, _))
     |> result.map_error(failure)
   })
 }
@@ -203,7 +218,51 @@ pub fn ready(
     use _ <- result.try(http_api.empty_body(req))
     use host <- result.try(host(registry))
     transfers.ready(runtime.ledger(host), config.home, id)
-    |> result.map(status)
+    |> result.map(status(config, _))
+    |> result.map_error(failure)
+  })
+}
+
+/// `POST /transfers/{id}/import/activate`: starts or resumes making a ready
+/// import live; 202 with the status to poll.
+pub fn activate(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use _ <- result.try(http_api.empty_body(req))
+    use host <- result.try(host(registry))
+    transfers.activate(
+      runtime.ledger(host),
+      config.home,
+      adapters(host),
+      id,
+      registry.adopt(registry, _),
+    )
+    |> result.map(status_with(config, 202, _))
+    |> result.map_error(failure)
+  })
+}
+
+/// `DELETE /transfers/{id}/import`: cancels an import that is not live yet,
+/// removing what it applied; 202 with the status to poll.
+pub fn cancel(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use host <- result.try(host(registry))
+    transfers.cancel(
+      runtime.ledger(host),
+      config.home,
+      adapters(host),
+      id,
+      registry.adopt(registry, _),
+    )
+    |> result.map(status_with(config, 202, _))
     |> result.map_error(failure)
   })
 }
@@ -225,13 +284,43 @@ fn position(
   }
 }
 
-fn status(status: transfers.Status) -> response.Response(mist.ResponseData) {
+fn status(
+  config: registry.Config,
+  status: transfers.Status,
+) -> response.Response(mist.ResponseData) {
+  status_with(config, 200, status)
+}
+
+fn status_with(
+  config: registry.Config,
+  code: Int,
+  status: transfers.Status,
+) -> response.Response(mist.ResponseData) {
   http_api.reply(
-    200,
+    code,
     json.object([
       #("state", json.string(status.state)),
       #("bytes", json.int(status.bytes)),
       #("received", json.array(status.received, json.int)),
+      #(
+        "rows",
+        json.object([
+          #("done", json.int(status.rows)),
+          #("total", json.int(status.rows_total)),
+        ]),
+      ),
+      #("session_id", json.string(status.session)),
+      #("home", json.string(config.home)),
+      #("lost", json.array(status.lost, json.string)),
+      #(
+        "error",
+        json.nullable(status.error, fn(refusal) {
+          json.object([
+            #("code", json.string(refusal.code)),
+            #("detail", json.string(refusal.detail)),
+          ])
+        }),
+      ),
     ]),
   )
 }

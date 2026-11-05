@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Session } from './api';
   import { boards } from './boards.svelte';
-  import { ago, place, rank } from './format';
+  import { ago, place, rank, sessionPlace } from './format';
   import { busy } from './live.svelte';
   import { layout } from './layout.svelte';
   import LiveFace from './LiveFace.svelte';
@@ -42,7 +42,7 @@
             <button class="tile" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
               <span class="name">{session.name || 'untitled session'}</span>
               <span class="foot">
-                <span class="where">{place(session.workspace)}</span>
+                <span class="where">{sessionPlace(session)}</span>
                 {#if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
               </span>
             </button>
@@ -71,7 +71,7 @@
 {#snippet row(session: Session)}
   <button class="row" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
     <span class="name">{session.name || 'untitled session'}</span>
-    {#if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
+    {#if session.moved}<span class="when" title={sessionPlace(session)}>↗ {session.moved.host}</span>{:else if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
   </button>
 {/snippet}
 

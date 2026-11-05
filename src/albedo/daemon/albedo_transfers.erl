@@ -2,7 +2,7 @@
 -module(albedo_transfers).
 -export([regular_files/1, is_regular/1, copy_file/3, write_file/2, digest/1,
          append_at/4, file_size/1, free_bytes/1, identity/1, remove_tree/1, ensure_dir/1,
-         rename/2, tree_bytes/1, private/1]).
+         rename/2, tree_bytes/1, private/1, install_file/2, run_once/2]).
 -include_lib("kernel/include/file.hrl").
 
 -define(chunk, 524288).
@@ -155,17 +155,22 @@ collect(Port, Acc) ->
         {1, <<"df did not answer">>}
     end.
 
-%% This home's durable identity, made once.
+%% This home's durable identity, made once. Two first callers at once each
+%% write their own candidate and link it into place; the one that loses
+%% reads the winner's.
 identity(Home) ->
     Path = filename:join(Home, <<"identity">>),
     case file:read_file(Path) of
         {ok, Id} -> {ok, string:trim(Id)};
         {error, enoent} ->
             Id = hex(crypto:strong_rand_bytes(16)),
-            Partial = <<Path/binary, ".part">>,
+            Partial = <<Path/binary, ".", Id/binary>>,
             ok = file:write_file(Partial, Id, [sync]),
-            case file:rename(Partial, Path) of
+            Linked = file:make_link(Partial, Path),
+            _ = file:delete(Partial),
+            case Linked of
                 ok -> {ok, Id};
+                {error, eexist} -> identity(Home);
                 {error, Reason} -> {error, reason(Path, Reason)}
             end;
         {error, Reason} -> {error, reason(Path, Reason)}
@@ -210,3 +215,36 @@ hex(Bytes) -> binary:encode_hex(Bytes, lowercase).
 
 reason(Path, Reason) ->
     iolist_to_binary([Path, <<": ">>, atom_to_binary(Reason)]).
+
+%% Copies `From` to `To` through a temporary name, unless `To` already exists:
+%% an install that resumes after a crash repeats nothing it finished.
+install_file(From, To) ->
+    case is_regular(To) of
+        true -> {ok, nil};
+        false ->
+            Partial = <<To/binary, ".part">>,
+            _ = file:delete(Partial),
+            case filelib:ensure_dir(To) of
+                ok ->
+                    case copy_file(From, Partial, 9223372036854775807) of
+                        {ok, _} -> rename(Partial, To);
+                        {error, _} = Failed -> Failed
+                    end;
+                {error, Reason} -> {error, reason(To, Reason)}
+            end
+    end.
+
+%% Runs `Work` in a new process unless one already runs for `Key`. Answers
+%% whether this call started it.
+run_once(Key, Work) ->
+    Parent = self(),
+    Pid = spawn(fun() ->
+        receive
+            {Parent, go} -> Work();
+            {Parent, stop} -> ok
+        end
+    end),
+    case global:register_name({albedo_transfer, Key}, Pid) of
+        yes -> Pid ! {Parent, go}, true;
+        no -> Pid ! {Parent, stop}, false
+    end.

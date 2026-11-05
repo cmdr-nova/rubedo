@@ -1,7 +1,11 @@
 //// The LCM graph, shared by coding-lcm and persistent-agent, declared once
 //// here so inactive folds move whichever strategy wrote them.
+////
+//// Node and pending ids, and the transcript rows each covers, are numbers
+//// the target assigns again. Summaries are prose: the `[LCM summary node #N;
+//// rows a..b]` header the model reads is built from the columns at read time.
 
-import albedo/transfer.{Table}
+import albedo/transfer.{RowId, Shift, Table, Transcript}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 
@@ -10,14 +14,28 @@ const scoped_edges =
   "child IN (SELECT id FROM lcm_compaction_node WHERE session IN (SELECT id FROM transfer_scope))"
 
 pub fn adapter() -> transfer.Adapter {
-  transfer.declare(
-    "lcm-memory",
-    [
-      Table("lcm_compaction_state", 1, scope, ["sessions", "transcript"]),
-      Table("lcm_compaction_node", 1, scope, ["sessions", "transcript"]),
-      Table("lcm_compaction_edge", 1, scoped_edges, ["lcm_compaction_node"]),
-      Table("lcm_pending_memory", 1, scope, ["sessions", "transcript"]),
+  let nodes = RowId("lcm_compaction_node")
+  transfer.Adapter(
+    ..transfer.declare(
+      "lcm-memory",
+      [
+        Table("lcm_compaction_state", 1, scope, ["sessions", "transcript"]),
+        Table("lcm_compaction_node", 1, scope, ["sessions", "transcript"]),
+        Table("lcm_compaction_edge", 1, scoped_edges, ["lcm_compaction_node"]),
+        Table("lcm_pending_memory", 1, scope, ["sessions", "transcript"]),
+      ],
+      [],
+    ),
+    shifts: [
+      Shift("lcm_compaction_state", "last_seq", Transcript),
+      Shift("lcm_compaction_node", "id", nodes),
+      Shift("lcm_compaction_node", "first_seq", Transcript),
+      Shift("lcm_compaction_node", "last_seq", Transcript),
+      Shift("lcm_compaction_edge", "child", nodes),
+      Shift("lcm_compaction_edge", "parent", nodes),
+      Shift("lcm_pending_memory", "id", RowId("lcm_pending_memory")),
+      Shift("lcm_pending_memory", "first_seq", Transcript),
+      Shift("lcm_pending_memory", "last_seq", Transcript),
     ],
-    [],
   )
 }

@@ -4,15 +4,31 @@
 //// transfer carries or as an exclusion with its reason. Extensions declare
 //// their own tables through `extension.TransferPlugin`.
 
-import albedo/transfer
+import albedo/harness/extension
+import albedo/harness/runtime
+import albedo/transfer.{RowId, Shift, Transcript}
+import gleam/bool
 import gleam/list
 import gleam/result
+import gleam/string
+
+/// The core's declarations, then each installed extension's.
+pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
+  [adapter(), ..extension.transfers(runtime.installed(host))]
+}
 
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
     "core",
     [
       transfer.Table("sessions", 1, "id IN (SELECT id FROM transfer_scope)", []),
+      // Before `transcript`, whose insert trigger adds the rows it already has.
+      transfer.Table(
+        "session_profiles",
+        1,
+        "session IN (SELECT id FROM transfer_scope)",
+        ["sessions"],
+      ),
       transfer.Table(
         "transcript",
         1,
@@ -45,12 +61,6 @@ pub fn adapter() -> transfer.Adapter {
       ),
       transfer.Table(
         "session_prompts",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_profiles",
         1,
         "session IN (SELECT id FROM transfer_scope)",
         ["sessions"],
@@ -127,22 +137,23 @@ pub fn adapter() -> transfer.Adapter {
         "session IN (SELECT id FROM transfer_scope)",
         ["shell_commands"],
       ),
+      // A root that is another session's child moves as a root: its parent
+      // stays behind.
       transfer.Table(
         "session_family",
         1,
-        "session IN (SELECT id FROM transfer_scope)",
+        "session IN (SELECT id FROM transfer_scope) AND parent IN (SELECT id FROM transfer_scope)",
         ["sessions"],
       ),
-      transfer.Table(
-        "mail",
-        1,
-        "recipient IN (SELECT id FROM transfer_scope) OR sender IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
+      // Letters the sessions received; a sender left behind becomes NULL on
+      // import, as `mail.sender` does when its session is deleted.
+      transfer.Table("mail", 1, "recipient IN (SELECT id FROM transfer_scope)", [
+        "sessions",
+      ]),
       transfer.Table(
         "images",
         1,
-        "EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0)",
+        "EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0) OR hash IN (SELECT hash FROM transfer_images)",
         [],
       ),
     ],
@@ -160,9 +171,39 @@ pub fn adapter() -> transfer.Adapter {
         "a one-time marker of this home's preference import",
       ),
       transfer.Excluded("transfers", "this daemon's own transfer receipts"),
+      transfer.Excluded(
+        "moves",
+        "a move's driver ledger stays with the daemon that drove it",
+      ),
     ],
     files,
+    shifts(),
+    [],
+    ["images"],
+    [#("sessions", "cwd"), #("sessions", "desired_workspace")],
+    fn(_, _) { Ok([]) },
+    install,
   )
+}
+
+/// Every core column holding a transcript position or a row id of its own.
+/// `sessions.input_order` and `operations.acceptance_order` count per
+/// session; `prepared_head`, `session_prompts.head` and
+/// `provider_requests.replaced` count inputs, not positions.
+fn shifts() -> List(transfer.Shift) {
+  [
+    Shift("transcript", "seq", Transcript),
+    Shift("transcript_calls", "seq", Transcript),
+    Shift("transcript_quarantine", "seq", Transcript),
+    Shift("submission_events", "seq", Transcript),
+    Shift("continuation_markers", "seq", Transcript),
+    Shift("operations", "committed_seq", Transcript),
+    Shift("pending_inputs", "seq", RowId("pending_inputs")),
+    Shift("shell_commands", "history_seq", Transcript),
+    Shift("session_profile_renames", "through_seq", Transcript),
+    Shift("provider_requests", "id", RowId("provider_requests")),
+    Shift("provider_requests", "seq", Transcript),
+  ]
 }
 
 /// Each session's shell captures and its saved kernel state, when it has one.
@@ -195,3 +236,34 @@ fn regular_files(directory: String) -> Result(List(String), String)
 
 @external(erlang, "albedo_transfers", "is_regular")
 fn is_regular(path: String) -> Bool
+
+/// Places shell captures and saved kernel state where the target's daemon
+/// keeps them; a file already there is kept, so a resumed install repeats
+/// nothing. A kernel state that cannot be placed is reported, not fatal.
+fn install(
+  scope: transfer.Scope,
+  _origin: transfer.Origin,
+  staged: List(transfer.Staged),
+) -> Result(List(String), String) {
+  list.try_fold(staged, [], fn(lost, file) {
+    use <- bool.guard(
+      string.contains(file.name, ".."),
+      Error("staged file " <> file.name <> " leaves the daemon home"),
+    )
+    let target = scope.home <> "/" <> file.name
+    case string.starts_with(file.name, "kernels/") {
+      True ->
+        case install_file(file.path, target) {
+          Ok(_) -> Ok(lost)
+          Error(_) -> Ok(list.append(lost, ["python namespace"]))
+        }
+      False ->
+        install_file(file.path, target)
+        |> result.replace(lost)
+    }
+  })
+}
+
+/// Copies `from` to `to` through a temporary name, unless `to` exists.
+@external(erlang, "albedo_transfers", "install_file")
+fn install_file(from: String, to: String) -> Result(Nil, String)

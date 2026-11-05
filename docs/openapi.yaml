@@ -43,6 +43,125 @@ tags:
 - name: terminals
 - name: transfers
 paths:
+  /transfers/protocol:
+    get:
+      operationId: getTransferProtocol
+      summary: The session transfer protocol this daemon speaks
+      tags: [transfers]
+      description: A source's preflight reads it through the relay before it exports anything.
+      responses:
+        '200':
+          description: This daemon's transfer protocol.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [protocol]
+                properties:
+                  protocol: {type: integer, minimum: 1}
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /transfers/preflight:
+    get:
+      operationId: getTransferPreflight
+      summary: Whether a session could move to another daemon now
+      tags: [transfers]
+      description: Answers within about ten seconds. A target out of reach, a daemon there that speaks another
+        transfer protocol, a session mid-turn or one that already moved is available false with the reason,
+        not an error.
+      parameters:
+      - name: session_id
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: target
+        in: query
+        required: true
+        schema:
+          type: string
+          description: '[user@]host:/absolute/path'
+      responses:
+        '200':
+          description: What a move there would find.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferPreflight'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+  /transfers/{transfer_id}:
+    get:
+      operationId: getTransfer
+      summary: Read a move this daemon drives
+      tags: [transfers]
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '200':
+          description: The move.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Move'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+  /sessions/{session_id}/move:
+    post:
+      operationId: moveSessionToDaemon
+      summary: Move a session and its same-workspace descendants to another host's daemon
+      tags: [transfers]
+      description: The source daemon drives the move to the end whether or not the client stays, and a restart
+        resumes it from its state. A repeat with the same transfer id and target answers the move as it stands.
+        Once active the sessions here are marked moved and refuse new input (409 session_moved).
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transfer_id, target]
+              properties:
+                transfer_id:
+                  type: string
+                  pattern: '^[0-9a-fA-F-]{8,64}$'
+                target:
+                  type: string
+                  description: '[user@]host:/absolute/path'
+      responses:
+        '202':
+          description: The move, started or as it stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Move'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
   /transfers/{transfer_id}/export:
     post:
       operationId: exportTransfer
@@ -149,7 +268,7 @@ paths:
       operationId: stageTransfer
       summary: Stage a source's manifest, inactive
       tags: [transfers]
-      description: Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+      description: Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
       parameters:
       - name: transfer_id
         in: path
@@ -157,6 +276,12 @@ paths:
         schema:
           type: string
           pattern: '^[0-9a-fA-F-]{8,64}$'
+      - name: workspace
+        in: query
+        required: true
+        description: The absolute path on this host the sessions activate into.
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -204,6 +329,31 @@ paths:
           $ref: '#/components/responses/Problem401'
         '404':
           $ref: '#/components/responses/Problem404'
+    delete:
+      operationId: cancelTransferImport
+      summary: Cancel an import that is not live yet
+      tags: [transfers]
+      description: Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '202':
+          description: The import, cancelling.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
   /transfers/{transfer_id}/import/segments/{index}:
     put:
       operationId: putTransferSegment
@@ -269,6 +419,34 @@ paths:
       responses:
         '200':
           description: The staged transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+  /transfers/{transfer_id}/import/activate:
+    post:
+      operationId: activateTransfer
+      summary: Make a ready import live, in bounded batches
+      tags: [transfers]
+      description: Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '202':
+          description: The import, activating.
           content:
             application/json:
               schema:
@@ -6236,6 +6414,84 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    TransferPreflight:
+      type: object
+      additionalProperties: false
+      required: [available, reason, target_daemon, bytes, sessions]
+      properties:
+        available: {type: boolean}
+        reason:
+          type: [string, 'null']
+          description: Why the move is unavailable, in words for a person.
+        target_daemon:
+          $ref: '#/components/schemas/TransferTargetDaemon'
+        bytes:
+          type: [integer, 'null']
+          description: The move's size, when known before export.
+        sessions:
+          type: array
+          description: The session and its same-workspace descendants, which move together.
+          items:
+            $ref: '#/components/schemas/ID'
+    TransferTargetDaemon:
+      type: object
+      additionalProperties: false
+      required: [host, protocol, home]
+      properties:
+        host: {type: string}
+        protocol: {type: [integer, 'null']}
+        home: {type: [string, 'null']}
+    Move:
+      type: object
+      additionalProperties: false
+      required: [id, session_id, target, state, reason, progress, error, target_session_id, target_home, lost]
+      properties:
+        id: {type: string}
+        session_id:
+          $ref: '#/components/schemas/ID'
+        target: {type: string, description: '[user@]host:/absolute/path'}
+        state:
+          type: string
+          enum: [checking, exporting, copying, activating, active, failed]
+        reason:
+          type: [string, 'null']
+          description: Why the move waits, such as a turn still running or the target out of reach.
+        progress:
+          $ref: '#/components/schemas/MoveProgress'
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/MoveError'
+          - type: 'null'
+        target_session_id: {type: [string, 'null']}
+        target_home: {type: [string, 'null']}
+        lost:
+          type: array
+          description: What the target could not restore, such as the python namespace.
+          items: {type: string}
+    MoveProgress:
+      type: object
+      additionalProperties: false
+      required: [bytes_done, bytes_total]
+      properties:
+        bytes_done: {type: integer, minimum: 0}
+        bytes_total: {type: integer, minimum: 0}
+    MoveError:
+      type: object
+      additionalProperties: false
+      required: [code, detail]
+      properties:
+        code: {type: string}
+        detail: {type: string}
+    SessionMoved:
+      type: object
+      additionalProperties: false
+      required: [host, workspace, transfer_id, at]
+      properties:
+        host: {type: string}
+        workspace: {type: string, description: '[user@]host:/absolute/path'}
+        transfer_id: {type: string}
+        at:
+          $ref: '#/components/schemas/Timestamp'
     TransferManifest:
       type: object
       required: [protocol, id, origin, root, workspace, sessions, watermark, segments]
@@ -6267,13 +6523,35 @@ components:
               digest: {type: string, description: SHA-256, lowercase hex.}
     TransferStatus:
       type: object
-      required: [state, bytes, received]
+      required: [state, bytes, received, rows, session_id, home, lost, error]
       properties:
-        state: {type: string, enum: [staging, ready]}
+        state:
+          type: string
+          enum: [staging, ready, importing, installing, active, cancelling, cancelled]
+          description: importing and installing are still inert; active is live.
         bytes: {type: integer}
         received:
           type: array
           items: {type: integer}
+        rows:
+          type: object
+          required: [done, total]
+          properties:
+            done: {type: integer}
+            total: {type: integer}
+        session_id: {type: string, description: The root session, the same id as on the source.}
+        home: {type: string, description: This daemon's home.}
+        lost:
+          type: array
+          items: {type: string}
+          description: What could not be restored, such as "python namespace".
+        error:
+          type: [object, 'null']
+          description: Why activation last stopped; a retry resumes it.
+          required: [code, detail]
+          properties:
+            code: {type: string}
+            detail: {type: string}
     TerminalClose:
       type: object
       required:
@@ -8156,6 +8434,11 @@ components:
         acp:
           description: Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
           $ref: '#/components/schemas/ACPState'
+        moved:
+          description: Set once the session moved to another daemon; it then refuses new input (409 session_moved).
+          anyOf:
+          - $ref: '#/components/schemas/SessionMoved'
+          - type: 'null'
       description: Session live fields and cursor are captured together. ACP attachment metadata is read separately.
         Extra response fields may be ignored.
       required: [id, name, automatic_name, workspace, location, parent_id, root_id, address, depth, closed, created_at,

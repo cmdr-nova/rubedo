@@ -3,7 +3,7 @@
   import { flash } from './board.svelte';
   import ExpandIcon from './tiles/ExpandIcon.svelte';
   import { boards } from './boards.svelte';
-  import { ago, homePath, matches, place } from './format';
+  import { ago, homePath, matches, place, sessionPlace } from './format';
   import { layout } from './layout.svelte';
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
@@ -161,7 +161,7 @@
       class="main"
       onclick={() => open(session)}
       onkeydown={(event) => nudge(event, session)}
-      title="{session.name}\n{homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
+      title="{session.name}\n{session.moved ? `moved to ${session.moved.workspace}` : homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
     >
       <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
       {#if busy(session)}
@@ -169,7 +169,7 @@
       {:else}
         <span class="when">{ago(session.activity_at)}</span>
       {/if}
-      <span class="where">{place(session.workspace)}</span>
+      <span class="where">{sessionPlace(session)}</span>
     </button>
     <span class="actions">
       <button aria-label="open full screen" title="open full screen" onclick={() => focus(session)}>

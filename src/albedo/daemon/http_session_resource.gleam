@@ -8,6 +8,7 @@ import albedo/daemon/http_api
 import albedo/daemon/http_configuration
 import albedo/daemon/http_transcript
 import albedo/daemon/http_wire
+import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/session
 import albedo/daemon/session_submission
@@ -205,7 +206,10 @@ pub fn encode(
   let summary =
     list.append(
       http_wire.summary_fields(capture),
-      acp_field(ledger, capture.info.id),
+      list.append(
+        acp_field(ledger, capture.info.id),
+        moves.moved_field(ledger, capture.info.id),
+      ),
     )
   Ok(
     json.object(

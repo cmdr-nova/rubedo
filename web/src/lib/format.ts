@@ -50,6 +50,18 @@ export function place(workspace: string): string {
   return trimmed.split('/').pop() || trimmed;
 }
 
+/** Where a session works, for a list row; a moved one says where it went. */
+export function sessionPlace(session: { workspace: string; moved?: { host: string; workspace: string } | null }): string {
+  return session.moved ? movedPlace(session.moved) : place(session.workspace);
+}
+
+/** Where a moved session went, for a list row: its host, and its folder there with that home as ~. */
+export function movedPlace(moved: { host: string; workspace: string }): string {
+  const at = moved.workspace.startsWith('[') ? moved.workspace.indexOf(']:') + 1 : moved.workspace.indexOf(':');
+  const path = moved.workspace.slice(at + 1);
+  return `moved to ${moved.host} · ${homePath(path)}`;
+}
+
 /** The full path with the home folder shortened to ~. */
 export function homePath(workspace: string): string {
   return workspace.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~');

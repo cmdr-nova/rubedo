@@ -45,6 +45,30 @@ export function folderRequest(typed: string): string {
   return host ? `${host}:${path || '~'}` : path || '~';
 }
 
+/**
+ * The folder `/cd typed` names for a session in `workspace`, as the terminal
+ * reads it (cli/internal/tui/folder_query.go): ~, absolute paths and host:
+ * locations as they are, anything else inside the current folder.
+ */
+export function cdTarget(workspace: string, typed: string): string {
+  if (splitHost(typed)[0]) return folderRequest(typed);
+  const path = typed === '/' ? typed : typed.replace(/\/$/, '');
+  if (path.startsWith('/') || path === '~' || path.startsWith('~/')) return path;
+  const [host, dir] = splitHost(workspace);
+  const joined = joinPath(dir, path);
+  return host ? `${host}:${joined}` : joined;
+}
+
+/** A path with `name` inside it, . and .. resolved as Go's path.Join does. */
+function joinPath(dir: string, name: string): string {
+  const parts: string[] = [];
+  for (const part of `${dir}/${name}`.split('/')) {
+    if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop();
+    else if (part && part !== '.' && !(part === '..' && dir.startsWith('/'))) parts.push(part);
+  }
+  return (dir.startsWith('/') ? '/' : '') + parts.join('/') || '.';
+}
+
 /** The typed text with its last folder dropped: ~/proj/albedo/ goes up to ~/proj/. */
 export function upQuery(q: string): string {
   const dir = q.replace(/\/$/, '');

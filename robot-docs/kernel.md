@@ -1051,7 +1051,8 @@ with backoff and `resume_kernels` treat an ssh drop as a bridge that exited.
 - **fixed command lines**: the probe (and, with no network,
   `albedo_ssh.py commands <target> <home>`) answers the complete remote
   commands the daemon runs: `bridge` (`albedo_bridge.py --frame`), `signal`
-  (`albedo_signal.py -`) and `remove`. their inputs go on stdin, never in
+  (`albedo_signal.py -`), `remove`, and `relay` (`albedo_transfer_relay.py`,
+  which a session move talks to the host's own daemon through; workspaces.md). their inputs go on stdin, never in
   the command line, so nothing in erlang quotes for a shell: the bridge's
   first frame is `{"bridge": {"argv": [start|attach, run_dir, modules?],
   "cwd": path}}` (exit 4 when `cwd` is no folder), the ladder reads its

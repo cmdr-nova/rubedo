@@ -274,8 +274,11 @@ pub fn for_session(db: store.Store, session: String) -> Result(Bot, Error) {
   |> result.try(first)
 }
 
+/// Bots the manager keeps connected; a session still being imported has none.
 pub fn runnable(db: store.Store) -> Result(List(Runnable), Error) {
-  store.read(db, "SELECT id,token,enabled FROM discord_bots", [], {
+  let sql =
+    "SELECT id,token,enabled FROM discord_bots WHERE session NOT IN (SELECT id FROM sessions WHERE stage='importing')"
+  store.read(db, sql, [], {
     use id <- decode.field(0, decode.string)
     use token <- decode.field(1, decode.string)
     use enabled <- decode.field(2, decode.int)

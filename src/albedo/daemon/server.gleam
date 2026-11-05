@@ -10,6 +10,7 @@ import albedo/daemon/http_auth
 import albedo/daemon/http_catalog
 import albedo/daemon/http_coding
 import albedo/daemon/http_events
+import albedo/daemon/http_moves
 import albedo/daemon/http_resources
 import albedo/daemon/http_session_collection
 import albedo/daemon/http_sessions
@@ -19,9 +20,11 @@ import albedo/daemon/http_transcript
 import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
 import albedo/daemon/listener
+import albedo/daemon/moves
 import albedo/daemon/quota
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
 import albedo/daemon/settings
+import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
 import albedo/harness/credentials
 import albedo/harness/extension
@@ -107,6 +110,29 @@ pub fn start(
   )
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
+  // A move the last daemon left half way goes on from its recorded state.
+  case
+    moves.resume(
+      config.home,
+      runtime.ledger(host),
+      http_transfers.adapters(host),
+    )
+  {
+    Ok(_) -> Nil
+    Error(reason) -> io.println_error("moves: not resumed: " <> reason)
+  }
+  // An activation the last daemon left half way goes on from its receipt.
+  case
+    transfers.resume(
+      runtime.ledger(host),
+      config.home,
+      http_transfers.adapters(host),
+      registry.adopt(process.named_subject(name), _),
+    )
+  {
+    Ok(_) -> Nil
+    Error(reason) -> io.println_error("transfers: not resumed: " <> reason)
+  }
   let registry = process.named_subject(name)
   let instance_id = http_api.instance_id()
   let boundary =
@@ -671,6 +697,11 @@ fn daemon_route(
     Get, ["events"] -> http_events.attach(config, registry, live)
     Get, ["terminals", id] -> http_terminals.attach(registry, id, req, live)
     Delete, ["terminals", id] -> http_terminals.delete(id, req)
+    Get, ["transfers", "protocol"] -> http_moves.protocol()
+    Get, ["transfers", "preflight"] -> http_moves.preflight(registry, req)
+    Get, ["transfers", id] -> http_moves.read(registry, id)
+    Post, ["sessions", id, "move"] ->
+      http_moves.start(config, registry, id, req)
     Post, ["transfers", id, "export"] ->
       http_transfers.export(config, registry, id, req)
     Get, ["transfers", id, "export"] -> http_transfers.exported(registry, id)
@@ -684,6 +715,10 @@ fn daemon_route(
       http_transfers.receive(config, registry, id, index, req)
     Post, ["transfers", id, "import", "ready"] ->
       http_transfers.ready(config, registry, id, req)
+    Post, ["transfers", id, "import", "activate"] ->
+      http_transfers.activate(config, registry, id, req)
+    Delete, ["transfers", id, "import"] ->
+      http_transfers.cancel(config, registry, id)
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)

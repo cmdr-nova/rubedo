@@ -18,6 +18,7 @@ import albedo/daemon/http_session_stream
 import albedo/daemon/http_wire
 import albedo/daemon/image
 import albedo/daemon/mail
+import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/pastes
 import albedo/daemon/registry.{type Config, type Message, SessionDeleted}
@@ -703,6 +704,14 @@ pub fn input(
     use _ <- result.try(case prior {
       Some(_) -> Ok(Nil)
       None -> {
+        use _ <- result.try(case moves.moved(ledger, id) {
+          Ok(Some(record)) -> {
+            let refusal = moves.refusal(record)
+            Error(http_api.Failure(409, refusal.code, refusal.detail))
+          }
+          Ok(None) -> Ok(Nil)
+          Error(reason) -> Error(http_api.Failure(500, "storage", reason))
+        })
         use marker <- result.try(
           conversation.acp_marker(ledger, id)
           |> result.map_error(http_api.failure),

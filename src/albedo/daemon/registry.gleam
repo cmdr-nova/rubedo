@@ -15,6 +15,7 @@ import albedo/daemon/history
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
+import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/quota
 import albedo/daemon/session
@@ -514,6 +515,7 @@ pub fn prepare_storage(
     _ -> initialise()
   })
   use _ <- result.try(transfers.initialise(ledger, config.home))
+  use _ <- result.try(moves.initialise(ledger))
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"

@@ -23,7 +23,8 @@ pub type Host {
 
 /// What the daemon runs on a host, built (and quoted) by albedo_ssh.py:
 /// the ssh argv up to and including the target, then one of the complete
-/// remote commands. Their inputs travel on stdin.
+/// remote commands. Their inputs travel on stdin. albedo_python.erl matches
+/// this record's tuple by position.
 pub type Commands {
   Commands(
     argv: List(String),
@@ -31,6 +32,8 @@ pub type Commands {
     signal: String,
     remove: String,
     gather: String,
+    /// `albedo_transfer_relay.py`: framed calls to the host's own daemon.
+    relay: String,
     auth_sock: Option(String),
   )
 }
@@ -181,12 +184,21 @@ fn commands_decoder() -> decode.Decoder(Commands) {
   use signal <- decode.field("signal", decode.string)
   use remove <- decode.field("remove", decode.string)
   use gather <- decode.field("gather", decode.string)
+  use relay <- decode.field("relay", decode.string)
   use auth_sock <- decode.optional_field(
     "auth_sock",
     None,
     decode.optional(decode.string),
   )
-  decode.success(Commands(argv, bridge, signal, remove, gather, auth_sock))
+  decode.success(Commands(
+    argv,
+    bridge,
+    signal,
+    remove,
+    gather,
+    relay,
+    auth_sock,
+  ))
 }
 
 /// One gather on the host (priv/python/albedo_gather.py): its snapshot for

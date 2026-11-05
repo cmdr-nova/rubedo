@@ -151,5 +151,22 @@ func (m *AppModel) Close() tea.Cmd {
 	m.Agents.Close()
 	m.ModelPicker.Close()
 	m.FolderPicker.Close()
-	return m.Login.Close()
+	cleanup := m.Login.Close()
+	attached := m.attachedTo
+	if attached == nil {
+		return cleanup
+	}
+	// the caller runs one command, so the attached view's cleanup and the
+	// forward's teardown run inside it
+	m.attachedTo = nil
+	inner := attached.app.Close()
+	return func() tea.Msg {
+		for _, c := range []tea.Cmd{inner, cleanup} {
+			if c != nil {
+				c()
+			}
+		}
+		attached.attachment.Close()
+		return nil
+	}
 }

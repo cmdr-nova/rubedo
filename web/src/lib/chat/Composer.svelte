@@ -23,6 +23,7 @@
     placeholder = 'message albedo…',
     attached = 0,
     tools,
+    locked = '',
   }: {
     /** What was typed and not sent, kept by the chat so another board does not lose it. */
     draft: Draft;
@@ -44,6 +45,8 @@
     attached?: number;
     /** Chips in a row under the field, after the picture button (the full-screen chat's model, jobs and terminal). */
     tools?: Snippet;
+    /** Why nothing can be sent, shown in the field in place of the placeholder; the field takes no input while set. */
+    locked?: string;
   } = $props();
   let stopping = $state(false);
   let toolsWidth = $state(0);
@@ -86,7 +89,7 @@
     highlighted = 0;
   });
 
-  const ready = $derived(text.trim().length > 0 || marked.length > 0 || attached > 0);
+  const ready = $derived(!locked && (text.trim().length > 0 || marked.length > 0 || attached > 0));
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
   const MARKER_SPLIT = /(\[Image #\d+\])/g;
@@ -245,7 +248,7 @@
   }
 
   async function attach(files: Iterable<File>) {
-    const chosen = [...files].filter(attachable);
+    const chosen = locked ? [] : [...files].filter(attachable);
     if (!chosen.length) return;
     const room = MAX_IMAGES - marked.length;
     notice = chosen.length > room ? `a message carries at most ${MAX_IMAGES} images` : '';
@@ -397,6 +400,7 @@
 
 <form
   class="composer"
+  class:locked={!!locked}
   class:compact
   class:stacked={!!tools}
   class:dragging
@@ -447,11 +451,12 @@
     class:with-popout={!!onpopout}
     class:with-stop={busy && !!onstop}
     class:with-notes={attached > 0}
-    contenteditable="true"
+    contenteditable={locked ? 'false' : 'true'}
     role="textbox"
     aria-multiline="true"
     aria-label="message"
-    data-placeholder={placeholder}
+    aria-disabled={!!locked}
+    data-placeholder={locked || placeholder}
     spellcheck="true"
     tabindex="0"
     oninput={onInput}
@@ -473,7 +478,7 @@
   />
 
   <div class="actions">
-    <button type="button" class="tool" aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
+    <button type="button" class="tool" disabled={!!locked} aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
     </button>
     {#if tools}<span class="tools" bind:clientWidth={toolsWidth}><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold></span>{/if}
@@ -598,6 +603,13 @@
   .compact .editor {
     /* Below 16px, iOS zooms the page when the field takes focus. */
     font-size: max(16px, calc(16px * var(--canvas-scale)));
+  }
+  .locked .editor {
+    cursor: default;
+  }
+  .locked .tool:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .editor.empty::before {
     content: attr(data-placeholder);

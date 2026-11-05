@@ -7,7 +7,7 @@
   import Marks from './lib/tiles/Marks.svelte';
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
   import { frameOf, paneTrail } from './lib/tiles/tree';
-  import { ago, place, rank } from './lib/format';
+  import { ago, place, rank, sessionPlace } from './lib/format';
   import { command, option, redo, shortcut, typing } from './lib/keys';
   import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
@@ -242,7 +242,7 @@
         kind: 'session',
         category: 'session',
         label: session.name || 'untitled session',
-        detail: `${place(session.workspace)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
+        detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
     const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? option(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
