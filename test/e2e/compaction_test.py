@@ -179,6 +179,18 @@ class ImageToolOutputTest(unittest.TestCase):
                     stored = {row[0] for row in db.execute("SELECT hash FROM images")}
                 self.assertNotIn(shown, stored)
                 self.assertIn(uploaded, stored)
+                # Rows naming images are found by index, never by reading
+                # every payload (that scan once held the store for 31 s).
+                with sqlite3.connect(database, uri=True) as db:
+                    for table, extra in (
+                        ("transcript", ""),
+                        ("cells", "payload IS NOT NULL AND "),
+                    ):
+                        plan = db.execute(
+                            f"EXPLAIN QUERY PLAN SELECT payload FROM {table} WHERE "
+                            f"{extra}instr(payload,CAST('stored_data' AS BLOB))>0"
+                        ).fetchall()
+                        self.assertIn(f"USING INDEX {table}_images", str(plan))
                 app.prompt(old, "after compaction").close()
                 app.idle(old)
                 self.assertIn(

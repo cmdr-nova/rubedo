@@ -118,6 +118,9 @@ pub fn session_hashes(
 }
 
 /// Deletes payloads no transcript row, pinned prompt, or cell still names.
+/// The rows naming images are read through the partial indexes
+/// `transcript_images` and `cells_images`, so every query here repeats their
+/// `instr` condition; without it SQLite reads every payload in the database.
 /// A packed reference holds the hash text verbatim beside its `stored_data`
 /// tag, so one read of the tagged rows answers for every candidate.
 pub fn release(
@@ -162,7 +165,7 @@ fn elide_rows(
 ) -> Result(Int, String) {
   use rows <- result.try(
     sqlight.query(
-      "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('tool_output' AS BLOB))>0",
+      "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND instr(payload,CAST('tool_output' AS BLOB))>0",
       db,
       [sqlight.text(session)],
       {

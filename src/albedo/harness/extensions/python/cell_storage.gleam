@@ -52,8 +52,8 @@ pub fn delete_session(
   store.run(db, "DELETE FROM cells WHERE session=?", [sqlight.text(session)])
 }
 
-/// Every cell payload that names a stored image; none when the cells table
-/// has not been created.
+/// Every cell payload that names a stored image, through `cells_images`; none
+/// when the cells table has not been created.
 pub fn image_payloads(
   db: sqlight.Connection,
 ) -> Result(List(BitArray), String) {
@@ -83,8 +83,9 @@ pub fn payloads_of_call(
 ) -> Result(List(#(String, BitArray)), String) {
   store.rows(
     db,
-    "SELECT id, payload FROM cells WHERE (id=? OR id LIKE ?) AND payload IS NOT NULL",
-    [sqlight.text(id), sqlight.text(id <> "-%")],
+    // A range, not LIKE, so the primary key finds the nested cells.
+    "SELECT id, payload FROM cells WHERE (id=? OR (id>=? AND id<?)) AND payload IS NOT NULL",
+    [sqlight.text(id), sqlight.text(id <> "-"), sqlight.text(id <> ".")],
     {
       use cell_id <- decode.field(0, decode.string)
       use payload <- decode.field(1, decode.bit_array)

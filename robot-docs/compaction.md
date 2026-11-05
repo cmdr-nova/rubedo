@@ -46,7 +46,7 @@ A daemon restart, or an unload that drops the session's prepared composition, re
 
 ## image payload lifecycle
 
-When a compaction plugin commits a new projection — through `/compact` or the automatic trigger — it signals cleanup before the next provider request. Tool-output images absent from that projection are elided: the transcript row and its Python cell keep their text and gain `[image elided and is no longer available]`, and each payload is deleted once no transcript row or pinned prompt names its hash. Tool outputs in the verbatim tail keep their images. User uploads are never elided, because their hashes are part of the saved compaction cut. Reusing a saved projection does not trigger cleanup; neither do ordinary turns or failed compactions.
+When a compaction plugin commits a new projection — through `/compact` or the automatic trigger — it signals cleanup before the next provider request. Tool-output images absent from that projection are elided: the transcript row and its Python cell keep their text and gain `[image elided and is no longer available]`, and each payload is deleted once no transcript row or pinned prompt names its hash. Tool outputs in the verbatim tail keep their images. User uploads are never elided, because their hashes are part of the saved compaction cut. The rows that name a stored image are found through the partial indexes `transcript_images` and `cells_images` (`instr(payload,CAST('stored_data' AS BLOB))>0`), so elision and release read those rows instead of every payload; a query that drops the `instr` condition loses the index. Reusing a saved projection does not trigger cleanup; neither do ordinary turns or failed compactions.
 
 ## stored folds
 

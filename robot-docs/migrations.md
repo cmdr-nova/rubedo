@@ -192,7 +192,9 @@ Legacy secret-file backups and their migration notices are unchanged.
   `transcript_users` indexes `(session,seq)` for user and image-fit rows;
   `transcript_fits` indexes `(session,seq)` for image-fit rows alone. Completed
   databases have no pending entries, so subsequent startups do not decode
-  transcript payloads for classification.
+  transcript payloads for classification. `transcript_images` indexes
+  `(session,seq)` for rows that name a stored image; the python extension's
+  `cells_images` does the same for cells.
 - the existing `migrations(name,applied_at)` table remains unchanged. the exact
   markers are `image_store` and `cell_images`, recorded with `unixepoch()`.
   transcript migration skips when its marker exists; cell migration skips when
