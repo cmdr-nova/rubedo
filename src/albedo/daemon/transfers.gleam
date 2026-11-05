@@ -9,7 +9,7 @@
 import albedo/clock
 import albedo/daemon/store
 import albedo/harness/protect
-import albedo/transfer.{type Adapter, type Segment}
+import albedo/transfer.{type Adapter, type Occurrence, type Segment, Occurrence}
 import albedo/transfer/codec
 import gleam/bit_array
 import gleam/bool
@@ -82,13 +82,6 @@ pub const schema =
 /// schedule due scan, webhook intake and discord delivery skip it there.
 const occurrences_schema =
   "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key));"
-
-/// One thing a source delivered after its export: a schedule (its id there
-/// and due time in seconds), a webhook event (hook id, event id and the
-/// delivery id the source gave it) or a letter (its id; origin empty).
-pub type Occurrence {
-  Occurrence(kind: String, origin: String, key: String, detail: Option(String))
-}
 
 pub fn initialise(ledger: store.Store, home: String) -> Result(Nil, String) {
   use _ <- result.try(

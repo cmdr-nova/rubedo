@@ -186,7 +186,9 @@ and the [OpenAPI](../docs/openapi.yaml) `transfers` tag.
   `transfer_workspace(path)` views (and `transfer_images(hash)`, the hashes
   every owner's `images` names), and the tables its rows depend on; a
   `transfer.Excluded` gives a one-line reason. an owner may also carry files
-  (`Adapter.files`). `test/harness/transfer_coverage_test.py` fails for a
+  (`Adapter.files`), and an owner whose rows act for a session (a schedule, a
+  hook, a bot) lists, disarms and refuses them for a move (`bindings`,
+  `disarm`, `occurrences`, `refuse`; see finish and moved below). `test/harness/transfer_coverage_test.py` fails for a
   table that nobody declared, so a new table cannot be left behind silently.
 - **export** (`POST /transfers/{id}/export`, source): the client picks the
   transfer id; a repeat returns the same manifest and another session under
@@ -324,24 +326,27 @@ and web only read its progress.
   a driver for every unfinished move from its recorded state
   (`moves.resume`); one driver per move holds a claim.
 - **checklist**: once the target is live the move lists in `bindings` what
-  would still act for its sessions here: each schedule and heartbeat (prompt
-  and cadence), each webhook (name, `old_url` here and `new_url`, its url on
-  the target, read from the target's own webhook route; null when the target
-  has none) and each enabled discord bot (name and channels). the move waits
+  would still act for its sessions here, as each owner reports it through
+  `transfer.Adapter.bindings` (the core names no extension table): each
+  schedule and heartbeat (prompt and cadence), each webhook (name, `old_url`
+  here and `new_url`, its url on the target, read from the route the owner
+  names in the binding's `locate`; null when the target has none) and each
+  enabled discord bot (name and channels). the move waits
   there for a person; the sessions here stay live, and their
   representations carry `move_pending` (`{transfer_id, host}`) until it
   finishes. a restart leaves it waiting (`resume` skips it). the bot's copy
   on the target is armed by the target's discord manager as soon as the
   import is live, so both run until finish.
 - **finish** (`POST /transfers/{id}/finish`, `200` with the move): lists the
-  bindings again (anything armed since joins the list), disarms each one
-  not yet disarmed (schedules deleted, the webhook answering `410
-  session_moved` with its `new_url` for good, the bot turned off and
-  stopped), then reports what the sessions ran here since their export
-  (`moves.since`, set as exporting begins) to the target through the relay
-  (`POST /transfers/{id}/import/occurrences`): schedules as they fired
-  (`move_occurrences`, written by the due scan while a move is under way),
-  webhook events by event id and discord letters by id. the target keeps
+  bindings again (anything armed since joins the list), has each owner
+  disarm its own not yet disarmed (`Adapter.disarm`: schedules deleted, the
+  webhook answering `410 session_moved` with its `new_url` for good, the bot
+  turned off and stopped), then reports what the sessions ran here since
+  their export (`moves.since`, set as exporting begins) to the target
+  through the relay (`POST /transfers/{id}/import/occurrences`): schedules
+  as they fired (`move_occurrences`, written by the due scan while a move is
+  under way), event letters by id, and what each owner reports
+  (`Adapter.occurrences`: webhook events by event id). the target keeps
   them in `transfer_occurrences` (a schedule's id shifted to its id there)
   and its due scan, webhook intake (answering the source's delivery id) and
   discord delivery skip them; there is no exactly-once claim. nothing to
@@ -356,11 +361,18 @@ and web only read its progress.
   the host; the session actor refuses every submission (`session.Moved`)
   however it comes. its history stays readable here. what still reaches it
   is refused once per binding with a note in its transcript naming the new
-  home, and that binding is disarmed so nothing loops or logs: a schedule
-  that comes due is deleted (registry's due scan); a webhook delivery
-  answers `410` and marks its hook (`moved_to`, `moved_noted`), later ones
-  only get the `410`; a letter is settled with the refusal as its
-  `last_error`, and one from discord turns the session's bot off here.
+  home, and that binding is disarmed so nothing loops or logs. the core
+  hands each refusal to the owners as a `transfer.Arrival` (`moves.refuse`)
+  and the one that brought it disarms it (`Adapter.refuse`), answering what
+  to name the first time: a schedule that comes due is deleted (registry's
+  due scan); a webhook delivery answers `410` and marks its hook
+  (`moved_to`, `moved_noted`), later ones only get the `410`; a discord
+  letter turns the session's bot off here. every refused letter is settled
+  with the refusal as its `last_error`. a letter from another agent (task,
+  request, message, answer) is not lost: the moved session writes back to
+  its sender, `not delivered: <name> moved to <host> (<session id>);
+  resend there` (session ids are the same on the target), which also
+  answers an open request; a sender that moved too is not written to.
   notes go through `daemon/session_notes.gleam`: a loaded session's actor
   appends its own, otherwise the row is written directly.
 

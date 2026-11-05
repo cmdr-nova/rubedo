@@ -138,7 +138,7 @@ pub fn finish(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use host <- result.try(host(registry))
-    moves.finish(runtime.ledger(host), id)
+    moves.finish(runtime.ledger(host), http_transfers.adapters(host), id)
     |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
     |> result.map_error(failure)
   })
@@ -165,7 +165,7 @@ pub fn occurrences(
               None,
               decode.optional(decode.string),
             )
-            decode.success(transfers.Occurrence(kind, origin, key, detail))
+            decode.success(transfer.Occurrence(kind, origin, key, detail))
           }),
         )
         decode.success(occurrences)

@@ -12,22 +12,16 @@
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
 import albedo/clock
+import albedo/daemon/family
 import albedo/daemon/http_api
 import albedo/daemon/mail
 import albedo/daemon/note
 import albedo/daemon/session_notes
 import albedo/daemon/store
-import albedo/daemon/transfers.{
-  type Occurrence, type Refusal, Occurrence, Refusal,
-}
-import albedo/daemon/webhook_intake
-import albedo/harness/extensions/discord/ledger as discord
-import albedo/harness/extensions/discord/manager as discord_manager
-import albedo/harness/extensions/schedule/ledger as schedule
-import albedo/harness/extensions/webhooks/ledger as hooks
+import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
 import albedo/harness/ssh
-import albedo/transfer
+import albedo/transfer.{type Occurrence, Occurrence}
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -62,18 +56,13 @@ pub type Move {
   )
 }
 
-/// Something on this daemon that would still act for a moved session, which
-/// finish disarms: a schedule or heartbeat, a webhook, a discord bot.
-/// `status` is pending, disarmed or failed, with `error` saying why.
+/// Something an owner (`transfer.Adapter.bindings`) armed here that would
+/// still act for a moved session, which finish disarms. `status` is pending,
+/// disarmed or failed, with `error` saying why.
 pub type Binding {
   Binding(
-    kind: String,
-    id: String,
-    session: String,
-    label: String,
-    detail: String,
-    old_url: Option(String),
-    new_url: Option(String),
+    owner: String,
+    found: transfer.Binding,
     status: String,
     error: Option(String),
   )
@@ -254,6 +243,7 @@ fn move_row() -> decode.Decoder(Move) {
 }
 
 fn binding_decoder() -> decode.Decoder(Binding) {
+  use owner <- decode.field("owner", decode.string)
   use kind <- decode.field("kind", decode.string)
   use id <- decode.field("id", decode.string)
   use session <- decode.field("session", decode.string)
@@ -261,30 +251,25 @@ fn binding_decoder() -> decode.Decoder(Binding) {
   use detail <- decode.field("detail", decode.string)
   use old_url <- decode.field("old_url", decode.optional(decode.string))
   use new_url <- decode.field("new_url", decode.optional(decode.string))
+  use locate <- decode.field("locate", decode.optional(decode.string))
   use status <- decode.field("status", decode.string)
   use error <- decode.field("error", decode.optional(decode.string))
-  decode.success(Binding(
-    kind,
-    id,
-    session,
-    label,
-    detail,
-    old_url,
-    new_url,
-    status,
-    error,
-  ))
+  let found =
+    transfer.Binding(kind, id, session, label, detail, old_url, new_url, locate)
+  decode.success(Binding(owner, found, status, error))
 }
 
-/// A binding as the API shows it; the ledger also keeps its session.
+/// A binding as the API shows it; the ledger also keeps its owner, session
+/// and route on the target.
 fn binding_fields(binding: Binding) -> List(#(String, json.Json)) {
+  let found = binding.found
   [
-    #("kind", json.string(binding.kind)),
-    #("id", json.string(binding.id)),
-    #("label", json.string(binding.label)),
-    #("detail", json.string(binding.detail)),
-    #("old_url", json.nullable(binding.old_url, json.string)),
-    #("new_url", json.nullable(binding.new_url, json.string)),
+    #("kind", json.string(found.kind)),
+    #("id", json.string(found.id)),
+    #("label", json.string(found.label)),
+    #("detail", json.string(found.detail)),
+    #("old_url", json.nullable(found.old_url, json.string)),
+    #("new_url", json.nullable(found.new_url, json.string)),
     #("status", json.string(binding.status)),
     #("error", json.nullable(binding.error, json.string)),
   ]
@@ -293,7 +278,9 @@ fn binding_fields(binding: Binding) -> List(#(String, json.Json)) {
 fn stored_bindings(bindings: List(Binding)) -> String {
   json.array(bindings, fn(binding) {
     json.object([
-      #("session", json.string(binding.session)),
+      #("owner", json.string(binding.owner)),
+      #("session", json.string(binding.found.session)),
+      #("locate", json.nullable(binding.found.locate, json.string)),
       ..binding_fields(binding)
     ])
   })
@@ -1043,7 +1030,9 @@ fn activate(driver: Driver, relay: Relay) -> Result(Step, Trouble) {
   ))
   use status <- result.try(settled(driver, relay))
   use sessions <- result.try(sessions(driver.ledger, driver.id) |> retried)
-  use bindings <- result.try(armed(driver.ledger, sessions) |> retried)
+  use bindings <- result.try(
+    armed(driver.ledger, driver.adapters, sessions) |> retried,
+  )
   let bindings = list.map(bindings, located(relay, _))
   store.write(
     driver.ledger,
@@ -1061,27 +1050,27 @@ fn activate(driver: Driver, relay: Relay) -> Result(Step, Trouble) {
   |> result.replace(Next)
 }
 
-/// A webhook binding with the url its hook takes deliveries at on the target;
-/// none when the target has no webhook intake for it.
+/// A binding with its url on the target, read from the owner's route there;
+/// none when the target has no such route or no url for it.
 fn located(relay: Relay, binding: Binding) -> Binding {
-  case binding.kind {
-    "webhook" ->
-      Binding(
-        ..binding,
-        new_url: call_json(
-            relay,
-            "GET",
-            "/extensions/webhooks/hooks/" <> binding.id,
-            "",
-            decode.field(
-              "delivery_url",
-              decode.optional(decode.string),
-              decode.success,
-            ),
-          )
-          |> result.unwrap(None),
-      )
-    _ -> binding
+  case binding.found.locate {
+    Some(path) -> {
+      let new_url =
+        call_json(
+          relay,
+          "GET",
+          path,
+          "",
+          decode.field(
+            "delivery_url",
+            decode.optional(decode.string),
+            decode.success,
+          ),
+        )
+        |> result.unwrap(None)
+      Binding(..binding, found: transfer.Binding(..binding.found, new_url:))
+    }
+    None -> binding
   }
 }
 
@@ -1225,45 +1214,18 @@ fn sessions(ledger: store.Store, id: String) -> Result(List(String), String) {
   }
 }
 
-/// What would still act here for `sessions`: their schedules and heartbeats,
-/// the webhooks that take their deliveries and their enabled discord bots.
+/// What would still act here for `sessions`, as each owner lists it.
 fn armed(
   ledger: store.Store,
+  adapters: List(transfer.Adapter),
   sessions: List(String),
 ) -> Result(List(Binding), String) {
-  use jobs <- result.try(schedule.for_sessions(ledger, sessions) |> absent)
-  use webhooks <- result.try(hooks.for_sessions(ledger, sessions) |> absent)
-  use bots <- result.try(discord.armed(ledger, sessions) |> absent)
-  Ok(
-    list.flatten([
-      list.map(jobs, job_binding),
-      list.map(webhooks, fn(hook) {
-        pending_binding(
-          "webhook",
-          hook.id,
-          hook.session,
-          hook.name,
-          "webhook " <> hook.name,
-          Some(webhook_intake.address(hook.id)),
-        )
-      }),
-      list.map(bots, fn(found) {
-        let #(bot, channels) = found
-        let seen = case channels {
-          [] -> "no channels"
-          channels -> string.join(channels, ", ")
-        }
-        pending_binding(
-          "discord",
-          bot.id,
-          bot.session,
-          bot.name,
-          bot.name <> " · " <> seen,
-          None,
-        )
-      }),
-    ]),
-  )
+  list.try_map(adapters, fn(adapter) {
+    adapter.bindings(ledger, sessions)
+    |> absent
+    |> result.map(list.map(_, Binding(adapter.name, _, "pending", None)))
+  })
+  |> result.map(list.flatten)
 }
 
 /// An extension that was never enabled here has no table: nothing of it.
@@ -1278,50 +1240,6 @@ fn absent(found: Result(List(a), String)) -> Result(List(a), String) {
   }
 }
 
-fn pending_binding(
-  kind: String,
-  id: String,
-  session: String,
-  label: String,
-  detail: String,
-  old_url: Option(String),
-) -> Binding {
-  Binding(kind, id, session, label, detail, old_url, None, "pending", None)
-}
-
-fn job_binding(job: schedule.Job) -> Binding {
-  let kind = case job.kind {
-    "heartbeat" -> "heartbeat"
-    _ -> "schedule"
-  }
-  let id = int.to_string(job.id)
-  let cadence = case job.every {
-    Some(seconds) -> "every " <> duration(seconds)
-    None -> "once, due " <> http_api.timestamp(job.next_at * 1000)
-  }
-  pending_binding(
-    kind,
-    id,
-    job.session,
-    kind <> " #" <> id,
-    job.prompt <> " · " <> cadence,
-    None,
-  )
-}
-
-fn duration(seconds: Int) -> String {
-  let unit = fn(size, name) {
-    case seconds % size {
-      0 -> Ok(int.to_string(seconds / size) <> name)
-      _ -> Error(Nil)
-    }
-  }
-  unit(86_400, "d")
-  |> result.lazy_or(fn() { unit(3600, "h") })
-  |> result.lazy_or(fn() { unit(60, "m") })
-  |> result.unwrap(int.to_string(seconds) <> "s")
-}
-
 const finish_ssh_ms = 10_000
 
 const finish_relay_ms = 10_000
@@ -1330,12 +1248,16 @@ const finish_relay_ms = 10_000
 /// export to the target and marks them moved. A step that fails keeps the
 /// move at its checklist with the error, for a repeat to go on from there;
 /// a move already active answers as it is.
-pub fn finish(ledger: store.Store, id: String) -> Result(Move, Refusal) {
+pub fn finish(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  id: String,
+) -> Result(Move, Refusal) {
   use move <- result.try(read(ledger, id))
   case move.state {
     "active" -> Ok(move)
     "checklist" -> {
-      let outcome = case finished(ledger, move) {
+      let outcome = case finished(ledger, adapters, move) {
         Ok(_) -> Ok(Nil)
         Error(refusal) ->
           store.write(
@@ -1360,20 +1282,25 @@ pub fn finish(ledger: store.Store, id: String) -> Result(Move, Refusal) {
   }
 }
 
-fn finished(ledger: store.Store, move: Move) -> Result(Nil, Refusal) {
+fn finished(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  move: Move,
+) -> Result(Nil, Refusal) {
   use sessions <- result.try(sessions(ledger, move.id) |> storage)
   // Listed again: anything armed since the checklist was read goes too.
-  use now <- result.try(armed(ledger, sessions) |> storage)
+  use now <- result.try(armed(ledger, adapters, sessions) |> storage)
   let listed =
     list.append(
       move.bindings,
-      list.filter(now, fn(found) {
+      list.filter(now, fn(binding) {
         !list.any(move.bindings, fn(known) {
-          known.kind == found.kind && known.id == found.id
+          known.found.kind == binding.found.kind
+          && known.found.id == binding.found.id
         })
       }),
     )
-  let bindings = list.map(listed, disarm(ledger, _))
+  let bindings = list.map(listed, disarm(ledger, adapters, _))
   use _ <- result.try(
     store.write(ledger, "UPDATE moves SET bindings=?,updated_at=? WHERE id=?", [
       sqlight.text(stored_bindings(bindings)),
@@ -1382,10 +1309,6 @@ fn finished(ledger: store.Store, move: Move) -> Result(Nil, Refusal) {
     ])
     |> storage,
   )
-  case list.any(bindings, fn(binding) { binding.kind == "discord" }) {
-    True -> discord_manager.reconcile()
-    False -> Nil
-  }
   let failed = list.filter(bindings, fn(binding) { binding.status == "failed" })
   use <- bool.guard(
     failed != [],
@@ -1397,23 +1320,22 @@ fn finished(ledger: store.Store, move: Move) -> Result(Nil, Refusal) {
         <> " could not be disarmed; finish again to retry",
     )),
   )
-  use _ <- result.try(report(ledger, move, sessions))
+  use _ <- result.try(report(ledger, adapters, move, sessions))
   mark_moved(ledger, move, sessions) |> storage
 }
 
-/// Disarms one binding; one already disarmed stays so.
-fn disarm(ledger: store.Store, binding: Binding) -> Binding {
-  let outcome = case binding.status, binding.kind {
-    "disarmed", _ -> Ok(Nil)
-    _, "webhook" ->
-      hooks.retire(ledger, binding.id, option.unwrap(binding.new_url, ""))
-    _, "discord" ->
-      discord.retire(ledger, binding.session) |> result.replace(Nil)
-    _, _ ->
-      case int.parse(binding.id) {
-        Ok(id) ->
-          schedule.delete(ledger, binding.session, id) |> result.replace(Nil)
-        Error(_) -> Error("not a schedule id: " <> binding.id)
+/// Disarms one binding through its owner; one already disarmed stays so.
+fn disarm(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  binding: Binding,
+) -> Binding {
+  let outcome = case binding.status {
+    "disarmed" -> Ok(Nil)
+    _ ->
+      case list.find(adapters, fn(adapter) { adapter.name == binding.owner }) {
+        Ok(adapter) -> adapter.disarm(ledger, binding.found)
+        Error(_) -> Error("no extension " <> binding.owner <> " here")
       }
   }
   case outcome {
@@ -1426,10 +1348,13 @@ fn disarm(ledger: store.Store, binding: Binding) -> Binding {
 /// skips those; nothing to tell needs no connection.
 fn report(
   ledger: store.Store,
+  adapters: List(transfer.Adapter),
   move: Move,
   sessions: List(String),
 ) -> Result(Nil, Refusal) {
-  use found <- result.try(occurrences(ledger, move.id, sessions) |> storage)
+  use found <- result.try(
+    occurrences(ledger, adapters, move.id, sessions) |> storage,
+  )
   use <- bool.guard(found == [], Ok(Nil))
   let unreachable = fn(why) {
     Refusal("target_unreachable", why <> "; finish again once it is back")
@@ -1477,9 +1402,10 @@ fn report(
 }
 
 /// What the sessions ran here from their export on: schedules as they fired,
-/// webhook events by event id, and discord letters.
+/// event letters, and what each owner reports.
 fn occurrences(
   ledger: store.Store,
+  adapters: List(transfer.Adapter),
   id: String,
   sessions: List(String),
 ) -> Result(List(Occurrence), String) {
@@ -1498,12 +1424,14 @@ fn occurrences(
       {
         use origin <- decode.field(0, decode.string)
         use key <- decode.field(1, decode.string)
-        decode.success(Occurrence("schedule", origin, key, None))
+        decode.success(Occurrence(transfer.schedule, origin, key, None))
       },
     ),
   )
-  use events <- result.try(
-    hooks.events_since(ledger, sessions, since) |> absent,
+  use owned <- result.try(
+    list.try_map(adapters, fn(adapter) {
+      adapter.occurrences(ledger, sessions, since) |> absent
+    }),
   )
   use letters <- result.try(store.read(
     ledger,
@@ -1517,10 +1445,8 @@ fn occurrences(
   Ok(
     list.flatten([
       fired,
-      list.map(events, fn(event) {
-        Occurrence("webhook", event.0, event.1, Some(event.2))
-      }),
-      list.map(letters, fn(letter) { Occurrence("letter", "", letter, None) }),
+      list.map(letters, Occurrence(transfer.letter, "", _, None)),
+      ..owned
     ]),
   )
 }
@@ -1583,25 +1509,32 @@ pub fn ran_schedule(
   }
 }
 
-/// A schedule of a moved session that came due: removed here, and the
-/// session told the first time.
-pub fn refuse_schedule(ledger: store.Store, job: schedule.Job) -> Nil {
-  case schedule.delete(ledger, job.session, job.id) {
-    Ok(True) ->
-      tell_refused(
-        ledger,
-        job.session,
-        "Scheduled " <> job.kind <> " #" <> int.to_string(job.id),
-      )
-    _ -> Nil
+/// Something that reached a moved session here: the owner that brought it
+/// disarms it, and the session is told the first time.
+pub fn refuse(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  arrival: transfer.Arrival,
+) -> Nil {
+  let first =
+    list.find_map(adapters, fn(adapter) {
+      case adapter.refuse(ledger, arrival) {
+        Ok(Some(what)) -> Ok(what)
+        _ -> Error(Nil)
+      }
+    })
+  case first {
+    Ok(what) -> tell_refused(ledger, arrival.session, what)
+    Error(_) -> Nil
   }
 }
 
 /// A letter a moved session refused: settled here so it is not offered
-/// again. A webhook delivery retires its hook and a discord message the
-/// session's bot here, telling the session the first time.
+/// again. A letter from another agent goes back to its sender saying where
+/// the session is now; any other goes to `refuse`.
 pub fn refuse_letter(
   ledger: store.Store,
+  adapters: List(transfer.Adapter),
   letter: mail.Letter,
   reason: String,
 ) -> Nil {
@@ -1615,25 +1548,60 @@ pub fn refuse_letter(
         sqlight.text(letter.id),
       ],
     )
-  let first = case letter.kind {
-    mail.Webhook ->
-      case hooks.refuse_delivery(ledger, letter.id) {
-        Ok(True) -> Some("A delivery to webhook " <> letter.sender_name)
-        _ -> None
-      }
-    mail.Event(_) ->
-      case discord.retire(ledger, letter.recipient) {
-        Ok(Some(bot)) -> {
-          discord_manager.reconcile()
-          Some("A message to discord bot " <> bot)
-        }
-        _ -> None
-      }
-    _ -> None
+  case letter.kind {
+    mail.Task | mail.RequestLetter | mail.Message | mail.Answer(_) ->
+      bounce(ledger, letter)
+    kind ->
+      refuse(
+        ledger,
+        adapters,
+        transfer.Arrival(mail.kind_name(kind), letter.id, letter.recipient),
+      )
   }
-  case first {
-    Some(what) -> tell_refused(ledger, letter.recipient, what)
-    None -> Nil
+}
+
+/// Writes back to the sender of a refused letter, from the moved session,
+/// where to send it instead. Written after the refusal settled, it is the
+/// reply an open request waits for. A sender that moved too is not written
+/// to, so two moved sessions do not bounce letters between them.
+fn bounce(ledger: store.Store, letter: mail.Letter) -> Nil {
+  case letter.sender, moved(ledger, letter.recipient) {
+    Some(sender), Ok(Some(record)) ->
+      case moved(ledger, sender) {
+        Ok(None) -> write_back(ledger, letter, sender, record)
+        _ -> Nil
+      }
+    _, _ -> Nil
+  }
+}
+
+fn write_back(
+  ledger: store.Store,
+  letter: mail.Letter,
+  sender: String,
+  record: Moved,
+) -> Nil {
+  let name = family.name_of(ledger, letter.recipient)
+  let body =
+    "not delivered: "
+    <> name
+    <> " moved to "
+    <> record.host
+    <> " ("
+    <> letter.recipient
+    <> "); resend there"
+  let from = Some(letter.recipient)
+  case
+    mail.post(ledger, mail.new_id(), sender, from, name, mail.Message, body)
+  {
+    Ok(reply) -> {
+      let _ = mail.deliver(reply)
+      Nil
+    }
+    Error(reason) ->
+      io.println_error(
+        "moves: refused letter not answered to " <> sender <> ": " <> reason,
+      )
   }
 }
 

@@ -876,19 +876,19 @@ pub fn retire(db: store.Store, id: String, url: String) -> Result(Nil, String) {
   )
 }
 
-/// For a delivery its moved session refused: retires its hook, True the
-/// first time, when the session should be told.
+/// For a delivery its moved session refused: retires its hook, answering
+/// the hook's name the first time, when the session should be told.
 pub fn refuse_delivery(
   db: store.Store,
   delivery: String,
-) -> Result(Bool, String) {
+) -> Result(Option(String), String) {
   store.query(db, store.rows(
     _,
-    "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE moved_noted=0 AND id=(SELECT hook FROM webhook_deliveries WHERE id=?) RETURNING id",
+    "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE moved_noted=0 AND id=(SELECT hook FROM webhook_deliveries WHERE id=?) RETURNING name",
     [sqlight.text(delivery)],
     decode.field(0, decode.string, decode.success),
   ))
-  |> result.map(fn(rows) { rows != [] })
+  |> result.map(fn(names) { list.first(names) |> option.from_result })
 }
 
 /// Deliveries with an event id that hooks of `sessions` accepted from

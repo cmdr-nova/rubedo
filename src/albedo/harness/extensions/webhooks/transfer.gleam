@@ -1,20 +1,92 @@
-//// Webhook permissions, hooks and deliveries of moved sessions.
+//// Webhook permissions, hooks and deliveries of moved sessions, and the
+//// source's hooks a move retires.
 
+import albedo/daemon/mail
+import albedo/daemon/store
+import albedo/daemon/webhook_intake
+import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/transfer.{Table}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 
-const hooks =
+const scoped_hooks =
   "hook IN (SELECT id FROM webhook_hooks WHERE session IN (SELECT id FROM transfer_scope))"
 
 pub fn adapter() -> transfer.Adapter {
-  transfer.declare(
-    "webhooks",
-    [
-      Table("webhook_permissions", 1, scope, ["sessions"]),
-      Table("webhook_hooks", 1, scope, ["sessions"]),
-      Table("webhook_deliveries", 1, hooks, ["webhook_hooks"]),
-    ],
-    [],
+  transfer.Adapter(
+    ..transfer.declare(
+      "webhooks",
+      [
+        Table("webhook_permissions", 1, scope, ["sessions"]),
+        Table("webhook_hooks", 1, scope, ["sessions"]),
+        Table("webhook_deliveries", 1, scoped_hooks, ["webhook_hooks"]),
+      ],
+      [],
+    ),
+    bindings:,
+    disarm:,
+    occurrences:,
+    refuse:,
   )
+}
+
+/// The hooks of `sessions` that still take deliveries here, with their url
+/// here and the route that answers their url on the target.
+fn bindings(
+  db: store.Store,
+  sessions: List(String),
+) -> Result(List(transfer.Binding), String) {
+  use found <- result.try(hooks.for_sessions(db, sessions))
+  Ok(
+    list.map(found, fn(hook) {
+      transfer.Binding(
+        kind: transfer.webhook,
+        id: hook.id,
+        session: hook.session,
+        label: hook.name,
+        detail: "webhook " <> hook.name,
+        old_url: Some(webhook_intake.address(hook.id)),
+        new_url: None,
+        locate: Some("/extensions/webhooks/hooks/" <> hook.id),
+      )
+    }),
+  )
+}
+
+/// Answers the hook's deliveries here with 410 naming its url on the target.
+fn disarm(db: store.Store, binding: transfer.Binding) -> Result(Nil, String) {
+  hooks.retire(db, binding.id, option.unwrap(binding.new_url, ""))
+}
+
+/// Events the hooks of `sessions` accepted from `since_ms` on.
+fn occurrences(
+  db: store.Store,
+  sessions: List(String),
+  since_ms: Int,
+) -> Result(List(transfer.Occurrence), String) {
+  use events <- result.try(hooks.events_since(db, sessions, since_ms))
+  Ok(
+    list.map(events, fn(event) {
+      let #(hook, key, delivery) = event
+      transfer.Occurrence(transfer.webhook, hook, key, Some(delivery))
+    }),
+  )
+}
+
+/// A delivery a moved session refused retires its hook; named the first time.
+fn refuse(
+  db: store.Store,
+  arrival: transfer.Arrival,
+) -> Result(Option(String), String) {
+  case arrival.kind == mail.kind_name(mail.Webhook) {
+    False -> Ok(None)
+    True ->
+      hooks.refuse_delivery(db, arrival.id)
+      |> result.map(
+        option.map(_, fn(name) { "A delivery to webhook " <> name }),
+      )
+  }
 }

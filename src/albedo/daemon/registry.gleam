@@ -25,6 +25,7 @@ import albedo/daemon/session_provider
 import albedo/daemon/session_submission
 import albedo/daemon/state_expiry
 import albedo/daemon/store
+import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
 import albedo/daemon/usage
@@ -36,6 +37,7 @@ import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/location
 import albedo/harness/oauth
 import albedo/harness/runtime
+import albedo/transfer
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -822,7 +824,8 @@ pub fn start(
 /// One dispatcher at a time, off the registry: due schedules on a tick, then
 /// the inbox.
 fn dispatch(state: State, schedules: Bool) -> State {
-  let db = runtime.ledger(state.host)
+  let host = state.host
+  let db = runtime.ledger(host)
   let registry = state.self
   let worker =
     process.spawn_unlinked(fn() {
@@ -830,27 +833,31 @@ fn dispatch(state: State, schedules: Bool) -> State {
         True -> {
           let _ = operations.prune(db)
           let _ = conversation.prune_creation(db)
-          dispatch_schedules(db, registry)
+          dispatch_schedules(host, registry)
         }
         False -> Nil
       }
-      dispatch_mail(db, registry)
+      dispatch_mail(host, registry)
     })
   let _ = process.monitor(worker)
   State(..state, scheduling: Some(worker), mail_waiting: False)
 }
 
-fn dispatch_schedules(db: store.Store, registry: Subject(Message)) -> Nil {
+fn dispatch_schedules(
+  host: runtime.Runtime,
+  registry: Subject(Message),
+) -> Nil {
   let time = clock.system_seconds()
-  case schedule.due(db, time) {
+  case schedule.due(runtime.ledger(host), time) {
     Error(error) -> io.println("scheduler query failed: " <> error)
-    Ok(jobs) -> list.each(jobs, dispatch_schedule(db, registry, _))
+    Ok(jobs) -> list.each(jobs, dispatch_schedule(host, registry, _))
   }
 }
 
 /// Hand undelivered letters to their recipients: after a restart, for a
 /// recipient whose actor was not running, or for one whose queue was full.
-fn dispatch_mail(db: store.Store, registry: Subject(Message)) -> Nil {
+fn dispatch_mail(host: runtime.Runtime, registry: Subject(Message)) -> Nil {
+  let db = runtime.ledger(host)
   case mail.pending(db, 50) {
     Error(error) -> io.println_error("mail inbox query failed: " <> error)
     Ok(letters) ->
@@ -859,9 +866,15 @@ fn dispatch_mail(db: store.Store, registry: Subject(Message)) -> Nil {
           lookup(registry, letter.recipient)
           |> result.try(fn(worker) {
             case session.submit_mail(worker, letter) {
-              // Settled here, and its hook or bot told once (`moves`).
+              // Settled here: its sender written back to, or its hook or
+              // bot disarmed by its owner and the session told once.
               Error(session.Moved(detail)) -> {
-                moves.refuse_letter(db, letter, detail)
+                moves.refuse_letter(
+                  db,
+                  core_transfer.adapters(host),
+                  letter,
+                  detail,
+                )
                 Ok(False)
               }
               // A full queue drains when its turn ends, and a session that
@@ -889,14 +902,15 @@ fn dispatch_mail(db: store.Store, registry: Subject(Message)) -> Nil {
 }
 
 fn dispatch_schedule(
-  db: store.Store,
+  host: runtime.Runtime,
   registry: Subject(Message),
   job: schedule.Job,
 ) -> Nil {
+  let db = runtime.ledger(host)
   let id = int.to_string(job.id)
   let skipped = job.kind == "heartbeat" && bus.is_running(job.session)
   case
-    transfers.occurred(db, "schedule", id, int.to_string(job.next_at)),
+    transfers.occurred(db, transfer.schedule, id, int.to_string(job.next_at)),
     lookup(registry, job.session)
   {
     // The daemon this session moved from ran it after its export.
@@ -913,7 +927,12 @@ fn dispatch_schedule(
           [],
         )
       {
-        Error(session.Moved(_)) -> moves.refuse_schedule(db, job)
+        Error(session.Moved(_)) ->
+          moves.refuse(
+            db,
+            core_transfer.adapters(host),
+            transfer.Arrival(transfer.schedule, id, job.session),
+          )
         Ok(_) -> {
           moves.ran_schedule(db, job.session, job.id, job.next_at)
           advance(db, job)

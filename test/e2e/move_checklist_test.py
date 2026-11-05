@@ -34,6 +34,8 @@ from harness import (
     exclusive_class,
     operation_id,
     peer_daemon,
+    prompt_text,
+    python,
     text,
 )
 
@@ -250,6 +252,24 @@ class MoveChecklistTests(unittest.TestCase):
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)
 
+    def execute(self, session, source):
+        """Runs one python cell in `session` and waits for its turn to end."""
+        marker = "checklist cell " + operation_id()
+        answer = self.provider.script
+
+        def dispatch(request):
+            messages = request.get("messages", request.get("input", []))
+            if messages[-1].get("role") == "user" and prompt_text(request) == marker:
+                return python(source)
+            return answer(request)
+
+        self.provider.script = dispatch
+        try:
+            self.app.prompt(session, marker).close()
+            self.app.idle(session)
+        finally:
+            self.provider.script = answer
+
     def notes(self):
         """The refusal notes in the session's latest history."""
         items = self.app.history(self.session)["items"]
@@ -354,6 +374,58 @@ class MoveChecklistTests(unittest.TestCase):
         later = log.read_bytes()[quiet_from:].decode(errors="replace")
         self.assertNotIn("moves:", later)
         self.assertNotIn(self.session, later)
+
+    def test_mail_to_a_moved_session_goes_back_to_its_sender(self):
+        transfer, _move = self.to_checklist()
+        finished = self.finish(transfer)
+        self.assertEqual(finished["state"], "active", finished)
+        sender = self.app.session()
+        self.app.prompt(sender, "hello").close()
+        self.app.idle(sender)
+
+        self.execute(
+            sender,
+            f"await mail.request({self.session!r}, 'please review')\n"
+            f"await mail.submit({self.session!r}, 'and a note')",
+        )
+
+        def bounced():
+            with closing(
+                sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+            ) as db:
+                return db.execute(
+                    "SELECT sender,sender_name,body FROM mail WHERE recipient=? AND sender=? ORDER BY created_at",
+                    (sender, self.session),
+                ).fetchall()
+
+        letters = wait_for(
+            lambda: len(found := bounced()) == 2 and found,
+            30,
+            f"the sender was not written back to: {bounced()}",
+        )
+        name = letters[0][1]
+        self.assertTrue(name)
+        for _sender, _name, body in letters:
+            self.assertEqual(
+                body,
+                f"not delivered: {name} moved to vassago ({self.session}); resend there",
+            )
+        self.app.idle(sender)
+        # The bounce answers the request: the sender awaits nothing.
+        self.execute(
+            sender,
+            "opened = await mail.open()\n"
+            "assert opened['awaiting'] == [], opened\n"
+            "print('nothing awaited')",
+        )
+        [cell] = [
+            entry
+            for entry in self.app.history(sender)["items"]
+            if entry["kind"] == "tool_result"
+        ][-1:]
+        self.assertIn("nothing awaited", json.dumps(cell))
+        # Its sender was told; the moved session's own transcript has no note.
+        self.assertEqual(self.notes(), [])
 
     def test_what_the_source_took_after_its_export_is_skipped_by_the_target(self):
         hook, secret = self.hook()

@@ -1,5 +1,7 @@
 //// Versioned owner declarations and bounded transfer segments.
 
+import albedo/daemon/store
+import gleam/option.{type Option, None}
 import sqlight
 
 /// Rows of one table a transfer carries. `filter_sql` selects them using the
@@ -66,6 +68,49 @@ pub type Staged {
   Staged(name: String, path: String)
 }
 
+/// Binding and arrival kinds, named once for every owner and the core.
+pub const schedule = "schedule"
+
+pub const heartbeat = "heartbeat"
+
+pub const webhook = "webhook"
+
+pub const discord = "discord"
+
+/// The occurrence kind of a letter a session took (`Occurrence`).
+pub const letter = "letter"
+
+/// Something an owner armed here for a session that would still act for it
+/// after it moved. `new_url` is None from the owner; the core fills it from
+/// `locate`, a route on the target answering `{"delivery_url": ...}`, and
+/// hands it back to `disarm`.
+pub type Binding {
+  Binding(
+    kind: String,
+    id: String,
+    session: String,
+    label: String,
+    detail: String,
+    old_url: Option(String),
+    new_url: Option(String),
+    locate: Option(String),
+  )
+}
+
+/// Something that reached a moved session here and did not run: a schedule
+/// that came due (`schedule`, its id) or a letter (its mail kind name and id).
+pub type Arrival {
+  Arrival(kind: String, id: String, session: String)
+}
+
+/// What a session ran on the source after its export, for the target to
+/// skip: a schedule (origin its id, key the due time), a webhook event
+/// (origin the hook, key the event id, detail the source's delivery id) or a
+/// letter (its id; origin empty).
+pub type Occurrence {
+  Occurrence(kind: String, origin: String, key: String, detail: Option(String))
+}
+
 pub type Adapter {
   Adapter(
     name: String,
@@ -86,6 +131,17 @@ pub type Adapter {
     /// Installs this owner's staged files on the target at activation.
     /// Answers what could not be restored, for the move's report.
     install: fn(Scope, Origin, List(Staged)) -> Result(List(String), String),
+    /// What this owner armed here for `sessions`.
+    bindings: fn(store.Store, List(String)) -> Result(List(Binding), String),
+    /// Disarms one of its bindings; one already disarmed is Ok.
+    disarm: fn(store.Store, Binding) -> Result(Nil, String),
+    /// What `sessions` received through this owner from `since_ms` on.
+    occurrences: fn(store.Store, List(String), Int) ->
+      Result(List(Occurrence), String),
+    /// Disarms what brought `arrival` to a moved session: Some(what) the
+    /// first time, to name in the session's note; None when it is not this
+    /// owner's or was already disarmed.
+    refuse: fn(store.Store, Arrival) -> Result(Option(String), String),
   )
 }
 
@@ -106,6 +162,10 @@ pub fn declare(
     [],
     fn(_, _) { Ok([]) },
     fn(_, _, _) { Ok([]) },
+    fn(_, _) { Ok([]) },
+    fn(_, _) { Ok(Nil) },
+    fn(_, _, _) { Ok([]) },
+    fn(_, _) { Ok(None) },
   )
 }
 

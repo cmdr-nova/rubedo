@@ -19,178 +19,188 @@ pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
 
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
-    "core",
-    [
-      transfer.Table("sessions", 1, "id IN (SELECT id FROM transfer_scope)", []),
-      // Before `transcript`, whose insert trigger adds the rows it already has.
-      transfer.Table(
-        "session_profiles",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "transcript",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "transcript_calls",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["transcript"],
-      ),
-      transfer.Table(
-        "transcript_traces",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "transcript_quarantine",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_profile_renames",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_prompts",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_creation",
-        1,
-        "session_id IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_selection",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_visits",
-        1,
-        "session_id IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "session_extensions",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "operations",
-        1,
-        "target IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "pending_inputs",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["operations"],
-      ),
-      transfer.Table(
-        "submission_events",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "continuation_markers",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "input_turns",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "provider_requests",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "shell_commands",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      transfer.Table(
-        "shell_command_output",
-        1,
-        "session IN (SELECT id FROM transfer_scope)",
-        ["shell_commands"],
-      ),
-      // A root that is another session's child moves as a root: its parent
-      // stays behind.
-      transfer.Table(
-        "session_family",
-        1,
-        "session IN (SELECT id FROM transfer_scope) AND parent IN (SELECT id FROM transfer_scope)",
-        ["sessions"],
-      ),
-      // Letters the sessions received; a sender left behind becomes NULL on
-      // import, as `mail.sender` does when its session is deleted.
-      transfer.Table("mail", 1, "recipient IN (SELECT id FROM transfer_scope)", [
-        "sessions",
-      ]),
-      transfer.Table(
-        "images",
-        1,
-        "EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0) OR hash IN (SELECT hash FROM transfer_images)",
-        [],
-      ),
-    ],
-    [
-      transfer.Excluded(
-        "migrations",
-        "daemon-wide markers of upgrades this home applied",
-      ),
-      transfer.Excluded(
-        "quota_sample",
-        "account quota readings belong to the daemon, not a session",
-      ),
-      transfer.Excluded(
-        "session_preferences_import",
-        "a one-time marker of this home's preference import",
-      ),
-      transfer.Excluded("transfers", "this daemon's own transfer receipts"),
-      transfer.Excluded(
-        "moves",
-        "a move's driver ledger stays with the daemon that drove it",
-      ),
-      transfer.Excluded(
-        "move_occurrences",
-        "what a moving session ran here, reported to the target at finish",
-      ),
-      transfer.Excluded(
-        "transfer_occurrences",
-        "what another daemon delivered before a move, for this daemon to skip",
-      ),
-    ],
-    files,
-    shifts(),
-    [],
-    ["images"],
-    [#("sessions", "cwd"), #("sessions", "desired_workspace")],
-    fn(_, _) { Ok([]) },
-    install,
+    ..transfer.declare(
+      "core",
+      [
+        transfer.Table(
+          "sessions",
+          1,
+          "id IN (SELECT id FROM transfer_scope)",
+          [],
+        ),
+        // Before `transcript`, whose insert trigger adds the rows it already has.
+        transfer.Table(
+          "session_profiles",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "transcript",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "transcript_calls",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["transcript"],
+        ),
+        transfer.Table(
+          "transcript_traces",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "transcript_quarantine",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_profile_renames",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_prompts",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_creation",
+          1,
+          "session_id IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_selection",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_visits",
+          1,
+          "session_id IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "session_extensions",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "operations",
+          1,
+          "target IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "pending_inputs",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["operations"],
+        ),
+        transfer.Table(
+          "submission_events",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "continuation_markers",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "input_turns",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "provider_requests",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "shell_commands",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
+          "shell_command_output",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["shell_commands"],
+        ),
+        // A root that is another session's child moves as a root: its parent
+        // stays behind.
+        transfer.Table(
+          "session_family",
+          1,
+          "session IN (SELECT id FROM transfer_scope) AND parent IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        // Letters the sessions received; a sender left behind becomes NULL on
+        // import, as `mail.sender` does when its session is deleted.
+        transfer.Table(
+          "mail",
+          1,
+          "recipient IN (SELECT id FROM transfer_scope)",
+          [
+            "sessions",
+          ],
+        ),
+        transfer.Table(
+          "images",
+          1,
+          "EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0) OR hash IN (SELECT hash FROM transfer_images)",
+          [],
+        ),
+      ],
+      [
+        transfer.Excluded(
+          "migrations",
+          "daemon-wide markers of upgrades this home applied",
+        ),
+        transfer.Excluded(
+          "quota_sample",
+          "account quota readings belong to the daemon, not a session",
+        ),
+        transfer.Excluded(
+          "session_preferences_import",
+          "a one-time marker of this home's preference import",
+        ),
+        transfer.Excluded("transfers", "this daemon's own transfer receipts"),
+        transfer.Excluded(
+          "moves",
+          "a move's driver ledger stays with the daemon that drove it",
+        ),
+        transfer.Excluded(
+          "move_occurrences",
+          "what a moving session ran here, reported to the target at finish",
+        ),
+        transfer.Excluded(
+          "transfer_occurrences",
+          "what another daemon delivered before a move, for this daemon to skip",
+        ),
+      ],
+    ),
+    files:,
+    shifts: shifts(),
+    shared: ["images"],
+    workspaces: [#("sessions", "cwd"), #("sessions", "desired_workspace")],
+    install:,
   )
 }
 
