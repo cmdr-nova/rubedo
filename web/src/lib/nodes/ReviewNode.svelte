@@ -56,8 +56,17 @@
     }
   }
 
+  const counts = $derived.by(() => {
+    const byPath = new Map<string, number>();
+    for (const note of notes) {
+      const target = note.data.target;
+      if (target?.kind === 'lines' && !note.data.sent) byPath.set(target.path, (byPath.get(target.path) ?? 0) + 1);
+    }
+    return byPath;
+  });
+
   function count(path: string) {
-    return notes.filter((note) => note.data.target?.kind === 'lines' && note.data.target.path === path && !note.data.sent).length;
+    return counts.get(path) ?? 0;
   }
 </script>
 

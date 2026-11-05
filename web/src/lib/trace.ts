@@ -177,16 +177,20 @@ export async function readTask(sessionId: string, from: number, turns: number | 
   }
 }
 
+/** Pages of history walked back to find where a turn begins before it is taken to have no earlier turn. */
+const TURN_PAGES = 100;
+
 /** Where the person's message before `position` begins, or null when there is none. */
 export async function turnBefore(sessionId: string, position: number, signal?: AbortSignal): Promise<number | null> {
   let before = position;
-  for (;;) {
+  for (let pages = 0; pages < TURN_PAGES; pages++) {
     const page = await readHistory(sessionId, { before }, signal);
     const said = page.items.filter((entry) => entry.position < position && entry.kind === 'user' && entry.turn_type === 'user').at(-1);
     if (said) return said.position;
     if (!page.older || !page.items.length) return null;
     before = page.items[0].position;
   }
+  return null;
 }
 
 /** An agent's entries inside a window, read back from its newest. */
@@ -338,14 +342,18 @@ function toolSteps(lane: string, entries: HistoryEntry[], now: number): Step[] {
 }
 
 /** Gaps in a parent's work while an agent below it runs. */
-function waits(lane: Lane, below: Lane[]): Step[] {
+function waits(lane: Lane, below: Lane[], kept: Map<string, Step>): Step[] {
   const found: Step[] = [];
   for (let index = 1; index < lane.steps.length; index++) {
     const start = lane.steps[index - 1].end;
     const end = lane.steps[index].start;
     if (end - start < WAIT_MIN) continue;
     if (!below.some((other) => other.steps.some((step) => step.start < end && step.end > start))) continue;
-    found.push({ id: `${lane.id}:wait:${index}`, lane: lane.id, kind: 'waiting', start, end, name: 'waiting', detail: 'for an agent', failed: false });
+    const id = `${lane.id}:wait:${index}`;
+    const same = kept.get(id);
+    const step: Step = same && same.start === start && same.end === end ? same : { id, lane: lane.id, kind: 'waiting', start, end, name: 'waiting', detail: 'for an agent', failed: false };
+    kept.set(id, step);
+    found.push(step);
   }
   return found;
 }
@@ -396,6 +404,9 @@ interface LaneCursor {
   jobs?: Job[];
   tools?: Step[];
   processed?: number;
+  /** Steps handed out before, so a read that changes nothing about a step returns the same object. */
+  models?: Map<string, { row: RequestRecord; step: Step }>;
+  waits?: Map<string, Step>;
 }
 
 /** Cursors belong to one trace window and are dropped after a failed read. */
@@ -424,6 +435,19 @@ function mergedTools(id: string, lane: LaneCursor, entries: HistoryEntry[], now:
   lane.processed = entries.at(-1)?.position;
   lane.tools = [...known.values()];
   return lane.tools;
+}
+
+/** A model call per row; one that has ended is the same step as long as its row is. */
+function modelSteps(lane: string, saved: LaneCursor, rows: RequestRecord[], now: number): Step[] {
+  const kept = (saved.models ??= new Map());
+  return rows.map((row) => {
+    const id = `${lane}:request:${row.sequence}`;
+    const known = kept.get(id);
+    if (known?.row === row && row.ended_at) return known.step;
+    const step = modelStep(lane, row, now);
+    kept.set(id, { row, step });
+    return step;
+  });
 }
 
 function cursorFor(cursor: TraceCursor, id: string): LaneCursor {
@@ -509,7 +533,7 @@ async function readTraceFrom(
   const going = following && busy(session);
   const window = { start: opened, end: going ? now : closed, follows: following };
   const rows = await appendRequests(session.id, saved, window.start - 1000, window.end + 1000, signal, begun);
-  const steps = [...rows.map((row) => modelStep(session.id, row, now)), ...mergedTools(session.id, saved, entries, now)];
+  const steps = [...modelSteps(session.id, saved, rows, now), ...mergedTools(session.id, saved, entries, now)];
   const root = { ...laneOf(session, null, 0, steps, jobsBetween(await jobs, window.start, window.end, now)), busy: going };
   window.end = Math.max(window.end, root.end);
 
@@ -541,7 +565,7 @@ async function readTraceFrom(
   }
   for (const lane of lanes) {
     const below = lanes.filter((other) => other.parent === lane.id);
-    if (below.length) lane.steps = [...lane.steps, ...waits(lane, below)].sort((a, b) => a.start - b.start);
+    if (below.length) lane.steps = [...lane.steps, ...waits(lane, below, (cursorFor(cursor, lane.id).waits ??= new Map()))].sort((a, b) => a.start - b.start);
   }
   return assemble(lanes, links);
 }
@@ -596,7 +620,7 @@ async function agentsOf(parent: Lane, listed: Promise<Session[]>, window: { star
       saved.activity = activity;
       saved.running = busy(child);
       saved.jobs = jobs;
-      return { child, below, jobs: jobsBetween(jobs, span.start, span.end, now), steps: [...rows.map((row) => modelStep(child.id, row, now)), ...mergedTools(child.id, saved, entries.filter((entry) => at(entry.created_at) <= span.end), now)] };
+      return { child, below, jobs: jobsBetween(jobs, span.start, span.end, now), steps: [...modelSteps(child.id, saved, rows, now), ...mergedTools(child.id, saved, entries.filter((entry) => at(entry.created_at) <= span.end), now)] };
     }),
   );
   for (const { child, below, steps, jobs } of read.sort((a, b) => at(a.child.created_at) - at(b.child.created_at))) {
@@ -741,28 +765,77 @@ export type Spent = Record<'thinking' | 'running' | 'agents' | 'you' | 'between'
  * stretch that ends with their message), and the gaps between steps.
  */
 export function spent(trace: Trace, until = trace.end): Spent {
-  const totals: Spent = { thinking: 0, running: 0, agents: 0, you: 0, between: 0 };
   const root = trace.lanes.find((lane) => !lane.parent);
   const end = Math.min(until, trace.end);
+  const totals: Spent = { thinking: 0, running: 0, agents: 0, you: 0, between: 0 };
   if (!root || end <= trace.start) return totals;
-  const kinds: Record<StepKind, keyof Spent> = { model: 'thinking', tool: 'running', waiting: 'agents' };
-  const order: (keyof Spent)[] = ['thinking', 'running', 'agents'];
-  const edges = [...new Set([trace.start, end, ...root.steps.flatMap((step) => [step.start, step.end])])].filter((time) => time >= trace.start && time <= end).sort((a, b) => a - b);
-  for (let index = 1; index < edges.length; index++) {
-    const [from, to] = [edges[index - 1], edges[index]];
-    const middle = (from + to) / 2;
-    const active = root.steps.filter((step) => step.start <= middle && step.end >= middle).map((step) => kinds[step.kind]);
-    const kind = order.find((candidate) => active.includes(candidate));
-    if (kind) totals[kind] += to - from;
-    // An idle stretch the person ended by writing was spent waiting for them.
-    else if (to - from >= IDLE && trace.marks.some((mark) => mark.at >= to - 5000 && mark.at <= to + 1000)) totals.you += to - from;
-    else totals.between += to - from;
+  const { edges, cumulative, kinds } = timeline(trace, root);
+  // The last edge at or before `end`; the whole stretches before it are summed already.
+  let low = 0;
+  for (let high = edges.length - 1; low < high; ) {
+    const middle = (low + high + 1) >> 1;
+    if (edges[middle] <= end) low = middle;
+    else high = middle - 1;
   }
+  Object.assign(totals, cumulative[low]);
+  if (end > edges[low]) addSpan(totals, trace, kinds[low], edges[low], end);
   return totals;
 }
 
-export function totals(trace: Trace): Totals {
-  const steps = trace.lanes.flatMap((lane) => lane.steps);
+function addSpan(totals: Spent, trace: Trace, kind: keyof Spent | undefined, from: number, to: number) {
+  if (kind) totals[kind] += to - from;
+  // An idle stretch the person ended by writing was spent waiting for them.
+  else if (to - from >= IDLE && trace.marks.some((mark) => mark.at >= to - 5000 && mark.at <= to + 1000)) totals.you += to - from;
+  else totals.between += to - from;
+}
+
+interface Timeline {
+  /** Where a step of the root lane starts or ends, with the task's start and end. */
+  edges: number[];
+  /** What each stretch between edges was (undefined for none of the root's steps running). */
+  kinds: (keyof Spent | undefined)[];
+  /** Time spent over the stretches before each edge. */
+  cumulative: Spent[];
+}
+
+const timelines = new WeakMap<Trace, Timeline>();
+
+/** The root lane swept once, so a playhead anywhere reads its totals in O(log steps). */
+function timeline(trace: Trace, root: Lane): Timeline {
+  const known = timelines.get(trace);
+  if (known) return known;
+  const kindOf: Record<StepKind, keyof Spent> = { model: 'thinking', tool: 'running', waiting: 'agents' };
+  const order: (keyof Spent)[] = ['thinking', 'running', 'agents'];
+  const edges = [...new Set([trace.start, trace.end, ...root.steps.flatMap((step) => [step.start, step.end])])].filter((time) => time >= trace.start && time <= trace.end).sort((a, b) => a - b);
+  // A step runs through a stretch when it starts by the stretch's start and ends after it.
+  const live = root.steps.filter((step) => step.end > step.start);
+  const starting = [...live].sort((a, b) => a.start - b.start);
+  const ending = [...live].sort((a, b) => a.end - b.end);
+  const running: Record<keyof Spent, number> = { thinking: 0, running: 0, agents: 0, you: 0, between: 0 };
+  const kinds: Timeline['kinds'] = [];
+  const cumulative: Spent[] = [{ thinking: 0, running: 0, agents: 0, you: 0, between: 0 }];
+  let begun = 0;
+  let finished = 0;
+  for (let index = 1; index < edges.length; index++) {
+    const [from, to] = [edges[index - 1], edges[index]];
+    for (; begun < starting.length && starting[begun].start <= from; begun++) running[kindOf[starting[begun].kind]]++;
+    for (; finished < ending.length && ending[finished].end <= from; finished++) running[kindOf[ending[finished].kind]]--;
+    const kind = order.find((candidate) => running[candidate] > 0);
+    kinds.push(kind);
+    const total = { ...cumulative[index - 1] };
+    addSpan(total, trace, kind, from, to);
+    cumulative.push(total);
+  }
+  kinds.push(undefined);
+  const made = { edges, kinds, cumulative };
+  timelines.set(trace, made);
+  return made;
+}
+
+/** What the task held, up to `until` when given: the calls that had ended by then. */
+export function totals(trace: Trace, until?: number): Totals {
+  const all = trace.lanes.flatMap((lane) => lane.steps);
+  const steps = until === undefined ? all : all.filter((step) => step.end <= until);
   const models = steps.filter((step) => step.kind === 'model');
   const sum = (pick: (step: Step) => number | undefined) => models.reduce((total, step) => total + (pick(step) ?? 0), 0);
   return {

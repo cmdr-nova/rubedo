@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { anchorPoint, intersect, pick, selectionLines, showTarget, targetBox, targetLines, textRange, textTarget } from './anchors';
+  import { anchorPoint, forgetTexts, intersect, measuring, pick, selectionLines, showTarget, targetBox, targetLines, textRange, textTarget } from './anchors';
   import { chipForWindow, slotOf, type Board, type NoteWindow, type Target } from './board.svelte';
   import { selection, tying } from './tie.svelte';
   import ConnectorClip from './ConnectorClip.svelte';
@@ -50,6 +50,7 @@
   });
 
   const tied = $derived(board.list.filter((node): node is NoteWindow => node.type === 'note' && !!node.data.target));
+  $effect(() => forgetTexts(tied.flatMap((note) => (note.data.target!.kind === 'text' ? [note.data.target!] : []))));
   const chipTied = $derived(
     board.list.flatMap((node) => {
       if (node.type === 'note' || !node.data.parent) return [];
@@ -200,6 +201,30 @@
 
   /** Frames in a row that draw nothing new before the lines wait for something to move them. */
   const SETTLE = 3;
+  /** Windows whose content can move a line: notes, what they are tied to, the chips, a tie being drawn. */
+  function watching() {
+    const ids = new Set<string>();
+    for (const node of board.list) {
+      if (node.type !== 'note') continue;
+      ids.add(node.id);
+      if (node.data.target) ids.add(node.data.target.window);
+    }
+    for (const item of chipTied) ids.add(item.id).add(item.chipNodeId);
+    if (tying.note) ids.add(tying.note);
+    if (selection.current) ids.add(selection.current.target.window);
+    return ids;
+  }
+
+  /** Structural equality of what a frame draws: plain data only. */
+  function equal(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return Number.isNaN(a) && Number.isNaN(b);
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const left = Object.keys(a);
+    if (left.length !== Object.keys(b).length) return false;
+    return left.every((key) => key in b && equal((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+  }
+
   const active = $derived(!!element && (tied.length > 0 || chipTied.length > 0 || !!tying.note || !!selection.current));
 
   // Targets move without any state of ours changing (a chat scrolls or
@@ -222,7 +247,7 @@
     }
     let frame = 0;
     let still = 0;
-    let shown = '';
+    let shown: unknown[] | null = null;
     let reason = '';
     const wake = (why: Event | MutationRecord[] | string = 'start') => {
       reason = typeof why === 'string' ? why : Array.isArray(why) ? 'mutation' : why.type;
@@ -233,8 +258,16 @@
       frame = 0;
       draw();
     };
-    // `audit` only compares: what the frame would draw against what is drawn.
     const draw = (audit = false) => {
+      const done = measuring();
+      try {
+        render(audit);
+      } finally {
+        done();
+      }
+    };
+    // `audit` only compares: what the frame would draw against what is drawn.
+    const render = (audit: boolean) => {
       measured = new Map();
       const origin = element!.getBoundingClientRect();
       const local = (point: { x: number; y: number }) => ({ x: point.x - origin.left, y: point.y - origin.top });
@@ -352,11 +385,11 @@
       const found = tying.note ? pick(tying.x, tying.y) : undefined;
       const nextPreview = start ? curve(local(start), local({ x: tying.x, y: tying.y })) : null;
       const nextLanding = found ? { ...shift(found.rect), window: found.target.kind === 'window' } : null;
-      const now = JSON.stringify([nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion]);
-      if (now !== shown) {
+      const now = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion];
+      if (!shown || !equal(now, shown)) {
         if (audit) {
-          const was = shown ? (JSON.parse(shown) as unknown[]) : [];
-          const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+          const was = shown ?? [];
+          const same = equal;
           const differ = [nextChips, next, nextHoles, nextPiles, nextOffer, nextPreview, nextLanding, nextOcclusion].flatMap((part, at) =>
             same(part, was[at]) ? [] : at === 1 ? next.filter((path, index) => !same(path, (was[1] as unknown[] | undefined)?.[index])).map((path) => path.id) : ['chips', 'paths', 'holes', 'piles', 'offer', 'preview', 'landing', 'occlusion'][at],
           );
@@ -378,7 +411,18 @@
     document.addEventListener('pointermove', move, { capture: true, passive: true });
     window.addEventListener('resize', wake);
     window.addEventListener('message', wake);
-    const changes = new MutationObserver(wake);
+    // Content changing inside a window no note is about or on cannot move a line.
+    const changes = new MutationObserver((records) => {
+      let watched: Set<string> | undefined;
+      const moves = (record: MutationRecord) => {
+        const at = record.target instanceof Element ? record.target : record.target.parentElement;
+        const slot = at?.closest<HTMLElement>('.window-slot');
+        if (!slot || slot === at) return true;
+        watched ??= watching();
+        return watched.has(slot.dataset.id ?? '');
+      };
+      if (records.some(moves)) wake(records);
+    });
     changes.observe(element!.parentElement!, { subtree: true, childList: true, attributes: true, characterData: true });
     wake();
     return () => {

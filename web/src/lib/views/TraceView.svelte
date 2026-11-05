@@ -7,7 +7,7 @@
   import { getSession, readContentBatch, type Session } from '../api';
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
-  import { commandName, oneLine } from '../burst';
+  import { commandName, oneLine, type Trace as CallTrace } from '../burst';
   import { clockOf, count, details, readTrace, TraceCursor, span, spent, totals, turnBefore, type Details, type Lane, type Spent, type Step, type Trace } from '../trace';
   import { traceLink } from '../tracelink.svelte';
 
@@ -191,8 +191,7 @@
   const time = $derived(trace ? spent(trace, until) : null);
   const sums = $derived.by(() => {
     if (!trace) return null;
-    if (until === undefined) return totals(trace);
-    return totals({ ...trace, lanes: trace.lanes.map((lane) => ({ ...lane, steps: lane.steps.filter((step) => step.end <= until) })) });
+    return totals(trace, until);
   });
   const PARTS: { kind: keyof Spent; label: string }[] = [
     { kind: 'thinking', label: 'thinking' },
@@ -220,8 +219,18 @@
   /** A path's last part, which is what tells files apart in a chip; the title has the rest. */
   const leaf = (path: string) => path.replace(/\/+$/, '').split('/').pop() + (path.endsWith('/') ? '/' : '');
   const VERBS: Record<string, string> = { read: 'read', list: 'list', search: 'find', run: 'ran', web: 'web', display: 'showed', mcp: 'mcp', cua: 'computer', artifact: 'made', skill: 'loaded' };
+  // A step's chips are worked out again only when what they come from changes.
+  const chipCache = new WeakMap<Step, { did: CallTrace | undefined; detail: string; chips: Chip[] }>();
   function chipsOf(step: Step): Chip[] {
     const did = step.did ?? fetched.get(step.id)?.did;
+    const detail = detailOf(step);
+    const known = chipCache.get(step);
+    if (known && known.did === did && known.detail === detail) return known.chips;
+    const chips = chipsFrom(step, did, detail);
+    chipCache.set(step, { did, detail, chips });
+    return chips;
+  }
+  function chipsFrom(step: Step, did: CallTrace | undefined, detail: string): Chip[] {
     const chips: Chip[] = (did?.activities ?? []).map((activity) => {
       const text = activity.kind === 'read' || activity.kind === 'list' ? leaf(activity.target) : activity.kind === 'run' ? commandName(activity.target) : oneLine(activity.target);
       const verb = VERBS[activity.kind] ?? activity.kind;
@@ -232,7 +241,7 @@
       const counts = change.kind === 'diff' ? ` +${change.added} −${change.removed}` : '';
       chips.push({ kind: 'edit', verb: 'edited', target: change.path + counts, text: leaf(change.path) + counts, title: `edited ${change.path}${counts}`, failed: false, path: change.path });
     }
-    if (!chips.length && detailOf(step)) chips.push({ kind: 'code', verb: 'ran', target: detailOf(step), text: detailOf(step), title: detailOf(step), failed: false });
+    if (!chips.length && detail) chips.push({ kind: 'code', verb: 'ran', target: detail, text: detail, title: detail, failed: false });
     return chips;
   }
   // A call's chip names the most telling thing it did; the rest are counted.
@@ -323,9 +332,17 @@
 
   // Search.
   const needle = $derived(query.trim().toLowerCase());
-  const matches = $derived(
-    needle ? steps.filter((step) => step.kind !== 'waiting' && `${step.name} ${fetched.get(step.id)?.input?.source ?? step.source ?? step.detail} ${chipsOf(step).map((chip) => chip.title).join(' ')} ${step.error ?? ''}`.toLowerCase().includes(needle)) : [],
-  );
+  const haystacks = new WeakMap<Step, { chips: Chip[]; source: string; text: string }>();
+  function haystack(step: Step) {
+    const chips = chipsOf(step);
+    const source = fetched.get(step.id)?.input?.source ?? step.source ?? step.detail;
+    const known = haystacks.get(step);
+    if (known && known.chips === chips && known.source === source) return known.text;
+    const text = `${step.name} ${source} ${chips.map((chip) => chip.title).join(' ')} ${step.error ?? ''}`.toLowerCase();
+    haystacks.set(step, { chips, source, text });
+    return text;
+  }
+  const matches = $derived(needle ? steps.filter((step) => step.kind !== 'waiting' && haystack(step).includes(needle)) : []);
   const matched = $derived(new Set(matches.map((step) => step.id)));
   $effect(() => {
     needle;

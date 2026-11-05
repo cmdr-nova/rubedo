@@ -113,19 +113,77 @@ function offsetIn(scope: Node, container: Node, offset: number): number {
   return before.toString().length;
 }
 
+/** Most passages kept: a range holds its text nodes alive, so the rest are let go, least recently used first. */
+const KEPT = 300;
+
 /** Ranges already found, kept while their text is still there. */
 const found = new Map<string, Range>();
 
+/** Passages not found, with the scope searched and a watch on it: not searched again until its text changes. */
+const missed = new Map<string, { scope: Element; watch: MutationObserver; changed: boolean }>();
+
+const keys = new WeakMap<TextTarget, string>();
+
+function keyOf(target: TextTarget) {
+  let key = keys.get(target);
+  if (key === undefined) keys.set(target, (key = JSON.stringify([target.window, target.entry, target.prefix, target.quote, target.suffix])));
+  return key;
+}
+
+function forget(key: string) {
+  found.delete(key);
+  missed.get(key)?.watch.disconnect();
+  missed.delete(key);
+}
+
+/** Drops what was kept for passages no note is tied to any more. */
+export function forgetTexts(live: TextTarget[]) {
+  const keep = new Set(live.map(keyOf));
+  for (const key of [...found.keys(), ...missed.keys()]) if (!keep.has(key)) forget(key);
+}
+
+/** What one frame has already looked up; null outside `measuring`, where nothing is reused. */
+let drawing: { anchors: Map<string, Element | null>; ranges: Map<TextTarget, Range | null> } | null = null;
+
+/** Starts reusing lookups for one frame of drawing, until the function it returns is called. */
+export function measuring(): () => void {
+  drawing = { anchors: new Map(), ranges: new Map() };
+  return () => {
+    drawing = null;
+  };
+}
+
 /** The range a passage covers now, found again by its words when the window has redrawn. */
 export function textRange(target: TextTarget): Range | null {
-  const key = JSON.stringify([target.window, target.entry, target.prefix, target.quote, target.suffix]);
+  if (drawing?.ranges.has(target)) return drawing.ranges.get(target)!;
+  const range = findRange(target);
+  drawing?.ranges.set(target, range);
+  return range;
+}
+
+function findRange(target: TextTarget): Range | null {
+  const key = keyOf(target);
   const known = found.get(key);
-  if (known?.startContainer.isConnected && known.endContainer.isConnected && known.toString() === target.quote) return known;
-  found.delete(key);
+  if (known?.startContainer.isConnected && known.endContainer.isConnected && known.toString() === target.quote) {
+    found.delete(key);
+    found.set(key, known);
+    return known;
+  }
   const scope = scopeOf(target);
+  const miss = missed.get(key);
+  if (miss && miss.scope === scope && !miss.changed && !miss.watch.takeRecords().length) return null;
+  forget(key);
   const at = scope && locate(scope.textContent ?? '', target);
   const range = at ? rangeAt(scope!, at.start, at.end) : null;
-  if (range) found.set(key, range);
+  if (range) {
+    found.set(key, range);
+    if (found.size > KEPT) forget(found.keys().next().value!);
+  } else if (scope) {
+    const entry = { scope, changed: false, watch: new MutationObserver(() => (entry.changed = true)) };
+    entry.watch.observe(scope, { subtree: true, childList: true, characterData: true });
+    missed.set(key, entry);
+    if (missed.size > KEPT) forget(missed.keys().next().value!);
+  }
   return range;
 }
 
@@ -272,8 +330,22 @@ function rangeLines(range: Range): DOMRect[] {
   if (!frame) return [];
   // A range also lists the boxes of elements it holds whole; only the lines of text count.
   const all = [...range.getClientRects()].filter((line) => line.width > 0).slice(0, 200);
-  const lines = all.filter((rect) => !all.some((other) => other !== rect && other.top >= rect.top && other.bottom <= rect.bottom && other.left >= rect.left && other.right <= rect.right && (other.width < rect.width || other.height < rect.height)));
-  return lines.flatMap((line) => intersect(line, frame) ?? []);
+  // Sorted by top, what a box holds lies between its own top and bottom.
+  const order = all.map((_, index) => index).sort((a, b) => all[a].top - all[b].top);
+  const holds = (rect: DOMRect, other: DOMRect) => other.top >= rect.top && other.bottom <= rect.bottom && other.left >= rect.left && other.right <= rect.right && (other.width < rect.width || other.height < rect.height);
+  const whole = new Set<DOMRect>();
+  order.forEach((at, position) => {
+    const rect = all[at];
+    let first = position;
+    while (first > 0 && all[order[first - 1]].top === rect.top) first--;
+    for (let next = first; next < order.length && all[order[next]].top <= rect.bottom; next++) {
+      if (next !== position && holds(rect, all[order[next]])) {
+        whole.add(rect);
+        break;
+      }
+    }
+  });
+  return all.flatMap((line) => (whole.has(line) ? [] : (intersect(line, frame) ?? [])));
 }
 
 export function targetAt(x: number, y: number): Target | undefined {
@@ -282,6 +354,13 @@ export function targetAt(x: number, y: number): Target | undefined {
 
 /** The element a target points at now, when it is on screen. */
 export function anchorOf(target: Target): Element | null {
+  if (!drawing) return findAnchor(target);
+  const key = target.kind === 'lines' ? `${target.window}\0${target.path}\0${target.change}\0${target.side}\0${target.end}` : `${target.kind}\0${target.window}\0${'entry' in target ? target.entry : ''}`;
+  if (!drawing.anchors.has(key)) drawing.anchors.set(key, findAnchor(target));
+  return drawing.anchors.get(key)!;
+}
+
+function findAnchor(target: Target): Element | null {
   const window = windowNode(target.window);
   if (!window || target.kind === 'window' || target.kind === 'element' || target.kind === 'passage') return window;
   if (target.kind === 'entry') return window.querySelector(`[data-entry="${CSS.escape(target.entry)}"]`) ?? window;

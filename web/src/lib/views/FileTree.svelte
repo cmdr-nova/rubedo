@@ -50,10 +50,20 @@
     }
   }
 
+  // Changed files under each folder, counted once per change of `marks`.
+  const changedBelow = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const path of marks.keys()) {
+      for (let slash = path.indexOf('/', 1); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+        const dir = path.slice(0, slash);
+        counts.set(dir, (counts.get(dir) ?? 0) + 1);
+      }
+    }
+    return counts;
+  });
+
   function changedUnder(dir: string) {
-    let count = 0;
-    for (const path of marks.keys()) if (path.startsWith(dir + '/')) count++;
-    return count;
+    return changedBelow.get(dir) ?? 0;
   }
 </script>
 
