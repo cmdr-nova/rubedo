@@ -50,9 +50,10 @@ export function place(workspace: string): string {
   return trimmed.split('/').pop() || trimmed;
 }
 
-/** Where a session works, for a list row; a moved one says where it went. */
-export function sessionPlace(session: { workspace: string; moved?: { host: string; workspace: string } | null }): string {
-  return session.moved ? movedPlace(session.moved) : place(session.workspace);
+/** Where a session works, for a list row; a moved one says where it went, and one whose move waits on its checklist says so. */
+export function sessionPlace(session: { workspace: string; moved?: { host: string; workspace: string } | null; move_pending?: { host: string } | null }): string {
+  if (session.moved) return movedPlace(session.moved);
+  return session.move_pending ? `moving to ${session.move_pending.host} · checklist pending` : place(session.workspace);
 }
 
 /** Where a moved session went, for a list row: its host, and its folder there with that home as ~. */

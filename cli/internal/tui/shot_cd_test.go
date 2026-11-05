@@ -48,7 +48,47 @@ func init() {
 		shotState{"moved-attaching", movedChatShot("opening it on vassago…", false)},
 		shotState{"moved-attach-failed", movedChatShot("could not open it on vassago (albedo home /home/ana/.albedo): the daemon on vassago did not answer: connection refused", true)},
 		shotState{"moved-in-list", movedListShot},
+		shotState{"checklist", cdShot(func(q *cdQuestion) { checklistShot(q, cdShotBindings()) })},
+		shotState{"checklist-later", cdShot(func(q *cdQuestion) {
+			checklistShot(q, cdShotBindings())
+			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
+		})},
+		shotState{"checklist-empty", cdShot(func(q *cdQuestion) { checklistShot(q, nil) })},
+		shotState{"checklist-reading", cdShot(func(q *cdQuestion) {
+			q.transferID, q.phase, q.listed = "t", cdMoving, true
+		})},
+		shotState{"finishing", cdShot(func(q *cdQuestion) {
+			checklistShot(q, cdShotBindings())
+			q.phase = cdFinishing
+		})},
+		shotState{"finish-partial", cdShot(func(q *cdQuestion) {
+			bindings := cdShotBindings()
+			for i, status := range []string{"disarmed", "disarmed", "failed", "pending"} {
+				bindings[i].Status = status
+			}
+			bindings[2].Error = "the webhook could not be disabled: database is locked"
+			checklistShot(q, bindings)
+			q.move.Error = "1 of 4 could not be disarmed; the move waits in its checklist"
+		})},
+		shotState{"pending-banner", pendingChatShot},
+		shotState{"pending-in-list", pendingListShot(1)},
+		shotState{"pending-in-list-unselected", pendingListShot(0)},
 	)
+}
+
+// cdShotBindings are one binding of every kind a checklist lists.
+func cdShotBindings() []daemon.MoveBinding {
+	return []daemon.MoveBinding{
+		{Kind: "schedule", ID: "s1", Label: "morning fleet report", Detail: "every 24h · summarise last night's rollouts and post the failures", Status: "pending"},
+		{Kind: "heartbeat", ID: "h1", Label: "deploy queue", Detail: "every 15m · check the deploy queue", Status: "pending"},
+		{Kind: "webhook", ID: "w1", Label: "github pushes", Detail: "github pushes", OldURL: "https://valefar.tail0a1b.ts.net:8790/hooks/wh_3f9a2c", NewURL: "https://vassago.tail0a1b.ts.net:8790/hooks/wh_3f9a2c", Status: "pending"},
+		{Kind: "discord", ID: "d1", Label: "albedo#4471", Detail: "#fleet, #deploys and DMs from ana", Status: "pending"},
+	}
+}
+
+func checklistShot(q *cdQuestion, bindings []daemon.MoveBinding) {
+	q.transferID, q.phase, q.listed = "t", cdChecklist, true
+	q.move = daemon.Move{State: "checklist", Target: cdShotTarget, Bindings: bindings}
 }
 
 func cdShotSession() daemon.Session {
@@ -95,4 +135,35 @@ func movedListShot(width, height int) string {
 	app.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	app.SessionPicker.Init()
 	return app.View().Content
+}
+
+func pendingChatShot(width, height int) string {
+	session := cdShotSession()
+	session.MovePending = &daemon.SessionMovePending{TransferID: "t", Host: "vassago"}
+	m := NewChatModel(&session, daemon.NewChatClient(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), session.ID))
+	defer m.Close()
+	m.Status.Idle = true
+	m.SetSize(width, height)
+	m.refreshViewportContent()
+	return m.View()
+}
+
+// pendingListShot lists a session whose move waits in its checklist beside
+// a moved one, so the two can be told apart, the highlight down rows from
+// the first.
+func pendingListShot(down int) func(width, height int) string {
+	return func(width, height int) string {
+		other := daemon.Session{ID: "b", Title: "nix shim carry fix", Workspace: shotHere, Model: "claude-opus-5-5"}
+		pending := cdShotSession()
+		pending.MovePending = &daemon.SessionMovePending{TransferID: "t", Host: "vassago"}
+		moved := daemon.Session{ID: "c", Title: "bonsai cache tuning", Workspace: shotHere, Model: "claude-opus-5-5"}
+		moved.Moved = &daemon.SessionMoved{Host: "vassago", Workspace: cdShotTarget, TransferID: "u", At: time.Now()}
+		app := NewAppModel(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{other, pending, moved}}, nil, shotHere, false, nil)
+		app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		app.SessionPicker.Init()
+		for range down {
+			app.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+		return app.View().Content
+	}
 }

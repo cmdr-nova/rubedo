@@ -858,16 +858,19 @@ fn dispatch_mail(db: store.Store, registry: Subject(Message)) -> Nil {
         let outcome =
           lookup(registry, letter.recipient)
           |> result.try(fn(worker) {
-            session.submit_mail(worker, letter)
-            |> result.map_error(fn(error) {
-              case error {
-                // A full queue drains when its turn ends, and a session that
-                // did not answer still holds the letter or gets it again
-                // (redelivery is deduplicated); neither is worth recording.
-                session.Busy | session.Unanswered -> ""
-                other -> session.submission_error(other)
+            case session.submit_mail(worker, letter) {
+              // Settled here, and its hook or bot told once (`moves`).
+              Error(session.Moved(detail)) -> {
+                moves.refuse_letter(db, letter, detail)
+                Ok(False)
               }
-            })
+              // A full queue drains when its turn ends, and a session that
+              // did not answer still holds the letter or gets it again
+              // (redelivery is deduplicated); neither is worth recording.
+              Error(session.Busy) | Error(session.Unanswered) -> Error("")
+              Error(other) -> Error(session.submission_error(other))
+              Ok(queued) -> Ok(queued)
+            }
           })
         case outcome {
           Error("") | Ok(_) -> Nil
@@ -890,43 +893,44 @@ fn dispatch_schedule(
   registry: Subject(Message),
   job: schedule.Job,
 ) -> Nil {
-  case lookup(registry, job.session) {
-    Error(_) -> Nil
-    Ok(worker) -> {
-      let busy = bus.is_running(job.session)
-      let delivered = case job.kind == "heartbeat" && busy {
-        True -> True
-        False -> {
-          let sent =
-            session.submit(
-              worker,
-              "[scheduled "
-                <> job.kind
-                <> " #"
-                <> int.to_string(job.id)
-                <> "] "
-                <> job.prompt,
-              "schedule",
-              [],
-            )
-          // An unanswered submit is still in the session's queue: advancing
-          // keeps the next tick from sending it twice.
-          result.is_ok(sent) || sent == Error(session.Unanswered)
+  let id = int.to_string(job.id)
+  let skipped = job.kind == "heartbeat" && bus.is_running(job.session)
+  case
+    transfers.occurred(db, "schedule", id, int.to_string(job.next_at)),
+    lookup(registry, job.session)
+  {
+    // The daemon this session moved from ran it after its export.
+    True, _ -> advance(db, job)
+    False, Error(_) -> Nil
+    // A heartbeat skips a busy session.
+    False, Ok(_) if skipped -> advance(db, job)
+    False, Ok(worker) ->
+      case
+        session.submit(
+          worker,
+          "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt,
+          "schedule",
+          [],
+        )
+      {
+        Error(session.Moved(_)) -> moves.refuse_schedule(db, job)
+        Ok(_) -> {
+          moves.ran_schedule(db, job.session, job.id, job.next_at)
+          advance(db, job)
         }
+        // An unanswered submit is still in the session's queue: advancing
+        // keeps the next tick from sending it twice.
+        Error(session.Unanswered) -> advance(db, job)
+        Error(_) -> Nil
       }
-      case delivered {
-        True -> {
-          case schedule.advance(db, job, clock.system_seconds()) {
-            Ok(_) -> Nil
-            Error(error) ->
-              io.println_error(
-                "schedule occurrence could not be advanced: " <> error,
-              )
-          }
-        }
-        False -> Nil
-      }
-    }
+  }
+}
+
+fn advance(db: store.Store, job: schedule.Job) -> Nil {
+  case schedule.advance(db, job, clock.system_seconds()) {
+    Ok(_) -> Nil
+    Error(error) ->
+      io.println_error("schedule occurrence could not be advanced: " <> error)
   }
 }
 

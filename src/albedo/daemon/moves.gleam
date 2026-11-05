@@ -1,8 +1,10 @@
 //// Moving a session to another daemon, driven by the source daemon: one
 //// `POST /sessions/{id}/move` records the move here and a driver process
 //// carries it through `checking`, `exporting`, `copying` and `activating` to
-//// `active`, then marks the session moved. A client that goes away does not
-//// stop it, and a daemon restart resumes it from its state (`resume`).
+//// `checklist`, where it waits for `finish` to disarm what still acts for the
+//// sessions here, mark them moved and make the move `active`. A client that
+//// goes away does not stop it, and a daemon restart resumes it from its state
+//// (`resume`).
 ////
 //// The driver reaches the target over one ssh connection running
 //// `albedo_transfer_relay.py` from the staged bundle, which forwards framed
@@ -11,8 +13,18 @@
 
 import albedo/clock
 import albedo/daemon/http_api
+import albedo/daemon/mail
+import albedo/daemon/note
+import albedo/daemon/session_notes
 import albedo/daemon/store
-import albedo/daemon/transfers.{type Refusal, Refusal}
+import albedo/daemon/transfers.{
+  type Occurrence, type Refusal, Occurrence, Refusal,
+}
+import albedo/daemon/webhook_intake
+import albedo/harness/extensions/discord/ledger as discord
+import albedo/harness/extensions/discord/manager as discord_manager
+import albedo/harness/extensions/schedule/ledger as schedule
+import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/location
 import albedo/harness/ssh
 import albedo/transfer
@@ -21,6 +33,7 @@ import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
+import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -45,6 +58,24 @@ pub type Move {
     target_session: Option(String),
     target_home: Option(String),
     lost: List(String),
+    bindings: List(Binding),
+  )
+}
+
+/// Something on this daemon that would still act for a moved session, which
+/// finish disarms: a schedule or heartbeat, a webhook, a discord bot.
+/// `status` is pending, disarmed or failed, with `error` saying why.
+pub type Binding {
+  Binding(
+    kind: String,
+    id: String,
+    session: String,
+    label: String,
+    detail: String,
+    old_url: Option(String),
+    new_url: Option(String),
+    status: String,
+    error: Option(String),
   )
 }
 
@@ -66,12 +97,21 @@ pub type Preflight {
 }
 
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);"
+  "CREATE TABLE IF NOT EXISTS moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','checklist','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key));"
 
-/// The moves ledger, and the `moved` column of `sessions`.
+/// The moves ledger, and the `moved` column of `sessions`. A move records the
+/// sessions it carries and when their export began (`since`, ms) as it starts
+/// exporting, and its bindings from the checklist on.
 pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     use _ <- result.try(store.exec(db, schema))
+    use _ <- result.try(
+      store.add_columns(db, "moves", [
+        #("sessions", "TEXT NOT NULL DEFAULT '[]'"),
+        #("since", "INTEGER"),
+        #("bindings", "TEXT NOT NULL DEFAULT '[]'"),
+      ]),
+    )
     store.add_columns(db, "sessions", [#("moved", "TEXT")])
   })
 }
@@ -104,12 +144,26 @@ pub fn moved(
   }
 }
 
-/// The `moved` field of a session's representation.
+/// The `moved` and `move_pending` fields of a session's representation.
 pub fn moved_field(
   ledger: store.Store,
   session: String,
 ) -> List(#(String, json.Json)) {
   let record = moved(ledger, session) |> result.unwrap(None)
+  let pending =
+    store.read(
+      ledger,
+      "SELECT m.id,m.target FROM moves m,json_each(m.sessions) s WHERE m.state='checklist' AND s.value=?",
+      [sqlight.text(session)],
+      {
+        use id <- decode.field(0, decode.string)
+        use target <- decode.field(1, decode.string)
+        decode.success(#(id, target))
+      },
+    )
+    |> result.unwrap([])
+    |> list.first
+    |> option.from_result
   [
     #(
       "moved",
@@ -119,6 +173,15 @@ pub fn moved_field(
           #("workspace", json.string(record.workspace)),
           #("transfer_id", json.string(record.transfer_id)),
           #("at", json.string(http_api.timestamp(record.at))),
+        ])
+      }),
+    ),
+    #(
+      "move_pending",
+      json.nullable(pending, fn(pending) {
+        json.object([
+          #("transfer_id", json.string(pending.0)),
+          #("host", json.string(target_host(pending.1))),
         ])
       }),
     ),
@@ -141,7 +204,7 @@ pub fn read(ledger: store.Store, id: String) -> Result(Move, Refusal) {
   use rows <- result.try(
     store.read(
       ledger,
-      "SELECT id,session,target,state,reason,error_code,error_detail,bytes_done,bytes_total,target_session,target_home,lost FROM moves WHERE id=?",
+      "SELECT id,session,target,state,reason,error_code,error_detail,bytes_done,bytes_total,target_session,target_home,lost,bindings FROM moves WHERE id=?",
       [sqlight.text(id)],
       move_row(),
     )
@@ -166,6 +229,9 @@ fn move_row() -> decode.Decoder(Move) {
   use target_session <- decode.field(9, decode.optional(decode.string))
   use target_home <- decode.field(10, decode.optional(decode.string))
   use lost <- decode.field(11, decode.string)
+  use bindings <- decode.field(12, decode.string)
+  let bindings =
+    json.parse(bindings, decode.list(binding_decoder())) |> result.unwrap([])
   let error = case code {
     Some(code) -> Some(Refusal(code, option.unwrap(detail, "")))
     None -> None
@@ -183,7 +249,55 @@ fn move_row() -> decode.Decoder(Move) {
     target_session,
     target_home,
     lost,
+    bindings,
   ))
+}
+
+fn binding_decoder() -> decode.Decoder(Binding) {
+  use kind <- decode.field("kind", decode.string)
+  use id <- decode.field("id", decode.string)
+  use session <- decode.field("session", decode.string)
+  use label <- decode.field("label", decode.string)
+  use detail <- decode.field("detail", decode.string)
+  use old_url <- decode.field("old_url", decode.optional(decode.string))
+  use new_url <- decode.field("new_url", decode.optional(decode.string))
+  use status <- decode.field("status", decode.string)
+  use error <- decode.field("error", decode.optional(decode.string))
+  decode.success(Binding(
+    kind,
+    id,
+    session,
+    label,
+    detail,
+    old_url,
+    new_url,
+    status,
+    error,
+  ))
+}
+
+/// A binding as the API shows it; the ledger also keeps its session.
+fn binding_fields(binding: Binding) -> List(#(String, json.Json)) {
+  [
+    #("kind", json.string(binding.kind)),
+    #("id", json.string(binding.id)),
+    #("label", json.string(binding.label)),
+    #("detail", json.string(binding.detail)),
+    #("old_url", json.nullable(binding.old_url, json.string)),
+    #("new_url", json.nullable(binding.new_url, json.string)),
+    #("status", json.string(binding.status)),
+    #("error", json.nullable(binding.error, json.string)),
+  ]
+}
+
+fn stored_bindings(bindings: List(Binding)) -> String {
+  json.array(bindings, fn(binding) {
+    json.object([
+      #("session", json.string(binding.session)),
+      ..binding_fields(binding)
+    ])
+  })
+  |> json.to_string
 }
 
 pub fn encode(move: Move) -> json.Json {
@@ -212,6 +326,12 @@ pub fn encode(move: Move) -> json.Json {
     #("target_session_id", json.nullable(move.target_session, json.string)),
     #("target_home", json.nullable(move.target_home, json.string)),
     #("lost", json.array(move.lost, json.string)),
+    #(
+      "bindings",
+      json.array(move.bindings, fn(binding) {
+        json.object(binding_fields(binding))
+      }),
+    ),
   ])
 }
 
@@ -311,7 +431,7 @@ pub fn resume(
 ) -> Result(Nil, String) {
   use unfinished <- result.try(store.read(
     ledger,
-    "SELECT id FROM moves WHERE state NOT IN ('active','failed')",
+    "SELECT id FROM moves WHERE state NOT IN ('checklist','active','failed')",
     [],
     decode.field(0, decode.string, decode.success),
   ))
@@ -344,6 +464,13 @@ fn remote(target: String) -> Result(#(String, location.Location), Refusal) {
     location.Remote(..), Ok(ssh_target) -> Ok(#(ssh_target, parsed))
     _, _ -> Error(invalid)
   }
+}
+
+/// The host of a move's `host:/abs` target.
+fn target_host(target: String) -> String {
+  remote(target)
+  |> result.map(fn(found) { host_name(found.1) })
+  |> result.unwrap(target)
 }
 
 fn host_name(target: location.Location) -> String {
@@ -738,7 +865,21 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
   case move.state {
     "checking" ->
       case store.snapshot(ledger, transfers.scope(_, move.session)) {
-        Ok(_) -> set_state(driver, "exporting")
+        // From here on what these sessions run is reported to the target at
+        // finish (`ran_schedule`, `occurrences`).
+        Ok(#(_, _, sessions)) ->
+          store.write(
+            ledger,
+            "UPDATE moves SET state='exporting',reason=NULL,sessions=?,since=?,updated_at=? WHERE id=?",
+            [
+              sqlight.text(json.to_string(json.array(sessions, json.string))),
+              sqlight.int(clock.system_ms()),
+              sqlight.int(clock.system_ms()),
+              sqlight.text(driver.id),
+            ],
+          )
+          |> retried
+          |> result.replace(Next)
         Error(Refusal("session_busy", detail)) -> Ok(Waiting(detail))
         Error(refusal) -> Error(Refused(refusal))
       }
@@ -795,7 +936,7 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
         Error(trouble) -> Error(trouble)
       }
     }
-    _ -> activate(driver, move, relay)
+    _ -> activate(driver, relay)
   }
 }
 
@@ -890,8 +1031,9 @@ fn send(
 }
 
 /// Asks the target to activate the ready import (a repeat is harmless), waits
-/// for it to go live, then marks the moved sessions here.
-fn activate(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
+/// for it to go live, then lists what finish will disarm here and waits at
+/// the checklist; the sessions here stay live until then.
+fn activate(driver: Driver, relay: Relay) -> Result(Step, Trouble) {
   use _ <- result.try(call_json(
     relay,
     "POST",
@@ -900,47 +1042,47 @@ fn activate(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
     import_status(),
   ))
   use status <- result.try(settled(driver, relay))
-  use manifest <- result.try(
-    transfers.exported(driver.ledger, driver.id)
-    |> result.try(transfers.decode_manifest)
-    |> result.map_error(Refused),
+  use sessions <- result.try(sessions(driver.ledger, driver.id) |> retried)
+  use bindings <- result.try(armed(driver.ledger, sessions) |> retried)
+  let bindings = list.map(bindings, located(relay, _))
+  store.write(
+    driver.ledger,
+    "UPDATE moves SET state='checklist',reason=NULL,bytes_done=bytes_total,target_session=?,target_home=?,lost=?,bindings=?,updated_at=? WHERE id=?",
+    [
+      sqlight.nullable(sqlight.text, status.session),
+      sqlight.nullable(sqlight.text, status.home),
+      sqlight.text(json.to_string(json.array(status.lost, json.string))),
+      sqlight.text(stored_bindings(bindings)),
+      sqlight.int(clock.system_ms()),
+      sqlight.text(driver.id),
+    ],
   )
-  use #(_, parsed) <- result.try(
-    remote(move.target) |> result.map_error(Refused),
-  )
-  let now = clock.system_ms()
-  let record =
-    json.object([
-      #("host", json.string(host_name(parsed))),
-      #("workspace", json.string(move.target)),
-      #("transfer_id", json.string(driver.id)),
-      #("at", json.int(now)),
-    ])
-    |> json.to_string
-  let marked =
-    store.query(driver.ledger, fn(db) {
-      use <- store.transaction(db)
-      use _ <- result.try(
-        list.try_each(manifest.sessions, fn(session) {
-          store.run(db, "UPDATE sessions SET moved=? WHERE id=?", [
-            sqlight.text(record),
-            sqlight.text(session),
-          ])
-        }),
+  |> retried
+  |> result.replace(Next)
+}
+
+/// A webhook binding with the url its hook takes deliveries at on the target;
+/// none when the target has no webhook intake for it.
+fn located(relay: Relay, binding: Binding) -> Binding {
+  case binding.kind {
+    "webhook" ->
+      Binding(
+        ..binding,
+        new_url: call_json(
+            relay,
+            "GET",
+            "/extensions/webhooks/hooks/" <> binding.id,
+            "",
+            decode.field(
+              "delivery_url",
+              decode.optional(decode.string),
+              decode.success,
+            ),
+          )
+          |> result.unwrap(None),
       )
-      store.run(
-        db,
-        "UPDATE moves SET state='active',reason=NULL,bytes_done=bytes_total,target_session=?,target_home=?,lost=?,updated_at=? WHERE id=?",
-        [
-          sqlight.nullable(sqlight.text, status.session),
-          sqlight.nullable(sqlight.text, status.home),
-          sqlight.text(json.to_string(json.array(status.lost, json.string))),
-          sqlight.int(now),
-          sqlight.text(driver.id),
-        ],
-      )
-    })
-  marked |> retried |> result.replace(Next)
+    _ -> binding
+  }
 }
 
 /// Polls the target's import until it is active.
@@ -1057,6 +1199,489 @@ fn retried(outcome: Result(a, String)) -> Result(a, Trouble) {
 
 fn storage(outcome: Result(a, String)) -> Result(a, Refusal) {
   result.map_error(outcome, Refusal("storage", _))
+}
+
+// ---- the checklist ----------------------------------------------------------
+//
+// Once the target is live the move waits at `checklist`, the sessions here
+// still live, until `finish` disarms what would still act for them here,
+// reports what they ran since their export so the target skips it, and marks
+// them moved. Anything that reaches a moved session after that is refused
+// once with a note in its transcript (`tell_refused`) and then quietly.
+
+/// The sessions a move carries, recorded as it began exporting.
+fn sessions(ledger: store.Store, id: String) -> Result(List(String), String) {
+  use rows <- result.try(store.read(
+    ledger,
+    "SELECT sessions FROM moves WHERE id=?",
+    [sqlight.text(id)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case rows {
+    [text, ..] ->
+      json.parse(text, decode.list(decode.string))
+      |> result.replace_error("the move's sessions do not parse")
+    [] -> Error("no such move here")
+  }
+}
+
+/// What would still act here for `sessions`: their schedules and heartbeats,
+/// the webhooks that take their deliveries and their enabled discord bots.
+fn armed(
+  ledger: store.Store,
+  sessions: List(String),
+) -> Result(List(Binding), String) {
+  use jobs <- result.try(schedule.for_sessions(ledger, sessions) |> absent)
+  use webhooks <- result.try(hooks.for_sessions(ledger, sessions) |> absent)
+  use bots <- result.try(discord.armed(ledger, sessions) |> absent)
+  Ok(
+    list.flatten([
+      list.map(jobs, job_binding),
+      list.map(webhooks, fn(hook) {
+        pending_binding(
+          "webhook",
+          hook.id,
+          hook.session,
+          hook.name,
+          "webhook " <> hook.name,
+          Some(webhook_intake.address(hook.id)),
+        )
+      }),
+      list.map(bots, fn(found) {
+        let #(bot, channels) = found
+        let seen = case channels {
+          [] -> "no channels"
+          channels -> string.join(channels, ", ")
+        }
+        pending_binding(
+          "discord",
+          bot.id,
+          bot.session,
+          bot.name,
+          bot.name <> " · " <> seen,
+          None,
+        )
+      }),
+    ]),
+  )
+}
+
+/// An extension that was never enabled here has no table: nothing of it.
+fn absent(found: Result(List(a), String)) -> Result(List(a), String) {
+  case found {
+    Error(reason) ->
+      case string.contains(reason, "no such table") {
+        True -> Ok([])
+        False -> Error(reason)
+      }
+    found -> found
+  }
+}
+
+fn pending_binding(
+  kind: String,
+  id: String,
+  session: String,
+  label: String,
+  detail: String,
+  old_url: Option(String),
+) -> Binding {
+  Binding(kind, id, session, label, detail, old_url, None, "pending", None)
+}
+
+fn job_binding(job: schedule.Job) -> Binding {
+  let kind = case job.kind {
+    "heartbeat" -> "heartbeat"
+    _ -> "schedule"
+  }
+  let id = int.to_string(job.id)
+  let cadence = case job.every {
+    Some(seconds) -> "every " <> duration(seconds)
+    None -> "once, due " <> http_api.timestamp(job.next_at * 1000)
+  }
+  pending_binding(
+    kind,
+    id,
+    job.session,
+    kind <> " #" <> id,
+    job.prompt <> " · " <> cadence,
+    None,
+  )
+}
+
+fn duration(seconds: Int) -> String {
+  let unit = fn(size, name) {
+    case seconds % size {
+      0 -> Ok(int.to_string(seconds / size) <> name)
+      _ -> Error(Nil)
+    }
+  }
+  unit(86_400, "d")
+  |> result.lazy_or(fn() { unit(3600, "h") })
+  |> result.lazy_or(fn() { unit(60, "m") })
+  |> result.unwrap(int.to_string(seconds) <> "s")
+}
+
+const finish_ssh_ms = 10_000
+
+const finish_relay_ms = 10_000
+
+/// Disarms the move's bindings, reports what its sessions ran since their
+/// export to the target and marks them moved. A step that fails keeps the
+/// move at its checklist with the error, for a repeat to go on from there;
+/// a move already active answers as it is.
+pub fn finish(ledger: store.Store, id: String) -> Result(Move, Refusal) {
+  use move <- result.try(read(ledger, id))
+  case move.state {
+    "active" -> Ok(move)
+    "checklist" -> {
+      let outcome = case finished(ledger, move) {
+        Ok(_) -> Ok(Nil)
+        Error(refusal) ->
+          store.write(
+            ledger,
+            "UPDATE moves SET error_code=?,error_detail=?,updated_at=? WHERE id=? AND state='checklist'",
+            [
+              sqlight.text(refusal.code),
+              sqlight.text(refusal.detail),
+              sqlight.int(clock.system_ms()),
+              sqlight.text(id),
+            ],
+          )
+      }
+      use _ <- result.try(outcome |> storage)
+      read(ledger, id)
+    }
+    state ->
+      Error(Refusal(
+        "transfer_state",
+        "the move is " <> state <> "; it finishes from its checklist",
+      ))
+  }
+}
+
+fn finished(ledger: store.Store, move: Move) -> Result(Nil, Refusal) {
+  use sessions <- result.try(sessions(ledger, move.id) |> storage)
+  // Listed again: anything armed since the checklist was read goes too.
+  use now <- result.try(armed(ledger, sessions) |> storage)
+  let listed =
+    list.append(
+      move.bindings,
+      list.filter(now, fn(found) {
+        !list.any(move.bindings, fn(known) {
+          known.kind == found.kind && known.id == found.id
+        })
+      }),
+    )
+  let bindings = list.map(listed, disarm(ledger, _))
+  use _ <- result.try(
+    store.write(ledger, "UPDATE moves SET bindings=?,updated_at=? WHERE id=?", [
+      sqlight.text(stored_bindings(bindings)),
+      sqlight.int(clock.system_ms()),
+      sqlight.text(move.id),
+    ])
+    |> storage,
+  )
+  case list.any(bindings, fn(binding) { binding.kind == "discord" }) {
+    True -> discord_manager.reconcile()
+    False -> Nil
+  }
+  let failed = list.filter(bindings, fn(binding) { binding.status == "failed" })
+  use <- bool.guard(
+    failed != [],
+    Error(Refusal(
+      "disarm_failed",
+      int.to_string(list.length(failed))
+        <> " of "
+        <> int.to_string(list.length(bindings))
+        <> " could not be disarmed; finish again to retry",
+    )),
+  )
+  use _ <- result.try(report(ledger, move, sessions))
+  mark_moved(ledger, move, sessions) |> storage
+}
+
+/// Disarms one binding; one already disarmed stays so.
+fn disarm(ledger: store.Store, binding: Binding) -> Binding {
+  let outcome = case binding.status, binding.kind {
+    "disarmed", _ -> Ok(Nil)
+    _, "webhook" ->
+      hooks.retire(ledger, binding.id, option.unwrap(binding.new_url, ""))
+    _, "discord" ->
+      discord.retire(ledger, binding.session) |> result.replace(Nil)
+    _, _ ->
+      case int.parse(binding.id) {
+        Ok(id) ->
+          schedule.delete(ledger, binding.session, id) |> result.replace(Nil)
+        Error(_) -> Error("not a schedule id: " <> binding.id)
+      }
+  }
+  case outcome {
+    Ok(_) -> Binding(..binding, status: "disarmed", error: None)
+    Error(reason) -> Binding(..binding, status: "failed", error: Some(reason))
+  }
+}
+
+/// Tells the target what the sessions ran here after their export, so it
+/// skips those; nothing to tell needs no connection.
+fn report(
+  ledger: store.Store,
+  move: Move,
+  sessions: List(String),
+) -> Result(Nil, Refusal) {
+  use found <- result.try(occurrences(ledger, move.id, sessions) |> storage)
+  use <- bool.guard(found == [], Ok(Nil))
+  let unreachable = fn(why) {
+    Refusal("target_unreachable", why <> "; finish again once it is back")
+  }
+  use #(ssh_target, parsed) <- result.try(remote(move.target))
+  let host = host_name(parsed)
+  use relay <- result.try(
+    connect(ssh_target, host, finish_ssh_ms, finish_relay_ms)
+    |> result.map_error(fn(trouble) {
+      case trouble {
+        Transport(why) | Flaky(why) -> unreachable(why)
+        Refused(refusal) -> refusal
+      }
+    }),
+  )
+  let body =
+    json.object([
+      #(
+        "occurrences",
+        json.array(list.take(found, 10_000), fn(occurrence) {
+          json.object([
+            #("kind", json.string(occurrence.kind)),
+            #("origin", json.string(occurrence.origin)),
+            #("key", json.string(occurrence.key)),
+            #("detail", json.nullable(occurrence.detail, json.string)),
+          ])
+        }),
+      ),
+    ])
+    |> json.to_string
+  let sent =
+    call_json(
+      relay,
+      "POST",
+      imports(move.id) <> "/occurrences",
+      body,
+      decode.field("recorded", decode.int, decode.success),
+    )
+  close(relay.port)
+  case sent {
+    Ok(_) -> Ok(Nil)
+    Error(Refused(refusal)) -> Error(refusal)
+    Error(Transport(why)) | Error(Flaky(why)) -> Error(unreachable(why))
+  }
+}
+
+/// What the sessions ran here from their export on: schedules as they fired,
+/// webhook events by event id, and discord letters.
+fn occurrences(
+  ledger: store.Store,
+  id: String,
+  sessions: List(String),
+) -> Result(List(Occurrence), String) {
+  use since <- result.try(store.read(
+    ledger,
+    "SELECT coalesce(since,created_at) FROM moves WHERE id=?",
+    [sqlight.text(id)],
+    decode.field(0, decode.int, decode.success),
+  ))
+  let since = list.first(since) |> result.unwrap(0)
+  use fired <- result.try(
+    store.read(
+      ledger,
+      "SELECT origin,key FROM move_occurrences WHERE move=? AND kind='schedule'",
+      [sqlight.text(id)],
+      {
+        use origin <- decode.field(0, decode.string)
+        use key <- decode.field(1, decode.string)
+        decode.success(Occurrence("schedule", origin, key, None))
+      },
+    ),
+  )
+  use events <- result.try(
+    hooks.events_since(ledger, sessions, since) |> absent,
+  )
+  use letters <- result.try(store.read(
+    ledger,
+    "SELECT id FROM mail WHERE kind IN ('event_tool','event_turn') AND created_at>=? AND recipient IN (SELECT value FROM json_each(?))",
+    [
+      sqlight.int(since),
+      sqlight.text(json.to_string(json.array(sessions, json.string))),
+    ],
+    decode.field(0, decode.string, decode.success),
+  ))
+  Ok(
+    list.flatten([
+      fired,
+      list.map(events, fn(event) {
+        Occurrence("webhook", event.0, event.1, Some(event.2))
+      }),
+      list.map(letters, fn(letter) { Occurrence("letter", "", letter, None) }),
+    ]),
+  )
+}
+
+/// Marks every session the move carried moved and the move active.
+fn mark_moved(
+  ledger: store.Store,
+  move: Move,
+  sessions: List(String),
+) -> Result(Nil, String) {
+  let now = clock.system_ms()
+  let record =
+    json.object([
+      #("host", json.string(target_host(move.target))),
+      #("workspace", json.string(move.target)),
+      #("transfer_id", json.string(move.id)),
+      #("at", json.int(now)),
+    ])
+    |> json.to_string
+  store.query(ledger, fn(db) {
+    use <- store.transaction(db)
+    use _ <- result.try(
+      list.try_each(sessions, fn(session) {
+        store.run(db, "UPDATE sessions SET moved=? WHERE id=?", [
+          sqlight.text(record),
+          sqlight.text(session),
+        ])
+      }),
+    )
+    store.run(
+      db,
+      "UPDATE moves SET state='active',reason=NULL,error_code=NULL,error_detail=NULL,updated_at=? WHERE id=?",
+      [sqlight.int(now), sqlight.text(move.id)],
+    )
+  })
+}
+
+/// Records that `session` ran schedule `job` due at `due` (seconds) while a
+/// move of it is under way, for finish to report.
+pub fn ran_schedule(
+  ledger: store.Store,
+  session: String,
+  job: Int,
+  due: Int,
+) -> Nil {
+  let recorded =
+    store.write(
+      ledger,
+      "INSERT OR IGNORE INTO move_occurrences(move,kind,origin,key) SELECT m.id,'schedule',?,? FROM moves m,json_each(m.sessions) s WHERE s.value=? AND m.state IN ('exporting','copying','activating','checklist')",
+      [
+        sqlight.text(int.to_string(job)),
+        sqlight.text(int.to_string(due)),
+        sqlight.text(session),
+      ],
+    )
+  case recorded {
+    Ok(_) -> Nil
+    Error(reason) ->
+      io.println_error("moves: schedule not recorded: " <> reason)
+  }
+}
+
+/// A schedule of a moved session that came due: removed here, and the
+/// session told the first time.
+pub fn refuse_schedule(ledger: store.Store, job: schedule.Job) -> Nil {
+  case schedule.delete(ledger, job.session, job.id) {
+    Ok(True) ->
+      tell_refused(
+        ledger,
+        job.session,
+        "Scheduled " <> job.kind <> " #" <> int.to_string(job.id),
+      )
+    _ -> Nil
+  }
+}
+
+/// A letter a moved session refused: settled here so it is not offered
+/// again. A webhook delivery retires its hook and a discord message the
+/// session's bot here, telling the session the first time.
+pub fn refuse_letter(
+  ledger: store.Store,
+  letter: mail.Letter,
+  reason: String,
+) -> Nil {
+  let _ =
+    store.write(
+      ledger,
+      "UPDATE mail SET delivered_at=?,last_error=? WHERE id=? AND delivered_at IS NULL",
+      [
+        sqlight.int(clock.system_ms()),
+        sqlight.text(reason),
+        sqlight.text(letter.id),
+      ],
+    )
+  let first = case letter.kind {
+    mail.Webhook ->
+      case hooks.refuse_delivery(ledger, letter.id) {
+        Ok(True) -> Some("A delivery to webhook " <> letter.sender_name)
+        _ -> None
+      }
+    mail.Event(_) ->
+      case discord.retire(ledger, letter.recipient) {
+        Ok(Some(bot)) -> {
+          discord_manager.reconcile()
+          Some("A message to discord bot " <> bot)
+        }
+        _ -> None
+      }
+    _ -> None
+  }
+  case first {
+    Some(what) -> tell_refused(ledger, letter.recipient, what)
+    None -> Nil
+  }
+}
+
+/// Leaves a note in a moved session's transcript that `what` reached it here
+/// and did not run.
+pub fn tell_refused(ledger: store.Store, session: String, what: String) -> Nil {
+  case moved(ledger, session) {
+    Ok(Some(record)) -> {
+      let text =
+        note.wrap(
+          "moved",
+          what
+            <> " arrived after this session moved to "
+            <> record.host
+            <> " ("
+            <> record.workspace
+            <> "). It did not run here, and this daemon refuses it from now on; the session goes on there.",
+        )
+      case session_notes.record(ledger, session, text) {
+        Ok(_) -> Nil
+        Error(reason) ->
+          io.println_error(
+            "moves: note for " <> session <> " not recorded: " <> reason,
+          )
+      }
+    }
+    _ -> Nil
+  }
+}
+
+/// What a sender posting to a moved session's hook is told.
+pub fn hook_gone(
+  ledger: store.Store,
+  session: String,
+  url: Option(String),
+) -> String {
+  let host = case moved(ledger, session) {
+    Ok(Some(record)) -> record.host
+    _ -> "another daemon"
+  }
+  case url {
+    Some(url) ->
+      "this hook's session moved to " <> host <> "; send deliveries to " <> url
+    None ->
+      "this hook's session moved to "
+      <> host
+      <> ", which has no url for this hook; ask its owner for one there"
+  }
 }
 
 @external(erlang, "albedo_moves", "claim")

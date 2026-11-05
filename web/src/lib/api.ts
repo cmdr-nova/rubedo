@@ -490,6 +490,7 @@ export async function moveWorkspace(sessionId: string, workspace: string): Promi
 export type TransferPreflight = components['schemas']['TransferPreflight'];
 export type Move = components['schemas']['Move'];
 export type SessionMoved = components['schemas']['SessionMoved'];
+export type MoveBinding = components['schemas']['MoveBinding'];
 
 /** Whether the session could move to the daemon on target's host now; the daemon answers within about ten seconds. */
 export function preflightMove(sessionId: string, target: string, signal?: AbortSignal): Promise<TransferPreflight> {
@@ -503,6 +504,11 @@ export function startMove(sessionId: string, transferId: string, target: string)
 
 export function readMove(transferId: string, signal?: AbortSignal): Promise<Move> {
   return get(`/transfers/${transferId}`, signal);
+}
+
+/** Disarms every binding the move's checklist lists and finishes the move; a partial failure answers the move still in checklist, each binding with its status. */
+export function finishMove(transferId: string): Promise<Move> {
+  return request('POST', `/transfers/${transferId}/finish`);
 }
 
 /** A session's current choice of profile, model and effort. */

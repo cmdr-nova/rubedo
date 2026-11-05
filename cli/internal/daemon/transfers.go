@@ -25,15 +25,44 @@ type TransferPreflight struct {
 // drives it.
 type Move struct {
 	ID, SessionID, Target string
-	// State is checking, exporting, copying, activating, active or failed;
-	// Reason says why it waits, when it does.
+	// State is checking, exporting, copying, activating, checklist, active
+	// or failed; Reason says why it waits, when it does.
 	State, Reason    string
 	ErrorCode, Error string
 	TargetSessionID  string
 	TargetHome       string
 	// Lost names what the target could not restore, e.g. "python namespace".
-	Lost                  []string
+	Lost []string
+	// Bindings are what still fires on this daemon for the moved sessions,
+	// which finishing the move disarms.
+	Bindings              []MoveBinding
 	BytesDone, BytesTotal int64
+}
+
+// MoveBinding is one schedule, heartbeat, webhook or discord bot that a move
+// in checklist disarms on the daemon it leaves.
+type MoveBinding struct {
+	// Kind is schedule, heartbeat, webhook or discord; Detail is the prompt
+	// and cadence, the webhook's name, or the bot and its channels.
+	Kind, ID, Label, Detail string
+	// OldURL and NewURL are a webhook's address here and the one to point
+	// its sender at instead.
+	OldURL, NewURL string
+	// Status is pending, disarmed or failed; Error says why it failed.
+	Status, Error string
+}
+
+// SessionMovePending marks a session whose move waits in checklist: the
+// target is live and this copy still runs until the move is finished.
+type SessionMovePending struct {
+	TransferID, Host string
+}
+
+func movePendingValue(w *protocol.SessionMovePending) *SessionMovePending {
+	if w == nil {
+		return nil
+	}
+	return &SessionMovePending{TransferID: w.TransferID, Host: w.Host}
 }
 
 // SessionMoved is the record a moved session keeps on the daemon it left.
@@ -54,6 +83,9 @@ func moveValue(w protocol.Move) Move {
 	m := Move{ID: w.ID, SessionID: w.SessionID, Target: w.Target, State: w.State, Reason: value(w.Reason), BytesDone: w.Progress.BytesDone, BytesTotal: w.Progress.BytesTotal, TargetSessionID: value(w.TargetSessionID), TargetHome: value(w.TargetHome), Lost: w.Lost}
 	if w.Error != nil {
 		m.ErrorCode, m.Error = w.Error.Code, w.Error.Detail
+	}
+	for _, b := range w.Bindings {
+		m.Bindings = append(m.Bindings, MoveBinding{Kind: b.Kind, ID: b.ID, Label: b.Label, Detail: b.Detail, OldURL: value(b.OldURL), NewURL: value(b.NewURL), Status: b.Status, Error: value(b.Error)})
 	}
 	return m
 }
@@ -91,5 +123,16 @@ func GetTransfer(ctx context.Context, conn *Connection, transferID string) (Move
 	err := executeRead(ctx, conn, operation{Name: "read transfer", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
 		return protocol.NewGetTransferRequest(base, transferID)
 	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &w) })
+	return moveValue(w), err
+}
+
+// FinishTransfer disarms a move's bindings here and marks its sessions moved.
+// It returns the move after the attempt: active, or still in checklist with
+// each binding's status and the error when some could not be disarmed.
+func FinishTransfer(ctx context.Context, conn *Connection, transferID string) (Move, error) {
+	var w protocol.Move
+	err := executeMutation(ctx, conn, operation{Name: "finish move", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewFinishTransferRequest(base, transferID)
+	}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error { return decodeRequired(data, &w) })
 	return moveValue(w), err
 }

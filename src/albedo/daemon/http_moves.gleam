@@ -15,13 +15,17 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/result
 import mist
 
 fn failure(refusal: transfers.Refusal) -> http_api.Failure {
   let status = case refusal.code {
     "transfer_not_found" | "session_not_found" -> 404
-    "transfer_conflict" | "move_in_progress" | "session_moved" -> 409
+    "transfer_conflict"
+    | "move_in_progress"
+    | "session_moved"
+    | "transfer_state" -> 409
     "invalid_request" -> 400
     _ -> 500
   }
@@ -122,6 +126,56 @@ pub fn read(
     use host <- result.try(host(registry))
     moves.read(runtime.ledger(host), id)
     |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
+    |> result.map_error(failure)
+  })
+}
+
+/// `POST /transfers/{id}/finish`: disarms the source's bindings and finishes
+/// the move; the move as it stands after the attempt.
+pub fn finish(
+  registry: Subject(registry.Message),
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use host <- result.try(host(registry))
+    moves.finish(runtime.ledger(host), id)
+    |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
+    |> result.map_error(failure)
+  })
+}
+
+/// `POST /transfers/{id}/import/occurrences` on the target: what the source
+/// delivered after its export, for this daemon to skip.
+pub fn occurrences(
+  registry: Subject(registry.Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use occurrences <- result.try(
+      http_api.body(req, ["occurrences"], {
+        use occurrences <- decode.field(
+          "occurrences",
+          decode.list({
+            use kind <- decode.field("kind", decode.string)
+            use origin <- decode.field("origin", decode.string)
+            use key <- decode.field("key", decode.string)
+            use detail <- decode.optional_field(
+              "detail",
+              None,
+              decode.optional(decode.string),
+            )
+            decode.success(transfers.Occurrence(kind, origin, key, detail))
+          }),
+        )
+        decode.success(occurrences)
+      }),
+    )
+    use host <- result.try(host(registry))
+    transfers.record_occurrences(runtime.ledger(host), id, occurrences)
+    |> result.map(fn(recorded) {
+      http_api.reply(200, json.object([#("recorded", json.int(recorded))]))
+    })
     |> result.map_error(failure)
   })
 }

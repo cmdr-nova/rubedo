@@ -71,7 +71,7 @@
 {#snippet row(session: Session)}
   <button class="row" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
     <span class="name">{session.name || 'untitled session'}</span>
-    {#if session.moved}<span class="when" title={sessionPlace(session)}>↗ {session.moved.host}</span>{:else if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
+    {#if session.moved}<span class="when" title={sessionPlace(session)}>↗ {session.moved.host}</span>{:else if session.move_pending}<span class="when" title={sessionPlace(session)}>moving to {session.move_pending.host} · checklist pending</span>{:else if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
   </button>
 {/snippet}
 

@@ -115,10 +115,10 @@ func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			d.moves = append(d.moves, body)
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"id":"`+body["transfer_id"]+`","session_id":"a","target":"`+cdShotTarget+`","state":"copying","progress":{"bytes_done":10,"bytes_total":1024},"error":null,"reason":null,"target_session_id":null,"target_home":null,"lost":[]}`)
+			_, _ = io.WriteString(w, `{"id":"`+body["transfer_id"]+`","session_id":"a","target":"`+cdShotTarget+`","state":"copying","progress":{"bytes_done":10,"bytes_total":1024},"error":null,"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/transfers/"):
 			d.polls++
-			_, _ = io.WriteString(w, `{"id":"x","session_id":"a","target":"`+cdShotTarget+`","state":"active","progress":{"bytes_done":1024,"bytes_total":1024},"error":null,"reason":null,"target_session_id":"a","target_home":"/home/ana/.albedo","lost":["python namespace"]}`)
+			_, _ = io.WriteString(w, `{"id":"x","session_id":"a","target":"`+cdShotTarget+`","state":"active","progress":{"bytes_done":1024,"bytes_total":1024},"error":null,"reason":null,"target_session_id":"a","target_home":"/home/ana/.albedo","lost":["python namespace"],"bindings":[]}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

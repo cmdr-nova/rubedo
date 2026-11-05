@@ -19,6 +19,7 @@ import albedo/daemon/history
 import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/mail
+import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/requests
 import albedo/daemon/session_activity
@@ -29,6 +30,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_last_call
 import albedo/daemon/session_namespace
 import albedo/daemon/session_naming
+import albedo/daemon/session_notes
 import albedo/daemon/session_prompt
 import albedo/daemon/session_provider
 import albedo/daemon/session_run
@@ -207,6 +209,8 @@ pub type SubmissionError {
   /// The session did not answer in time; it may still take the submission.
   Unanswered
   Rejected(String)
+  /// The session moved to another daemon; the words name where.
+  Moved(String)
 }
 
 pub fn submission_error(error: SubmissionError) -> String {
@@ -215,6 +219,7 @@ pub fn submission_error(error: SubmissionError) -> String {
     Busy -> "session is busy or message queue is full"
     Unanswered -> "session did not answer in time"
     Rejected(message) -> message
+    Moved(detail) -> detail
   }
 }
 
@@ -250,6 +255,8 @@ pub type Message {
   ReadAwaited(Subject(fn() -> Bool))
   /// The kernel handle, for a read that must wait on it outside the actor.
   ReadKernel(Subject(Option(python.Kernel)))
+  /// A note for the transcript that starts no turn (`session_notes`).
+  RecordNote(String, Subject(session_notes.Outcome))
   SwitchModel(String, String, String, Subject(Result(Bool, String)))
   RequestBoundary(String, Subject(Result(Option(loop.Selection), String)))
   ChangeConfiguration(
@@ -637,6 +644,10 @@ pub fn start(
     })
     mailbox_register(info.id, fn(letter) {
       submit_mail(self, letter) |> result.map_error(submission_error)
+    })
+    session_notes.register(info.id, fn(text) {
+      actor_call.try_call(self, 10_000, RecordNote(text, _))
+      |> result.unwrap(session_notes.Failed("the session did not answer"))
     })
     Ok(
       actor.initialised(state)
@@ -1581,6 +1592,7 @@ fn cleanup_registrations(id: String) -> Nil {
   wakes_forget(id)
   commands_forget(id)
   mailbox_forget(id)
+  session_notes.forget(id)
   live_forget(id)
 }
 
@@ -1712,6 +1724,26 @@ fn handle(
         reply,
         option.map(state.kernel, fn(session) { session.kernel }),
       )
+    RecordNote(text, reply) ->
+      case
+        conversation.append_note(
+          runtime.ledger(state.host),
+          state.info.id,
+          text,
+        )
+      {
+        Error(reason) -> answer(state, reply, session_notes.Failed(reason))
+        Ok(timestamp) -> {
+          let state =
+            session_history.remember(state, [types.User(text)], timestamp)
+          // A turn still running commits on its own boundary; reload after it.
+          let state = case turn.running(state.activity) {
+            None -> state
+            Some(_) -> session_state.State(..state, history: None)
+          }
+          answer(state, reply, session_notes.Appended)
+        }
+      }
     SwitchModel(caller, provider, model, reply) -> {
       let #(state, changed) =
         session_switch.queue(state, caller, provider, model)
@@ -4154,18 +4186,26 @@ fn admit(
 ) -> actor.Next(State, Message) {
   // Anything a client submits counts as attention.
   let state = stirred(state)
-  let closed = case submission.source {
-    turn.Mail(..) -> family_closed(state)
-    _ -> Ok(False)
-  }
-  case closed {
-    Ok(True) -> answer(state, reply, Error(Rejected("session is closed")))
-    Error(error) -> answer(state, reply, Error(Rejected(error)))
-    Ok(False) ->
-      case refused_image(state, submission) {
-        #(state, Some(reason)) -> answer(state, reply, Error(Rejected(reason)))
-        #(state, None) -> admit_within_limits(state, submission, reply)
+  case moves.moved(runtime.ledger(state.host), state.info.id) {
+    // Whoever sent it decides what a refusal means (`registry` notes it once).
+    Ok(Some(record)) ->
+      answer(state, reply, Error(Moved(moves.refusal(record).detail)))
+    _ -> {
+      let closed = case submission.source {
+        turn.Mail(..) -> family_closed(state)
+        _ -> Ok(False)
       }
+      case closed {
+        Ok(True) -> answer(state, reply, Error(Rejected("session is closed")))
+        Error(error) -> answer(state, reply, Error(Rejected(error)))
+        Ok(False) ->
+          case refused_image(state, submission) {
+            #(state, Some(reason)) ->
+              answer(state, reply, Error(Rejected(reason)))
+            #(state, None) -> admit_within_limits(state, submission, reply)
+          }
+      }
+    }
   }
 }
 

@@ -14,6 +14,10 @@ type ChatAttachMsg struct {
 	Draft     string
 }
 
+// ChatChecklistMsg asks to reopen the checklist of the chat's move waiting
+// to be finished.
+type ChatChecklistMsg struct{ SessionID string }
+
 // answerMoved takes enter on a moved session: this daemon refuses its input,
 // so enter opens it where it went instead, and a draft goes along. A slash
 // command still runs here.
@@ -35,18 +39,25 @@ func (m *ChatModel) attaching(note string, failed bool) {
 }
 
 // movedRows is the banner above a moved session's composer: where it went,
-// the key that opens it there, and the last attach's failure.
+// the key that opens it there, and the last attach's failure. A session
+// whose move waits in its checklist says so, and enter reopens it.
 func (m ChatModel) movedRows(width int) []string {
-	if m.moved == nil {
+	var where, keys string
+	switch {
+	case m.moved != nil:
+		where = "moved to " + m.moved.Host
+		if m.moved.Workspace != "" {
+			where += " · " + m.moved.Workspace
+		}
+		keys = keyHints(hint{"enter", "open it there"})
+		if m.movedNote != "" && !m.movedFailed {
+			keys = DefaultStyles.Faint.Render(m.movedNote)
+		}
+	case m.movePending != nil:
+		where = "moving to " + m.movePending.Host + " · checklist pending"
+		keys = keyHints(hint{"enter", "open the checklist"})
+	default:
 		return nil
-	}
-	where := "moved to " + m.moved.Host
-	if m.moved.Workspace != "" {
-		where += " · " + m.moved.Workspace
-	}
-	keys := keyHints(hint{"enter", "open it there"})
-	if m.movedNote != "" && !m.movedFailed {
-		keys = DefaultStyles.Faint.Render(m.movedNote)
 	}
 	var rows []string
 	if ansi.StringWidth(where)+3+ansi.StringWidth(keys) <= width {

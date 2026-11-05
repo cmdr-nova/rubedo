@@ -2835,6 +2835,28 @@ pub fn commit_fits(
   })
 }
 
+/// Appends a user note on its own, with no profile; answers its timestamp.
+pub fn append_note(
+  store: store.Store,
+  id: String,
+  text: String,
+) -> Result(Int, String) {
+  let input = types.User(text)
+  let timestamp = usage.now()
+  store.query(store, fn(db) {
+    store.transaction(db, fn() {
+      use position <- result.try(store.one(
+        db,
+        "INSERT INTO transcript(session,payload,timestamp,row_class) VALUES(?,?,?,'user') RETURNING seq",
+        [sqlight.text(id), sqlight.blob(pack(input)), sqlight.int(timestamp)],
+        decode.field(0, decode.int, decode.success),
+        "note was not committed",
+      ))
+      index_entry_in(db, id, position, input) |> result.replace(timestamp)
+    })
+  })
+}
+
 /// Append a user note in the caller's configuration transaction.
 pub fn append_note_in(
   db: sqlight.Connection,

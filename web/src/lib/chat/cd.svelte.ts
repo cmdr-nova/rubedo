@@ -1,16 +1,19 @@
-import { browse, preflightMove, readMove, startMove, uuidv7, type Move, type TransferPreflight } from '../api';
+import { browse, finishMove, preflightMove, readMove, startMove, uuidv7, type Move, type MoveBinding, type TransferPreflight } from '../api';
 import { bareHost, splitHost } from '../folderQuery';
 
 // The one question a /cd to another host's folder asks (cli/internal/tui
 // cd_question.go and cd_move.go): yes moves the whole session to that
-// host's daemon, no moves only its kernel there, as /cd always did.
+// host's daemon, no moves only its kernel there, as /cd always did. Once
+// the target is live the move waits in its checklist: every binding still
+// armed here is listed, and finishing disarms them all; later leaves this
+// copy live until /cd or the chat's banner opens the checklist again.
 
 export const QUESTION = "Copy memory and move the agent to this machine's daemon?";
 export const NOTE = "No runs only the model's python kernel remotely while its agent loop stays on this machine.";
 
 const POLL_MS = 500;
 
-export type Phase = 'asking' | 'moving' | 'moved' | 'failed';
+export type Phase = 'asking' | 'moving' | 'checklist' | 'finishing' | 'moved' | 'failed';
 
 export class CdQuestion {
   /** The folder, host:/absolute once the daemon has named it. */
@@ -28,12 +31,20 @@ export class CdQuestion {
   #transferId = '';
   #controller = new AbortController();
 
+  /** With `transferId`, opens the checklist of a move already waiting on it instead of asking. */
   constructor(
     readonly sessionId: string,
     target: string,
+    transferId?: string,
   ) {
     this.target = target;
-    void this.#check();
+    if (!transferId) {
+      void this.#check();
+      return;
+    }
+    this.#transferId = transferId;
+    this.phase = 'checklist';
+    void this.#poll();
   }
 
   get host(): string {
@@ -61,6 +72,11 @@ export class CdQuestion {
     if (p.bytes != null) parts.push(size(p.bytes));
     const home = p.target_daemon.home ? ` (${p.target_daemon.home})` : '';
     return `${parts.join(', ')} with memory and work items move to ${this.host}'s daemon${home}; this machine keeps a read-only record.`;
+  }
+
+  /** What the checklist disarms, each with its status once a finish has tried it. */
+  get bindings(): MoveBinding[] {
+    return this.move?.bindings ?? [];
   }
 
   get progress(): string {
@@ -97,6 +113,30 @@ export class CdQuestion {
     }
   }
 
+  /** Disarms every binding here and finishes the move; what failed stays listed for a retry. */
+  async finish() {
+    this.phase = 'finishing';
+    this.failure = '';
+    try {
+      const move = await finishMove(this.#transferId);
+      if (this.#controller.signal.aborted) return;
+      this.move = move;
+      this.phase = move.state === 'active' ? 'moved' : 'checklist';
+      if (move.state !== 'active') this.failure = move.error?.detail || move.error?.code || 'some bindings could not be disarmed';
+    } catch (error) {
+      if (this.#controller.signal.aborted) return;
+      this.phase = 'checklist';
+      this.failure = `could not finish the move: ${message(error)}`;
+    }
+    this.hidden = false;
+  }
+
+  /** Reads the checklist again after reading it failed. */
+  reread() {
+    this.failure = '';
+    void this.#poll();
+  }
+
   close() {
     this.#controller.abort();
   }
@@ -122,9 +162,10 @@ export class CdQuestion {
   #took(move: Move) {
     if (this.#controller.signal.aborted) return;
     this.move = move;
+    this.target = move.target;
     if (move.state === 'failed') return this.#failed(move.error?.detail || move.error?.code || 'the move failed');
-    if (move.state === 'active') {
-      this.phase = 'moved';
+    if (move.state === 'active' || move.state === 'checklist') {
+      this.phase = move.state === 'active' ? 'moved' : 'checklist';
       this.hidden = false;
       return;
     }
@@ -132,11 +173,13 @@ export class CdQuestion {
   }
 
   async #poll() {
-    if (this.#controller.signal.aborted || this.phase !== 'moving') return;
+    if (this.#controller.signal.aborted || (this.phase !== 'moving' && this.phase !== 'checklist')) return;
     try {
       this.#took(await readMove(this.#transferId, this.#controller.signal));
     } catch (error) {
-      if (!this.#controller.signal.aborted) this.#failed(`could not move this session: ${message(error)}`);
+      if (this.#controller.signal.aborted) return;
+      if (this.phase === 'checklist') this.failure = `could not read the checklist: ${message(error)}`;
+      else this.#failed(`could not move this session: ${message(error)}`);
     }
   }
 

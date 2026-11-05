@@ -224,6 +224,7 @@ fn describe(error: hooks.Error) -> String {
     hooks.Conflict -> "webhook changed; reload and retry"
     hooks.Unauthorized -> "invalid webhook signature"
     hooks.Overloaded -> "webhook inbox full"
+    hooks.Gone(..) -> "this session moved to another daemon"
     hooks.Storage(message) -> message
   }
 }

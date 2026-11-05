@@ -7,6 +7,7 @@ import albedo/daemon/webhook_intake
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -70,6 +71,9 @@ pub type Error {
   Unauthorized
   Overloaded
   Storage(String)
+  /// The hook's session moved to another daemon. `url` is where it receives
+  /// deliveries there, when known; `first` for the first delivery refused.
+  Gone(session: String, name: String, url: Option(String), first: Bool)
 }
 
 pub type Delivery {
@@ -126,6 +130,15 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
     use _ <- result.try(
       store.add_columns(connection, "webhook_permissions", [
         #("revision", "INTEGER NOT NULL DEFAULT 1"),
+      ]),
+    )
+    // `moved_to` is set once the hook's session moved to another daemon: its
+    // url there, or '' when it has none. `moved_noted` once a refused
+    // delivery told the session.
+    use _ <- result.try(
+      store.add_columns(connection, "webhook_hooks", [
+        #("moved_to", "TEXT"),
+        #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
       ]),
     )
     move_inbox(connection)
@@ -838,6 +851,69 @@ pub fn delete(
   )
 }
 
+/// The hooks of `sessions` that still take deliveries here.
+pub fn for_sessions(
+  db: store.Store,
+  sessions: List(String),
+) -> Result(List(Hook), String) {
+  store.read(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM webhook_hooks WHERE moved_to IS NULL AND session IN (SELECT value FROM json_each(?)) ORDER BY name",
+    [sqlight.text(json.to_string(json.array(sessions, json.string)))],
+    decoder(),
+  )
+}
+
+/// Refuses the hook's deliveries from now on with 410 naming `url`, its url
+/// on the daemon its session moved to ('' when it has none there).
+pub fn retire(db: store.Store, id: String, url: String) -> Result(Nil, String) {
+  store.write(
+    db,
+    "UPDATE webhook_hooks SET moved_to=? WHERE id=? AND moved_to IS NULL",
+    [sqlight.text(url), sqlight.text(id)],
+  )
+}
+
+/// For a delivery its moved session refused: retires its hook, True the
+/// first time, when the session should be told.
+pub fn refuse_delivery(
+  db: store.Store,
+  delivery: String,
+) -> Result(Bool, String) {
+  store.query(db, store.rows(
+    _,
+    "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE moved_noted=0 AND id=(SELECT hook FROM webhook_deliveries WHERE id=?) RETURNING id",
+    [sqlight.text(delivery)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  |> result.map(fn(rows) { rows != [] })
+}
+
+/// Deliveries with an event id that hooks of `sessions` accepted from
+/// `since_ms` on: hook, event id and delivery id.
+pub fn events_since(
+  db: store.Store,
+  sessions: List(String),
+  since_ms: Int,
+) -> Result(List(#(String, String, String)), String) {
+  store.read(
+    db,
+    "SELECT hook,event_key,id FROM webhook_deliveries WHERE event_key IS NOT NULL AND session IN (SELECT value FROM json_each(?)) AND received_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?,'unixepoch')",
+    [
+      sqlight.text(json.to_string(json.array(sessions, json.string))),
+      sqlight.float(int.to_float(since_ms) /. 1000.0),
+    ],
+    {
+      use hook <- decode.field(0, decode.string)
+      use key <- decode.field(1, decode.string)
+      use id <- decode.field(2, decode.string)
+      decode.success(#(hook, key, id))
+    },
+  )
+}
+
 /// Ingress and enqueue are one serialized store operation. Never return a signing
 /// key to the HTTP handler, and never acknowledge a delivery before its insert.
 pub fn accept(
@@ -858,57 +934,109 @@ pub fn accept(
           use secret <- decode.field(2, decode.string)
           use header <- decode.field(3, decode.string)
           use prefix <- decode.field(4, decode.string)
-          decode.success(#(session, name, secret, header, prefix))
+          use moved_to <- decode.field(5, decode.optional(decode.string))
+          use noted <- decode.field(6, decode.int)
+          use session_moved <- decode.field(7, decode.int)
+          let moved = case moved_to, session_moved {
+            Some(url), _ -> Some(#(url, noted == 1))
+            None, 1 -> Some(#("", noted == 1))
+            None, _ -> None
+          }
+          decode.success(#(session, name, secret, header, prefix, moved))
         }
         use credentials <- result.try(query(
           connection,
-          "SELECT session,name,secret,signature_header,signature_prefix FROM webhook_hooks WHERE id=? AND enabled=1 AND session NOT IN (SELECT id FROM sessions WHERE stage='importing')",
+          "SELECT h.session,h.name,h.secret,h.signature_header,h.signature_prefix,h.moved_to,h.moved_noted,EXISTS(SELECT 1 FROM sessions s WHERE s.id=h.session AND s.moved IS NOT NULL) FROM webhook_hooks h WHERE h.id=? AND (h.enabled=1 OR h.moved_to IS NOT NULL) AND h.session NOT IN (SELECT id FROM sessions WHERE stage='importing')",
           [sqlight.text(id)],
           cred_decoder,
         ))
-        use #(session, name, secret, header, prefix) <- result.try(
+        use #(session, name, secret, header, prefix, moved) <- result.try(
           list.first(credentials) |> result.replace_error(NotFound),
         )
         let signature = list.key_find(headers, header) |> result.unwrap("")
-        case verify(body, signature, secret, prefix) {
-          False -> Error(Unauthorized)
-          True -> {
-            let delivery_id = new_id()
-            let digest = fingerprint(body)
-            use inserted <- result.try(enqueue(
+        case verify(body, signature, secret, prefix), moved, event_key {
+          False, _, _ -> Error(Unauthorized)
+          // Refused for good: the first refusal marks the hook noted, so only
+          // it tells the session.
+          True, Some(#(url, noted)), _ -> {
+            use _ <- result.try(
+              store_run(
+                connection,
+                "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE id=?",
+                [sqlight.text(id)],
+              ),
+            )
+            let url = case url {
+              "" -> None
+              url -> Some(url)
+            }
+            Error(Gone(session, name, url, !noted))
+          }
+          True, None, Some(key) -> {
+            use earlier <- result.try(query(
               connection,
-              Delivery(delivery_id, id, name, session, body),
-              digest,
-              event_key,
+              "SELECT coalesce(detail,key) FROM transfer_occurrences WHERE kind='webhook' AND origin=? AND key=?",
+              [sqlight.text(id), sqlight.text(key)],
+              decode.field(0, decode.string, decode.success),
             ))
-            case inserted {
+            case earlier {
+              // The daemon this session moved from took it after its export.
               [delivery_id, ..] -> Ok(delivery_id)
-              [] ->
-                case event_key {
-                  None -> Error(Overloaded)
-                  Some(key) -> {
-                    let decoder = {
-                      use existing_id <- decode.field(0, decode.string)
-                      use existing_digest <- decode.field(1, decode.string)
-                      decode.success(#(existing_id, existing_digest))
-                    }
-                    use found <- result.try(query(
-                      connection,
-                      "SELECT id,body_sha256 FROM webhook_deliveries WHERE hook=? AND event_key=?",
-                      [sqlight.text(id), sqlight.text(key)],
-                      decoder,
-                    ))
-                    case found {
-                      [#(existing, saved), ..] if saved == digest -> Ok(existing)
-                      [_, ..] -> Error(Conflict)
-                      [] -> Error(Overloaded)
-                    }
-                  }
-                }
+              [] -> enqueue_new(connection, id, name, session, body, event_key)
             }
           }
+          True, None, None ->
+            enqueue_new(connection, id, name, session, body, event_key)
         }
       })
+  }
+}
+
+fn store_run(
+  connection: sqlight.Connection,
+  sql: String,
+  args: List(sqlight.Value),
+) -> Result(Nil, Error) {
+  store.run(connection, sql, args) |> result.map_error(Storage)
+}
+
+fn enqueue_new(
+  connection: sqlight.Connection,
+  id: String,
+  name: String,
+  session: String,
+  body: BitArray,
+  event_key: Option(String),
+) -> Result(String, Error) {
+  let delivery_id = new_id()
+  let digest = fingerprint(body)
+  use inserted <- result.try(enqueue(
+    connection,
+    Delivery(delivery_id, id, name, session, body),
+    digest,
+    event_key,
+  ))
+  case inserted, event_key {
+    [delivery_id, ..], _ -> Ok(delivery_id)
+    [], None -> Error(Overloaded)
+    [], Some(key) -> {
+      let decoder = {
+        use existing_id <- decode.field(0, decode.string)
+        use existing_digest <- decode.field(1, decode.string)
+        decode.success(#(existing_id, existing_digest))
+      }
+      use found <- result.try(query(
+        connection,
+        "SELECT id,body_sha256 FROM webhook_deliveries WHERE hook=? AND event_key=?",
+        [sqlight.text(id), sqlight.text(key)],
+        decoder,
+      ))
+      case found {
+        [#(existing, saved), ..] if saved == digest -> Ok(existing)
+        [_, ..] -> Error(Conflict)
+        [] -> Error(Overloaded)
+      }
+    }
   }
 }
 

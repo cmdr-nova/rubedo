@@ -30,6 +30,7 @@ fn describe(error: hooks.Error) -> #(String, String) {
     hooks.Conflict -> #("conflict", "hook changed; list and retry")
     hooks.Unauthorized -> #("unauthorized", "invalid signature")
     hooks.Overloaded -> #("overloaded", "inbox full")
+    hooks.Gone(..) -> #("moved", "this session moved to another daemon")
     hooks.Storage(message) -> #("storage", message)
   }
 }

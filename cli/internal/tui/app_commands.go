@@ -433,6 +433,9 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 		case "/quota":
 			return m.openQuota(), true
 		case "/cd":
+			if m.ActiveSession != nil && m.ActiveSession.MovePending != nil {
+				return m.reopenChecklist(m.ActiveSession.ID), true
+			}
 			if msg.Args == "" || m.ActiveSession == nil {
 				return m.openFolderPicker(nil), true
 			}

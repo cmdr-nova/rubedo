@@ -101,6 +101,21 @@ pub fn get(db: store.Store, session: String, id: Int) -> Result(Job, String) {
   ])
 }
 
+/// Every job of `sessions`, oldest first.
+pub fn for_sessions(
+  db: store.Store,
+  sessions: List(String),
+) -> Result(List(Job), String) {
+  store.read(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM schedules WHERE session IN (SELECT value FROM json_each(?)) ORDER BY id",
+    [sqlight.text(json.to_string(json.array(sessions, json.string)))],
+    decoder(),
+  )
+}
+
 /// Due jobs, leaving out sessions a transfer is still importing.
 pub fn due(db: store.Store, time: Int) -> Result(List(Job), String) {
   store.read(

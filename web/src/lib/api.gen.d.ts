@@ -81,6 +81,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transfers/{transfer_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disarm the source's bindings and finish a move waiting at its checklist
+         * @description Disarms every binding the move lists (schedules and heartbeats deleted, webhooks answering 410 with their new url, the discord bot stopped), reports what this daemon delivered after the export snapshot to the target so it skips those, then marks the sessions moved and the move active. A step that fails leaves the move at checklist with that binding's status failed and the move's error set; a repeat goes on from there, and a repeat once active answers the move.
+         */
+        post: operations["finishTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/transfers/{transfer_id}/export": {
         parameters: {
             query?: never;
@@ -181,6 +201,26 @@ export interface paths {
          * @description A segment that fails its digest or framing is dropped and named, to be sent again.
          */
         post: operations["readyTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{transfer_id}/import/occurrences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record what the source delivered after its export, so this daemon skips it
+         * @description Called by the source when it finishes a move. Each occurrence is a schedule (its source id and due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+         */
+        post: operations["recordTransferOccurrences"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1530,7 +1570,7 @@ export interface paths {
         put?: never;
         /**
          * Accept signed external data durably
-         * @description Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. Pending inbox limit 1000. Raw body maximum 65536 bytes.
+         * @description Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. A hook whose session moved to another daemon answers 410 naming the url to send to there. Pending inbox limit 1000. Raw body maximum 65536 bytes.
          */
         post: operations["deliverWebhook"];
         delete?: never;
@@ -1862,8 +1902,11 @@ export interface components {
             session_id: components["schemas"]["ID"];
             /** @description [user@]host:/absolute/path */
             target: string;
-            /** @enum {string} */
-            state: "checking" | "exporting" | "copying" | "activating" | "active" | "failed";
+            /**
+             * @description At checklist the target is live and the sessions here still are too, until finish disarms the bindings and marks them moved.
+             * @enum {string}
+             */
+            state: "checking" | "exporting" | "copying" | "activating" | "checklist" | "active" | "failed";
             /** @description Why the move waits, such as a turn still running or the target out of reach. */
             reason: string | null;
             progress: components["schemas"]["MoveProgress"];
@@ -1872,6 +1915,37 @@ export interface components {
             target_home: string | null;
             /** @description What the target could not restore, such as the python namespace. */
             lost: string[];
+            /** @description What finish disarms here, listed from checklist on. */
+            bindings: components["schemas"]["MoveBinding"][];
+        };
+        MoveBinding: {
+            /** @enum {string} */
+            kind: "schedule" | "heartbeat" | "webhook" | "discord";
+            id: string;
+            label: string;
+            /** @description A schedule's prompt and cadence, a webhook's name, the bot's name and channels. */
+            detail: string;
+            /** @description The webhook url senders post to here. */
+            old_url: string | null;
+            /** @description The webhook url on the target to point senders at; null when the target has none. */
+            new_url: string | null;
+            /** @enum {string} */
+            status: "pending" | "disarmed" | "failed";
+            /** @description Why disarming this binding failed. */
+            error: string | null;
+        };
+        TransferOccurrences: {
+            occurrences: components["schemas"]["TransferOccurrence"][];
+        };
+        TransferOccurrence: {
+            /** @enum {string} */
+            kind: "schedule" | "webhook" | "letter";
+            /** @description The schedule's id on the source, the hook id, or empty for a letter. */
+            origin: string;
+            /** @description The due time in unix seconds, the event id, or the letter id. */
+            key: string;
+            /** @description The delivery id the source gave a webhook event. */
+            detail?: string | null;
         };
         MoveProgress: {
             bytes_done: number;
@@ -1880,6 +1954,10 @@ export interface components {
         MoveError: {
             code: string;
             detail: string;
+        };
+        SessionMovePending: {
+            transfer_id: string;
+            host: string;
         };
         SessionMoved: {
             host: string;
@@ -2742,6 +2820,8 @@ export interface components {
             acp?: components["schemas"]["ACPState"];
             /** @description Set once the session moved to another daemon; it then refuses new input (409 session_moved). */
             moved?: components["schemas"]["SessionMoved"] | null;
+            /** @description Set while a move of this session waits at its checklist; the session is still live here. */
+            move_pending?: components["schemas"]["SessionMovePending"] | null;
         };
         /**
          * @example {
@@ -6103,6 +6183,31 @@ export interface operations {
             409: components["responses"]["Problem409"];
         };
     };
+    finishTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move after this attempt, active or still at its checklist. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+        };
+    };
     getTransferExport: {
         parameters: {
             query?: never;
@@ -6324,6 +6429,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransferStatus"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+        };
+    };
+    recordTransferOccurrences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOccurrences"];
+            };
+        };
+        responses: {
+            /** @description How many occurrences were new here. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        recorded: number;
+                    };
                 };
             };
             400: components["responses"]["Problem400"];
@@ -9628,6 +9765,7 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             429: components["responses"]["Problem429"];

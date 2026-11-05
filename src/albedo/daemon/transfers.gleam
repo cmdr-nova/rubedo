@@ -78,10 +78,22 @@ const free_margin = 1_073_741_824
 pub const schema =
   "CREATE TABLE IF NOT EXISTS transfers(id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('export','import')),intent TEXT NOT NULL,state TEXT NOT NULL,manifest TEXT NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(id,role));"
 
+/// What a source delivered after its export, recorded on the target so the
+/// schedule due scan, webhook intake and discord delivery skip it there.
+const occurrences_schema =
+  "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key));"
+
+/// One thing a source delivered after its export: a schedule (its id there
+/// and due time in seconds), a webhook event (hook id, event id and the
+/// delivery id the source gave it) or a letter (its id; origin empty).
+pub type Occurrence {
+  Occurrence(kind: String, origin: String, key: String, detail: Option(String))
+}
+
 pub fn initialise(ledger: store.Store, home: String) -> Result(Nil, String) {
   use _ <- result.try(
     store.query(ledger, fn(db) {
-      use _ <- result.try(store.exec(db, schema))
+      use _ <- result.try(store.exec(db, schema <> occurrences_schema))
       store.add_columns(db, "transfers", [
         #("workspace", "TEXT"),
         #("activation", "TEXT"),
@@ -702,6 +714,67 @@ fn staged(
 ) -> Result(#(String, Manifest), Refusal) {
   imported(ledger, id)
   |> result.map(fn(found) { #(found.state, found.manifest) })
+}
+
+/// Records what the source delivered after its export; answers how many
+/// were new. A schedule's source id becomes its id here.
+pub fn record_occurrences(
+  ledger: store.Store,
+  id: String,
+  occurrences: List(Occurrence),
+) -> Result(Int, Refusal) {
+  use found <- result.try(imported(ledger, id))
+  use <- bool.guard(
+    found.state != "active",
+    Error(Refusal(
+      "transfer_state",
+      "the import is " <> found.state <> "; occurrences follow activation",
+    )),
+  )
+  let shifted = offset(found.activation)(transfer.RowId("schedules"))
+  let occurrences =
+    list.map(occurrences, fn(occurrence) {
+      case occurrence.kind, int.parse(occurrence.origin) {
+        "schedule", Ok(source) ->
+          Occurrence(..occurrence, origin: int.to_string(source + shifted))
+        _, _ -> occurrence
+      }
+    })
+  store.query(ledger, fn(db) {
+    use <- store.transaction(db)
+    list.try_fold(occurrences, 0, fn(count, occurrence) {
+      store.rows(
+        db,
+        "INSERT INTO transfer_occurrences(kind,origin,key,transfer,detail) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING 1",
+        [
+          sqlight.text(occurrence.kind),
+          sqlight.text(occurrence.origin),
+          sqlight.text(occurrence.key),
+          sqlight.text(id),
+          sqlight.nullable(sqlight.text, occurrence.detail),
+        ],
+        decode.field(0, decode.int, decode.success),
+      )
+      |> result.map(fn(rows) { count + list.length(rows) })
+    })
+  })
+  |> native
+}
+
+/// Whether a source recorded this occurrence as delivered before a move.
+pub fn occurred(
+  ledger: store.Store,
+  kind: String,
+  origin: String,
+  key: String,
+) -> Bool {
+  store.read(
+    ledger,
+    "SELECT 1 FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
+    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
+    decode.field(0, decode.int, decode.success),
+  )
+  == Ok([1])
 }
 
 // ---- activation ------------------------------------------------------------

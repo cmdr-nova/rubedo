@@ -3,6 +3,7 @@
 import albedo/daemon/bus
 import albedo/daemon/http_api as api
 import albedo/daemon/mail
+import albedo/daemon/moves
 import albedo/daemon/webhook_intake
 import albedo/harness/extension
 import albedo/harness/extensions/webhooks/ledger as hooks
@@ -67,6 +68,8 @@ fn failure(error: hooks.Error) -> api.Failure {
         "missing or invalid webhook signature",
       )
     hooks.Overloaded -> api.Failure(429, "inbox_full", "webhook inbox is full")
+    hooks.Gone(..) ->
+      api.Failure(410, "session_moved", "this session moved to another daemon")
     hooks.Storage(detail) -> api.Failure(503, "storage_failed", detail)
   }
 }
@@ -335,6 +338,22 @@ fn dispatch(
                 "event_conflict",
                 "event id already used for a different body",
               )
+            hooks.Gone(session, name, url, first) -> {
+              case first {
+                True ->
+                  moves.tell_refused(
+                    daemon.ledger,
+                    session,
+                    "A delivery to webhook " <> name,
+                  )
+                False -> Nil
+              }
+              api.Failure(
+                410,
+                "session_moved",
+                moves.hook_gone(daemon.ledger, session, url),
+              )
+            }
             _ -> failure(error)
           }
         }),

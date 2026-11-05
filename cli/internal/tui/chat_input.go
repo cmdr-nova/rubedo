@@ -42,6 +42,9 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			if cmd, handled := m.answerMoved(msg); handled {
 				return cmd, true
 			}
+		} else if m.movePending != nil && msg.String() == "enter" && m.TextArea.Value() == "" {
+			id := m.SessionID
+			return func() tea.Msg { return ChatChecklistMsg{SessionID: id} }, true
 		}
 
 		if m.direnvAsk != "" && m.TextArea.Value() == "" {

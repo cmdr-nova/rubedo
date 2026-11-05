@@ -540,6 +540,7 @@
 
   async function cd(typed: string) {
     if (!session) return;
+    if (session.move_pending) return reviewChecklist();
     if (!typed) {
       answer = { name: '/cd', text: 'type a folder: /cd path, or /cd host:/path', failed: false };
       return;
@@ -564,6 +565,17 @@
     }
   }
 
+  /** Opens the checklist of the move waiting on it again, after a later. */
+  function reviewChecklist() {
+    const pending = session?.move_pending;
+    if (question && (question.phase === 'checklist' || question.phase === 'finishing')) question.hidden = false;
+    else if (pending) {
+      question?.close();
+      question = new CdQuestion(sessionId, pending.host, pending.transfer_id);
+    }
+  }
+  const pendingHost = $derived(session?.moved ? '' : question?.phase === 'checklist' || question?.phase === 'finishing' ? question.host : (session?.move_pending?.host ?? ''));
+
   function closeQuestion() {
     question?.close();
     question = null;
@@ -578,9 +590,9 @@
 
   onMount(() => () => question?.close());
 
-  // The list learns the session moved as soon as the move does.
+  // The list learns the session moved, or waits on its checklist, as soon as the move does.
   $effect(() => {
-    if (question?.phase === 'moved') sessions.refresh();
+    if (question?.phase === 'moved' || question?.phase === 'checklist') sessions.refresh();
   });
 
   // A moved session's daemon home there, read from its move once.
@@ -819,6 +831,11 @@
       <section class="moved" aria-label="moved session">
         <p><span class="arrow" aria-hidden="true">↗</span> moved to {moved.host} · <span class="where">{moved.workspace}</span></p>
         <p class="faint">open it there: <code>albedo web</code> on {moved.host}{movedHome ? ` (albedo home ${movedHome})` : ''}</p>
+      </section>
+    {:else if pendingHost && (!question || question.hidden)}
+      <section class="moving" role="status">
+        <span>moving to {pendingHost} · checklist pending <span class="faint">· this copy stays live here</span></span>
+        <button onclick={reviewChecklist}>review</button>
       </section>
     {:else if question?.hidden}
       <section class="moving" role="status">
@@ -1487,12 +1504,15 @@
     gap: 10px;
     color: var(--muted);
   }
-  .moving span {
+  .moving > span {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .moving .faint {
+    color: var(--faint);
   }
   .moving button {
     padding: 0;

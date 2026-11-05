@@ -162,6 +162,36 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+  /transfers/{transfer_id}/finish:
+    post:
+      operationId: finishTransfer
+      summary: Disarm the source's bindings and finish a move waiting at its checklist
+      tags: [transfers]
+      description: Disarms every binding the move lists (schedules and heartbeats deleted, webhooks answering 410
+        with their new url, the discord bot stopped), reports what this daemon delivered after the export
+        snapshot to the target so it skips those, then marks the sessions moved and the move active. A step
+        that fails leaves the move at checklist with that binding's status failed and the move's error set; a
+        repeat goes on from there, and a repeat once active answers the move.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '200':
+          description: The move after this attempt, active or still at its checklist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Move'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
   /transfers/{transfer_id}/export:
     post:
       operationId: exportTransfer
@@ -423,6 +453,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+  /transfers/{transfer_id}/import/occurrences:
+    post:
+      operationId: recordTransferOccurrences
+      summary: Record what the source delivered after its export, so this daemon skips it
+      tags: [transfers]
+      description: Called by the source when it finishes a move. Each occurrence is a schedule (its source id and
+        due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing
+        twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferOccurrences'
+      responses:
+        '200':
+          description: How many occurrences were new here.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [recorded]
+                properties:
+                  recorded: {type: integer, minimum: 0}
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -5323,11 +5393,14 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
         '429':
           $ref: '#/components/responses/Problem429'
       description: Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not
         a substitute. Signature header name and prefix come from hook configuration. Same event ID and
-        body returns original admission; changed body conflicts. Pending inbox limit 1000. Raw body maximum
+        body returns original admission; changed body conflicts. A hook whose session moved to another daemon
+        answers 410 naming the url to send to there. Pending inbox limit 1000. Raw body maximum
         65536 bytes.
       parameters:
       - name: hook_id
@@ -6444,7 +6517,7 @@ components:
     Move:
       type: object
       additionalProperties: false
-      required: [id, session_id, target, state, reason, progress, error, target_session_id, target_home, lost]
+      required: [id, session_id, target, state, reason, progress, error, target_session_id, target_home, lost, bindings]
       properties:
         id: {type: string}
         session_id:
@@ -6452,7 +6525,9 @@ components:
         target: {type: string, description: '[user@]host:/absolute/path'}
         state:
           type: string
-          enum: [checking, exporting, copying, activating, active, failed]
+          enum: [checking, exporting, copying, activating, checklist, active, failed]
+          description: At checklist the target is live and the sessions here still are too, until finish disarms
+            the bindings and marks them moved.
         reason:
           type: [string, 'null']
           description: Why the move waits, such as a turn still running or the target out of reach.
@@ -6468,6 +6543,63 @@ components:
           type: array
           description: What the target could not restore, such as the python namespace.
           items: {type: string}
+        bindings:
+          type: array
+          description: What finish disarms here, listed from checklist on.
+          items:
+            $ref: '#/components/schemas/MoveBinding'
+    MoveBinding:
+      type: object
+      additionalProperties: false
+      required: [kind, id, label, detail, old_url, new_url, status, error]
+      properties:
+        kind:
+          type: string
+          enum: [schedule, heartbeat, webhook, discord]
+        id: {type: string}
+        label: {type: string}
+        detail:
+          type: string
+          description: A schedule's prompt and cadence, a webhook's name, the bot's name and channels.
+        old_url:
+          type: [string, 'null']
+          description: The webhook url senders post to here.
+        new_url:
+          type: [string, 'null']
+          description: The webhook url on the target to point senders at; null when the target has none.
+        status:
+          type: string
+          enum: [pending, disarmed, failed]
+        error:
+          type: [string, 'null']
+          description: Why disarming this binding failed.
+    TransferOccurrences:
+      type: object
+      additionalProperties: false
+      required: [occurrences]
+      properties:
+        occurrences:
+          type: array
+          maxItems: 10000
+          items:
+            $ref: '#/components/schemas/TransferOccurrence'
+    TransferOccurrence:
+      type: object
+      additionalProperties: false
+      required: [kind, origin, key]
+      properties:
+        kind:
+          type: string
+          enum: [schedule, webhook, letter]
+        origin:
+          type: string
+          description: The schedule's id on the source, the hook id, or empty for a letter.
+        key:
+          type: string
+          description: The due time in unix seconds, the event id, or the letter id.
+        detail:
+          type: [string, 'null']
+          description: The delivery id the source gave a webhook event.
     MoveProgress:
       type: object
       additionalProperties: false
@@ -6482,6 +6614,13 @@ components:
       properties:
         code: {type: string}
         detail: {type: string}
+    SessionMovePending:
+      type: object
+      additionalProperties: false
+      required: [transfer_id, host]
+      properties:
+        transfer_id: {type: string}
+        host: {type: string}
     SessionMoved:
       type: object
       additionalProperties: false
@@ -8438,6 +8577,11 @@ components:
           description: Set once the session moved to another daemon; it then refuses new input (409 session_moved).
           anyOf:
           - $ref: '#/components/schemas/SessionMoved'
+          - type: 'null'
+        move_pending:
+          description: Set while a move of this session waits at its checklist; the session is still live here.
+          anyOf:
+          - $ref: '#/components/schemas/SessionMovePending'
           - type: 'null'
       description: Session live fields and cursor are captured together. ACP attachment metadata is read separately.
         Extra response fields may be ignored.

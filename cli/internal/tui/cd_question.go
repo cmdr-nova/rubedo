@@ -11,12 +11,15 @@ import (
 )
 
 // cdPhase is where the /cd question box is: asking while the preflight is
-// out or answered, then moving, attaching or failed once yes was chosen.
+// out or answered, then moving, attaching or failed once yes was chosen. A
+// move that reaches its checklist waits there until it is finished.
 type cdPhase int
 
 const (
 	cdAsking cdPhase = iota
 	cdMoving
+	cdChecklist
+	cdFinishing
 	cdAttaching
 	cdFailed
 )
@@ -49,6 +52,12 @@ type cdQuestion struct {
 	yes, touched bool
 	// hidden is a box put away with esc while the daemon goes on moving.
 	hidden bool
+	// later is the checklist's highlight on its second line.
+	later bool
+	// listed is a box on a move that reached its checklist, or reopened on
+	// one: it shows the checklist, and a retry reads the move again rather
+	// than starting it.
+	listed bool
 }
 
 func newCDQuestion(sessionID, target string, retry *WorkspaceRetry) *cdQuestion {
@@ -90,13 +99,17 @@ const (
 	cdHide
 	cdChooseYes
 	cdChooseNo
+	cdFinish
+	cdLater
 )
 
 // key settles a key press on a visible box. Every key is the box's: the
 // ones it does not use are ignored, like a confirm.
 func (q *cdQuestion) key(msg tea.KeyPressMsg) cdChoice {
 	switch q.phase {
-	case cdMoving, cdAttaching:
+	case cdChecklist:
+		return q.checklistKey(msg)
+	case cdMoving, cdFinishing, cdAttaching:
 		if msg.String() == "esc" {
 			return cdHide
 		}
@@ -136,8 +149,11 @@ func cdBoxWidth(width int) int {
 	return 60
 }
 
-// view draws the box, width columns wide at most.
-func (q *cdQuestion) view(width int) []string {
+// view draws the box, width columns wide and height rows tall at most.
+func (q *cdQuestion) view(width, height int) []string {
+	if q.listed {
+		return q.checklistView(width, height)
+	}
 	outer := cdBoxWidth(width)
 	inner := outer - 6 // a border and two spaces each side
 	var body []string
@@ -260,6 +276,8 @@ func (q *cdQuestion) statusText() string {
 	switch q.phase {
 	case cdMoving:
 		return "moving to " + q.host() + " · " + q.progress()
+	case cdFinishing:
+		return "finishing the move to " + q.host()
 	case cdAttaching:
 		return "moved · opening it on " + q.host()
 	}

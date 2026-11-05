@@ -494,9 +494,11 @@ fn store_event_letter(
   delivery: mail.Delivery,
   body: String,
 ) -> Result(Option(mail.Letter), String) {
+  // A letter the daemon this session moved from delivered after its export
+  // counts as delivered here too (`transfers.record_occurrences`).
   use existing <- result.try(store.rows(
     connection,
-    "SELECT 1 FROM mail WHERE id=?",
+    "SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE kind='letter' AND origin='' AND key=?1",
     [sqlight.text(id)],
     decode.success(Nil),
   ))

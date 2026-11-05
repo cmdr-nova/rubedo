@@ -308,26 +308,61 @@ and web only read its progress.
 - **the move** (`POST /sessions/{id}/move` with `{transfer_id, target}`,
   `202`; a repeat answers it as it stands, another session or target under
   the id is `409 transfer_conflict`, a second move of a session in flight
-  `409 move_in_progress`) is one `moves` row. its driver goes `checking`
+  or at its checklist `409 move_in_progress`) is one `moves` row. its
+  driver goes `checking`
   (the protocol again, then waits for every session in scope to be at rest,
   `reason` naming the one mid-turn), `exporting` (the export, then staging
   it there with `?workspace=` the destination), `copying` (each segment
   from where the target's status says it ends, `progress` after every
   chunk), `activating` (activate, then polling the import until it is
   `active`; nothing is activated before the target says ready) and
-  `active`. `GET /transfers/{id}` reads it. a target out of reach (a laptop
+  `checklist`. `GET /transfers/{id}` reads it. a target out of reach (a laptop
   asleep, wifi gone) is retried with backoff up to every 30 s for as long
   as it takes, `reason` saying so; a step the target fails (a 5xx, a
   segment to send again) is retried five times; a refusal ends the move as
   `failed` with the target's code and detail. a daemon that restarts starts
   a driver for every unfinished move from its recorded state
   (`moves.resume`); one driver per move holds a claim.
-- **moved**: once active, every session in scope gets `sessions.moved`
+- **checklist**: once the target is live the move lists in `bindings` what
+  would still act for its sessions here: each schedule and heartbeat (prompt
+  and cadence), each webhook (name, `old_url` here and `new_url`, its url on
+  the target, read from the target's own webhook route; null when the target
+  has none) and each enabled discord bot (name and channels). the move waits
+  there for a person; the sessions here stay live, and their
+  representations carry `move_pending` (`{transfer_id, host}`) until it
+  finishes. a restart leaves it waiting (`resume` skips it). the bot's copy
+  on the target is armed by the target's discord manager as soon as the
+  import is live, so both run until finish.
+- **finish** (`POST /transfers/{id}/finish`, `200` with the move): lists the
+  bindings again (anything armed since joins the list), disarms each one
+  not yet disarmed (schedules deleted, the webhook answering `410
+  session_moved` with its `new_url` for good, the bot turned off and
+  stopped), then reports what the sessions ran here since their export
+  (`moves.since`, set as exporting begins) to the target through the relay
+  (`POST /transfers/{id}/import/occurrences`): schedules as they fired
+  (`move_occurrences`, written by the due scan while a move is under way),
+  webhook events by event id and discord letters by id. the target keeps
+  them in `transfer_occurrences` (a schedule's id shifted to its id there)
+  and its due scan, webhook intake (answering the source's delivery id) and
+  discord delivery skip them; there is no exactly-once claim. nothing to
+  report needs no connection. last, one commit marks the sessions moved and
+  the move `active`. a binding that fails is `failed` with its `error`, and
+  a target out of reach is `target_unreachable`; either leaves the move at
+  `checklist` with `error` set, and a repeat goes on from there. once
+  `active` a repeat answers the move.
+- **moved**: every session in scope then has `sessions.moved`
   (`{host, workspace, transfer_id, at}`), shown as `moved` in session
   representations, and refuses new input with `409 session_moved` naming
-  the host. its history stays readable here. its schedules, webhooks and
-  discord binding on this daemon stay armed until the disarm checklist (a
-  later piece) exists.
+  the host; the session actor refuses every submission (`session.Moved`)
+  however it comes. its history stays readable here. what still reaches it
+  is refused once per binding with a note in its transcript naming the new
+  home, and that binding is disarmed so nothing loops or logs: a schedule
+  that comes due is deleted (registry's due scan); a webhook delivery
+  answers `410` and marks its hook (`moved_to`, `moved_noted`), later ones
+  only get the `410`; a letter is settled with the refusal as its
+  `last_error`, and one from discord turns the session's bot off here.
+  notes go through `daemon/session_notes.gleam`: a loaded session's actor
+  appends its own, otherwise the row is written directly.
 
 **next step, not built yet**: a *new* session whose folder is picked on another
 host that runs a reachable daemon (the TUI's and the web's New Session) should

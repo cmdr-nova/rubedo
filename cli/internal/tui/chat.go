@@ -151,6 +151,9 @@ type ChatModel struct {
 	// attach in flight or, with movedFailed, why the last one failed.
 	moved     *daemon.SessionMoved
 	movedNote string
+	// movePending is the session's move waiting in its checklist; the
+	// banner's enter reopens it.
+	movePending *daemon.SessionMovePending
 	// moveStatus is a move to another daemon whose box was put away.
 	moveStatus string
 
@@ -291,6 +294,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 		Provider:     session.Provider,
 		Glances:      session.Glances,
 		moved:        session.Moved,
+		movePending:  session.MovePending,
 		client:       client,
 		History:      bh,
 		Renderer:     TranscriptRenderer{Workspace: session.Workspace, highlights: &highlightCache{}},

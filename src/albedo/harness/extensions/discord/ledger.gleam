@@ -10,6 +10,7 @@ import albedo/daemon/usage
 import albedo/harness/extensions/discord/refs
 import albedo/text_scalars
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
@@ -272,6 +273,48 @@ pub fn for_session(db: store.Store, session: String) -> Result(Bot, Error) {
     bot_decoder(),
   ))
   |> result.try(first)
+}
+
+/// The enabled bots of `sessions`, each with the names of the channels it
+/// sees.
+pub fn armed(
+  db: store.Store,
+  sessions: List(String),
+) -> Result(List(#(Bot, List(String))), String) {
+  store.snapshot(db, fn(connection) {
+    use bots <- result.try(store.rows(
+      connection,
+      "SELECT "
+        <> columns
+        <> " FROM discord_bots b WHERE b.enabled=1 AND b.session IN (SELECT value FROM json_each(?)) ORDER BY b.name",
+      [sqlight.text(json.to_string(json.array(sessions, json.string)))],
+      bot_decoder(),
+    ))
+    list.try_map(bots, fn(bot) {
+      store.rows(
+        connection,
+        "SELECT coalesce(channel_name,channel_id) FROM discord_channels WHERE bot=? ORDER BY 1",
+        [sqlight.text(bot.id)],
+        decode.field(0, decode.string, decode.success),
+      )
+      |> result.map(fn(channels) { #(bot, channels) })
+    })
+  })
+}
+
+/// Turns a session's bot off on this daemon, for a session that moved; its
+/// name when it was still on.
+pub fn retire(
+  db: store.Store,
+  session: String,
+) -> Result(Option(String), String) {
+  store.query(db, store.rows(
+    _,
+    "UPDATE discord_bots SET enabled=0,revision=revision+1 WHERE session=? AND enabled=1 RETURNING name",
+    [sqlight.text(session)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  |> result.map(fn(names) { list.first(names) |> option.from_result })
 }
 
 /// Bots the manager keeps connected; a session still being imported has none.

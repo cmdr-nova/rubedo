@@ -19,7 +19,7 @@ fn database() -> store.Store {
   let assert Ok(db) =
     store.start(
       ":memory:",
-      "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('infra'),('other');",
+      "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
     )
   let assert Ok(Nil) = webhooks.initialise(db)
   db

@@ -200,7 +200,9 @@ class MoveTests(unittest.TestCase):
     def settled(self, transfer, timeout=90):
         return wait_for(
             lambda: (
-                (move := self.read(transfer))["state"] in ("active", "failed") and move
+                (move := self.read(transfer))["state"]
+                in ("checklist", "active", "failed")
+                and move
             ),
             timeout,
             f"move did not settle: {self.read(transfer)}",
@@ -231,7 +233,11 @@ class MoveTests(unittest.TestCase):
         # A repeat answers the same move.
         self.assertEqual(self.move(session, transfer, target)["id"], transfer)
 
-        moved = self.settled(transfer)
+        waiting = self.settled(transfer)
+        self.assertEqual(waiting["state"], "checklist", waiting)
+        self.assertEqual(waiting["bindings"], [])
+        with self.app.api(f"/transfers/{transfer}/finish", {}) as response:
+            moved = json.load(response)
         self.assertEqual(moved["state"], "active", moved)
         self.assertIsNone(moved["error"])
         self.assertEqual(moved["target_session_id"], session)
@@ -317,9 +323,11 @@ class MoveTests(unittest.TestCase):
         self.stall.unlink()
         self.app.restart(crash=True)
         # The restarted daemon reads the ledger, not a client, and goes on.
-        self.assertIn(self.read(transfer)["state"], ("copying", "activating", "active"))
+        self.assertIn(
+            self.read(transfer)["state"], ("copying", "activating", "checklist")
+        )
         moved = self.settled(transfer)
-        self.assertEqual(moved["state"], "active", moved)
+        self.assertEqual(moved["state"], "checklist", moved)
         relays = [
             line
             for line in self.ssh_log.read_text().splitlines()

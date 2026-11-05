@@ -2112,8 +2112,10 @@ type ModelSettingsResource struct {
 
 // Move defines model for Move.
 type Move struct {
-	Error *MoveError `json:"error" nullable:"true"`
-	ID    string     `json:"id"`
+	// Bindings What finish disarms here, listed from checklist on.
+	Bindings []MoveBinding `json:"bindings"`
+	Error    *MoveError    `json:"error" nullable:"true"`
+	ID       string        `json:"id"`
 
 	// Lost What the target could not restore, such as the python namespace.
 	Lost     []string     `json:"lost"`
@@ -2123,13 +2125,34 @@ type Move struct {
 	Reason *string `json:"reason" nullable:"true"`
 
 	// SessionID Opaque identity. Never infer a resource type or route from its contents.
-	SessionID ID     `json:"session_id"`
-	State     string `json:"state"`
+	SessionID ID `json:"session_id"`
+
+	// State At checklist the target is live and the sessions here still are too, until finish disarms the bindings and marks them moved.
+	State string `json:"state"`
 
 	// Target [user@]host:/absolute/path
 	Target          string  `json:"target"`
 	TargetHome      *string `json:"target_home" nullable:"true"`
 	TargetSessionID *string `json:"target_session_id" nullable:"true"`
+}
+
+// MoveBinding defines model for MoveBinding.
+type MoveBinding struct {
+	// Detail A schedule's prompt and cadence, a webhook's name, the bot's name and channels.
+	Detail string `json:"detail"`
+
+	// Error Why disarming this binding failed.
+	Error *string `json:"error" nullable:"true"`
+	ID    string  `json:"id"`
+	Kind  string  `json:"kind"`
+	Label string  `json:"label"`
+
+	// NewURL The webhook url on the target to point senders at; null when the target has none.
+	NewURL *string `json:"new_url" nullable:"true"`
+
+	// OldURL The webhook url senders post to here.
+	OldURL *string `json:"old_url" nullable:"true"`
+	Status string  `json:"status"`
 }
 
 // MoveError defines model for MoveError.
@@ -2967,6 +2990,9 @@ type Session struct {
 	Location SessionLocation `json:"location"`
 	Model    *ID             `json:"model" nullable:"true"`
 
+	// MovePending Set while a move of this session waits at its checklist; the session is still live here.
+	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
+
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
 	Moved           *SessionMoved      `json:"moved,omitempty" nullable:"true"`
 	Name            string             `json:"name"`
@@ -3184,6 +3210,12 @@ type SessionMessageEvent struct {
 	Type     string  `json:"type"`
 }
 
+// SessionMovePending defines model for SessionMovePending.
+type SessionMovePending struct {
+	Host       string `json:"host"`
+	TransferID string `json:"transfer_id"`
+}
+
 // SessionMoved defines model for SessionMoved.
 type SessionMoved struct {
 	// At UTC RFC 3339.
@@ -3359,6 +3391,9 @@ type SessionSummary struct {
 	// Location Parsed workspace and daemon-resolved display label. Reading this metadata does not connect to the remote host.
 	Location SessionLocation `json:"location"`
 	Model    *ID             `json:"model" nullable:"true"`
+
+	// MovePending Set while a move of this session waits at its checklist; the session is still live here.
+	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
 
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
 	Moved           *SessionMoved      `json:"moved,omitempty" nullable:"true"`
@@ -3790,6 +3825,24 @@ type TransferManifest struct {
 	// Watermark The highest transcript position exported.
 	Watermark int64  `json:"watermark"`
 	Workspace string `json:"workspace"`
+}
+
+// TransferOccurrence defines model for TransferOccurrence.
+type TransferOccurrence struct {
+	// Detail The delivery id the source gave a webhook event.
+	Detail *string `json:"detail,omitempty" nullable:"true"`
+
+	// Key The due time in unix seconds, the event id, or the letter id.
+	Key  string `json:"key"`
+	Kind string `json:"kind"`
+
+	// Origin The schedule's id on the source, the hook id, or empty for a letter.
+	Origin string `json:"origin"`
+}
+
+// TransferOccurrences defines model for TransferOccurrences.
+type TransferOccurrences struct {
+	Occurrences []TransferOccurrence `json:"occurrences"`
 }
 
 // TransferPreflight defines model for TransferPreflight.
@@ -4839,6 +4892,9 @@ type ExportTransferJSONRequestBody ExportTransferJSONBody
 // StageTransferJSONRequestBody defines body for StageTransfer for application/json ContentType.
 type StageTransferJSONRequestBody = TransferManifest
 
+// RecordTransferOccurrencesJSONRequestBody defines body for RecordTransferOccurrences for application/json ContentType.
+type RecordTransferOccurrencesJSONRequestBody = TransferOccurrences
+
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -5511,7 +5567,7 @@ type ClientInterface interface {
 
 	// DeliverWebhookWithBody Accept signed external data durably
 	//
-	// Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. Pending inbox limit 1000. Raw body maximum 65536 bytes.
+	// Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. A hook whose session moved to another daemon answers 410 naming the url to send to there. Pending inbox limit 1000. Raw body maximum 65536 bytes.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6199,6 +6255,13 @@ type ClientInterface interface {
 	// Corresponds with GET /transfers/{transfer_id}/export/segments/{index} (the `GetTransferSegment` operationId).
 	GetTransferSegment(ctx context.Context, transferID string, index int64, params *GetTransferSegmentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// FinishTransfer Disarm the source's bindings and finish a move waiting at its checklist
+	//
+	// Disarms every binding the move lists (schedules and heartbeats deleted, webhooks answering 410 with their new url, the discord bot stopped), reports what this daemon delivered after the export snapshot to the target so it skips those, then marks the sessions moved and the move active. A step that fails leaves the move at checklist with that binding's status failed and the move's error set; a repeat goes on from there, and a repeat once active answers the move.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/finish (the `FinishTransfer` operationId).
+	FinishTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CancelTransferImport Cancel an import that is not live yet
 	//
 	// Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
@@ -6235,6 +6298,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
 	ActivateTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordTransferOccurrencesWithBody Record what the source delivered after its export, so this daemon skips it
+	//
+	// Called by the source when it finishes a move. Each occurrence is a schedule (its source id and due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
+	RecordTransferOccurrencesWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordTransferOccurrences Record what the source delivered after its export, so this daemon skips it
+	//
+	// Called by the source when it finishes a move. Each occurrence is a schedule (its source id and due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
+	RecordTransferOccurrences(ctx context.Context, transferID string, body RecordTransferOccurrencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReadyTransfer Verify every staged segment; the import stays inactive
 	//
@@ -7618,7 +7699,7 @@ func (c *Client) ListHookDeliveries(ctx context.Context, hookID ID, params *List
 
 // DeliverWebhookWithBody Accept signed external data durably
 //
-// Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. Pending inbox limit 1000. Raw body maximum 65536 bytes.
+// Authenticate configured HMAC-SHA256 over the exact raw body. A daemon bearer is not a substitute. Signature header name and prefix come from hook configuration. Same event ID and body returns original admission; changed body conflicts. A hook whose session moved to another daemon answers 410 naming the url to send to there. Pending inbox limit 1000. Raw body maximum 65536 bytes.
 //
 // Takes any type of body and a specified content type.
 //
@@ -9146,6 +9227,23 @@ func (c *Client) GetTransferSegment(ctx context.Context, transferID string, inde
 	return c.Client.Do(req)
 }
 
+// FinishTransfer Disarm the source's bindings and finish a move waiting at its checklist
+//
+// Disarms every binding the move lists (schedules and heartbeats deleted, webhooks answering 410 with their new url, the discord bot stopped), reports what this daemon delivered after the export snapshot to the target so it skips those, then marks the sessions moved and the move active. A step that fails leaves the move at checklist with that binding's status failed and the move's error set; a repeat goes on from there, and a repeat once active answers the move.
+//
+// Corresponds with POST /transfers/{transfer_id}/finish (the `FinishTransfer` operationId).
+func (c *Client) FinishTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishTransferRequest(c.Server, transferID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CancelTransferImport Cancel an import that is not live yet
 //
 // Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
@@ -9223,6 +9321,44 @@ func (c *Client) StageTransfer(ctx context.Context, transferID string, params *S
 // Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
 func (c *Client) ActivateTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewActivateTransferRequest(c.Server, transferID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RecordTransferOccurrencesWithBody Record what the source delivered after its export, so this daemon skips it
+//
+// Called by the source when it finishes a move. Each occurrence is a schedule (its source id and due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
+func (c *Client) RecordTransferOccurrencesWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordTransferOccurrencesRequestWithBody(c.Server, transferID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RecordTransferOccurrences Record what the source delivered after its export, so this daemon skips it
+//
+// Called by the source when it finishes a move. Each occurrence is a schedule (its source id and due time, in seconds), a webhook event (hook id and event id) or a letter (its id); a repeat records nothing twice. The schedule due scan, webhook intake and discord delivery skip a recorded occurrence.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
+func (c *Client) RecordTransferOccurrences(ctx context.Context, transferID string, body RecordTransferOccurrencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordTransferOccurrencesRequest(c.Server, transferID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16067,6 +16203,40 @@ func NewGetTransferSegmentRequest(server string, transferID string, index int64,
 	return req, nil
 }
 
+// NewFinishTransferRequest constructs an http.Request for the FinishTransfer method
+func NewFinishTransferRequest(server string, transferID string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/finish", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCancelTransferImportRequest constructs an http.Request for the CancelTransferImport method
 func NewCancelTransferImportRequest(server string, transferID string) (*http.Request, error) {
 	var err error
@@ -16235,6 +16405,53 @@ func NewActivateTransferRequest(server string, transferID string) (*http.Request
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewRecordTransferOccurrencesRequest calls the generic RecordTransferOccurrences builder with application/json body
+func NewRecordTransferOccurrencesRequest(server string, transferID string, body RecordTransferOccurrencesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRecordTransferOccurrencesRequestWithBody(server, transferID, "application/json", bodyReader)
+}
+
+// NewRecordTransferOccurrencesRequestWithBody constructs an http.Request for the RecordTransferOccurrences method, with any body, and a specified content type
+func NewRecordTransferOccurrencesRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import/occurrences", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

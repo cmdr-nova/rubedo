@@ -175,6 +175,14 @@ pub fn adapter() -> transfer.Adapter {
         "moves",
         "a move's driver ledger stays with the daemon that drove it",
       ),
+      transfer.Excluded(
+        "move_occurrences",
+        "what a moving session ran here, reported to the target at finish",
+      ),
+      transfer.Excluded(
+        "transfer_occurrences",
+        "what another daemon delivered before a move, for this daemon to skip",
+      ),
     ],
     files,
     shifts(),

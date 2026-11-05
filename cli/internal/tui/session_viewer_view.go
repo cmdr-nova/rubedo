@@ -375,6 +375,8 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 		glyph, iconStyle = "★ ", DefaultStyles.Agent
 	case s.Moved != nil:
 		glyph = "↗ "
+	case s.MovePending != nil:
+		glyph, iconStyle = "↗ ", DefaultStyles.Warning
 	case warm(s, now):
 		glyph, iconStyle = "● ", DefaultStyles.Success
 	}
@@ -390,8 +392,14 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 			ms = lipgloss.NewStyle()
 		}
 		model := cmp.Or(sessionText(s.Model), "—")
-		if s.Moved != nil {
+		switch {
+		case s.Moved != nil:
 			ms, model = DefaultStyles.Faint, "↗ "+sessionText(s.Moved.Host)
+		case s.MovePending != nil:
+			ms, model = DefaultStyles.Faint, "↗ "+sessionText(s.MovePending.Host)+" · pending"
+			if ansi.StringWidth(model) > cols.model {
+				model = "↗ pending"
+			}
 		}
 		line += gap + st(ms).Render(svCell(model, cols.model, false))
 	}
@@ -460,8 +468,11 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 		meta = append(meta, DefaultStyles.Faint.Render(fmt.Sprintf("%d messages", s.TranscriptCount)))
 	}
 	top = append(top, strings.Join(meta, DefaultStyles.Decor.Render(" · ")))
-	if s.Moved != nil {
+	switch {
+	case s.Moved != nil:
 		top = append(top, DefaultStyles.Muted.Render("moved to "+sessionText(s.Moved.Host))+DefaultStyles.Faint.Render(" · "+sessionText(s.Moved.Workspace)))
+	case s.MovePending != nil:
+		top = append(top, DefaultStyles.Warning.Render("moving to "+sessionText(s.MovePending.Host)+" · checklist pending"), DefaultStyles.Faint.Render("open it, then enter or /cd reopens the checklist"))
 	}
 	top = append(top, DefaultStyles.Decor.Render(strings.Repeat("─", inner)))
 	bottom := m.transcript(s, inner, max(0, height-len(top)-1))

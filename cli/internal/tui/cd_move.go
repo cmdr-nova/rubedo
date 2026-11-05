@@ -39,6 +39,13 @@ type cdMoveMsg struct {
 	Gen  int64
 }
 
+// cdFinishedMsg is the move after an attempt to finish it.
+type cdFinishedMsg struct {
+	Err  error
+	Move daemon.Move
+	Gen  int64
+}
+
 // attachedMsg is an attach to a moved session's new daemon, opened or not.
 type attachedMsg struct {
 	Err        error
@@ -117,6 +124,8 @@ func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 		return m.askCD(msg.Target, msg.Retry), true
 	case ChatAttachMsg:
 		return m.attachMoved(msg), true
+	case ChatChecklistMsg:
+		return m.reopenChecklist(msg.SessionID), true
 	case attachedMsg:
 		return m.attached(msg), true
 	}
@@ -135,7 +144,7 @@ func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case cdTickMsg:
-		if msg.Gen != q.gen || !q.checking() && q.phase != cdMoving && q.phase != cdAttaching {
+		if msg.Gen != q.gen || !q.checking() && q.phase != cdMoving && q.phase != cdFinishing && q.phase != cdAttaching {
 			return nil, true
 		}
 		q.frame++
@@ -144,16 +153,17 @@ func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.Gen != q.gen || q.phase != cdMoving {
 			return nil, true
 		}
-		conn, id, gen := m.Conn, q.transferID, q.gen
-		return func() tea.Msg {
-			move, err := daemon.GetTransfer(context.Background(), conn, id)
-			return cdMoveMsg{Gen: gen, Move: move, Err: err}
-		}, true
+		return m.readMove(), true
 	case cdMoveMsg:
 		if msg.Gen != q.gen || q.phase != cdMoving {
 			return nil, true
 		}
 		return m.moveProgressed(msg), true
+	case cdFinishedMsg:
+		if msg.Gen != q.gen || q.phase != cdFinishing {
+			return nil, true
+		}
+		return m.finished(msg), true
 	case tea.KeyPressMsg:
 		if q.hidden {
 			return nil, false
@@ -169,7 +179,7 @@ func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 func (m *AppModel) cdKey(choice cdChoice) tea.Cmd {
 	q := m.cd
 	switch choice {
-	case cdClose:
+	case cdClose, cdLater:
 		m.cd = nil
 	case cdHide:
 		q.hidden = true
@@ -185,6 +195,8 @@ func (m *AppModel) cdKey(choice cdChoice) tea.Cmd {
 		return moveCmd(daemonFolders{conn: m.Conn, condition: m.sessionCondition}, q.sessionID, m.ActiveSession.Workspace, q.target, q.retry)
 	case cdChooseYes:
 		return m.startMove()
+	case cdFinish:
+		return m.finishMove()
 	}
 	m.syncMoveStatus()
 	return nil
@@ -196,6 +208,10 @@ func (m *AppModel) cdKey(choice cdChoice) tea.Cmd {
 // on.
 func (m *AppModel) startMove() tea.Cmd {
 	q := m.cd
+	if q.listed && q.move.State != "failed" {
+		q.phase, q.failure = cdMoving, ""
+		return tea.Batch(m.readMove(), m.cdTick(q.gen))
+	}
 	if q.transferID == "" || q.move.State == "failed" {
 		id, err := daemon.NewTransferID()
 		if err != nil {
@@ -219,10 +235,17 @@ func (m *AppModel) moveProgressed(msg cdMoveMsg) tea.Cmd {
 	defer m.syncMoveStatus()
 	if msg.Err != nil {
 		q.phase, q.hidden, q.failure = cdFailed, false, "could not move this session: "+msg.Err.Error()
+		if q.listed {
+			q.failure = "could not read the move to " + q.host() + ": " + msg.Err.Error()
+		}
 		return nil
 	}
-	q.move = msg.Move
+	q.move, q.target = msg.Move, cmp.Or(msg.Move.Target, q.target)
 	switch msg.Move.State {
+	case "checklist":
+		q.phase, q.hidden, q.listed = cdChecklist, false, true
+		m.markMove(q.sessionID, nil, &daemon.SessionMovePending{TransferID: q.transferID, Host: q.host()})
+		return nil
 	case "failed":
 		q.phase, q.hidden = cdFailed, false
 		q.failure = cmp.Or(msg.Move.Error, msg.Move.ErrorCode, "the move failed")
@@ -240,12 +263,7 @@ func (m *AppModel) moveProgressed(msg cdMoveMsg) tea.Cmd {
 func (m *AppModel) movedAway(move daemon.Move) tea.Cmd {
 	q := m.cd
 	host, _ := daemon.SplitLocation(q.target)
-	moved := &daemon.SessionMoved{Host: q.host(), Workspace: q.target, TransferID: q.transferID, At: time.Now()}
-	if m.ActiveSession != nil && m.ActiveSession.ID == q.sessionID {
-		m.ActiveSession.Moved = moved
-		m.updateSession(*m.ActiveSession)
-		m.Chat.moved = moved
-	}
+	m.markMove(q.sessionID, &daemon.SessionMoved{Host: q.host(), Workspace: q.target, TransferID: q.transferID, At: time.Now()}, nil)
 	draft := m.Chat.TextArea.Value()
 	if draft == "" && q.retry != nil {
 		draft = q.retry.Prompt
@@ -398,5 +416,65 @@ func (m *AppModel) syncMoveStatus() {
 	m.Chat.moveStatus = ""
 	if m.cd != nil && m.cd.hidden {
 		m.Chat.moveStatus = m.cd.statusText()
+	}
+}
+
+// readMove reads the box's move again.
+func (m *AppModel) readMove() tea.Cmd {
+	conn, id, gen := m.Conn, m.cd.transferID, m.cd.gen
+	return func() tea.Msg {
+		move, err := daemon.GetTransfer(context.Background(), conn, id)
+		return cdMoveMsg{Gen: gen, Move: move, Err: err}
+	}
+}
+
+// reopenChecklist opens the box on the session's move waiting in its
+// checklist, read afresh from the daemon.
+func (m *AppModel) reopenChecklist(sessionID string) tea.Cmd {
+	s, ok := m.session(sessionID)
+	if !ok || s.MovePending == nil {
+		return nil
+	}
+	q := newCDQuestion(sessionID, "", nil)
+	// the host names the move until it is read
+	q.preflight = &daemon.TransferPreflight{Host: s.MovePending.Host}
+	q.transferID, q.phase, q.listed = s.MovePending.TransferID, cdMoving, true
+	m.cd = q
+	return tea.Batch(m.readMove(), m.cdTick(q.gen))
+}
+
+// finishMove asks the daemon to disarm the checklist and finish the move.
+func (m *AppModel) finishMove() tea.Cmd {
+	q := m.cd
+	q.phase, q.failure = cdFinishing, ""
+	conn, id, gen := m.Conn, q.transferID, q.gen
+	return tea.Batch(func() tea.Msg {
+		move, err := daemon.FinishTransfer(context.Background(), conn, id)
+		return cdFinishedMsg{Gen: gen, Move: move, Err: err}
+	}, m.cdTick(gen))
+}
+
+// finished takes a finish's outcome: a finished move opens the session where
+// it went; one still in checklist shows each binding's status, to retry.
+func (m *AppModel) finished(msg cdFinishedMsg) tea.Cmd {
+	q := m.cd
+	defer m.syncMoveStatus()
+	if msg.Err != nil {
+		q.phase, q.hidden, q.failure = cdChecklist, false, "could not finish the move: "+msg.Err.Error()
+		return nil
+	}
+	q.phase = cdMoving
+	return m.moveProgressed(cdMoveMsg{Gen: q.gen, Move: msg.Move})
+}
+
+// markMove records where session id stands in its move, here and in its chat.
+func (m *AppModel) markMove(id string, moved *daemon.SessionMoved, pending *daemon.SessionMovePending) {
+	if s, ok := m.session(id); ok {
+		s.Moved, s.MovePending = moved, pending
+		m.updateSession(s)
+	}
+	if m.Chat.SessionID == id {
+		m.Chat.moved, m.Chat.movePending = moved, pending
+		m.Chat.syncLayout()
 	}
 }

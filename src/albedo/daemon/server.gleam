@@ -700,6 +700,9 @@ fn daemon_route(
     Get, ["transfers", "protocol"] -> http_moves.protocol()
     Get, ["transfers", "preflight"] -> http_moves.preflight(registry, req)
     Get, ["transfers", id] -> http_moves.read(registry, id)
+    Post, ["transfers", id, "finish"] -> http_moves.finish(registry, id)
+    Post, ["transfers", id, "import", "occurrences"] ->
+      http_moves.occurrences(registry, id, req)
     Post, ["sessions", id, "move"] ->
       http_moves.start(config, registry, id, req)
     Post, ["transfers", id, "export"] ->

@@ -55,7 +55,7 @@ func (m *AppModel) View() tea.View {
 		content = stripPrivateMarks(content)
 	}
 	if m.cd != nil && !m.cd.hidden {
-		content = overlay(content, m.cd.view(m.Width), m.Width, m.Height)
+		content = overlay(content, m.cd.view(m.Width, m.Height), m.Width, m.Height)
 	}
 	v := tea.NewView(content)
 	v.WindowTitle = windowTitle(m.titleMode, m.ActiveSession)

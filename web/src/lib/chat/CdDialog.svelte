@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { copyText } from '../api';
   import { FRAME_MS, frames } from '../moods';
   import { NOTE, QUESTION, type CdQuestion } from './cd.svelte';
 
   // The /cd question for a folder on another host, centred over the page
   // like the terminal's box: ↑ ↓ move the highlight between yes and no,
   // Enter does the highlighted one, Esc changes nothing, or, once yes is
-  // moving, puts the box away while the daemon goes on.
+  // moving, puts the box away while the daemon goes on. At the checklist
+  // Enter disarms everything listed and finishes the move; Esc is later.
   let {
     question,
     onno,
@@ -21,7 +23,9 @@
   let dialog = $state<HTMLDialogElement>();
   let frame = $state(0);
   const q = $derived(question);
-  const animating = $derived(q.checking || q.phase === 'moving');
+  const listing = $derived(q.phase === 'checklist' || q.phase === 'finishing');
+  const animating = $derived(q.checking || q.phase === 'moving' || q.phase === 'finishing' || (q.phase === 'checklist' && !q.move && !q.failure));
+  let copied = $state('');
   const face = $derived.by(() => {
     const shown = frames('connecting', [...q.host].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7));
     return shown[frame % shown.length];
@@ -45,38 +49,57 @@
       if (q.yes && q.canMove) void q.begin();
       else onno();
     } else if (q.phase === 'failed') void q.begin();
+    else if (q.phase === 'checklist') void (q.move ? q.finish() : q.reread());
     else if (q.phase === 'moved') onclose();
   }
 
+  /** Esc while the move goes on, or at the checklist (later), only hides the box. */
   function dismiss() {
-    if (q.phase === 'moving') q.hidden = true;
+    if (q.phase === 'moving' || listing) q.hidden = true;
     else onclose();
+  }
+
+  async function copy(url: string) {
+    await copyText(url);
+    copied = url;
+    setTimeout(() => copied === url && (copied = ''), 1400);
   }
 
   function keydown(event: KeyboardEvent) {
     const key = event.key;
     // Enter on a footer button is that button's; anywhere else it does the highlighted line.
     if (q.phase === 'asking' && ['ArrowUp', 'ArrowDown', 'Tab'].includes(key)) q.toggle();
-    else if (key === 'Enter' && !event.isComposing && !(event.target as HTMLElement).closest('footer')) act();
+    else if (key === 'Enter' && !event.isComposing && !(event.target as HTMLElement).closest('footer, .copy')) act();
     else if (key !== 'Escape') return;
     else dismiss();
     event.preventDefault();
     event.stopPropagation();
   }
 
-  const verb = $derived(q.phase === 'failed' ? 'retry' : q.phase === 'moved' ? 'close' : q.yes ? 'move' : 'cd');
+  const verb = $derived.by(() => {
+    if (q.phase === 'failed' || (q.phase === 'checklist' && q.failure)) return 'retry';
+    if (q.phase === 'finishing') return q.bindings.length ? 'disarming…' : 'finishing…';
+    if (listing) return q.bindings.length ? 'disarm all and finish the move' : 'finish the move';
+    return q.phase === 'moved' ? 'close' : q.yes ? 'move' : 'cd';
+  });
 
   // The focus stays on the highlighted line, so the keys and the ring agree.
   $effect(() => {
     if (q.phase === 'asking' && !q.hidden) dialog?.querySelector<HTMLElement>(q.yes ? '[data-choice="yes"]' : '[data-choice="no"]')?.focus();
+    else if (q.phase === 'checklist' && !q.hidden) dialog?.querySelector<HTMLElement>('footer .primary')?.focus();
   });
 </script>
 
-<dialog bind:this={dialog} aria-label="/cd" oncancel={(event) => (event.preventDefault(), dismiss())} onkeydown={keydown} onclick={(event) => event.target === dialog && q.phase !== 'moving' && dismiss()}>
+<dialog bind:this={dialog} aria-label="/cd" oncancel={(event) => (event.preventDefault(), dismiss())} onkeydown={keydown} onclick={(event) => event.target === dialog && q.phase !== 'moving' && q.phase !== 'finishing' && dismiss()}>
   <div class="box">
     <header><span class="title">/cd</span><span class="target" title={q.target}>{q.target}</span></header>
-    <p class="question">{QUESTION}</p>
-    <p class="note">{NOTE}</p>
+    {#if listing || q.phase === 'moved'}
+      <p class="question">{q.host} runs this session now</p>
+      {#if listing}<p class="note">This copy stays live until what still fires here is disarmed. Finishing disarms all of it and leaves a read-only record here.</p>{/if}
+    {:else}
+      <p class="question">{QUESTION}</p>
+      <p class="note">{NOTE}</p>
+    {/if}
 
     {#if q.phase === 'asking'}
       <div class="choices" role="radiogroup" aria-label="move the agent">
@@ -116,6 +139,38 @@
         <div class="bar" class:unknown={q.share === null}><span style:width="{(q.share ?? 0.3) * 100}%"></span></div>
         <p class="faint">{q.progress}</p>
       </div>
+    {:else if listing}
+      {#if !q.move}
+        <div class="state" role="status">
+          {#if q.failure}<p class="error">{q.failure}</p>{:else}<p><span class="lead">reading the checklist</span> <span class="face">{face}</span></p>{/if}
+        </div>
+      {:else}
+        {#if q.bindings.length}
+          <ul class="bindings" aria-label="disarmed when the move finishes">
+            {#each q.bindings as binding (`${binding.kind}:${binding.id}`)}
+              <li>
+                <span class="kind">{binding.kind}</span>
+                <span class="label">{binding.label}</span>
+                {#if binding.status !== 'pending'}<span class="status {binding.status}">{binding.status === 'disarmed' ? '✓ disarmed' : '✗ failed'}</span>{/if}
+                {#if binding.detail}<span class="detail">{binding.detail}</span>{/if}
+                {#if binding.old_url}<span class="url"><span class="tag">was</span><code>{binding.old_url}</code></span>{/if}
+                {#if binding.new_url}
+                  {@const url = binding.new_url}
+                  <span class="url"><span class="tag">re-point to</span><code>{url}</code><button type="button" class="copy" onclick={() => copy(url)}>{copied === url ? 'copied' : 'copy'}</button></span>
+                {/if}
+                {#if binding.error}<span class="detail reason">{binding.error}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="faint tail">nothing here still fires for this session; finishing marks this copy moved.</p>
+        {/if}
+        {#if q.phase === 'finishing'}
+          <p class="faint tail" role="status">disarming here <span class="face">{face}</span></p>
+        {:else if q.failure}
+          <p class="error tail" role="alert">{q.failure}</p>
+        {/if}
+      {/if}
     {:else if q.phase === 'moved'}
       <div class="state" role="status">
         <p><span class="ok">moved</span> <span class="lead">to {q.host} · {q.target}</span></p>
@@ -132,6 +187,9 @@
     <footer>
       {#if q.phase === 'moving'}
         <button type="button" class="quiet" onclick={dismiss}>hide<span class="why">· the move goes on</span><kbd>esc</kbd></button>
+      {:else if listing}
+        <button type="button" class="quiet" onclick={dismiss}>{q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd></button>
+        <button type="button" class="primary" disabled={q.phase === 'finishing'} onclick={act}>{verb}<kbd>↵</kbd></button>
       {:else}
         {#if q.phase !== 'moved'}
           <button type="button" class="quiet" onclick={dismiss}>{q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd></button>
@@ -309,6 +367,83 @@
     }
   }
 
+  .bindings {
+    display: grid;
+    gap: 2px;
+    max-height: min(46vh, 360px);
+    margin: 14px -8px 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  .bindings li {
+    display: grid;
+    grid-template-columns: calc(64px * var(--ui-scale)) 1fr auto;
+    column-gap: 8px;
+    align-items: baseline;
+    padding: 7px 8px;
+    border-radius: 9px;
+  }
+  .bindings li:nth-child(odd) {
+    background: color-mix(in oklab, var(--well) 60%, transparent);
+  }
+  .kind {
+    color: var(--faint);
+    font: calc(11.5px * var(--ui-scale)) var(--mono);
+  }
+  .bindings .label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .status {
+    font-size: calc(12px * var(--ui-scale));
+    white-space: nowrap;
+  }
+  .status.disarmed {
+    color: var(--added);
+  }
+  .status.failed {
+    color: var(--danger);
+  }
+  .bindings .detail,
+  .url {
+    grid-column: 2 / -1;
+  }
+  .url {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    color: var(--faint);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .url code {
+    min-width: 0;
+    color: var(--muted);
+    font-size: calc(11.5px * var(--ui-scale));
+    overflow-wrap: anywhere;
+  }
+  .tag {
+    flex: none;
+    min-width: calc(64px * var(--ui-scale));
+  }
+  .copy {
+    flex: none;
+    margin-left: auto;
+    padding: 0 2px;
+    color: var(--accent);
+    font: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .bindings .reason {
+    color: var(--danger);
+  }
+  .tail {
+    margin-top: 12px;
+  }
+
   footer {
     display: flex;
     justify-content: flex-end;
@@ -332,6 +467,10 @@
     color: var(--surface);
     background: var(--accent);
   }
+  footer .primary:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
   .why {
     margin-left: 0.35em;
     color: var(--muted);
@@ -352,6 +491,14 @@
   }
 
   @media (max-width: 760px) {
+    .url {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    .url code {
+      flex-basis: 100%;
+      order: 1;
+    }
     dialog {
       width: calc(100vw - 20px);
       margin: auto auto 10px;
