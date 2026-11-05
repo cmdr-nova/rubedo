@@ -710,9 +710,10 @@ fn staged(
 }
 
 /// Records what the source delivered after its export; answers how many
-/// were new. A schedule's source id becomes its id here.
+/// were new. Each owner maps its own numbers in them to this daemon's.
 pub fn record_occurrences(
   ledger: store.Store,
+  adapters: List(Adapter),
   id: String,
   occurrences: List(Occurrence),
 ) -> Result(Int, Refusal) {
@@ -724,14 +725,12 @@ pub fn record_occurrences(
       "the import is " <> found.state <> "; occurrences follow activation",
     )),
   )
-  let shifted = offset(found.activation)(transfer.RowId("schedules"))
+  let shift = offset(found.activation)
   let occurrences =
     list.map(occurrences, fn(occurrence) {
-      case occurrence.kind, int.parse(occurrence.origin) {
-        "schedule", Ok(source) ->
-          Occurrence(..occurrence, origin: int.to_string(source + shifted))
-        _, _ -> occurrence
-      }
+      list.fold(adapters, occurrence, fn(occurrence, adapter) {
+        adapter.remap(occurrence, shift)
+      })
     })
   store.query(ledger, fn(db) {
     use <- store.transaction(db)

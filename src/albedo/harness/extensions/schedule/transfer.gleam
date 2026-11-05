@@ -23,7 +23,23 @@ pub fn adapter() -> transfer.Adapter {
     bindings:,
     disarm:,
     refuse:,
+    remap:,
   )
+}
+
+/// A job's source id becomes its id here, shifted like the imported rows.
+fn remap(
+  occurrence: transfer.Occurrence,
+  offset: fn(transfer.Sequence) -> Int,
+) -> transfer.Occurrence {
+  case occurrence.kind == transfer.schedule, int.parse(occurrence.origin) {
+    True, Ok(source) ->
+      transfer.Occurrence(
+        ..occurrence,
+        origin: int.to_string(source + offset(RowId("schedules"))),
+      )
+    _, _ -> occurrence
+  }
 }
 
 /// Every job of `sessions`, with its prompt and cadence.

@@ -142,6 +142,9 @@ pub type Adapter {
     /// first time, to name in the session's note; None when it is not this
     /// owner's or was already disarmed.
     refuse: fn(store.Store, Arrival) -> Result(Option(String), String),
+    /// An occurrence the source reported, with this owner's numbers moved to
+    /// the target's by the import's offsets; others' come back unchanged.
+    remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,
   )
 }
 
@@ -166,6 +169,7 @@ pub fn declare(
     fn(_, _) { Ok(Nil) },
     fn(_, _, _) { Ok([]) },
     fn(_, _) { Ok(None) },
+    fn(occurrence, _) { occurrence },
   )
 }
 

@@ -6,6 +6,7 @@ import albedo/daemon/http_api
 import albedo/daemon/http_transfers
 import albedo/daemon/moves
 import albedo/daemon/registry
+import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
 import albedo/transfer
@@ -172,7 +173,12 @@ pub fn occurrences(
       }),
     )
     use host <- result.try(host(registry))
-    transfers.record_occurrences(runtime.ledger(host), id, occurrences)
+    transfers.record_occurrences(
+      runtime.ledger(host),
+      core_transfer.adapters(host),
+      id,
+      occurrences,
+    )
     |> result.map(fn(recorded) {
       http_api.reply(200, json.object([#("recorded", json.int(recorded))]))
     })
