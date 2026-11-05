@@ -114,10 +114,7 @@ func (m *LoginModel) buildChoosePicker() {
 			})
 			continue
 		}
-		detail := "sign in"
-		if login.Detail != "" {
-			detail += " · " + login.Detail
-		}
+		detail := cmp.Or(login.Detail, "sign in")
 		items = append(items, loginItem{
 			ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionNew,
 			lead:  DefaultStyles.Muted.Render("+"),

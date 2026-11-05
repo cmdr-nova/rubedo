@@ -11,11 +11,11 @@ import (
 type extensionShelf struct{ key, name, note string }
 
 var extensionShelves = []extensionShelf{
-	{"memory", "Memory", "how it remembers · one at a time"},
-	{"reach", "Reach", "what it can touch"},
-	{"channels", "Channels", "how the world reaches it"},
-	{"providers", "Providers", "the models it can think with"},
-	{"builtins", "Builtins", "albedo's own core"},
+	{"memory", "Memory", "one at a time"},
+	{"reach", "Reach", ""},
+	{"channels", "Channels", ""},
+	{"providers", "Providers", ""},
+	{"builtins", "Builtins", ""},
 }
 
 func memoryStrategy(ext ExtensionItem) bool {
@@ -160,7 +160,7 @@ func shelfColumns(name, summary, global, here string, width int, heading bool) s
 		left = DefaultStyles.Bold.Render(left)
 	}
 	room := leftW - nameW - 2
-	if room >= 12 {
+	if summary != "" && room >= 12 {
 		left += DefaultStyles.Faint.Render("  " + ansi.Truncate(summary, room, "…"))
 	}
 	left += strings.Repeat(" ", max(0, leftW-ansi.StringWidth(left)))

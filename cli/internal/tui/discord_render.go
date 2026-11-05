@@ -286,7 +286,7 @@ func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string 
 		lines = append(lines, "")
 	}
 	lines = append(lines, factRows("session", sessionLabel(m.Sessions, bot.SessionID, m.SessionID), width)...)
-	lines = append(lines, factRows("owner", bot.OwnerID+" · always allowed", width)...)
+	lines = append(lines, factRows("owner", bot.OwnerID, width)...)
 	lines = append(lines, factRows("reads", plural(bot.Channels, "channel"), width)...)
 	dms := dmReach(bot.Allowed)
 	if bot.Requests > 0 {
@@ -359,9 +359,9 @@ func deliveryBadge(delivery string) string {
 // channelDetails explain what the channel's setting does.
 func channelDetails(g daemon.DiscordGuild, category string, c daemon.DiscordChannel, width int) []string {
 	what := map[string]string{
-		"off":  "not read · the session never sees this channel",
-		"turn": "read · messages wait while the session works, then start its next turn together",
-		"tool": "read · messages reach a working session after its current tool call",
+		"off":  "not read",
+		"turn": "messages wait while the session works, then start its next turn",
+		"tool": "messages reach a working session after its current tool call",
 	}[c.Delivery]
 	lines := paneTitle("#"+c.Name, what, width)
 	lines = append(lines, factRows("server", g.Name, width)...)
@@ -410,7 +410,7 @@ func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
 	now := m.now()
 	switch kind {
 	case "owner":
-		lines := paneTitle(cmp.Or(m.DMs.Owner.Name, "you"), "the bot's owner · always allowed", width)
+		lines := paneTitle(cmp.Or(m.DMs.Owner.Name, "you"), "bot owner", width)
 		lines = append(lines, factRows("user id", user, width)...)
 		return append(append(lines, ""), paneNote("Your DMs reach the session after its current tool call. Change your ID with ctrl+e.", width)...)
 	case "allowed":
@@ -429,7 +429,7 @@ func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
 		return nil
 	}
 	r := m.DMs.Requests[i]
-	lines := paneTitle("@"+r.Username, "wants to DM you · not allowed yet", width)
+	lines := paneTitle("@"+r.Username, "", width)
 	lines = append(lines, factRows("user id", r.UserID, width)...)
 	lines = append(lines, factRows("sent", plural(r.Count, "message")+" · last "+ago(now, r.LastAt), width)...)
 	lines = append(lines, "", DefaultStyles.Muted.Render("latest"))

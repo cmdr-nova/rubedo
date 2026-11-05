@@ -425,11 +425,7 @@ account(Credential) when is_map(Credential) ->
     end,
     Selected = maps:get(<<"selected">>, Credential, false) =:= true,
     Now = erlang:system_time(millisecond),
-    Detail = iolist_to_binary([
-        <<"antigravity account">>,
-        case Selected of true -> [<<" · selected"/utf8>>]; false -> [] end,
-        account_limit_detail(Credential, Now)
-    ]),
+    Detail = string:trim(iolist_to_binary(account_limit_detail(Credential, Now)), leading, " ·"),
     {account, Id, Label, Detail, Selected};
 account(_) -> {account, <<>>, <<"invalid antigravity account">>, <<>>, false}.
 

@@ -34,7 +34,7 @@ fn login(home: String, name: String) -> Result(oauth.Login, String) {
   oauth.Login(
     "mcp:" <> name,
     "sign in to " <> name,
-    "oauth · mcp server",
+    "mcp server",
     oauth.Service,
     "mcp:" <> name,
     oauth.Callback("127.0.0.1", callback_port, "/callback", False),

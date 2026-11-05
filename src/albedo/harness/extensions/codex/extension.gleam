@@ -122,7 +122,7 @@ fn login() -> oauth.Login {
   oauth.Login(
     "codex",
     "add chatgpt codex account",
-    "oauth · supports multiple accounts",
+    "supports multiple accounts",
     oauth.Model,
     "openai-codex",
     oauth.Callback("localhost", 1455, "/auth/callback", True),

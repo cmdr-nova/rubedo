@@ -258,11 +258,7 @@ account(#{<<"apiKey">> := <<_, _/binary>> = Key} = Credential) ->
         _ -> albedo_key_accounts:label(Key)
     end,
     Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    Detail = case Selected of
-        true -> <<"mistral api key · selected"/utf8>>;
-        false -> <<"mistral api key">>
-    end,
-    {account, albedo_key_accounts:label(Key), Label, Detail, Selected};
+    {account, albedo_key_accounts:label(Key), Label, <<>>, Selected};
 account(_) ->
     {account, <<>>, <<"invalid Mistral account">>, <<>>, false}.
 

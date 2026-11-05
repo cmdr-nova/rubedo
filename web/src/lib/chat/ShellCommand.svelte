@@ -78,7 +78,7 @@
 {/snippet}
 
 <section class="shell-entry" aria-label="Shell command">
-  <div class="author"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="5" r="2.5" /><path d="M3 14v-1a5 5 0 0 1 10 0v1" /></svg>you · shell</div>
+  <div class="author"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="5" r="2.5" /><path d="M3 14v-1a5 5 0 0 1 10 0v1" /></svg>you</div>
   <div class="rail">
     <div class="command-head">
       <span class="prompt">$</span><code>{command.command}</code>

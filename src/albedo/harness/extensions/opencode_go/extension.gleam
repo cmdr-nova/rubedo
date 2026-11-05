@@ -41,7 +41,7 @@ pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "add opencode go account",
-    "oauth · qwen, glm, kimi, deepseek, mimo, minimax",
+    "qwen, glm, kimi, deepseek, mimo, minimax",
     oauth.Model,
     provider_name,
     oauth.Device(native_device_start),

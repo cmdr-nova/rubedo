@@ -187,7 +187,7 @@
       if (!listing || listing instanceof Error) return [];
       const hidden = parsed.segment.startsWith('.');
       const items = listing.items.filter((item) => hidden || !item.hidden);
-      const here = parsed.segment ? [] : [{ key: `here:${listing.directory}`, name: nameOf(listing.directory), note: 'this folder', location: listing.directory, complete: parsed.dir, inside: false }];
+      const here = parsed.segment ? [] : [{ key: `here:${listing.directory}`, name: nameOf(listing.directory), note: 'current', location: listing.directory, complete: parsed.dir, inside: false }];
       const children = rank(items, parsed.segment, (item) => item.name).map((item) => ({
         key: item.location,
         name: item.name,
@@ -210,7 +210,7 @@
           complete: typedOf(entry.location),
         };
       }),
-      ...hostRows(parsed, known).map((host) => ({ key: `host:${host}`, name: bareHost(host), note: 'a host', location: null, complete: `${host}:` })),
+      ...hostRows(parsed, known).map((host) => ({ key: `host:${host}`, name: bareHost(host), note: host.includes('@') ? host.slice(0, host.lastIndexOf('@')) : '', location: null, complete: `${host}:` })),
     ];
   });
 

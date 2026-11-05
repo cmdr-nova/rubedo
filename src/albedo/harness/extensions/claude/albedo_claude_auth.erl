@@ -43,8 +43,7 @@ token(Response) -> token_map(Response).
 
 account(Credential) when is_map(Credential) ->
     Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    Detail = case Selected of true -> <<"Claude account · selected">>; false -> <<"Claude account">> end,
-    {account, identity(Credential), <<"Claude Pro/Max">>, Detail, Selected};
+    {account, identity(Credential), <<"Claude Pro/Max">>, <<>>, Selected};
 account(_) -> {account, <<>>, <<"invalid Claude account">>, <<>>, false}.
 
 identity(Credential) -> maps:get(<<"accountId">>, Credential,

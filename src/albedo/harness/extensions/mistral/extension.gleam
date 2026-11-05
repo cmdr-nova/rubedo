@@ -50,7 +50,7 @@ pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "sign in to mistral",
-    "browser · mints an api key for your mistral account",
+    "mints an api key for your mistral account",
     oauth.Model,
     provider_name,
     oauth.Device(native_device_start),

@@ -137,14 +137,12 @@ account(Credential) when is_map(Credential) ->
         false -> BaseLabel
     end,
     Now = erlang:system_time(millisecond),
-    Detail = iolist_to_binary([
-        <<"opencode go account">>,
-        case Selected of true -> <<" · selected"/utf8>>; false -> <<>> end,
+    Detail = iolist_to_binary(
         case albedo_accounts:limited(Credential, Now) of
-            true -> [<<" · limited until "/utf8>>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
-            false -> <<>>
+            true -> [<<"limited until ">>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
+            false -> []
         end
-    ]),
+    ),
     {account, credential_identity(Credential), Label, Detail, Selected};
 account(_) ->
     {account, <<>>, <<"invalid OpenCode Go account">>, <<>>, false}.

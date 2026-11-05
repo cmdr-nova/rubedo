@@ -71,7 +71,7 @@ pub fn login(endpoints: Endpoints) -> oauth.Login {
   oauth.Login(
     "antigravity",
     "add google antigravity account",
-    "oauth · gemini 3, claude",
+    "gemini 3, claude",
     oauth.Model,
     "google-antigravity",
     oauth.Callback("127.0.0.1", 51_121, "/oauth-callback", False),

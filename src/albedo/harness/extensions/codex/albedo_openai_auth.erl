@@ -61,14 +61,12 @@ codex_account(Credential) when is_map(Credential) ->
         Plan -> <<Name/binary, " · "/utf8, Plan/binary>>
     end,
     Now = erlang:system_time(millisecond),
-    Detail = iolist_to_binary([
-        <<"chatgpt account">>,
-        case selected(Credential) of true -> <<" · selected"/utf8>>; false -> <<>> end,
+    Detail = iolist_to_binary(
         case albedo_accounts:limited(Credential, Now) of
-            true -> [<<" · limited until "/utf8>>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
-            false -> <<>>
+            true -> [<<"limited until ">>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
+            false -> []
         end
-    ]),
+    ),
     {account, identity(Credential), Label, Detail, selected(Credential)};
 codex_account(_) -> {account, <<>>, <<"invalid chatgpt account">>, <<>>, false}.
 

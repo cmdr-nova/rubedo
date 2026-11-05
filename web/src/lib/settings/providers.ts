@@ -53,16 +53,16 @@ export const keyAccountExtensions = new Set(['openai', 'opencode-go', 'perplexit
 export const generic = (extension: string) => extension === 'openai';
 
 const keyForms: ConnectOption[] = [
-  { id: 'anthropic', label: 'Anthropic API', detail: 'API key · console billing · Claude models', extension: 'claude', name: 'anthropic', protocol: 'chat_completions' },
-  { id: 'openrouter', label: 'OpenRouter', detail: 'API key · models from many providers', extension: 'openai', name: 'openrouter', endpoint: 'https://openrouter.ai/api/v1', protocol: 'chat_completions' },
-  { id: 'opencode-go-key', label: 'OpenCode Go (API key)', detail: 'API key · subscription · Qwen, GLM, Kimi, DeepSeek', extension: 'opencode-go', name: 'opencode-go', endpoint: 'https://opencode.ai/inference/go/v1', protocol: 'chat_completions' },
-  { id: 'opencode-zen', label: 'OpenCode Zen', detail: 'pay per token · free models need no key', extension: 'opencode-zen', name: 'opencode-zen', endpoint: 'https://opencode.ai/zen/v1', protocol: 'chat_completions', optional: true },
-  { id: 'mistral-key', label: 'Mistral (API key)', detail: 'API key · Mistral, Devstral, Magistral', extension: 'mistral', name: 'mistral', endpoint: 'https://api.mistral.ai/v1', protocol: 'chat_completions' },
-  { id: 'perplexity', label: 'Perplexity', detail: 'API key · agent API · web search', extension: 'perplexity', name: 'perplexity', endpoint: 'https://api.perplexity.ai/v1', protocol: 'responses' },
-  { id: 'ollama', label: 'Ollama Cloud', detail: 'API key · ollama.com cloud models', extension: 'openai', name: 'ollama-cloud', endpoint: 'https://ollama.com/v1', protocol: 'chat_completions' },
-  { id: 'alibaba', label: 'Alibaba', detail: 'API key · token plan · Qwen, DeepSeek, GLM', extension: 'openai', name: 'alibaba', endpoint: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', protocol: 'chat_completions' },
-  { id: 'bedrock', label: 'Amazon Bedrock', detail: 'AWS credentials on the daemon host · Claude models', extension: 'bedrock', name: 'bedrock', protocol: 'chat_completions', optional: true },
-  { id: 'vertex', label: 'Google Vertex AI', detail: 'application default credentials · Gemini models', extension: 'vertex', name: 'vertex', protocol: 'chat_completions', scoped: true },
+  { id: 'anthropic', label: 'Anthropic API', detail: 'API key · Claude models', extension: 'claude', name: 'anthropic', protocol: 'chat_completions' },
+  { id: 'openrouter', label: 'OpenRouter', detail: 'models from many providers', extension: 'openai', name: 'openrouter', endpoint: 'https://openrouter.ai/api/v1', protocol: 'chat_completions' },
+  { id: 'opencode-go-key', label: 'OpenCode Go (API key)', detail: 'Qwen, GLM, Kimi, DeepSeek', extension: 'opencode-go', name: 'opencode-go', endpoint: 'https://opencode.ai/inference/go/v1', protocol: 'chat_completions' },
+  { id: 'opencode-zen', label: 'OpenCode Zen', detail: 'free models need no key', extension: 'opencode-zen', name: 'opencode-zen', endpoint: 'https://opencode.ai/zen/v1', protocol: 'chat_completions', optional: true },
+  { id: 'mistral-key', label: 'Mistral (API key)', detail: 'Mistral, Devstral, Magistral', extension: 'mistral', name: 'mistral', endpoint: 'https://api.mistral.ai/v1', protocol: 'chat_completions' },
+  { id: 'perplexity', label: 'Perplexity', detail: 'agent API and web search', extension: 'perplexity', name: 'perplexity', endpoint: 'https://api.perplexity.ai/v1', protocol: 'responses' },
+  { id: 'ollama', label: 'Ollama Cloud', detail: 'ollama.com cloud models', extension: 'openai', name: 'ollama-cloud', endpoint: 'https://ollama.com/v1', protocol: 'chat_completions' },
+  { id: 'alibaba', label: 'Alibaba', detail: 'Qwen, DeepSeek, GLM', extension: 'openai', name: 'alibaba', endpoint: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', protocol: 'chat_completions' },
+  { id: 'bedrock', label: 'Amazon Bedrock', detail: 'AWS credentials on the daemon host', extension: 'bedrock', name: 'bedrock', protocol: 'chat_completions', optional: true },
+  { id: 'vertex', label: 'Google Vertex AI', detail: 'application default credentials', extension: 'vertex', name: 'vertex', protocol: 'chat_completions', scoped: true },
   { id: 'openai', label: 'OpenAI-compatible', detail: 'any endpoint, with your own API key', extension: 'openai', name: 'openai', endpoint: 'https://api.openai.com/v1' },
 ];
 

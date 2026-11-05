@@ -49,7 +49,7 @@
     const use = accountUse(p);
     if (use.kind === 'pin') return accountLabel(use.id);
     if (use.kind === 'rotate') return `${use.ids.length} accounts, switching when one is limited`;
-    return `Automatic · ${automatic(p, accounts)}`;
+    return automatic(p, accounts);
   }
 
   function limited(account: Account): string {

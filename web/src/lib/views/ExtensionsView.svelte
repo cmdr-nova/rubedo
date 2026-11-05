@@ -5,11 +5,11 @@
   let { sessionId }: { sessionId: string } = $props();
   const memoryOrder = ['rolling', 'coding-lcm', 'persistent-agent', 'snapcompact', 'notes'];
   const shelves = [
-    { id: 'memory', note: 'how it remembers · one at a time' },
-    { id: 'reach', note: 'what it can touch' },
-    { id: 'channels', note: 'how the world reaches it' },
-    { id: 'providers', note: 'the models it can think with' },
-    { id: 'builtins', note: "albedo's own core" },
+    { id: 'memory' },
+    { id: 'reach' },
+    { id: 'channels' },
+    { id: 'providers' },
+    { id: 'builtins' },
   ];
   let data = $state<ExtensionChoices | null>(null);
   let loading = $state(true);
@@ -159,7 +159,7 @@
       }}
     >
       <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" class:open><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
-      <strong>{shelf.id}</strong><span class="count">{all.length}</span><span class="shelf-note">{shelf.note}</span>
+      <strong>{shelf.id}</strong><span class="count">{all.length}</span>
     </button>
     <span class="column">all sessions</span><span class="column">this session</span>
   </div>
@@ -215,7 +215,7 @@
             {@render heading(shelf, all, open)}
           </div>
           {#if !open}
-            <div class="fold-summary grid"><span>{shelf.note}</span><span>{count(all)}</span><span>{ownCount(all)}</span></div>
+            <div class="fold-summary grid"><span></span><span>{count(all)}</span><span>{ownCount(all)}</span></div>
           {:else}
             {#if shelf.id === 'builtins'}<p class="warning">turning a builtin off also turns off what needs it.</p>{/if}
             {#if shelf.id === 'memory'}<div class="memory-follow">
@@ -442,16 +442,10 @@
     transform: rotate(90deg);
   }
   .count,
-  .shelf-note,
   .column {
     color: var(--muted);
     font-size: 11px;
     font-weight: 400;
-  }
-  .shelf-note {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .column {
     text-align: center;
@@ -628,9 +622,7 @@
     .phone-select {
       display: block;
     }
-    .shelf-note {
-      display: none;
-    }
+
     .row {
       display: flex;
       flex-wrap: wrap;

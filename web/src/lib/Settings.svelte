@@ -90,7 +90,6 @@
       <div class="section-heading">
         <span class="scope">{current.scope}</span>
         <h2>{current.label}</h2>
-        <p>{current.detail}</p>
       </div>
       {#if confirming}
         <div class="confirmation" role="alert" bind:this={confirmation}>
@@ -103,7 +102,6 @@
         </div>
       {/if}
       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
-        <p class="persistence">Changes apply immediately and stay in this browser.</p>
         <BrowserSettings section={selected} />
       {/if}
       {#if visited.includes('extensions')}
@@ -277,12 +275,7 @@
   .section-heading {
     margin-bottom: 26px;
   }
-  .persistence {
-    margin: 0 0 24px;
-    color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
-    line-height: 1.5;
-  }
+
   .confirmation {
     margin-bottom: 24px;
     padding: 16px;

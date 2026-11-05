@@ -51,10 +51,6 @@ account(Credential) when is_map(Credential) ->
         _ -> <<"google-colab account">>
     end,
     Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    Detail = iolist_to_binary([
-        <<"Google Colab account">>,
-        case Selected of true -> <<" · selected"/utf8>>; false -> <<>> end
-    ]),
-    {account, Email, Email, Detail, Selected};
+    {account, Email, Email, <<>>, Selected};
 account(_) ->
-    {account, <<"colab">>, <<"colab">>, <<"Google Colab account">>, false}.
+    {account, <<"colab">>, <<"colab">>, <<>>, false}.

@@ -58,7 +58,7 @@ fn login() -> oauth.Login {
   oauth.Login(
     "claude",
     "add claude account",
-    "oauth · claude pro/max",
+    "claude pro/max",
     oauth.Model,
     "anthropic",
     oauth.Callback("localhost", 53_692, "/callback", True),

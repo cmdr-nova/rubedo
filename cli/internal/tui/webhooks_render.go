@@ -13,7 +13,7 @@ import (
 // View draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
 func (m WebhooksPageModel) View() string {
-	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("all sessions · agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
+	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
 		frame.filter, frame.pane, frame.list = "", nil, m.revealRows
@@ -170,9 +170,9 @@ func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
 // details is the pane: the url first, so a short stacked pane keeps it, then
 // the session it wakes, how deliveries are signed, and what is waiting.
 func (m WebhooksPageModel) details(hook webhookEntry, width int) []string {
-	state := "off · new deliveries answer 404"
+	state := "off (404)"
 	if hook.Enabled {
-		state = "on · accepting signed deliveries"
+		state = "on"
 	}
 	lines := paneTitle(hook.Name, state, width)
 	url := intakeStopped

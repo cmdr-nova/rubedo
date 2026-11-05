@@ -72,7 +72,7 @@ pub fn login() -> oauth.Login {
   oauth.Login(
     "colab",
     "add google colab account",
-    "oauth · google colab gpu runtimes",
+    "google colab gpu runtimes",
     oauth.Service,
     "google-colab",
     oauth.Callback("127.0.0.1", 51_122, "/oauth-callback", False),

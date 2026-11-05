@@ -45,7 +45,7 @@ pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "sign in to github copilot",
-    "github · device code · uses your copilot subscription",
+    "uses your copilot subscription",
     oauth.Model,
     provider_name,
     oauth.Device(native_device_start),

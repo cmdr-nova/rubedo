@@ -89,7 +89,7 @@
       <textarea bind:value={summary} rows="1" placeholder={waiting.length ? 'overall, optional' : 'overall, or + beside a line to leave a note'} onkeydown={(event) => event.key === 'Escape' && event.currentTarget.blur()}></textarea>
       {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
       <button disabled={sending || (!waiting.length && !summary.trim())} onclick={send}>
-        send review{waiting.length ? ` · ${waiting.length}` : ''}
+        send review{waiting.length ? ` ${waiting.length}` : ''}
       </button>
     </footer>
   {/if}
