@@ -4,6 +4,7 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/rpc
 import albedo/harness/extensions/discord/service
+import albedo/harness/extensions/discord/transfer
 import albedo/harness/host
 import gleam/erlang/process
 import gleam/otp/static_supervisor as supervisor
@@ -15,6 +16,7 @@ pub fn extension() -> extension.Extension {
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.StartupPlugin(start_manager),
       extension.ServicePlugin(extension.Service(
         service.admission,

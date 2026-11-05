@@ -578,6 +578,7 @@ pub fn summaries(
             extension.CleanPlugin(_) -> "clean"
             extension.SearchPlugin(_) -> "search"
             extension.SettingsPlugin(_) -> "settings"
+            extension.TransferPlugin(_) -> "transfer"
           }
         }),
         None,

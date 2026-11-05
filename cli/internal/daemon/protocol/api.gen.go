@@ -3714,6 +3714,40 @@ type TraceContent struct {
 	Trace ToolTrace `json:"trace"`
 }
 
+// TransferManifest defines model for TransferManifest.
+type TransferManifest struct {
+	ID string `json:"id"`
+
+	// Origin The source home's identity.
+	Origin   string `json:"origin"`
+	Protocol int64  `json:"protocol"`
+	Root     string `json:"root"`
+	Segments []struct {
+		Bytes   int64    `json:"bytes"`
+		Columns []string `json:"columns"`
+
+		// Digest SHA-256
+		Digest  string `json:"digest"`
+		Kind    string `json:"kind"`
+		Name    string `json:"name"`
+		Owner   string `json:"owner"`
+		Rows    int64  `json:"rows"`
+		Version int64  `json:"version"`
+	} `json:"segments"`
+	Sessions []string `json:"sessions"`
+
+	// Watermark The highest transcript position exported.
+	Watermark int64  `json:"watermark"`
+	Workspace string `json:"workspace"`
+}
+
+// TransferStatus defines model for TransferStatus.
+type TransferStatus struct {
+	Bytes    int64   `json:"bytes"`
+	Received []int64 `json:"received"`
+	State    string  `json:"state"`
+}
+
 // TreeChild defines model for TreeChild.
 type TreeChild struct {
 	Changed  Counter `json:"changed"`
@@ -4067,6 +4101,9 @@ type Problem413 = Problem
 // Problem415 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
 type Problem415 = Problem
 
+// Problem422 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+type Problem422 = Problem
+
 // Problem428 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
 type Problem428 = Problem
 
@@ -4075,6 +4112,9 @@ type Problem429 = Problem
 
 // Problem503 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
 type Problem503 = Problem
+
+// Problem507 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+type Problem507 = Problem
 
 // AnswerLoginParams defines parameters for AnswerLogin.
 type AnswerLoginParams struct {
@@ -4526,6 +4566,21 @@ type AttachTerminalParams struct {
 	Shell *string `form:"shell,omitempty" json:"shell,omitempty"`
 }
 
+// ExportTransferJSONBody defines parameters for ExportTransfer.
+type ExportTransferJSONBody struct {
+	SessionID string `json:"session_id"`
+}
+
+// GetTransferSegmentParams defines parameters for GetTransferSegment.
+type GetTransferSegmentParams struct {
+	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// PutTransferSegmentParams defines parameters for PutTransferSegment.
+type PutTransferSegmentParams struct {
+	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
 // GetWorkspacesParams defines parameters for GetWorkspaces.
 type GetWorkspacesParams struct {
 	Location *Workspace `form:"location,omitempty" json:"location,omitempty"`
@@ -4661,6 +4716,12 @@ type RecordVisitJSONRequestBody = EmptyRequest
 
 // PatchSettingsApplicationMergePatchPlusJSONRequestBody defines body for PatchSettings for application/merge-patch+json ContentType.
 type PatchSettingsApplicationMergePatchPlusJSONRequestBody = SettingsPatch
+
+// ExportTransferJSONRequestBody defines body for ExportTransfer for application/json ContentType.
+type ExportTransferJSONRequestBody ExportTransferJSONBody
+
+// StageTransferJSONRequestBody defines body for StageTransfer for application/json ContentType.
+type StageTransferJSONRequestBody = TransferManifest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -5954,6 +6015,75 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
 	AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTransferExport Read an export's manifest
+	//
+	// Corresponds with GET /transfers/{transfer_id}/export (the `GetTransferExport` operationId).
+	GetTransferExport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportTransferWithBody Export a session and its same-workspace descendants for a move
+	//
+	// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
+	ExportTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportTransfer Export a session and its same-workspace descendants for a move
+	//
+	// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
+	ExportTransfer(ctx context.Context, transferID string, body ExportTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTransferSegment Read one chunk of an exported segment
+	//
+	// At most 512 KiB from offset; an empty body past the end.
+	//
+	// Corresponds with GET /transfers/{transfer_id}/export/segments/{index} (the `GetTransferSegment` operationId).
+	GetTransferSegment(ctx context.Context, transferID string, index int64, params *GetTransferSegmentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTransferImport Read a staged transfer's progress
+	//
+	// Corresponds with GET /transfers/{transfer_id}/import (the `GetTransferImport` operationId).
+	GetTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StageTransferWithBody Stage a source's manifest, inactive
+	//
+	// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
+	StageTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StageTransfer Stage a source's manifest, inactive
+	//
+	// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
+	StageTransfer(ctx context.Context, transferID string, body StageTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadyTransfer Verify every staged segment; the import stays inactive
+	//
+	// A segment that fails its digest or framing is dropped and named, to be sent again.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/ready (the `ReadyTransfer` operationId).
+	ReadyTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTransferSegmentWithBody Write one chunk of a staged segment
+	//
+	// Offsets resume where the segment's bytes end; a repeat of bytes already there is accepted, different bytes are not.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /transfers/{transfer_id}/import/segments/{index} (the `PutTransferSegment` operationId).
+	PutTransferSegmentWithBody(ctx context.Context, transferID string, index int64, params *PutTransferSegmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWorkspaces Browse recent locations or a directory
 	//
@@ -8682,6 +8812,165 @@ func (c *Client) CloseTerminal(ctx context.Context, terminalID ID, reqEditors ..
 // Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
 func (c *Client) AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAttachTerminalRequest(c.Server, terminalID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTransferExport Read an export's manifest
+//
+// Corresponds with GET /transfers/{transfer_id}/export (the `GetTransferExport` operationId).
+func (c *Client) GetTransferExport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTransferExportRequest(c.Server, transferID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportTransferWithBody Export a session and its same-workspace descendants for a move
+//
+// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
+func (c *Client) ExportTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTransferRequestWithBody(c.Server, transferID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportTransfer Export a session and its same-workspace descendants for a move
+//
+// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
+func (c *Client) ExportTransfer(ctx context.Context, transferID string, body ExportTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTransferRequest(c.Server, transferID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTransferSegment Read one chunk of an exported segment
+//
+// At most 512 KiB from offset; an empty body past the end.
+//
+// Corresponds with GET /transfers/{transfer_id}/export/segments/{index} (the `GetTransferSegment` operationId).
+func (c *Client) GetTransferSegment(ctx context.Context, transferID string, index int64, params *GetTransferSegmentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTransferSegmentRequest(c.Server, transferID, index, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTransferImport Read a staged transfer's progress
+//
+// Corresponds with GET /transfers/{transfer_id}/import (the `GetTransferImport` operationId).
+func (c *Client) GetTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTransferImportRequest(c.Server, transferID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StageTransferWithBody Stage a source's manifest, inactive
+//
+// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
+func (c *Client) StageTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStageTransferRequestWithBody(c.Server, transferID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StageTransfer Stage a source's manifest, inactive
+//
+// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
+func (c *Client) StageTransfer(ctx context.Context, transferID string, body StageTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStageTransferRequest(c.Server, transferID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadyTransfer Verify every staged segment; the import stays inactive
+//
+// A segment that fails its digest or framing is dropped and named, to be sent again.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/ready (the `ReadyTransfer` operationId).
+func (c *Client) ReadyTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadyTransferRequest(c.Server, transferID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTransferSegmentWithBody Write one chunk of a staged segment
+//
+// Offsets resume where the segment's bytes end; a repeat of bytes already there is accepted, different bytes are not.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /transfers/{transfer_id}/import/segments/{index} (the `PutTransferSegment` operationId).
+func (c *Client) PutTransferSegmentWithBody(ctx context.Context, transferID string, index int64, params *PutTransferSegmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTransferSegmentRequestWithBody(c.Server, transferID, index, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -15171,6 +15460,340 @@ func NewAttachTerminalRequest(server string, terminalID ID, params *AttachTermin
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetTransferExportRequest constructs an http.Request for the GetTransferExport method
+func NewGetTransferExportRequest(server string, transferID string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/export", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewExportTransferRequest calls the generic ExportTransfer builder with application/json body
+func NewExportTransferRequest(server string, transferID string, body ExportTransferJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewExportTransferRequestWithBody(server, transferID, "application/json", bodyReader)
+}
+
+// NewExportTransferRequestWithBody constructs an http.Request for the ExportTransfer method, with any body, and a specified content type
+func NewExportTransferRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/export", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetTransferSegmentRequest constructs an http.Request for the GetTransferSegment method
+func NewGetTransferSegmentRequest(server string, transferID string, index int64, params *GetTransferSegmentParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "index", index, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/export/segments/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTransferImportRequest constructs an http.Request for the GetTransferImport method
+func NewGetTransferImportRequest(server string, transferID string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStageTransferRequest calls the generic StageTransfer builder with application/json body
+func NewStageTransferRequest(server string, transferID string, body StageTransferJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewStageTransferRequestWithBody(server, transferID, "application/json", bodyReader)
+}
+
+// NewStageTransferRequestWithBody constructs an http.Request for the StageTransfer method, with any body, and a specified content type
+func NewStageTransferRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewReadyTransferRequest constructs an http.Request for the ReadyTransfer method
+func NewReadyTransferRequest(server string, transferID string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import/ready", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutTransferSegmentRequestWithBody constructs an http.Request for the PutTransferSegment method, with any body, and a specified content type
+func NewPutTransferSegmentRequestWithBody(server string, transferID string, index int64, params *PutTransferSegmentParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "index", index, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import/segments/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

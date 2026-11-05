@@ -10,6 +10,7 @@ import gleam/json
 import gleam/option.{Some}
 
 import albedo/harness/extensions/work/service
+import albedo/harness/extensions/work/transfer
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
@@ -17,6 +18,7 @@ pub fn extension() -> harness_extension.Extension {
     "A durable revision-checked work ledger shared by humans and agents.",
     ["python"],
     [
+      harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.CommandPlugin([
         command.resource(
           "/work",

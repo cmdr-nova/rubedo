@@ -161,6 +161,66 @@ replaces it, and a move away from a folder that went missing offers nothing.
 it does not check whether the two are already linked; `/link add` refuses
 that.
 
+## moving a session to another daemon
+
+`/cd host:/path` on a host that runs a reachable albedo daemon will offer to
+move the whole session there (the question and the activation are later
+pieces of this work). this section is the transfer underneath it.
+`daemon/transfers.gleam` owns it; HTTP routes are in `http_transfers.gleam`
+and the [OpenAPI](../docs/openapi.yaml) `transfers` tag.
+
+- **what moves**: the session and every same-workspace descendant (as a local
+  `/cd` moves them), with all their durable rows, the images their history,
+  pinned prompt and cells name, their shell captures, their saved kernel
+  state (best effort: a target that cannot restore it starts a fresh
+  namespace, and a started cell is never run again), the workspace's
+  `memory.md` and journal, the workspace's work items and the sessions' own
+  vents. credentials, daemon settings, caches, links and live processes stay.
+  webhook secrets and a discord bot token move with their session's rows.
+  nothing is kept in sync afterwards.
+- **who declares it**: every owner of a table says, once, whether a transfer
+  carries it: the daemon core in `daemon/transfer.gleam`, each extension in its
+  own `transfer.gleam`, registered with `extension.TransferPlugin` (installed
+  extensions count whether or not they are enabled). a `transfer.Table` names
+  the table, a version, a filter over the `transfer_scope(id)` and
+  `transfer_workspace(path)` views, and the tables its rows depend on; a
+  `transfer.Excluded` gives a one-line reason. an owner may also carry files
+  (`Adapter.files`). `test/harness/transfer_coverage_test.py` fails for a
+  table that nobody declared, so a new table cannot be left behind silently.
+- **export** (`POST /transfers/{id}/export`, source): the client picks the
+  transfer id; a repeat returns the same manifest and another session under
+  the same id is `409 transfer_conflict`. every session in scope must be idle
+  (`409 session_busy` otherwise: a turn finishes on the source first). one
+  read snapshot streams each table to `$ALBEDO_HOME/transfers/<id>/export/<n>.seg`
+  a row at a time (`transfer/codec.gleam`, `albedo_transfer_codec.erl`): a
+  length-prefixed row of typed cells, BLOBs as raw bytes, hashed with SHA-256
+  as written, nothing held beyond one row. a row over 32 MiB is refused,
+  naming its table. the manifest lists every segment with owner, name,
+  version, columns, rows, bytes and digest, plus the origin (this home's
+  `identity` file), the sessions and the highest transcript position exported.
+- **staging** (`PUT /transfers/{id}/import` with that manifest, target):
+  refused before any byte arrives when an owner or table is unknown here
+  (`422 transfer_unsupported`), a table's version differs (`422
+  transfer_version`, naming the extension and both versions), the target's
+  table lacks a column the source sent, a session in scope already lives
+  here (`409 session_exists`), or the disk is short: the target needs the
+  transfer's bytes x 1.2 plus 1 GiB free (`507 transfer_space`, naming both
+  numbers). one staged transfer of any size is admitted; another beside it
+  must keep all inactive staging within 4 GiB (`507 transfer_quota`).
+- **chunks**: `GET .../export/segments/{n}?offset=` reads at most 512 KiB;
+  `PUT .../import/segments/{n}?offset=` writes them. a repeat of bytes already
+  there is accepted, a gap or different bytes are `409 segment_conflict`, and
+  `GET /transfers/{id}/import` says how much of each segment arrived.
+- **ready** (`POST /transfers/{id}/import/ready`): checks every segment's
+  length, framing and digest. one that fails is deleted and named (`409
+  segment_invalid`, `segment 3 (core/transcript): …`) to be sent again. a
+  ready import is still inactive: no session row, turn, schedule, hook or bot
+  exists for it until activation.
+- **retention**: a transfer's receipt is one `transfers` row per role.
+  inactive staging and exports untouched for seven days are removed at
+  startup and when another transfer is staged. once activation commits, its
+  segments are deleted and only the receipt and manifest stay.
+
 ## browsing
 
 `GET /workspaces` lists recent workspaces. With `location`, it lists child

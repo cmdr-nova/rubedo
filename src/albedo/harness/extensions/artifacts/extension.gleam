@@ -2,6 +2,7 @@ import albedo/harness/extension
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/rpc
 import albedo/harness/extensions/artifacts/service
+import albedo/harness/extensions/artifacts/transfer
 import albedo/harness/host
 
 pub fn extension() -> extension.Extension {
@@ -10,6 +11,7 @@ pub fn extension() -> extension.Extension {
     "Web pages the agent makes, shown beside the chat and kept in a gallery.",
     ["python"],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ServicePlugin(extension.Service(
         service.admission,
         service.handle,

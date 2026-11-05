@@ -5,6 +5,7 @@ import albedo/harness/extension
 import albedo/harness/extensions/lcm/extension as lcm
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/tools
+import albedo/harness/extensions/lcm/transfer
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -12,6 +13,7 @@ pub fn extension() -> extension.Extension {
     "Read stored LCM folds and their transcript sources",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ToolPlugin(
         "Stored LCM folds can remain after a compaction strategy changes; summaries may omit details, so check their sources. await lcm.list(limit=20, offset=0) pages every fold in this session with when its rows were written. await lcm.grep(pattern, limit=10, offset=0, summary_id=None) finds a case-insensitive literal term in the transcript and the summaries, naming each source match's covering node; the cell that runs it is not counted. await lcm.describe(id) returns one node, its source range and children. await lcm.expand(id, offset=0, limit=4000) reads the rows a node covers as text, each starting with a `[source #N]` header; offset and limit count characters (limit at most 8000) and next_offset continues the page. Node ids come from lcm.list or lcm.grep; a transcript row seq is not a node id.",
         [],

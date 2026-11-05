@@ -41,7 +41,246 @@ tags:
 - name: discord
 - name: proxy
 - name: terminals
+- name: transfers
 paths:
+  /transfers/{transfer_id}/export:
+    post:
+      operationId: exportTransfer
+      summary: Export a session and its same-workspace descendants for a move
+      tags: [transfers]
+      description: One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [session_id]
+              properties:
+                session_id:
+                  type: string
+      responses:
+        '200':
+          description: The manifest the target is given.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferManifest'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    get:
+      operationId: getTransferExport
+      summary: Read an export's manifest
+      tags: [transfers]
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '200':
+          description: The manifest the target is given.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferManifest'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+  /transfers/{transfer_id}/export/segments/{index}:
+    get:
+      operationId: getTransferSegment
+      summary: Read one chunk of an exported segment
+      tags: [transfers]
+      description: At most 512 KiB from offset; an empty body past the end.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Raw segment bytes.
+          content:
+            application/octet-stream:
+              schema:
+                {type: string, format: binary}
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+  /transfers/{transfer_id}/import:
+    put:
+      operationId: stageTransfer
+      summary: Stage a source's manifest, inactive
+      tags: [transfers]
+      description: Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest answers the status.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferManifest'
+      responses:
+        '200':
+          description: The staged transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '507':
+          $ref: '#/components/responses/Problem507'
+    get:
+      operationId: getTransferImport
+      summary: Read a staged transfer's progress
+      tags: [transfers]
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '200':
+          description: The staged transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+  /transfers/{transfer_id}/import/segments/{index}:
+    put:
+      operationId: putTransferSegment
+      summary: Write one chunk of a staged segment
+      tags: [transfers]
+      description: Offsets resume where the segment's bytes end; a repeat of bytes already there is accepted, different bytes are not.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: The staged transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+  /transfers/{transfer_id}/import/ready:
+    post:
+      operationId: readyTransfer
+      summary: Verify every staged segment; the import stays inactive
+      tags: [transfers]
+      description: A segment that fails its digest or framing is dropped and named, to be sent again.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      responses:
+        '200':
+          description: The staged transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
   /terminals/{terminal_id}:
     get:
       operationId: attachTerminal
@@ -5933,6 +6172,18 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Unknown transfer owner, table or version
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem507:
+      description: Not enough free space or staging room
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem409:
       description: Conflicting intent, busy state or stale catalog
       content:
@@ -5985,6 +6236,44 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    TransferManifest:
+      type: object
+      required: [protocol, id, origin, root, workspace, sessions, watermark, segments]
+      properties:
+        protocol: {type: integer}
+        id: {type: string}
+        origin: {type: string, description: The source home's identity.}
+        root: {type: string}
+        workspace: {type: string}
+        sessions:
+          type: array
+          items: {type: string}
+        watermark: {type: integer, description: The highest transcript position exported.}
+        segments:
+          type: array
+          items:
+            type: object
+            required: [kind, owner, name, version, columns, rows, bytes, digest]
+            properties:
+              kind: {type: string, enum: [rows, file]}
+              owner: {type: string}
+              name: {type: string}
+              version: {type: integer}
+              columns:
+                type: array
+                items: {type: string}
+              rows: {type: integer}
+              bytes: {type: integer}
+              digest: {type: string, description: SHA-256, lowercase hex.}
+    TransferStatus:
+      type: object
+      required: [state, bytes, received]
+      properties:
+        state: {type: string, enum: [staging, ready]}
+        bytes: {type: integer}
+        received:
+          type: array
+          items: {type: integer}
     TerminalClose:
       type: object
       required:

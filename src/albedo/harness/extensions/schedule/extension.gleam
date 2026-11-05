@@ -13,6 +13,7 @@ import gleam/result
 import gleam/string
 
 import albedo/harness/extensions/schedule/service
+import albedo/harness/extensions/schedule/transfer
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -20,6 +21,7 @@ pub fn extension() -> extension.Extension {
     "Durable session prompts, recurring reminders, and idle heartbeats.",
     ["python"],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ClientPlugin([
         client_api.Command(
           "/schedule",

@@ -9,6 +9,7 @@ import albedo/daemon/note
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extension
+import albedo/harness/extensions/notes/transfer
 import albedo/harness/settings
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -72,6 +73,7 @@ pub fn extension() -> extension.Extension {
     "Notes the model writes for itself at every compaction",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.NotesPlugin(
         compaction.Notes(

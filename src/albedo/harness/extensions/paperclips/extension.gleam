@@ -14,6 +14,7 @@ import gleam/json
 import gleam/option.{Some}
 
 import albedo/harness/extensions/paperclips/service
+import albedo/harness/extensions/paperclips/transfer
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
@@ -21,6 +22,7 @@ pub fn extension() -> harness_extension.Extension {
     "A vent channel: the model records friction, the user reviews it in /paperclips.",
     ["python"],
     [
+      harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.CommandPlugin([
         command.resource(
           "/paperclips",

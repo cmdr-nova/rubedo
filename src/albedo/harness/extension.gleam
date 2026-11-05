@@ -21,6 +21,7 @@ import albedo/harness/settings/declared as declared_settings
 import albedo/harness/web_search
 import albedo/openai_api/types
 import albedo/startup
+import albedo/transfer
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process
@@ -422,6 +423,8 @@ pub type Plugin {
   /// installed extension's runs, enabled or not: its rows still belong to the
   /// session.
   CleanPlugin(clean: Cleaner)
+  /// Versioned durable-state declarations, including disabled extensions.
+  TransferPlugin(adapter: transfer.Adapter)
   /// A web search this extension answers with its own sign-in.
   SearchPlugin(provider: web_search.Provider)
   /// The settings this extension reads from its own section of
@@ -802,6 +805,16 @@ pub fn migrate(
   |> list.try_map(fn(migration) {
     migration.1(ledger, backup)
     |> result.map(fn(count) { #(migration.0, count) })
+  })
+}
+
+/// Every installed owner's transfer declarations, regardless of selection.
+pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      TransferPlugin(adapter) -> Ok(adapter)
+      _ -> Error(Nil)
+    }
   })
 }
 

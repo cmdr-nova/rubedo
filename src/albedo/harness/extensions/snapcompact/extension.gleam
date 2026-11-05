@@ -12,6 +12,7 @@ import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/extensions/rolling/extension as rolling
 import albedo/harness/extensions/snapcompact/transcript
+import albedo/harness/extensions/snapcompact/transfer
 import albedo/harness/settings
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -278,6 +279,7 @@ pub fn memory() -> extension.Extension {
     "Read the snapcompact archive and the transcript rows it covers",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ToolPlugin(
         "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
         [],

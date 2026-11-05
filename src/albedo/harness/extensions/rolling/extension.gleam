@@ -5,6 +5,7 @@ import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extension
 import albedo/harness/extensions/rolling/migrations/observation
+import albedo/harness/extensions/rolling/transfer
 import albedo/harness/settings
 import albedo/harness/tool
 import albedo/openai_api/types
@@ -119,6 +120,7 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
     "Incremental summary, recent-user recap, and verbatim conversation tail",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.CompactionPlugin(strategy),
       extension.MigrationPlugin(extension.SchemaMigration(observation.apply)),
       extension.CleanPlugin(fn(db, session) {

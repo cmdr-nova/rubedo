@@ -16,6 +16,7 @@ import albedo/daemon/http_sessions
 import albedo/daemon/http_shell_commands
 import albedo/daemon/http_terminals
 import albedo/daemon/http_transcript
+import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
 import albedo/daemon/listener
 import albedo/daemon/quota
@@ -418,6 +419,8 @@ fn routed(
 ) -> response.Response(mist.ResponseData) {
   let limit = case req.method, request.path_segments(req) {
     Put, ["sessions", _, "inputs", _] -> http_api.input_body_limit
+    Put, ["transfers", _, "import"] -> http_transfers.manifest_limit
+    Put, ["transfers", _, "import", "segments", _] -> http_transfers.chunk_limit
     _, _ -> http_api.ordinary_body_limit
   }
   admitted(
@@ -668,6 +671,19 @@ fn daemon_route(
     Get, ["events"] -> http_events.attach(config, registry, live)
     Get, ["terminals", id] -> http_terminals.attach(registry, id, req, live)
     Delete, ["terminals", id] -> http_terminals.delete(id, req)
+    Post, ["transfers", id, "export"] ->
+      http_transfers.export(config, registry, id, req)
+    Get, ["transfers", id, "export"] -> http_transfers.exported(registry, id)
+    Get, ["transfers", id, "export", "segments", index] ->
+      http_transfers.export_chunk(config, registry, id, index, req)
+    Put, ["transfers", id, "import"] ->
+      http_transfers.stage(config, registry, id, req)
+    Get, ["transfers", id, "import"] ->
+      http_transfers.staged(config, registry, id)
+    Put, ["transfers", id, "import", "segments", index] ->
+      http_transfers.receive(config, registry, id, index, req)
+    Post, ["transfers", id, "import", "ready"] ->
+      http_transfers.ready(config, registry, id, req)
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)

@@ -11,6 +11,7 @@ import albedo/harness/extension
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence.{type Presence, Gone}
 import albedo/harness/extensions/links/service
+import albedo/harness/extensions/links/transfer
 import albedo/harness/links
 import gleam/json
 import gleam/list
@@ -23,6 +24,7 @@ pub fn extension() -> extension.Extension {
     "Workspaces linked into one project share memory and work items.",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.CommandPlugin([
         command.resource(
           "/link",

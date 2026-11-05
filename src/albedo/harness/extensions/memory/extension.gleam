@@ -4,12 +4,16 @@
 //// `memory` object reaches them through the route below wherever it runs.
 //// A workspace writes only its own memory and reads its whole link group.
 
+import albedo/clock
 import albedo/harness/extension
 import albedo/harness/host
 import albedo/harness/links
 import albedo/harness/rpc
+import albedo/transfer
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/result
 
 pub fn extension() -> extension.Extension {
@@ -18,6 +22,7 @@ pub fn extension() -> extension.Extension {
     "Durable project memory and dated journal entries.",
     ["python"],
     [
+      extension.TransferPlugin(transfer_adapter()),
       extension.ToolPlugin(
         "Project memory lives under ~/.albedo/memories/<workspace>/memory.md. "
           <> "The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() "
@@ -130,3 +135,42 @@ fn journal(
 
 @external(erlang, "albedo_memory", "documents")
 fn documents(group: List(String)) -> #(List(#(String, String, String)), Bool)
+
+/// A source workspace label and its relative UTF-8 memory and journal files.
+pub type Snapshot {
+  Snapshot(workspace: String, files: List(#(String, String)))
+}
+
+/// Reads this workspace's memory only, without checking its working directory.
+@external(erlang, "albedo_memory", "export_snapshot")
+pub fn export_snapshot(workspace: String) -> Result(Snapshot, String)
+
+/// Imports once per origin, transfer, source workspace and target file.
+pub fn import_snapshot(
+  target: String,
+  origin: String,
+  transfer_id: String,
+  snapshot: Snapshot,
+) -> Result(Nil, String) {
+  import_files(target, origin, transfer_id, snapshot, clock.system_seconds())
+}
+
+@external(erlang, "albedo_memory", "import_snapshot")
+fn import_files(
+  target: String,
+  origin: String,
+  transfer_id: String,
+  snapshot: Snapshot,
+  seconds: Int,
+) -> Result(Nil, String)
+
+/// The moved workspace's memory files, named `memory/<relative path>`.
+fn transfer_adapter() -> transfer.Adapter {
+  let files = fn(scope: transfer.Scope) {
+    use snapshot <- result.map(export_snapshot(scope.workspace))
+    list.map(snapshot.files, fn(file) {
+      transfer.Contents("memory/" <> file.0, bit_array.from_string(file.1))
+    })
+  }
+  transfer.Adapter(..transfer.declare("memory", [], []), files: files)
+}

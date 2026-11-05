@@ -24,6 +24,7 @@ import albedo/daemon/session_provider
 import albedo/daemon/session_submission
 import albedo/daemon/state_expiry
 import albedo/daemon/store
+import albedo/daemon/transfers
 import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/credentials
@@ -512,6 +513,7 @@ pub fn prepare_storage(
     0 -> store.initialise(ledger, initialise)
     _ -> initialise()
   })
+  use _ <- result.try(transfers.initialise(ledger, config.home))
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"

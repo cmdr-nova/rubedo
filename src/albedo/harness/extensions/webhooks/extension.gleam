@@ -3,6 +3,7 @@ import albedo/harness/extensions/webhooks/command
 import albedo/harness/extensions/webhooks/ledger
 import albedo/harness/extensions/webhooks/rpc
 import albedo/harness/extensions/webhooks/service
+import albedo/harness/extensions/webhooks/transfer
 import albedo/harness/host
 
 pub fn extension() -> extension.Extension {
@@ -11,6 +12,7 @@ pub fn extension() -> extension.Extension {
     "Signed webhooks delivered to a specific persistent session.",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ServicePlugin(extension.Service(
         service.admission,
         service.handle,

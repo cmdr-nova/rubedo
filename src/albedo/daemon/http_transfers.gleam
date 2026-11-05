@@ -1,0 +1,237 @@
+//// Transfer routes: a source exports, a target stages and verifies. Both
+//// answer under the daemon token; no route here activates anything.
+
+import albedo/daemon/http_api
+import albedo/daemon/registry
+import albedo/daemon/transfer as core_transfer
+import albedo/daemon/transfers
+import albedo/harness/extension
+import albedo/harness/runtime
+import albedo/transfer
+import gleam/bit_array
+import gleam/bytes_tree
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/http/request
+import gleam/http/response
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/result
+import mist
+
+/// The largest manifest a target takes.
+pub const manifest_limit = 4_194_304
+
+/// The largest segment chunk a target takes.
+pub const chunk_limit = transfer.chunk_bytes
+
+fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
+  [core_transfer.adapter(), ..extension.transfers(runtime.installed(host))]
+}
+
+fn failure(refusal: transfers.Refusal) -> http_api.Failure {
+  let status = case refusal.code {
+    "transfer_not_found" | "session_not_found" | "segment_not_found" -> 404
+    "transfer_conflict"
+    | "session_busy"
+    | "session_exists"
+    | "transfer_state"
+    | "segment_incomplete"
+    | "segment_conflict"
+    | "segment_invalid" -> 409
+    "transfer_version" | "transfer_unsupported" -> 422
+    "transfer_space" | "transfer_quota" -> 507
+    "invalid_request" | "invalid_manifest" -> 400
+    _ -> 500
+  }
+  http_api.Failure(status, refusal.code, refusal.detail)
+}
+
+fn answer(
+  outcome: Result(response.Response(mist.ResponseData), http_api.Failure),
+) -> response.Response(mist.ResponseData) {
+  case outcome {
+    Ok(reply) -> reply
+    Error(failure) -> http_api.fail(failure)
+  }
+}
+
+fn host(
+  registry: Subject(registry.Message),
+) -> Result(runtime.Runtime, http_api.Failure) {
+  registry.host(registry) |> result.map_error(http_api.failure)
+}
+
+/// `POST /transfers/{id}/export` with `{"session_id": ...}`.
+pub fn export(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use session <- result.try(http_api.body(
+      req,
+      ["session_id"],
+      decode.field("session_id", decode.string, decode.success),
+    ))
+    use host <- result.try(host(registry))
+    use manifest <- result.try(
+      transfers.export(
+        runtime.ledger(host),
+        config.home,
+        adapters(host),
+        id,
+        session,
+      )
+      |> result.map_error(failure),
+    )
+    Ok(http_api.raw(200, transfers.encode_manifest(manifest)))
+  })
+}
+
+/// `GET /transfers/{id}/export`: the manifest, as the target must be given it.
+pub fn exported(
+  registry: Subject(registry.Message),
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use host <- result.try(host(registry))
+    transfers.exported(runtime.ledger(host), id)
+    |> result.map(http_api.raw(200, _))
+    |> result.map_error(failure)
+  })
+}
+
+/// `GET /transfers/{id}/export/segments/{index}?offset=`: raw segment bytes.
+pub fn export_chunk(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  index: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use #(index, offset) <- result.try(position(index, req))
+    use host <- result.try(host(registry))
+    use bytes <- result.try(
+      transfers.export_chunk(
+        runtime.ledger(host),
+        config.home,
+        id,
+        index,
+        offset,
+      )
+      |> result.map_error(failure),
+    )
+    Ok(
+      response.new(200)
+      |> response.set_header("content-type", "application/octet-stream")
+      |> response.set_header("cache-control", "no-store")
+      |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(bytes))),
+    )
+  })
+}
+
+/// `PUT /transfers/{id}/import` with the source's manifest as the body.
+pub fn stage(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use _ <- result.try(http_api.json_body(req))
+    use text <- result.try(
+      bit_array.to_string(req.body)
+      |> result.replace_error(http_api.invalid("manifest is not UTF-8")),
+    )
+    use host <- result.try(host(registry))
+    transfers.stage(runtime.ledger(host), config.home, adapters(host), id, text)
+    |> result.map(status)
+    |> result.map_error(failure)
+  })
+}
+
+/// `GET /transfers/{id}/import`: what has arrived, to resume from.
+pub fn staged(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use host <- result.try(host(registry))
+    transfers.status(runtime.ledger(host), config.home, id)
+    |> result.map(status)
+    |> result.map_error(failure)
+  })
+}
+
+/// `PUT /transfers/{id}/import/segments/{index}?offset=` with raw bytes.
+pub fn receive(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  index: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use #(index, offset) <- result.try(position(index, req))
+    use host <- result.try(host(registry))
+    transfers.receive(
+      runtime.ledger(host),
+      config.home,
+      id,
+      index,
+      offset,
+      req.body,
+    )
+    |> result.map(status)
+    |> result.map_error(failure)
+  })
+}
+
+/// `POST /transfers/{id}/import/ready`: verify everything; still inactive.
+pub fn ready(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use _ <- result.try(http_api.empty_body(req))
+    use host <- result.try(host(registry))
+    transfers.ready(runtime.ledger(host), config.home, id)
+    |> result.map(status)
+    |> result.map_error(failure)
+  })
+}
+
+fn position(
+  index: String,
+  req: request.Request(BitArray),
+) -> Result(#(Int, Int), http_api.Failure) {
+  use parameters <- result.try(http_api.parameters(req, ["offset"]))
+  use offset <- result.try(case list.key_find(parameters, "offset") {
+    Error(_) -> Ok(0)
+    Ok(text) ->
+      int.parse(text)
+      |> result.replace_error(http_api.invalid("offset must be an integer"))
+  })
+  case int.parse(index) {
+    Ok(index) if index >= 0 && offset >= 0 -> Ok(#(index, offset))
+    _ -> Error(http_api.invalid("segment and offset must be non-negative"))
+  }
+}
+
+fn status(status: transfers.Status) -> response.Response(mist.ResponseData) {
+  http_api.reply(
+    200,
+    json.object([
+      #("state", json.string(status.state)),
+      #("bytes", json.int(status.bytes)),
+      #("received", json.array(status.received, json.int)),
+    ]),
+  )
+}

@@ -12,6 +12,7 @@ import albedo/harness/extensions/python/migrations/cell_images
 import albedo/harness/extensions/python/migrations/kernel_links
 import albedo/harness/extensions/python/place
 import albedo/harness/extensions/python/rpc as cells
+import albedo/harness/extensions/python/transfer
 import albedo/harness/host
 import albedo/openai_api/types
 import gleam/dict
@@ -179,6 +180,7 @@ pub fn extension() -> extension.Extension {
     "A persistent Python namespace with saved cell recovery.",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.MigrationPlugin(extension.DataMigration(
         "cell_images",
         cell_images.run,
