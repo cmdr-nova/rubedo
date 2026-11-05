@@ -9,14 +9,15 @@ import { compileModule } from 'svelte/compiler';
 
 const moduleURL = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export let page, fields, reads, shells = new Map(), shellReads = [];
-  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; shells = new Map(); shellReads = []; }
+  export let page, fields, reads, shells = new Map(), shellReads = [], continues = [], nextId = 0;
+  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; shells = new Map(); shellReads = []; continues = []; nextId = 0; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
   export async function readHistory() { return page; }
   export async function readEntryContent(url) { reads.push(url); return fields[url]; }
   export async function readRequests() { return { items: [], next: null }; }
+  export async function sendContinue(session, id) { continues.push({ session, id }); }
   export function sendMessage() { throw new Error('unexpected send'); }
-  export function uuidv7() { throw new Error('unexpected input'); }
+  export function uuidv7() { return 'input-' + (++nextId); }
 `);
 const api = await import(apiURL);
 const streamURL = moduleURL(`
@@ -200,4 +201,15 @@ test('reset restores delivery over older canonical metadata and legacy rows stay
       assert.equal(transcript.blocks.filter((b) => b.kind === 'shell').length, 1);
     }
   } finally { transcript.detach(); }
+});
+
+test('sending a lone dot submits a continue input without adding a user bubble or restoring on cancel', async () => {
+  api.reset([]);
+  const transcript = new Transcript('session');
+  transcript.entries = conversation();
+  await transcript.send('.');
+  assert.deepEqual(api.continues, [{ session: 'session', id: 'input-1' }]);
+  assert.deepEqual(transcript.blocks.map((b) => b.kind), ['user', 'assistant', 'end']);
+  assert.deepEqual(transcript.take(['input-1']), []);
+  assert.equal(transcript.pending.length, 0);
 });

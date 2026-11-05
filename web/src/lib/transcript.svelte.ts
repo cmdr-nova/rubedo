@@ -1,4 +1,4 @@
-import { getShellCommand, readEntryContent, readHistory, readRequests, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
+import { getShellCommand, readEntryContent, readHistory, readRequests, sendContinue, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -93,6 +93,7 @@ interface Pending {
   text: string;
   images: Attached[];
   at: number;
+  continuation?: boolean;
   /** The daemon has it, waiting for the loop to take it into the conversation. */
   accepted?: boolean;
   error?: string;
@@ -494,7 +495,8 @@ export class Transcript {
   }
 
   async send(text: string, images: Attached[] = []) {
-    const send = { id: uuidv7(), text, images, at: Date.now() };
+    const continuation = text.trim() === '.' && !images.length;
+    const send: Pending = { id: uuidv7(), text: continuation ? '.' : text, images, at: Date.now(), continuation };
     this.pending = [...this.pending, send];
     await this.#deliver(send);
   }
@@ -512,7 +514,7 @@ export class Transcript {
 
   /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
   take(ids: string[]): { text: string; images: Attached[] }[] {
-    const taken = this.pending.filter((send) => ids.includes(send.id));
+    const taken = this.pending.filter((send) => ids.includes(send.id) && !send.continuation);
     this.pending = this.pending.filter((send) => !ids.includes(send.id));
     return taken;
   }
@@ -545,7 +547,8 @@ export class Transcript {
 
   async #deliver(send: Pending) {
     try {
-      await sendMessage(this.sessionId, send.id, send.text, send.images.map(({ mime_type, data }) => ({ mime_type, data })));
+      if (send.continuation) await sendContinue(this.sessionId, send.id);
+      else await sendMessage(this.sessionId, send.id, send.text, send.images.map(({ mime_type, data }) => ({ mime_type, data })));
       this.pending = this.pending.map((candidate) => (candidate.id === send.id ? { ...candidate, accepted: true } : candidate));
     } catch (error) {
       const message = String((error as Error).message ?? error);
@@ -650,7 +653,7 @@ export class Transcript {
     }
     // Text still live has not committed yet: signing off now would put the
     // sign-off above the answer, timed without it.
-    if (!this.running && !this.pending.length && !this.live.some((item) => item.text.trim())) signOff();
+    if (!this.running && !this.live.some((item) => item.text.trim())) signOff();
     for (const item of this.live) {
       if (!item.text.trim()) continue;
       if (item.kind === 'thinking') blocks.push({ kind: 'thinking', key: `live:${item.id}`, text: item.text, ms: null });
@@ -664,6 +667,7 @@ export class Transcript {
     const durableShells = new Set(blocks.flatMap((block) => block.kind === 'shell' ? [block.command.id] : []));
     for (const command of this.shellCommands) if (!durableShells.has(command.id)) blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
     for (const send of this.pending) {
+      if (send.continuation && !send.error) continue;
       const images = send.images.map((image) => ({ src: image.preview }));
       blocks.push({ kind: 'user', key: `pending:${send.id}`, text: send.text, images, from: null, gap: null, at: send.at, state: send.error ? 'failed' : send.accepted ? 'sent' : 'sending', error: send.error });
     }

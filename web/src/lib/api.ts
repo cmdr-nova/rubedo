@@ -655,6 +655,10 @@ export function sendMessage(sessionId: string, inputId: string, text: string, im
   return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body });
 }
 
+export function sendContinue(sessionId: string, inputId: string): Promise<unknown> {
+  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body: { kind: 'continue' } });
+}
+
 export type SkillLoad = components['schemas']['SkillLoad'];
 export type SkillLoadSummary = components['schemas']['SkillLoadSummary'];
 
