@@ -34,7 +34,7 @@ If the Linux zygote path is explicitly enabled on macOS, its children retain
 
 ## frame vocabulary
 
-The daemon sends `execute`, `reply`, `interrupt`, `shutdown`, `snapshot`, `restore`, `job_stop`, `job_list` and `job_read`. The kernel sends `ready`, `startup_error`, `call`, `done`, `job_start`, `job`, `trace`, `cleanup`, `cells` and `jobs`; job stop and job view replies repeat the request type. The remote plugin also sends `invoke`, `introspect` and `release`, and consumes `invoked`, `introspected` and `mirror`. Beside the sequenced frames, the owner writes `{"ping": n}` and the link's reader thread answers `{"pong": n}`, like `{"ack": n}` a control message of the connection, never persisted or replayed ([wedges](#wedges)).
+The daemon sends `execute`, `reply`, `interrupt`, `shutdown`, `snapshot`, `restore`, `job_stop`, `job_list`, `job_read` and `cell_claim`. The kernel sends `ready`, `startup_error`, `call`, `done`, `job_start`, `job`, `trace`, `cleanup`, `cells` and `jobs`; job stop, job view and cell claim replies repeat the request type. The remote plugin also sends `invoke`, `introspect` and `release`, and consumes `invoked`, `introspected` and `mirror`. Beside the sequenced frames, the owner writes `{"ping": n}` and the link's reader thread answers `{"pong": n}`, like `{"ack": n}` a control message of the connection, never persisted or replayed ([wedges](#wedges)).
 
 `test/harness/kernel_frames_test.py` compares these names with the protocol TypedDicts and source literals without booting a kernel. Its explicit baseline records the missing TypedDicts for the cells and jobs observations. It checks names, not payload fields or delivery behavior; dynamically selected names need an extractor update.
 
@@ -794,6 +794,20 @@ Kernels stay resident while their session uses them. A resting session releases 
   `kernel.Detached`, which leaves the journaled cell `started` (the model is
   told to check `cells.info`). a `done` that arrives for a cell nobody waits
   for any more is journaled through the `cells.finish` host route.
+- a call the daemon crashed under: the next turn answers it first
+  (`runtime.recover`). a result already journaled is used as is; otherwise
+  the session's reattached kernel is asked with `cell_claim`, which its link's
+  reader thread answers: a cell that ended (its `done` may still be on the
+  way, resent after the hello) answers with that result, journaled here too,
+  and one still running is backgrounded as at the 60 s mark, so the call reads
+  `backgrounded` and the kernel wakes the session when it ends. only a kernel
+  that is linked and on the daemon's bundle is asked, and all of a recovery's
+  claims share one 1 s deadline (`open_claims`), since the turn's opening
+  waits on them: a kernel whose GIL native code holds
+  answers late, and that late answer still backgrounds the cell, or the
+  result it carries is journaled by the port owner. no answer in time, or a cell the kernel does not know, leaves the stand-in "interrupted; outcome
+  unknown" with the cell id. so the call's result depends on whether the cell
+  had ended when the turn opened, not on which frame reached the daemon first.
 - the kernel stops answering while attached: see [wedges](#wedges). the
   owner says why (asleep or computing in native code, stopped), tells a
   waiting model, and holds the cell to its deadline itself, since the

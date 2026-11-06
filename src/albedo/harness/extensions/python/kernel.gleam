@@ -9,6 +9,7 @@ import albedo/harness/settings
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/text_scalars
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -238,6 +239,42 @@ fn run(
     }
   }
 }
+
+/// What the kernel holds for a cell whose call a daemon restart cut off: its
+/// result, or a backgrounded one when it still runs (the kernel wakes the
+/// session when it ends). None when it knows no such cell, does not answer
+/// before the `open_claims` deadline, or is out of reach or on another
+/// bundle, which would end its link on a frame it does not know.
+pub fn claim(kernel: Kernel, id: String) -> Option(Outcome) {
+  let current = case stale(kernel) {
+    Some(Bundle) | Some(Protocol) -> False
+    _ -> True
+  }
+  let linked = case observation(kernel) {
+    Ok(observed) -> observed.linked
+    Error(_) -> False
+  }
+  let done =
+    decode.optional_field(
+      "done",
+      None,
+      decode.map(outcome_decoder(), Some),
+      decode.success,
+    )
+  use <- bool.guard(!current || !linked, None)
+  case claim_native(kernel, id) {
+    Ok(reply) -> json.parse(reply, done) |> result.unwrap(None)
+    Error(_) -> None
+  }
+}
+
+/// Starts the deadline every `claim` until the next call shares: at most a
+/// second, so a recovery of many calls still waits that long once.
+@external(erlang, "albedo_python", "open_claims")
+pub fn open_claims(kernel: Kernel) -> Nil
+
+@external(erlang, "albedo_python", "cell_claim")
+fn claim_native(kernel: Kernel, id: String) -> Result(String, String)
 
 @external(erlang, "albedo_python", "execute")
 fn execute_native(

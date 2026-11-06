@@ -28,11 +28,12 @@
 -module(albedo_python).
 -export([start/1, execute/5, interrupt/1, stop/1, detach/1, events/1, alive/1, os_pid/1, job_count/1, stop_job/2, local_paths/0, paths/0, fallback_paths/0, grace/0, rebind/2, clean_environment/0]).
 -export([stale/1, mark_stale/2]).
--export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4]).
+-export([observation/1, stop_recorded/2, stop_jobs/1, job_list/1, job_read/4, open_claims/1, cell_claim/2]).
 -export([watch/2, unwatch/1]).
 -export([loop/1, relay_loop/3]). %% hibernate continuations
 -export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1, discover/2]).
 -export([classify/4, cpu_ms/1]). %% pure, for test/harness/kernel_wedge_test.gleam
+-export([claim_wait/2, late_claim/1]). %% pure, for test/harness/cell_claim_test.gleam
 
 
 
@@ -57,6 +58,9 @@
 -define(REMOTE_HELPER_WAIT, 15000). %% a helper run over ssh
 -define(REMOTE_STOP_TIMEOUT, 15000). %% give up waiting for remote job stop confirmation
 -define(ASK_TIMEOUT, 10000).     %% give up waiting for the kernel to answer a job list or read
+%% A cell claim holds the opening of a turn, so a kernel too slow to answer
+%% (native code holding its GIL) leaves the call to the stand-in instead.
+-define(CLAIM_TIMEOUT, 1000).
 -define(REATTACH_MAX_MS, 2000).
 -define(REATTACH_TRIES, 40).     %% consecutive failed attaches before giving up
 -define(REMOTE_REATTACH_MAX_MS, 30000).
@@ -795,9 +799,28 @@ job_list(Pid) -> ask(Pid, <<"job_list">>, #{}).
 job_read(Pid, Id, Offset, Limit) ->
     Fields = #{job => Id, limit => Limit},
     ask(Pid, <<"job_read">>, case Offset of none -> Fields; {some, At} -> Fields#{offset => At} end).
+%% A cell whose call a restart lost: the kernel's done frame for it, after
+%% backgrounding it if it still runs, as the kernel's own JSON reply. Claims
+%% share the deadline the last `open_claims` set, so one recovery waits at
+%% most CLAIM_TIMEOUT however many calls it answers.
+open_claims(Pid) -> call(Pid, open_claims).
+cell_claim(Pid, Id) -> ask(Pid, <<"cell_claim">>, #{cell => Id}, claims).
 
-ask(Pid, Kind, Fields) ->
-    case call(Pid, {ask, Kind, Fields}) of
+%% How long a claim asked at Now may wait: what is left before ClaimsBy.
+claim_wait(ClaimsBy, Now) when ClaimsBy > Now -> {ok, ClaimsBy - Now};
+claim_wait(_, _) -> expired.
+
+%% The result a claim answered too late carries, when the cell had ended: a
+%% backgrounded one is journaled by the kernel's own cells.finish later.
+late_claim(#{<<"type">> := <<"cell_claim">>, <<"done">> := #{<<"id">> := Id, <<"status">> := Status} = Done})
+        when Status =/= <<"backgrounded">> ->
+    {finish, Id, Done};
+late_claim(_) -> none.
+
+ask(Pid, Kind, Fields) -> ask(Pid, Kind, Fields, ?ASK_TIMEOUT).
+
+ask(Pid, Kind, Fields, Timeout) ->
+    case call(Pid, {ask, Kind, Fields, Timeout}) of
         {ok, Reply} when is_binary(Reply) -> {ok, Reply};
         {error, Reason} when is_binary(Reason) -> {error, Reason};
         {error, Reason} -> {error, detail(Reason)};
@@ -961,13 +984,22 @@ loop(S0) ->
                     From ! {Ref, Reply},
                     loop(S)
             end;
-        {call, From, Ref, {ask, _, _}} when Port =:= none ->
+        {call, From, Ref, {ask, _, _, _}} when Port =:= none ->
             From ! {Ref, {error, <<"kernel is unreachable">>}},
             loop(S);
-        {call, From, Ref, {ask, Kind, Fields}} ->
+        {call, From, Ref, open_claims} ->
+            From ! {Ref, nil},
+            loop(S#{claims_by => erlang:monotonic_time(millisecond) + ?CLAIM_TIMEOUT});
+        {call, From, Ref, {ask, Kind, Fields, claims}} ->
+            case claim_wait(maps:get(claims_by, S, 0), erlang:monotonic_time(millisecond)) of
+                {ok, Left} -> self() ! {call, From, Ref, {ask, Kind, Fields, Left}};
+                expired -> From ! {Ref, {error, <<"the recovery's claim deadline passed">>}}
+            end,
+            loop(S);
+        {call, From, Ref, {ask, Kind, Fields, Timeout}} ->
             %% The caller is not monitored: a dead caller only costs a reply nobody reads.
             Rid = <<"ask-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
-            Timer = albedo_clock:send_after(?ASK_TIMEOUT, self(), {ask_timeout, Rid}),
+            Timer = albedo_clock:send_after(Timeout, self(), {ask_timeout, Rid}),
             S1 = send(Fields#{type => Kind, id => Rid}, S),
             loop(S1#{asking => (maps:get(asking, S1, #{}))#{Rid => {From, Ref, Timer}}});
         {call, From, Ref, {rebind, Host}} when is_function(Host, 2) ->
@@ -1060,7 +1092,7 @@ loop(S0) ->
             case maps:take(Rid, maps:get(asking, S, #{})) of
                 error -> loop(S);
                 {{From, Ref, _}, Rest} ->
-                    From ! {Ref, {error, <<"the kernel did not answer within 10s">>}},
+                    From ! {Ref, {error, <<"the kernel did not answer in time">>}},
                     loop(S#{asking => Rest})
             end;
         {stop_timeout, Id, Ref} ->
@@ -1373,9 +1405,18 @@ handle_frame(#{<<"type">> := <<"job_stop">>, <<"id">> := Id} = Message, S) ->
             S#{stopping => Rest}
     end;
 handle_frame(#{<<"type">> := Kind, <<"id">> := Rid} = Message, S)
-        when Kind =:= <<"job_list">>; Kind =:= <<"job_read">> ->
+        when Kind =:= <<"job_list">>; Kind =:= <<"job_read">>; Kind =:= <<"cell_claim">> ->
     case maps:take(Rid, maps:get(asking, S, #{})) of
-        error -> S;   %% answered after its deadline
+        %% Answered after its deadline. The turn took the stand-in, so a
+        %% result the claim carries goes to the journal, as an unclaimed done would.
+        error ->
+            case late_claim(Message) of
+                {finish, Id, Done} ->
+                    Host = maps:get(host, S),
+                    spawn(fun() -> host_call(Host, <<"cells.finish">>, #{<<"id">> => Id, <<"outcome">> => Done}) end);
+                none -> ok
+            end,
+            S;
         {{From, Ref, Timer}, Rest} ->
             erlang:cancel_timer(Timer),
             Reply = maps:without([<<"type">>, <<"id">>], Message),

@@ -23,6 +23,7 @@ from albedo_protocol import (
     Release as Release,
     State as State,
     JobStop as JobStop,
+    CellClaim as CellClaim,
     Incoming as Incoming,
     SavedCell as SavedCell,
 )

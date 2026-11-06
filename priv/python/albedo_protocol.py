@@ -101,6 +101,14 @@ class JobRead(TypedDict):
     limit: int
 
 
+class CellClaim(TypedDict):
+    """Ask for a cell's result after a restart; a running one is backgrounded."""
+
+    type: Literal["cell_claim"]
+    id: str
+    cell: str
+
+
 Incoming = (
     Execute
     | Reply
@@ -113,6 +121,7 @@ Incoming = (
     | JobStop
     | JobList
     | JobRead
+    | CellClaim
 )
 
 
@@ -215,6 +224,15 @@ class JobViewReply(TypedDict):
     error: NotRequired[str]
 
 
+class CellClaimReply(TypedDict):
+    """The answer to a `cell_claim`: the cell's done frame, if it knows one."""
+
+    type: Literal["cell_claim"]
+    id: str
+    ok: bool
+    done: NotRequired[dict[str, object]]
+
+
 RemoteMessage = (
     Ready
     | StartupError
@@ -226,6 +244,7 @@ RemoteMessage = (
     | RemoteCleanup
     | JobStopReply
     | JobViewReply
+    | CellClaimReply
 )
 
 
@@ -278,6 +297,7 @@ def parse_incoming(value: object) -> Incoming:
         "job_stop",
         "job_list",
         "job_read",
+        "cell_claim",
     }:
         raise ValueError(f"{kind}.type: unknown message type")
     if kind not in {"shutdown", "release"}:
@@ -329,6 +349,8 @@ def parse_incoming(value: object) -> Incoming:
         _field(message, "job", str, kind)
         _field(message, "offset", int, kind, optional=True)
         _field(message, "limit", int, kind)
+    elif kind == "cell_claim":
+        _field(message, "cell", str, kind)
     return cast(Incoming, message)
 
 
@@ -410,6 +432,10 @@ def parse_remote(value: object) -> RemoteMessage:
         _field(message, "ok", bool, kind)
         _field(message, "code", str, kind, optional=True)
         _field(message, "error", str, kind, optional=True)
+    elif kind == "cell_claim":
+        _field(message, "id", str, kind)
+        _field(message, "ok", bool, kind)
+        _field(message, "done", dict, kind, optional=True)
     # A remote kernel publishes its cell count and quiescence for a local
     # owner; over a remote connection nothing reads them.
     elif kind not in {"job_start", "job", "trace", "done", "cells"}:

@@ -104,7 +104,7 @@ pub fn recover_pending(
   kernel: runtime.Session,
   images: types.ImageLimits,
 ) -> List(#(types.Input, Bool)) {
-  list.map(calls, runtime.recover(host, kernel, _, images))
+  runtime.recover_all(host, kernel, calls, images)
 }
 
 /// What a kernel adopting the session learns of a transcript it holds.

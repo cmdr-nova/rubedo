@@ -445,6 +445,17 @@ fn reason(error: python.Error, busy: Bool) -> String {
   }
 }
 
+/// A claimed result, journaled as the kernel's own report would be. That
+/// report may land first, which leaves the journal as it is.
+fn claimed(
+  context: extension.Context,
+  id: String,
+  outcome: python.Outcome,
+) -> Result(python.Outcome, python.Error) {
+  let _ = journal.settle(context.store, id, Ok(outcome), [], None)
+  Ok(outcome)
+}
+
 fn recover(context: extension.Context) -> option.Option(extension.Output) {
   // The id invoke saved the cell under: begin_call's session <> "/" <> call_id,
   // or qualified with a nonce when an upstream provider reuses call ids.
@@ -455,7 +466,11 @@ fn recover(context: extension.Context) -> option.Option(extension.Output) {
     Error(_) -> base_id
   }
   let outcome = case cell {
-    Ok(cell) -> cell.outcome
+    Ok(journal.Cell(outcome: Some(outcome), ..)) -> Some(outcome)
+    // A result the kernel has not journaled yet: it may have ended while no
+    // daemon listened, with its done frame still on the way.
+    Ok(_) ->
+      option.map(python.claim(context.kernel, id), claimed(context, id, _))
     Error(_) -> None
   }
   Some(case outcome {

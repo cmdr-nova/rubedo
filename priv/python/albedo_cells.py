@@ -89,6 +89,9 @@ CELL_STARTS: dict[
     str, tuple[int, float]
 ] = {}  # (footprint, monotonic) as each running cell began
 BACKGROUND_RESULTS: dict[str, dict[str, object]] = {}
+# Running cells by id, each with how to claim it after a daemon restart: its
+# done frame, after backgrounding it if it still runs (`claim_reply`).
+CLAIMS: dict[str, Callable[[], dict[str, object]]] = {}
 READ_CELLS: set[str] = set()
 CELL_ANNOUNCER: asyncio.Task[None] | None = None
 interrupt_capture: Capture | None = None
@@ -303,8 +306,23 @@ def receive(frame: object) -> None:
         arrived, answer = WAITING[message["id"]]
         answer.append(message["value"])
         arrived.set()
+    elif message["type"] == "cell_claim":
+        # Here rather than on the loop, which a cell's own code may hold.
+        send(claim_reply(message))
     else:
         _ = LOOP.call_soon_threadsafe(deliver, message)
+
+
+def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
+    """A restarted daemon's question about a cell whose call it lost: its
+    result, or a backgrounded one that wakes the session when it ends."""
+    reply: dict[str, object] = {"type": "cell_claim", "id": message["id"], "ok": True}
+    # The claim first: a cell leaves CLAIMS only once FINISHED has it.
+    claim = CLAIMS.get(message["cell"])
+    done = claim() if claim is not None else FINISHED.get(message["cell"])
+    if done is not None:
+        reply["done"] = done
+    return reply
 
 
 def reader() -> None:
@@ -1974,6 +1992,7 @@ def refresh_work() -> None:
 
 def retain_cell_result(id: str, done: dict[str, object]) -> None:
     FINISHED[id] = done
+    _ = CLAIMS.pop(id, None)
     while len(FINISHED) > FINISHED_LIMIT:
         old, _ = FINISHED.popitem(last=False)
         BACKGROUND_RESULTS.pop(old, None)
@@ -2009,6 +2028,7 @@ def cell_timers(
     threading.Timer,
     Callable[[], None],
 ]:
+    began = time.monotonic()
     detached = threading.Event()
     settled = threading.Event()
     response_lock = threading.Lock()
@@ -2016,11 +2036,26 @@ def cell_timers(
 
     def background() -> None:
         with response_lock:
-            if settled.is_set() or task.done():
+            if settled.is_set() or task.done() or detached.is_set():
                 return
             detached.set()
             send(background_reply(capture))
         LOOP.call_soon_threadsafe(released.set_result, None)
+
+    def claim() -> dict[str, object]:
+        """The cell's done frame for a daemon that lost its call; one still
+        running goes on in the background, as if past BACKGROUND_SECONDS."""
+        ran = time.monotonic() - began
+        with response_lock:
+            if detached.is_set():
+                return background_reply(capture, ran)
+            if settled.is_set() or task.done():
+                return task.result()
+            detached.set()
+        LOOP.call_soon_threadsafe(released.set_result, None)
+        return background_reply(capture, ran)
+
+    CLAIMS[capture.id] = claim
 
     # Threads also fire while synchronous cell code occupies the asyncio loop.
     background_timer = threading.Timer(BACKGROUND_SECONDS, background)
@@ -2114,12 +2149,14 @@ async def serve():
             send(done)
 
 
-def background_reply(capture: Capture) -> dict[str, object]:
+def background_reply(
+    capture: Capture, ran: float = BACKGROUND_SECONDS
+) -> dict[str, object]:
     return {
         "type": "done",
         "id": capture.id,
         "status": "backgrounded",
-        "duration": BACKGROUND_SECONDS,
+        "duration": round(ran, 3),
         "output": capture.preview("ok")
         + capture.spill_note()
         + (

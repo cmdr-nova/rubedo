@@ -1361,7 +1361,24 @@ fn refusal(call: types.ToolCall, message: String) -> types.Input {
   )
 }
 
-pub fn recover(
+/// The answers for the calls a crash cut off, in order. The kernel's claims
+/// share one deadline, which bounds how long the turn's opening waits.
+pub fn recover_all(
+  runtime: Runtime,
+  session: Session,
+  calls: List(types.ToolCall),
+  images: types.ImageLimits,
+) -> List(#(types.Input, Bool)) {
+  case calls {
+    [] -> []
+    _ -> {
+      python.open_claims(session.kernel)
+      list.map(calls, recover(runtime, session, _, images))
+    }
+  }
+}
+
+fn recover(
   runtime: Runtime,
   session: Session,
   call: types.ToolCall,
