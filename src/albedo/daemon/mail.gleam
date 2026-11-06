@@ -105,7 +105,6 @@ CREATE TABLE IF NOT EXISTS mail_remote (
  peer TEXT NOT NULL,
  host TEXT NOT NULL
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS mail_remote_sender ON mail_remote(sender);
 CREATE TABLE IF NOT EXISTS mail_outbox (
  id TEXT PRIMARY KEY,
  recipient TEXT NOT NULL,
@@ -120,7 +119,7 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
  delivered_at INTEGER,
  bounced_at INTEGER,
  last_error TEXT
-);
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS mail_outbox_waiting ON mail_outbox(direction,peer,created_at) WHERE delivered_at IS NULL AND bounced_at IS NULL;
 CREATE INDEX IF NOT EXISTS mail_outbox_sender ON mail_outbox(sender,recipient,created_at);
 CREATE TABLE IF NOT EXISTS mail_peers (
