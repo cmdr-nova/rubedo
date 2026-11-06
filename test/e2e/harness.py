@@ -85,15 +85,28 @@ TEST_VM_FLAGS = "+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none"
 # here, never shared with another run, and shutdown() stops them. Short, for
 # the socket path limit.
 STANDBY_DIR = Path(tempfile.mkdtemp(prefix="albedo-standby-", dir="/tmp"))
-# Credentials a provider reads from the environment. The daemon must not see
-# the developer's, or a catalog reload reaches the live provider.
+# Named provider settings supplement credential suffixes used by the dynamic
+# models catalog. Keep this policy in sync with Go's providerEnvironment.
 PROVIDER_ENVIRONMENT = (
-    "ALIBABA_API_KEY",
-    "DASHSCOPE_API_KEY",
     "ALIBABA_BASE_URL",
-    "GITHUB_TOKEN",
     "COPILOT_GITHUB_WEB",
     "COPILOT_GITHUB_API",
+    "MISTRAL_BASE_URL",
+    "OPENCODE_CONSOLE_SERVER",
+    "OPENCODE_GO_BASE_URL",
+    "OPENCODE_ZEN_BASE_URL",
+    "PERPLEXITY_BASE_URL",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_VERTEX_PROJECT",
+    "GOOGLE_VERTEX_LOCATION",
 )
 # Extension settings that keep a daemon off the network: the models catalog
 # never refreshes by itself and the cache-TTL table fetches no remote copy.
@@ -258,6 +271,7 @@ class Daemon:
                 key: value
                 for key, value in os.environ.items()
                 if key not in PROVIDER_ENVIRONMENT
+                and not key.endswith(("_API_KEY", "_TOKEN"))
                 and key not in ("HOME", "ERL_FLAGS")
                 and not key.startswith("ALBEDO_")
             },

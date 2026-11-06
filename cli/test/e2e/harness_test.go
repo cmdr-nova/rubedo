@@ -34,16 +34,16 @@ import (
 // suite is the process-wide fixture: one daemon, one provider server, one
 // hermetic home. A restart scenario must update daemonPID.
 var suite struct {
-	contract  *wireContract
-	conn      *daemon.Connection
-	provider  *fakeProvider
-	root      string // the albedo repository
-	cli       string // the freshly built CLI binary
-	home      string // hermetic ALBEDO_HOME
-	env       []string
-	daemonPID int
+	contract *wireContract
+	conn     *daemon.Connection
+	provider *fakeProvider
+	root     string // the albedo repository
+	cli      string // the freshly built CLI binary
+	home     string // hermetic ALBEDO_HOME
 	// remoteHome is the loopback ssh's remote HOME.
 	remoteHome string
+	env        []string
+	daemonPID  int
 }
 
 func TestMain(m *testing.M) {
@@ -273,6 +273,23 @@ func snapshotDaemon(root, out string) (string, error) {
 	return strings.TrimSpace(string(launcher)), nil
 }
 
+// providerEnvironment mirrors the Python harness: provider credentials and
+// endpoint/configuration overrides must come from each test's prepare step.
+func providerEnvironment(name string) bool {
+	if strings.HasSuffix(name, "_API_KEY") || strings.HasSuffix(name, "_TOKEN") {
+		return true
+	}
+	switch name {
+	case "ALIBABA_BASE_URL", "COPILOT_GITHUB_WEB", "COPILOT_GITHUB_API",
+		"MISTRAL_BASE_URL", "OPENCODE_CONSOLE_SERVER", "OPENCODE_GO_BASE_URL", "OPENCODE_ZEN_BASE_URL", "PERPLEXITY_BASE_URL",
+		"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
+		"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
+		"GOOGLE_VERTEX_PROJECT", "GOOGLE_VERTEX_LOCATION":
+		return true
+	}
+	return false
+}
+
 // hermeticEnv builds the environment for every CLI invocation and the daemon
 // it spawns: no real home, no inherited albedo state, temporary files inside
 // the suite's tree, the snapshot's launcher, and the parent watcher.
@@ -280,7 +297,7 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 	var env []string
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if name == "HOME" || name == "TMPDIR" || name == "ERL_FLAGS" || strings.HasPrefix(name, "ALBEDO_") {
+		if providerEnvironment(name) || name == "HOME" || name == "TMPDIR" || name == "ERL_FLAGS" || strings.HasPrefix(name, "ALBEDO_") {
 			continue
 		}
 		if name == "PATH" {
@@ -785,7 +802,7 @@ func enableExtension(t *testing.T, connection *daemon.Connection, session, name 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := daemon.SelectExtension(t.Context(), connection, session, daemon.ExtensionSelectionRequest{Name: name, Scope: "global", Enabled: new(true), ETag: settings.ETags["extensions"]}); err != nil {
+	if _, err = daemon.SelectExtension(t.Context(), connection, session, daemon.ExtensionSelectionRequest{Name: name, Scope: "global", Enabled: new(true), ETag: settings.ETags["extensions"]}); err != nil {
 		t.Fatal(err)
 	}
 	current, err := daemon.GetSession(t.Context(), connection, session)
