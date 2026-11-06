@@ -3,8 +3,9 @@
 The source's PATH holds a loopback ssh that runs each command locally with
 the "remote" host's ALBEDO_HOME set to the peer daemon's home (or to a fake
 older daemon's), so the relay the move stages and runs over ssh reads that
-daemon's daemon.json and calls it, as it would on vassago. A host named
-`gone` cannot be reached. A test that creates the `stall` switch holds the
+daemon's daemon.json and calls it, as it would on vassago. Its login shell
+reads no profile, so the PATH the ssh sets is the host's. A host named `gone`
+cannot be reached, and `oldpy` has only python 3.9. A test that creates the `stall` switch holds the
 relay at the first segment it forwards, so the source daemon can be stopped
 mid-copy.
 """
@@ -50,7 +51,16 @@ run=
 case "$*" in
   *albedo_transfer_relay*) [ -e {stall} ] && run="python3 {hold}" ;;
 esac
-exec env -i HOME={home} ALBEDO_HOME="$daemon_home" PATH={path} SHELL=/bin/sh $run /bin/sh -c "$*"
+path={path}
+[ "$target" = oldpy ] && path={oldpy}:$path
+exec env -i HOME={home} ALBEDO_HOME="$daemon_home" PATH="$path" SHELL={login} $run /bin/sh -c "$*"
+"""
+
+# The host's login shell. It sources no profile: /etc/profile may replace PATH
+# (NixOS's does), dropping the fake host's python3 for the system's or none.
+LOGIN_SHELL = """#!/bin/sh
+[ "$1" = -l ] && shift
+exec /bin/sh "$@"
 """
 
 # Runs the relay command, passing its frames through until the first segment
@@ -108,13 +118,14 @@ def write(path, content):
 
 
 def wait_for(predicate, timeout=60, message="condition not met"):
+    """`message` may be a function, read when the wait gives up."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = predicate()
         if result:
             return result
         time.sleep(0.1)
-    raise AssertionError(message)
+    raise AssertionError(message() if callable(message) else message)
 
 
 # exclusive: sets the daemon's PATH for the loopback ssh, and one test
@@ -148,10 +159,14 @@ class MoveTests(unittest.TestCase):
                 directory.mkdir(exist_ok=True)
             real = shutil.which("python3") or sys.executable
             os.symlink(real, remote / "python3")
+            oldpy = root / "oldpy-bin"
+            oldpy.mkdir()
+            write(oldpy / "python3", "#!/bin/sh\necho 3.9\n")
             hold = root / "hold.py"
             hold.write_text(
                 HOLD.format(stalled=str(self.stalled), release=str(self.release))
             )
+            write(local / "loginsh", LOGIN_SHELL)
             path = app.daemon.env["PATH"]
             write(
                 local / "ssh",
@@ -162,6 +177,8 @@ class MoveTests(unittest.TestCase):
                     hold=hold,
                     home=self.remote_home,
                     path=shlex.quote(f"{remote}{os.pathsep}{path}"),
+                    oldpy=oldpy,
+                    login=local / "loginsh",
                 ),
             )
             app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
@@ -172,7 +189,8 @@ class MoveTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.addCleanup(lambda: self.release.touch())
-        (self.hosts / "vassago").write_text(str(self.target.home))
+        for host in ("vassago", "oldpy"):
+            (self.hosts / host).write_text(str(self.target.home))
         self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
 
     def session(self):
@@ -205,7 +223,7 @@ class MoveTests(unittest.TestCase):
                 and move
             ),
             timeout,
-            f"move did not settle: {self.read(transfer)}",
+            lambda: f"move did not settle: {self.read(transfer)}",
         )
 
     def exported(self, transfer):
@@ -311,6 +329,19 @@ class MoveTests(unittest.TestCase):
         self.assertIn("Connection refused", found["reason"])
         self.assertEqual(found["target_daemon"]["host"], "gone")
         self.assertIsNone(found["target_daemon"]["protocol"])
+
+    def test_a_host_too_old_for_albedo_fails_the_move_saying_so(self):
+        session = self.session()
+        transfer = operation_id()
+        self.move(session, transfer, f"oldpy:{self.destination}")
+        failed = self.settled(transfer)
+        self.assertEqual(failed["state"], "failed", failed)
+        self.assertEqual(failed["error"]["code"], "host_unsupported")
+        self.assertEqual(
+            failed["error"]["detail"],
+            "oldpy can't run albedo's kernel: needs python >= 3.11 (found 3.9)",
+        )
+        self.assertEqual(self.exported(transfer), 0)
 
     def test_a_move_resumes_its_copy_after_the_source_daemon_restarts(self):
         session = self.session()

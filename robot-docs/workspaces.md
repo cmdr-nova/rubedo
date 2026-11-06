@@ -312,15 +312,17 @@ and web only read its progress.
   the id is `409 transfer_conflict`, a second move of a session in flight
   or at its checklist `409 move_in_progress`) is one `moves` row. its
   driver goes `checking`
-  (the protocol again, then waits for every session in scope to be at rest,
-  `reason` naming the one mid-turn), `exporting` (the export, then staging
+  (connecting over ssh, starting the relay and asking the protocol again,
+  then waiting for every session in scope to be at rest; `reason` names each
+  wait, and the session mid-turn), `exporting` (the export, then staging
   it there with `?workspace=` the destination), `copying` (each segment
   from where the target's status says it ends, `progress` after every
   chunk), `activating` (activate, then polling the import until it is
   `active`; nothing is activated before the target says ready) and
   `checklist`. `GET /transfers/{id}` reads it. a target out of reach (a laptop
   asleep, wifi gone) is retried with backoff up to every 30 s for as long
-  as it takes, `reason` saying so; a step the target fails (a 5xx, a
+  as it takes, `reason` saying so; a host that can't run albedo's python
+  (`host_unsupported`) ends the move; a step the target fails (a 5xx, a
   segment to send again) is retried five times; a refusal ends the move as
   `failed` with the target's code and detail. a daemon that restarts starts
   a driver for every unfinished move from its recorded state

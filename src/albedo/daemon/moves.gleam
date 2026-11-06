@@ -87,7 +87,7 @@ pub type Preflight {
 }
 
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','checklist','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key));"
+  "CREATE TABLE IF NOT EXISTS moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','checklist','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key)) WITHOUT ROWID;"
 
 /// The moves ledger, and the `moved` column of `sessions`. A move records the
 /// sessions it carries and when their export began (`since`, ms) as it starts
@@ -499,7 +499,15 @@ pub fn preflight(
     Some(record), _ -> unavailable(refusal(record).detail, None, None, [])
     None, Error(busy) -> unavailable(busy, None, None, [])
     None, Ok(sessions) ->
-      case connect(ssh_target, host, preflight_ssh_ms, preflight_relay_ms) {
+      case
+        connect(
+          ssh_target,
+          host,
+          preflight_ssh_ms,
+          preflight_relay_ms,
+          unobserved,
+        )
+      {
         Error(Transport(why)) | Error(Flaky(why)) ->
           unavailable(why, None, None, sessions)
         Error(Refused(refusal)) ->
@@ -545,17 +553,34 @@ type Trouble {
 
 const call_ms = 120_000
 
+/// The `waiting` of a connect nobody watches.
+fn unobserved(_reason: String) -> Nil {
+  Nil
+}
+
+/// The relay to the daemon on `host`, telling `waiting` what it waits on
+/// before each step. A host that can't run albedo's python is refused; one
+/// out of reach or needing a sign-in is tried again.
 fn connect(
   ssh_target: String,
   host: String,
   ssh_ms: Int,
   relay_ms: Int,
+  waiting: fn(String) -> Nil,
 ) -> Result(Relay, Trouble) {
+  waiting("connecting to " <> host <> " over ssh")
   use found <- result.try(
     ssh.ready(ssh_target, ssh_ms)
-    |> result.map_error(fn(failure) { Transport(ssh.describe(host, failure)) }),
+    |> result.map_error(fn(failure) {
+      case failure {
+        ssh.Unsupported(_) ->
+          Refused(Refusal("host_unsupported", ssh.describe(host, failure)))
+        _ -> Transport(ssh.describe(host, failure))
+      }
+    }),
   )
   let commands = found.commands
+  waiting("starting the relay to the albedo daemon on " <> host)
   use #(port, hello) <- result.try(
     open(commands.argv, commands.relay, commands.auth_sock, relay_ms)
     |> result.map_error(fn(why) {
@@ -764,7 +789,7 @@ fn drive(driver: Driver, relay: Option(Relay), attempts: Attempts) -> Nil {
       let stepped = {
         use relay <- result.try(case relay {
           Some(relay) -> Ok(relay)
-          None -> reach(move)
+          None -> reach(driver, move)
         })
         advance(driver, move, relay)
         |> result.map(fn(step) { #(relay, step) })
@@ -824,23 +849,33 @@ fn backoff(attempt: Int) -> Int {
 }
 
 /// The relay to the move's target, checked to speak this daemon's protocol.
-fn reach(move: Move) -> Result(Relay, Trouble) {
+/// The move's `reason` names each wait on the way.
+fn reach(driver: Driver, move: Move) -> Result(Relay, Trouble) {
   use #(ssh_target, parsed) <- result.try(
     remote(move.target) |> result.map_error(Refused),
   )
   let host = host_name(parsed)
+  let waiting = fn(reason) {
+    let _ = note(driver, Some(reason))
+    Nil
+  }
   use relay <- result.try(connect(
     ssh_target,
     host,
     ssh.boot_wait_ms,
     relay_open_ms,
+    waiting,
   ))
   let checked = {
+    waiting("asking the albedo daemon on " <> host <> " for its protocol")
     use theirs <- result.try(target_protocol(relay, call_ms))
     compatible(host, theirs) |> result.map_error(Refused)
   }
   case checked {
-    Ok(_) -> Ok(relay)
+    Ok(_) -> {
+      let _ = note(driver, None)
+      Ok(relay)
+    }
     Error(trouble) -> {
       close(relay.port)
       Error(trouble)
@@ -1367,7 +1402,7 @@ fn report(
   use #(ssh_target, parsed) <- result.try(remote(move.target))
   let host = host_name(parsed)
   use relay <- result.try(
-    connect(ssh_target, host, finish_ssh_ms, finish_relay_ms)
+    connect(ssh_target, host, finish_ssh_ms, finish_relay_ms, unobserved)
     |> result.map_error(fn(trouble) {
       case trouble {
         Transport(why) | Flaky(why) -> unreachable(why)

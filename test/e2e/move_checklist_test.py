@@ -59,7 +59,14 @@ if [ -e {down} ]; then
   echo "ssh: connect to host $target port 22: Network is unreachable" >&2
   exit 255
 fi
-exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL=/bin/sh /bin/sh -c "$*"
+exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
+"""
+
+# The host's login shell. It sources no profile: /etc/profile may replace PATH
+# (NixOS's does), dropping the fake host's python3 for the system's or none.
+LOGIN_SHELL = """#!/bin/sh
+[ "$1" = -l ] && shift
+exec /bin/sh "$@"
 """
 
 OWNER = "100000000000000010"
@@ -69,13 +76,14 @@ REFUSED = "arrived after this session moved"
 
 
 def wait_for(predicate, timeout=60, message="condition not met"):
+    """`message` may be a function, read when the wait gives up."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = predicate()
         if result:
             return result
         time.sleep(0.1)
-    raise AssertionError(message)
+    raise AssertionError(message() if callable(message) else message)
 
 
 _fakes: dict[Daemon, FakeDiscord] = {}
@@ -132,6 +140,9 @@ class MoveChecklistTests(unittest.TestCase):
                 directory.mkdir(exist_ok=True)
             os.symlink(shutil.which("python3") or sys.executable, remote / "python3")
             path = app.daemon.env["PATH"]
+            login = local / "loginsh"
+            login.write_text(LOGIN_SHELL)
+            login.chmod(0o755)
             ssh = local / "ssh"
             ssh.write_text(
                 FAKE_SSH.format(
@@ -139,6 +150,7 @@ class MoveChecklistTests(unittest.TestCase):
                     hosts=self.hosts,
                     home=self.remote_home,
                     path=shlex.quote(f"{remote}{os.pathsep}{path}"),
+                    login=login,
                 )
             )
             ssh.chmod(0o755)
@@ -245,7 +257,7 @@ class MoveChecklistTests(unittest.TestCase):
                 and move
             ),
             90,
-            f"the move never reached its checklist: {self.read(transfer)}",
+            lambda: f"the move never reached its checklist: {self.read(transfer)}",
         )
         self.assertEqual(move["state"], "checklist", move)
         return transfer, move
@@ -408,7 +420,7 @@ class MoveChecklistTests(unittest.TestCase):
         letters = wait_for(
             lambda: len(found := bounced()) == 2 and found,
             30,
-            f"the sender was not written back to: {bounced()}",
+            lambda: f"the sender was not written back to: {bounced()}",
         )
         name = letters[0][1]
         self.assertTrue(name)

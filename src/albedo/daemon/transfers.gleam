@@ -81,19 +81,17 @@ pub const schema =
 /// What a source delivered after its export, recorded on the target so the
 /// schedule due scan, webhook intake and discord delivery skip it there.
 const occurrences_schema =
-  "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key));"
+  "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key)) WITHOUT ROWID;"
 
-pub fn initialise(ledger: store.Store, home: String) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.query(ledger, fn(db) {
-      use _ <- result.try(store.exec(db, schema <> occurrences_schema))
-      store.add_columns(db, "transfers", [
-        #("workspace", "TEXT"),
-        #("activation", "TEXT"),
-      ])
-    }),
-  )
-  expire(ledger, home)
+/// The transfers ledger, created with the core schema; `expire` runs after it.
+pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    use _ <- result.try(store.exec(db, schema <> occurrences_schema))
+    store.add_columns(db, "transfers", [
+      #("workspace", "TEXT"),
+      #("activation", "TEXT"),
+    ])
+  })
 }
 
 /// This home's identity, which a manifest names as its origin.
@@ -1644,7 +1642,7 @@ fn activation_decoder() -> decode.Decoder(Activation) {
 }
 
 /// Removes inactive transfers untouched for seven days, files then receipt.
-fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
+pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
   let cutoff = clock.system_ms() - expiry_ms
   use stale <- result.try(
     store.read(

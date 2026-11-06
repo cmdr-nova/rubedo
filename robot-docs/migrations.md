@@ -91,7 +91,7 @@ sessions; session selection and live reload never rerun migrations.
    rowids. Admission receipts and pending inputs still require globally unique
    input identities. It then runs its existing domain-local session recovery
    (missing activity/title from transcript), then creates `sessions_activity`.
-2. quota, mail, and family initialise their tables. Mail also ensures its incoming and outgoing conversation indexes after upgrading an older kind constraint.
+2. quota, mail, family, transfers and moves initialise their tables. Mail also ensures its incoming and outgoing conversation indexes after upgrading an older kind constraint. On an empty store steps 1 and 2 share one savepoint, so the whole core schema is one commit; each statement there would otherwise commit, and rewrite `sqlite_schema`'s pages, on its own. `transfers.expire` then removes inactive transfer staging older than a week.
 3. `migrations.run(ledger, backup)` runs the core `image_store.run`, which first
    externalizes legacy transcript images, then converts image-table TEXT data
    to decoded BLOB. It then runs `transcript_classes.run` to classify old

@@ -509,15 +509,16 @@ pub fn prepare_storage(
     )
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
-    family.initialise(ledger)
+    use _ <- result.try(family.initialise(ledger))
+    use _ <- result.try(transfers.initialise(ledger))
+    moves.initialise(ledger)
   }
   // Existing transcript recovery keeps its bounded commits and resumes after interruption.
   use _ <- result.try(case existing {
     0 -> store.initialise(ledger, initialise)
     _ -> initialise()
   })
-  use _ <- result.try(transfers.initialise(ledger, config.home))
-  use _ <- result.try(moves.initialise(ledger))
+  use _ <- result.try(transfers.expire(ledger, config.home))
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"
