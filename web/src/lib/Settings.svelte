@@ -3,7 +3,8 @@
   import ProvidersSettings from './settings/ProvidersSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import McpServers from './McpServers.svelte';
-  import ExtensionsSettings from './settings/ExtensionsSettings.svelte';
+  import ExtensionsView from './views/ExtensionsView.svelte';
+  import { sessions } from './sessions.svelte';
   import WebSearchSettings from './settings/WebSearchSettings.svelte';
   import WebhooksSettings from './settings/WebhooksSettings.svelte';
   import DiscordSettings from './settings/DiscordSettings.svelte';
@@ -27,6 +28,9 @@
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
   let extensionsSaving = $state(false);
+  /** The session whose own extension choices the extensions tab shows too; none shows the global defaults alone. */
+  let extensionsSession = $state('');
+  const pickedSession = $derived(sessions.byId.has(extensionsSession) ? extensionsSession : undefined);
   const saving = $derived(configurationSaving || extensionsSaving);
   let configurationDirty = $state(false);
   let confirming = $state(false);
@@ -68,6 +72,16 @@
   }
 </script>
 
+{#snippet sessionPicker()}
+  <label class="session-pick">
+    <span>session</span>
+    <select bind:value={extensionsSession} disabled={extensionsSaving}>
+      <option value="">none</option>
+      {#each sessions.list as session (session.id)}<option value={session.id}>{session.name || 'untitled session'}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (only prevents canvas shortcuts while editing) -->
 <section class="settings" aria-label="Settings" onkeydown={keydown}>
   <div class="page" class:with-header={showHeader}>
@@ -86,7 +100,7 @@
         </button>
       {/each}
     </nav>
-    <div class="content nowheel" bind:this={content}>
+    <div class="content nowheel" class:fill={selected === 'extensions'} bind:this={content}>
       <div class="section-heading">
         <span class="scope">{current.scope}</span>
         <h2>{current.label}</h2>
@@ -105,7 +119,9 @@
         <BrowserSettings section={selected} />
       {/if}
       {#if visited.includes('extensions')}
-        <section hidden={selected !== 'extensions'} aria-label="Extension selection"><ExtensionsSettings onbusy={(value) => (extensionsSaving = value)} /></section>
+        <section class="fill" hidden={selected !== 'extensions'} aria-label="Extension selection">
+          <ExtensionsView sessionId={pickedSession} onbusy={(value) => (extensionsSaving = value)} below={sessionPicker} />
+        </section>
       {/if}
       {#if visited.includes('providers')}
         <section hidden={selected !== 'providers'} aria-label="Providers">
@@ -252,6 +268,45 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+  }
+  /* The extensions list scrolls inside itself (sticky shelf headings), so the
+     page gives it the height left under the section heading. */
+  .content.fill {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-top: 22px;
+    padding-bottom: 0;
+  }
+  .content.fill .section-heading {
+    margin-bottom: 4px;
+  }
+  /* The list pads itself by 18px; pull it out so its rows line up with the heading. */
+  section.fill:not([hidden]) {
+    flex: 1;
+    min-height: 0;
+    margin: 0 -18px;
+  }
+  .session-pick {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .session-pick select {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    color: var(--text);
+    background: var(--field);
+    border: 0;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .session-pick select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .scope {
     display: inline-block;

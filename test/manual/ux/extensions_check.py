@@ -1,7 +1,7 @@
 """Opt-in global Extensions UI checks against a disposable kit daemon.
 
 Run after settings_check has installed its no-credential settings-test profile.
-The HTTP suite cannot catch accidental session controls or dependency-thread structure.
+The HTTP suite cannot catch accidental session controls in the global view.
 """
 
 from __future__ import annotations
@@ -45,40 +45,28 @@ async def check(ui: kit.Review) -> None:
     original = await api("GET", "/settings?group=extensions")
     await ui.key(",", kit.CTRL)
     await click("extensions")
-    await node("button", "Disable skills globally")
+    await node("switch", "skills for all sessions")
     assert not await ui.js(
-        "!!document.querySelector('[aria-label=\"Extension selection\"] select')"
+        "!!document.querySelector('[aria-label=\"Extension selection\"] .segments')"
     )
     assert not await ui.js(
-        "!!document.querySelector('[aria-label=\"Extension selection\"] details')"
+        "[...document.querySelectorAll('[aria-label=\"Extension selection\"] .column')].some(el => el.textContent.includes('this session'))"
     )
     assert await api("GET", "/sessions?scope=roots&limit=200") == before
-    assert await ui.js("""() => {
-      const rows = [...document.querySelectorAll('.threads article')];
-      const ids = rows.map(row => row.getAttribute('aria-label'));
-      const skills = rows.find(row => row.getAttribute('aria-label') === 'Extension skills');
-      const parent = skills.closest('li').parentElement.closest('li')?.querySelector(':scope > article');
-      return new Set(ids).size === ids.length && parent?.getAttribute('aria-label') === 'Extension python';
-    }""")
-    print(
-        "PASS global inventory loads once per extension with dependency thread ancestry, without sessions"
-    )
+    print("PASS global inventory loads without session columns or sessions")
     view = await ui.js(
         "document.querySelector('.svelte-flow__viewport').style.transform"
     )
     wheel = await ui.js("""() => {
-      const content = document.querySelector('.settings .content');
-      content.scrollTop = 0;
-      const r = content.getBoundingClientRect();
+      const list = document.querySelector('.extensions .scroll');
+      list.scrollTop = 0;
+      const r = list.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     }""")
-    await ui.wheel(wheel[0], wheel[1], 0, -180)
-    await ui.js("document.querySelector('.settings .content').scrollTop = 100")
-    await ui.wheel(wheel[0], wheel[1], 2, 180)
-    await node("button", "Disable skills globally")
-    assert await ui.js("document.querySelector('.settings .content').scrollTop") > 100
+    await ui.wheel(wheel[0], wheel[1], 0, 180)
+    assert await ui.js("document.querySelector('.extensions .scroll').scrollTop") > 0
     await ui.js(
-        "const c = document.querySelector('.settings .content'); c.scrollTop = c.scrollHeight"
+        "const c = document.querySelector('.extensions .scroll'); c.scrollTop = c.scrollHeight"
     )
     await ui.wheel(wheel[0], wheel[1], 0, 180)
     assert (
@@ -93,16 +81,20 @@ async def check(ui: kit.Review) -> None:
     await ui.js("document.activeElement.blur()")
     await ui.key("0", kit.SHIFT)
     print(
-        "PASS settings scrolls without panning the canvas, including at edges; pinch still zooms"
+        "PASS the list scrolls without panning the canvas, including at edges; pinch still zooms"
     )
 
-    await ui.page.fill(await node("searchbox", "Filter extensions"), "skills")
-    try:
-        await click("Disable skills globally")
-        await node("button", "Enable skills globally")
-        assert not await ui.js(
-            "[...document.querySelectorAll('button')].some(b => b.textContent.includes('Confirm'))"
+    async def feedback(text: str) -> bool:
+        return await ui.js(
+            "(text) => [...document.querySelectorAll('.extensions .feedback p')].some(el => el.textContent.includes(text))",
+            text,
         )
+
+    await ui.page.fill(await node("searchbox", "search extensions"), "skills")
+    try:
+        await click("skills for all sessions")
+        await click("confirm")
+        await node("switch", "skills for all sessions")
         assert (await api("GET", "/settings?group=extensions"))["defaults"][
             "skills"
         ] is False
@@ -110,21 +102,21 @@ async def check(ui: kit.Review) -> None:
         print("PASS toggles change only global defaults")
 
         await api("PATCH", "/settings?group=extensions", {"defaults": {"skills": True}})
-        await click("Enable skills globally")
-        await node("button", "Disable skills globally")
-        assert await ui.js(
-            "[...document.querySelectorAll('[role=alert]')].some(el => el.textContent.includes('choices changed elsewhere'))"
-        )
+        await click("skills for all sessions")
+        await click("confirm")
+        await node("switch", "skills for all sessions")
+        assert await feedback("configuration changed")
         assert (await api("GET", "/settings?group=extensions"))["defaults"][
             "skills"
         ] is True
         print("PASS stale writes refresh rather than overwrite global choices")
 
-        await ui.page.fill(await node("searchbox", "Filter extensions"), "python")
-        await click("Disable python globally")
-        await node("alert", "")
+        await ui.page.fill(await node("searchbox", "search extensions"), "python")
+        await click("python for all sessions")
+        await click("confirm")
+        await node("switch", "python for all sessions")
         assert await ui.js(
-            "[...document.querySelectorAll('[role=alert]')].some(el => /requir|depend/i.test(el.textContent))"
+            "[...document.querySelectorAll('.extensions .error')].some(el => /requir|depend/i.test(el.textContent))"
         )
         assert (
             "python" not in (await api("GET", "/settings?group=extensions"))["defaults"]

@@ -179,13 +179,8 @@ export interface ExtensionChoices {
   globalETag: string;
 }
 
-/** The installed extensions and the validators for the two choice columns. */
-export async function extensionChoices(sessionId: string, signal?: AbortSignal): Promise<ExtensionChoices> {
-  const [configuration, settings] = await Promise.all([
-    fetch(`/api/sessions/${sessionId}?view=configuration`, { signal }),
-    fetch('/api/settings?group=extensions', { signal }),
-  ]);
-  for (const response of [configuration, settings]) if (!response.ok) throw await failure(response);
+/** Every extension candidate in a session's catalog. */
+async function sessionCatalog(sessionId: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
   const candidates: CatalogCandidate[] = [];
   let next: string | null = null;
   do {
@@ -194,11 +189,49 @@ export async function extensionChoices(sessionId: string, signal?: AbortSignal):
     candidates.push(...(page.discovery?.candidates ?? []));
     next = page.discovery?.next ?? null;
   } while (next);
+  return candidates;
+}
+
+/** The installed extensions and the validators for the two choice columns.
+ * Without a session only the global column exists (see `globalExtensionChoices`). */
+export async function extensionChoices(sessionId?: string, signal?: AbortSignal): Promise<ExtensionChoices> {
+  if (sessionId === undefined) return globalExtensionChoices(signal);
+  const [configuration, settings] = await Promise.all([
+    fetch(`/api/sessions/${sessionId}?view=configuration`, { signal }),
+    fetch('/api/settings?group=extensions', { signal }),
+  ]);
+  for (const response of [configuration, settings]) if (!response.ok) throw await failure(response);
+  const candidates = await sessionCatalog(sessionId, signal);
   return { candidates, sessionETag: configuration.headers.get('etag') ?? '', globalETag: settings.headers.get('etag') ?? '' };
 }
 
-/** Saves against the choices on screen; stale choices are never retried. */
-export function selectExtensions(sessionId: string, scope: 'global' | 'session', choices: Record<string, boolean | null>, etag: string): Promise<unknown> {
+/** Global choices with their validator, with no session selected or changed.
+ * The rows come from the daemon's global inventory, shaped like catalog
+ * candidates with no override. The inventory carries no shelf, summary or
+ * tools, so those are borrowed from the first session's catalog when there is
+ * one (read-only: the metadata describes the extension, not the session);
+ * without a session every row sits on the builtins shelf. The validator is read
+ * before the inventory, so a change in between makes the save stale instead of
+ * overwriting it. */
+async function globalExtensionChoices(signal?: AbortSignal): Promise<ExtensionChoices> {
+  const settings = await fetch('/api/settings?group=extensions', { signal });
+  if (!settings.ok) throw await failure(settings);
+  const inventory = await listGlobalExtensions(signal);
+  const [session] = await listSessions(signal);
+  const described = new Map<string, CatalogCandidate['extension']>();
+  if (session) for (const candidate of await sessionCatalog(session.id, signal).catch(() => [])) described.set(candidate.id, candidate.extension);
+  const candidates: CatalogCandidate[] = inventory.map((item) => ({
+    id: item.id, kind: 'extension', title: item.id, description: item.description, source: '', resolved_source: null, preference_key: item.id,
+    valid: !item.quarantined, eligible: !item.quarantined, effective_enabled: item.enabled, global_preference: item.enabled, session_override: null,
+    shadowed_by: null, dependencies: item.requires, quarantined: item.quarantined,
+    diagnostic: item.diagnostic === null ? null : { code: 'candidate_unavailable', detail: item.diagnostic }, extension: described.get(item.id) ?? null,
+  }));
+  return { candidates, sessionETag: '', globalETag: settings.headers.get('etag') ?? '' };
+}
+
+/** Saves against the choices on screen; stale choices are never retried. A
+ * session is needed only for the session scope. */
+export function selectExtensions(sessionId: string | undefined, scope: 'global' | 'session', choices: Record<string, boolean | null>, etag: string): Promise<unknown> {
   return request('PATCH', scope === 'global' ? '/settings?group=extensions' : `/sessions/${sessionId}?view=configuration`, {
     body: scope === 'global' ? { defaults: choices } : { selection: { extensions: choices } },
     headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },

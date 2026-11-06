@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { ApiError, extensionChoices, selectExtensions, reloadSession, type CatalogCandidate, type ExtensionChoices } from '../api';
 
-  let { sessionId }: { sessionId: string } = $props();
+  // Without a session this is the global page (settings): one column of
+  // defaults for new sessions, no overrides and no reload.
+  // `below` is extra controls under the search row; settings puts its session picker there.
+  let { sessionId, onbusy, below }: { sessionId?: string; onbusy?: (busy: boolean) => void; below?: Snippet } = $props();
+  const scoped = $derived(sessionId !== undefined);
   const memoryOrder = ['rolling', 'coding-lcm', 'persistent-agent', 'snapcompact', 'notes'];
   const shelves = [
     { id: 'memory' },
@@ -50,6 +54,11 @@
   const selected = $derived(items.find((item) => item.id === detail));
   const strategies = $derived(items.filter(strategy));
   const busy = $derived(loading || saving);
+  $effect(() => {
+    onbusy?.(saving);
+  });
+  /** A daemon that sends no extension metadata (older than the global inventory's) leaves rows on builtins. */
+  const shelfOf = (item: CatalogCandidate) => item.extension?.shelf ?? 'builtins';
   const globalOn = (item: CatalogCandidate) => item.global_preference !== false;
   function strategy(item: CatalogCandidate) {
     return !!item.extension?.plugins.includes('compaction');
@@ -64,19 +73,31 @@
     return n ? `${n} own` : 'this session follows';
   };
 
+  let reads = 0;
   async function refresh() {
+    const read = ++reads;
     loading = true;
     pending = null;
     try {
-      data = await extensionChoices(sessionId);
+      const next = await extensionChoices(sessionId);
+      if (read === reads) data = next;
     } catch (cause) {
-      error = `couldn't read extensions: ${(cause as Error).message}`;
+      if (read === reads) error = `couldn't read extensions: ${(cause as Error).message}`;
     } finally {
-      loading = false;
+      if (read === reads) loading = false;
     }
   }
-  onMount(() => {
-    void refresh();
+  // Reads on mount and again whenever the session changes, so the search and
+  // folds stay as they are while the choices are replaced.
+  $effect(() => {
+    sessionId;
+    untrack(() => {
+      data = null;
+      detail = null;
+      error = '';
+      notice = '';
+      void refresh();
+    });
   });
 
   function ask(item: CatalogCandidate, scope: 'global' | 'session', value: boolean | null) {
@@ -92,7 +113,7 @@
       question = `switch memory to ${item.id} ${where}?`;
       if (active?.id === 'coding-lcm') question += " coding-lcm's summaries stay readable through the lcm tools.";
     }
-    if (!value && value !== null && item.extension?.shelf === 'builtins') question += ' this also turns off extensions that need it.';
+    if (!value && value !== null && shelfOf(item) === 'builtins') question += ' this also turns off extensions that need it.';
     question += scope === 'session' ? ' this reloads the session.' : ' reload open sessions to apply it.';
     pending = { name: item.id, scope, choices, question };
   }
@@ -120,7 +141,7 @@
       saved = true;
       pending = null;
       if (change.scope === 'global') notice = 'saved for all sessions. reload open sessions to apply it.';
-      else {
+      else if (sessionId !== undefined) {
         notice = 'choice saved · reloading this session…';
         const result = (await reloadSession(sessionId)).session;
         notice =
@@ -161,14 +182,14 @@
       <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" class:open><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
       <strong>{shelf.id}</strong><span class="count">{all.length}</span>
     </button>
-    <span class="column">all sessions</span><span class="column">this session</span>
+    <span class="column">all sessions</span>{#if scoped}<span class="column">this session</span>{/if}
   </div>
 {/snippet}
 
-<div class="extensions nowheel holds-wheel" aria-busy={busy}>
+<div class="extensions nowheel holds-wheel" class:global={!scoped} aria-busy={busy}>
   <div class="toolbar">
     <input type="search" aria-label="search extensions" placeholder="search extensions" bind:value={query} />
-    {#if own}<span class="own-count">{own} own {own === 1 ? 'choice' : 'choices'} here</span>{/if}
+    {#if scoped && own}<span class="own-count">{own} own {own === 1 ? 'choice' : 'choices'} here</span>{/if}
     <button
       disabled={busy}
       onclick={() => {
@@ -178,6 +199,7 @@
       }}>refresh</button
     >
   </div>
+  {#if below}<div class="below">{@render below()}</div>{/if}
   <div class="feedback" aria-live="polite">
     {#if error}<p class="error">(｡•︿•｡) {error}</p>{/if}
     {#if notice}<p>{notice}</p>{/if}
@@ -193,7 +215,7 @@
       {#if pinnedShelf}
         {@render heading(
           pinnedShelf,
-          items.filter((item) => item.extension?.shelf === pinnedShelf.id),
+          items.filter((item) => shelfOf(item) === pinnedShelf.id),
           !!query.trim() || !folded.has(pinnedShelf.id),
         )}
       {/if}
@@ -201,7 +223,7 @@
     {#if loading && !data}<p class="empty" role="status">(・ω・) reading extensions…</p>
     {:else if data && !items.some(matches)}<p class="empty">(・_・) no extensions match this search</p>{/if}
     {#each shelves as shelf (shelf.id)}
-      {@const all = items.filter((item) => item.extension?.shelf === shelf.id).sort((a, b) => (shelf.id === 'memory' ? memoryOrder.indexOf(a.id) - memoryOrder.indexOf(b.id) : 0))}
+      {@const all = items.filter((item) => shelfOf(item) === shelf.id).sort((a, b) => (shelf.id === 'memory' ? memoryOrder.indexOf(a.id) - memoryOrder.indexOf(b.id) : 0))}
       {@const rows = all.filter(matches)}
       {@const open = !!query.trim() || !folded.has(shelf.id)}
       {#if rows.length}
@@ -215,13 +237,13 @@
             {@render heading(shelf, all, open)}
           </div>
           {#if !open}
-            <div class="fold-summary grid"><span></span><span>{count(all)}</span><span>{ownCount(all)}</span></div>
+            <div class="fold-summary grid"><span></span><span>{count(all)}</span>{#if scoped}<span>{ownCount(all)}</span>{/if}</div>
           {:else}
             {#if shelf.id === 'builtins'}<p class="warning">turning a builtin off also turns off what needs it.</p>{/if}
             {#if shelf.id === 'memory'}<div class="memory-follow">
-                <span>one memory strategy, with notes as a layer</span><button disabled={busy || !strategies.some((item) => item.session_override !== null)} onclick={followMemory}
-                  >follow all sessions</button
-                >
+                <span>one memory strategy, with notes as a layer</span>{#if scoped}<button disabled={busy || !strategies.some((item) => item.session_override !== null)} onclick={followMemory}
+                    >follow all sessions</button
+                  >{/if}
               </div>{/if}
             {#each rows as item (item.id)}
               {@const memory = strategy(item)}
@@ -233,7 +255,7 @@
                   <span class="phone-label">all sessions</span>
                   {#if memory}<input
                       type="radio"
-                      name="memory-global-{sessionId}"
+                      name="memory-global-{sessionId ?? 'all'}"
                       aria-label="{item.id} for all sessions"
                       checked={globalOn(item)}
                       disabled={busy}
@@ -252,7 +274,7 @@
                       onclick={() => ask(item, 'global', !globalOn(item))}><span></span></button
                     >{/if}
                 </div>
-                <div class="control">
+                {#if scoped}<div class="control">
                   <span class="phone-label">this session</span>
                   {#if memory}<input
                       type="radio"
@@ -286,17 +308,17 @@
                         ask(item, 'session', value === 'follow' ? null : value === 'on');
                       }}><option value="follow">follow</option><option value="on">on</option><option value="off">off</option></select
                     >{/if}
-                </div>
+                </div>{/if}
               </div>
               {#if selected?.id === item.id}<div class="detail">
                   <p>{selected.description}</p>
                   <dl>
                     <dt>all sessions</dt>
                     <dd>{globalOn(selected) ? 'on' : 'off'}</dd>
-                    <dt>this session</dt>
-                    <dd>
-                      {selected.session_override === null ? 'follows all sessions' : selected.session_override ? "on, this session's own choice" : "off, this session's own choice"}
-                    </dd>
+                    {#if scoped}<dt>this session</dt>
+                      <dd>
+                        {selected.session_override === null ? 'follows all sessions' : selected.session_override ? "on, this session's own choice" : "off, this session's own choice"}
+                      </dd>{/if}
                     <dt>needs</dt>
                     <dd>{selected.dependencies.join(', ') || 'nothing'}</dd>
                     <dt>provides</dt>
@@ -310,7 +332,7 @@
       {/if}
     {/each}
   </div>
-  <footer>{items.length} extensions · {items.filter((item) => item.effective_enabled).length} on here</footer>
+  <footer>{items.length} extensions · {items.filter(scoped ? (item) => item.effective_enabled : globalOn).length} on{scoped ? ' here' : ''}</footer>
 </div>
 
 <style>
@@ -378,6 +400,9 @@
     padding: 5px 8px;
     font-size: 11px;
   }
+  .below {
+    padding: 0 18px 12px;
+  }
   .feedback {
     padding: 0 18px;
     flex: none;
@@ -415,6 +440,9 @@
     grid-template-columns: minmax(0, 1fr) 100px 130px;
     gap: 10px;
     align-items: center;
+  }
+  .global .grid {
+    grid-template-columns: minmax(0, 1fr) 100px;
   }
   .pinned {
     position: sticky;
