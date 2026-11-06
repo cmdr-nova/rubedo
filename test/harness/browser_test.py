@@ -29,7 +29,8 @@ class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.has_chrome = (
-            shutil.which("chromium") is not None
+            shutil.which("chrome-headless-shell") is not None
+            or shutil.which("chromium") is not None
             or shutil.which("google-chrome") is not None
             or Path("/Applications/Chromium.app/Contents/MacOS/Chromium").exists()
             or Path(
