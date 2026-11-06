@@ -9,36 +9,15 @@ shares, and path validation. The jj cases skip when jj is not installed.
 
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 import urllib.error
 import urllib.parse
 
 from harness import Albedo, exclusive
-
-GIT_ENV = {
-    "GIT_AUTHOR_NAME": "fixture",
-    "GIT_AUTHOR_EMAIL": "fixture@example.com",
-    "GIT_COMMITTER_NAME": "fixture",
-    "GIT_COMMITTER_EMAIL": "fixture@example.com",
-    "JJ_USER": "fixture",
-    "JJ_EMAIL": "fixture@example.com",
-}
-
-
-def sh(cwd, *args):
-    return subprocess.run(
-        args,
-        cwd=cwd,
-        env=dict(os.environ, **GIT_ENV),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+from vcs_support import sh
 
 
 def write(path, text):

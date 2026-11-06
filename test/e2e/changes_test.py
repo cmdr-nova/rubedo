@@ -8,38 +8,17 @@ none of it writes to the index or jj's operation log.
 """
 
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 import urllib.error
 import urllib.parse
 
 from harness import Albedo, Provider, operation_id, text
-
-ENV = {
-    "GIT_AUTHOR_NAME": "fixture",
-    "GIT_AUTHOR_EMAIL": "fixture@example.com",
-    "GIT_COMMITTER_NAME": "fixture",
-    "GIT_COMMITTER_EMAIL": "fixture@example.com",
-    "JJ_USER": "fixture",
-    "JJ_EMAIL": "fixture@example.com",
-}
+from vcs_support import sh
 
 KIB = 1024
-
-
-def sh(cwd, *args):
-    return subprocess.run(
-        args,
-        cwd=cwd,
-        env=dict(os.environ, **ENV),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
 
 
 def lines(count, width=99):
