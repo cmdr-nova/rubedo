@@ -118,34 +118,36 @@ state", 30_000)
 
 pub fn owner_loss_terminates_a_kernel_held_in_native_code_test() -> Nil {
   let assert Ok(store) = store.start(":memory:", "")
-  let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
-  let assert Ok(started) =
-    python.execute(
-      kernel,
-      "pid",
-      "import os
+  // Leaving this block closes the owning store, the owner loss under test,
+  // once the cell is inside native code. A failed step still closes it.
+  let #(pid, reply) = {
+    use <- with_cleanup(fn() { store.close(store) })
+    use marker <- with_marker
+    let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
+    let assert Ok(started) =
+      python.execute(
+        kernel,
+        "pid",
+        "import os
 os.getpid()",
-      30_000,
-    )
-  let assert Ok(pid) = int.parse(started.value)
-  let reply = process.new_subject()
-  let _ =
-    process.spawn_unlinked(fn() {
-      process.send(
-        reply,
-        python.execute(
-          kernel,
-          "native",
-          "import ctypes
-ctypes.PyDLL(None).sleep(30)",
-          60_000,
-        ),
+        30_000,
       )
-    })
-  process.sleep(100)
-  store.close(store)
+    let assert Ok(pid) = int.parse(started.value)
+    let reply = process.new_subject()
+    let _ =
+      process.spawn_unlinked(fn() {
+        process.send(reply, python.execute(kernel, "native", "import ctypes
+from pathlib import Path
+native_sleep = ctypes.PyDLL(None).sleep
+Path('" <> marker <> "').write_text('entered')
+native_sleep(30)", 60_000))
+      })
+    await_marker(marker, 30_000) |> should.be_true
+    #(pid, reply)
+  }
   process.receive(reply, 30_000) |> should.equal(Ok(Error(python.Lost)))
   let assert Ok(other) = store.start(":memory:", "")
+  use <- with_cleanup(fn() { store.close(other) })
   let assert Ok(probe) = kernel_fixture.local(other, "/tmp")
   let assert Ok(checked) = python.execute(probe, "check", "import os
 state = 'alive'
@@ -156,5 +158,15 @@ except ProcessLookupError:
 state", 30_000)
   checked.value |> should.equal("'gone'")
   let assert Ok(_) = python.stop(probe)
-  store.close(other)
+  Nil
 }
+
+// Cleanup must run even when readiness or an assertion fails.
+@external(erlang, "owner_supervision_test_support", "with_cleanup")
+fn with_cleanup(cleanup: fn() -> Nil, body: fn() -> a) -> a
+
+@external(erlang, "owner_supervision_test_support", "with_marker")
+fn with_marker(body: fn(String) -> a) -> a
+
+@external(erlang, "owner_supervision_test_support", "await_marker")
+fn await_marker(path: String, timeout_ms: Int) -> Bool
