@@ -5,8 +5,10 @@
   import { NOTE, QUESTION, type CdQuestion } from './cd.svelte';
 
   // The /cd question for a folder on another host, centred over the page
-  // like the terminal's box: ↑ ↓ move the highlight between yes and no,
-  // Enter does the highlighted one, Esc changes nothing, or, once yes is
+  // like the terminal's box: ↑ ↓ move the highlight between yes, the
+  // profile lines of a session that runs there only on another profile,
+  // and no; Enter does the highlighted one (on a profile line it picks that
+  // profile), Esc changes nothing, or, once yes is
   // moving, puts the box away while the daemon goes on. At the checklist
   // Enter disarms everything listed and finishes the move; Esc is later.
   let {
@@ -46,7 +48,9 @@
 
   function act() {
     if (q.phase === 'asking') {
-      if (q.yes && q.canMove) void q.begin();
+      const option = q.options[q.option - 1];
+      if (option) q.pick(option.session, option.profile);
+      else if (q.yes && q.canMove) void q.begin();
       else onno();
     } else if (q.phase === 'failed') void q.begin();
     else if (q.phase === 'checklist') void (q.move ? q.finish() : q.reread());
@@ -68,7 +72,7 @@
   function keydown(event: KeyboardEvent) {
     const key = event.key;
     // Enter on a footer button is that button's; anywhere else it does the highlighted line.
-    if (q.phase === 'asking' && ['ArrowUp', 'ArrowDown', 'Tab'].includes(key)) q.toggle();
+    if (q.phase === 'asking' && ['ArrowUp', 'ArrowDown', 'Tab'].includes(key)) q.step(key === 'ArrowUp' || (key === 'Tab' && event.shiftKey) ? -1 : 1);
     else if (key === 'Enter' && !event.isComposing && !(event.target as HTMLElement).closest('footer, .copy')) act();
     else if (key !== 'Escape') return;
     else dismiss();
@@ -80,12 +84,13 @@
     if (q.phase === 'failed' || (q.phase === 'checklist' && q.failure)) return 'retry';
     if (q.phase === 'finishing') return q.bindings.length ? 'disarming…' : 'finishing…';
     if (listing) return q.bindings.length ? 'disarm all and finish the move' : 'finish the move';
-    return q.phase === 'moved' ? 'close' : q.yes ? 'move' : 'cd';
+    if (q.phase === 'moved') return 'close';
+    return q.option ? 'pick' : q.yes ? 'move' : 'cd';
   });
 
   // The focus stays on the highlighted line, so the keys and the ring agree.
   $effect(() => {
-    if (q.phase === 'asking' && !q.hidden) dialog?.querySelector<HTMLElement>(q.yes ? '[data-choice="yes"]' : '[data-choice="no"]')?.focus();
+    if (q.phase === 'asking' && !q.hidden) dialog?.querySelector<HTMLElement>(`[data-choice="${q.option || (q.yes ? 'yes' : 'no')}"]`)?.focus();
     else if (q.phase === 'checklist' && !q.hidden) dialog?.querySelector<HTMLElement>('footer .primary')?.focus();
   });
 </script>
@@ -111,7 +116,7 @@
           class:on={q.yes}
           aria-checked={q.yes}
           aria-disabled={!q.canMove}
-          onclick={() => q.canMove && (q.yes ? act() : ((q.touched = true), (q.yes = true)))}
+          onclick={() => q.canMove && (q.yes ? act() : ((q.touched = true), (q.yes = true), (q.option = 0)))}
         >
           <span class="mark" aria-hidden="true">{q.yes ? '›' : ''}</span>
           <span class="label">yes</span>
@@ -128,8 +133,22 @@
             <span class="detail reason">{q.unavailable}</span>
           {/if}
         </button>
-        <button type="button" role="radio" data-choice="no" class="choice" class:on={!q.yes} aria-checked={!q.yes} onclick={() => (!q.yes ? act() : ((q.touched = true), (q.yes = false)))}>
-          <span class="mark" aria-hidden="true">{q.yes ? '' : '›'}</span>
+        {#each q.picks as run (run.session_id)}
+          <div class="pick" role="radiogroup" aria-label="profile for {run.name} on {q.host}">
+            <span class="who">{run.name} · {run.model}</span>
+            <span class="detail">{run.reason}; run it there on</span>
+            {#each run.alternatives as profile (profile)}
+              {@const n = q.options.findIndex((o) => o.session === run.session_id && o.profile === profile) + 1}
+              {@const picked = q.profiles[run.session_id] === profile}
+              <button type="button" role="radio" data-choice={n} class="choice option" class:on={q.option === n} class:picked aria-checked={picked} onclick={() => q.pick(run.session_id, profile)}>
+                <span class="mark" aria-hidden="true">{q.option === n ? '›' : ''}</span>
+                <span class="label"><span class="dot" aria-hidden="true">{picked ? '●' : '○'}</span>{profile}</span>
+              </button>
+            {/each}
+          </div>
+        {/each}
+        <button type="button" role="radio" data-choice="no" class="choice" class:on={!q.yes && !q.option} aria-checked={!q.yes && !q.option} onclick={() => (!q.yes && !q.option ? act() : ((q.touched = true), (q.yes = false), (q.option = 0)))}>
+          <span class="mark" aria-hidden="true">{q.yes || q.option ? '' : '›'}</span>
           <span class="label">no</span>
         </button>
       </div>
@@ -311,6 +330,33 @@
   }
   .detail:empty {
     display: none;
+  }
+  .pick {
+    display: grid;
+    margin: 6px 0 4px 18px;
+  }
+  .pick > .who,
+  .pick > .detail {
+    grid-column: auto;
+    padding: 0 8px;
+  }
+  .who {
+    color: var(--muted);
+    font-size: calc(12.5px * var(--ui-scale));
+  }
+  .option {
+    padding-block: 3px;
+  }
+  .option .label {
+    font-weight: 500;
+  }
+  .option.picked:not(.on) .label {
+    color: var(--text);
+  }
+  .dot {
+    display: inline-block;
+    width: 1.3em;
+    font-size: 0.85em;
   }
   .face {
     color: var(--accent);

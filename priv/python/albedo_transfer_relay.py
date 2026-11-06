@@ -9,7 +9,8 @@ the token never leaves this host.
 Every frame is a 4-byte big-endian length and its payload, on stdin and
 stdout. The relay first writes a hello, ``{"home", "port"}`` or
 ``{"error"}`` when no daemon is recorded here. Each call is two frames, a
-JSON header ``{"method", "path", "content_type"}`` and the raw body; each answer is two
+JSON header ``{"method", "path", "content_type", "timeout"}`` (``timeout``
+in seconds, optional) and the raw body; each answer is two
 frames, ``{"status"}`` (or ``{"error"}`` when the daemon did not answer)
 and the raw response body. stdin closing ends the relay.
 """
@@ -23,7 +24,7 @@ import struct
 import sys
 from typing import BinaryIO
 
-TIMEOUT = 60  # seconds one call to the local daemon may take
+TIMEOUT = 60  # seconds a call to the local daemon may take, unless it says
 
 
 def read_frame(stream: BinaryIO) -> bytes | None:
@@ -69,13 +70,16 @@ class Daemon:
         self.connection: http.client.HTTPConnection | None = None
 
     def call(
-        self, method: str, path: str, content_type: str, body: bytes
+        self, method: str, path: str, content_type: str, body: bytes, timeout: float
     ) -> tuple[int, bytes]:
         for attempt in (1, 2):
             if self.connection is None:
                 self.connection = http.client.HTTPConnection(
-                    "127.0.0.1", self.port, timeout=TIMEOUT
+                    "127.0.0.1", self.port, timeout=timeout
                 )
+            self.connection.timeout = timeout
+            if self.connection.sock is not None:
+                self.connection.sock.settimeout(timeout)
             headers = {"Authorization": f"Bearer {self.token}"}
             if content_type:
                 headers["Content-Type"] = content_type
@@ -109,7 +113,11 @@ def main() -> int:
         call = json.loads(header)
         try:
             status, answer = daemon.call(
-                call["method"], call["path"], call.get("content_type", ""), body
+                call["method"],
+                call["path"],
+                call.get("content_type", ""),
+                body,
+                float(call.get("timeout") or TIMEOUT),
             )
         except (OSError, http.client.HTTPException) as error:
             write_json(

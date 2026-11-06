@@ -163,6 +163,8 @@ class MoveChecklistTests(unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
+        # The target runs the source's profile, so the sessions can move there.
+        shutil.copy(self.app.home / "config.json", self.target.home / "config.json")
         (self.hosts / "vassago").write_text(str(self.target.home))
         self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
         self.where = f"vassago:{self.destination}"
@@ -394,7 +396,7 @@ class MoveChecklistTests(unittest.TestCase):
         self.assertNotIn("moves:", later)
         self.assertNotIn(self.session, later)
 
-    def test_mail_to_a_moved_session_goes_back_to_its_sender(self):
+    def test_mail_to_a_moved_session_goes_on_to_where_it_moved(self):
         transfer, _move = self.to_checklist()
         finished = self.finish(transfer)
         self.assertEqual(finished["state"], "active", finished)
@@ -408,42 +410,31 @@ class MoveChecklistTests(unittest.TestCase):
             f"await mail.submit({self.session!r}, 'and a note')",
         )
 
-        def bounced():
+        def arrived():
             with closing(
-                sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+                sqlite3.connect(self.target.home / "albedo.sqlite", timeout=10)
             ) as db:
                 return db.execute(
-                    "SELECT sender,sender_name,body FROM mail WHERE recipient=? AND sender=? ORDER BY created_at",
-                    (sender, self.session),
+                    "SELECT body FROM mail WHERE recipient=? ORDER BY created_at",
+                    (self.session,),
                 ).fetchall()
 
-        letters = wait_for(
-            lambda: len(found := bounced()) == 2 and found,
+        wait_for(
+            lambda: {("please review",), ("and a note",)} <= set(arrived()),
             30,
-            lambda: f"the sender was not written back to: {bounced()}",
+            lambda: f"the letters never reached the target: {arrived()}",
         )
-        name = letters[0][1]
-        self.assertTrue(name)
-        for _sender, _name, body in letters:
+        # Nothing was written back, and the moved session here has no note.
+        with closing(
+            sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10)
+        ) as db:
             self.assertEqual(
-                body,
-                f"not delivered: {name} moved to vassago ({self.session}); resend there",
+                db.execute(
+                    "SELECT count(*) FROM mail WHERE recipient=? AND sender=?",
+                    (sender, self.session),
+                ).fetchone()[0],
+                0,
             )
-        self.app.idle(sender)
-        # The bounce answers the request: the sender awaits nothing.
-        self.execute(
-            sender,
-            "opened = await mail.open()\n"
-            "assert opened['awaiting'] == [], opened\n"
-            "print('nothing awaited')",
-        )
-        [cell] = [
-            entry
-            for entry in self.app.history(sender)["items"]
-            if entry["kind"] == "tool_result"
-        ][-1:]
-        self.assertIn("nothing awaited", json.dumps(cell))
-        # Its sender was told; the moved session's own transcript has no note.
         self.assertEqual(self.notes(), [])
 
     def test_what_the_source_took_after_its_export_is_skipped_by_the_target(self):

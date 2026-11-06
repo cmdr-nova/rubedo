@@ -227,6 +227,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transfers/runs-there": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Whether sessions moving here can run on the profiles they name
+         * @description Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
+         */
+        post: operations["checkTransferProfiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail/forwarded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admit letters from a daemon this one's sessions moved from
+         * @description Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host, so a reply goes back there.
+         */
+        post: operations["admitForwardedMail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail/forwarded/collect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Collect the letters waiting here for the calling daemon
+         * @description A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+         */
+        post: operations["collectForwardedMail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{transfer_id}/import/family": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the relatives the moved sessions left on the source
+         * @description Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
+         */
+        post: operations["recordTransferFamily"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/agents/sessions/{session_id}/{op}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a handle call on a session that moved here
+         * @description Called by the daemon the session moved from, through its relay, after it authorized the caller as it would have before the move. The body is the handle call's own arguments; the answer is what the call answers.
+         */
+        post: operations["runMovedAgentCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/transfers/{transfer_id}/import/activate": {
         parameters: {
             query?: never;
@@ -238,7 +338,7 @@ export interface paths {
         put?: never;
         /**
          * Make a ready import live, in bounded batches
-         * @description Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+         * @description Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
          */
         post: operations["activateTransfer"];
         delete?: never;
@@ -1891,6 +1991,49 @@ export interface components {
             bytes: number | null;
             /** @description The session and its same-workspace descendants, which move together. */
             sessions: components["schemas"]["ID"][];
+            /** @description Whether each session can run on the target, in the order of sessions; empty when the target was not reached. A session that can't and has no alternative makes available false with its reason; one with alternatives leaves the pick to the client (the move's profiles). */
+            runs_there: components["schemas"]["TransferRunsThere"][];
+        };
+        ForwardedLetter: {
+            id: string;
+            recipient: components["schemas"]["ID"];
+            sender: components["schemas"]["ID"];
+            sender_name: string;
+            /** @enum {string} */
+            kind: "task" | "request" | "message" | "result" | "unreviewed";
+            body: string;
+        };
+        ForwardedAck: {
+            id: string;
+            /** @description Why the letter was not admitted; null when it was. */
+            error: string | null;
+            /** @description Send it again later (a full inbox) rather than bouncing it. */
+            retry: boolean;
+        };
+        TransferRunsThere: {
+            session_id: components["schemas"]["ID"];
+            /** @description The session's family name */
+            name: string;
+            /** @description The target has this profile and it offers this model. */
+            ok: boolean;
+            profile: string;
+            model: string;
+            /** @description Why it can't run there, in words for a person. */
+            reason: string | null;
+            /** @description The target's other profiles offering the model, when this one does not. */
+            alternatives: string[];
+        };
+        TransferRunsThereRequest: {
+            sessions: components["schemas"]["TransferSessionProfile"][];
+            /** @description Sessions to switch to another profile as they go live, session id to profile. */
+            profiles?: {
+                [key: string]: string;
+            };
+        };
+        TransferSessionProfile: {
+            session_id: components["schemas"]["ID"];
+            profile: string;
+            model: string;
         };
         TransferTargetDaemon: {
             host: string;
@@ -6164,6 +6307,10 @@ export interface operations {
                     transfer_id: string;
                     /** @description [user@]host:/absolute/path */
                     target: string;
+                    /** @description The target profile a session runs on there, by session id, for sessions whose own profile the target lacks (preflight's alternatives). Part of the move; a repeat with another mapping is 409 transfer_conflict. Activation fails the move with profile_unavailable when a session still can't run there. */
+                    profiles?: {
+                        [key: string]: string;
+                    };
                 };
             };
         };
@@ -6181,6 +6328,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
         };
     };
     finishTransfer: {
@@ -6469,6 +6617,183 @@ export interface operations {
             409: components["responses"]["Problem409"];
         };
     };
+    checkTransferProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferRunsThereRequest"];
+            };
+        };
+        responses: {
+            /** @description One answer per session, in order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: {
+                            session_id: components["schemas"]["ID"];
+                            ok: boolean;
+                            profile: string;
+                            model: string;
+                            /** @enum {string|null} */
+                            problem: "no_profile" | "no_model" | null;
+                            alternatives: string[];
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+        };
+    };
+    admitForwardedMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The sending daemon's identity. */
+                    origin: string;
+                    /** @description The sending daemon's host name. */
+                    host: string;
+                    letters: components["schemas"]["ForwardedLetter"][];
+                };
+            };
+        };
+        responses: {
+            /** @description One acknowledgement per letter. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        acks: components["schemas"]["ForwardedAck"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+        };
+    };
+    collectForwardedMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The collecting daemon's identity. */
+                    origin: string;
+                    host: string;
+                    acks: components["schemas"]["ForwardedAck"][];
+                    wait_ms: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The letters waiting for the caller, possibly none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        letters: components["schemas"]["ForwardedLetter"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    recordTransferFamily: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    origin: string;
+                    host: string;
+                    stubs: {
+                        session_id: components["schemas"]["ID"];
+                        member: components["schemas"]["ID"];
+                        /** @enum {string} */
+                        relation: "parent" | "child" | "sibling";
+                        name: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description How many stubs were recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        recorded: number;
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    runMovedAgentCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                op: "messages" | "search_messages" | "cancel" | "close" | "switch";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The call's answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+        };
+    };
     activateTransfer: {
         parameters: {
             query?: never;
@@ -6478,7 +6803,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TransferRunsThereRequest"];
+            };
+        };
         responses: {
             /** @description The import, activating. */
             202: {
@@ -6493,6 +6822,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
         };
     };
     attachTerminal: {

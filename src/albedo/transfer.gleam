@@ -186,7 +186,7 @@ pub type Segment {
   )
 }
 
-pub const protocol = 1
+pub const protocol = 2
 
 pub const chunk_bytes = 524_288
 

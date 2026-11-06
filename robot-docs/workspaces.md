@@ -299,18 +299,33 @@ and web only read its progress.
   host, or a daemon there on another transfer protocol (`vassago runs
   transfer protocol 0, this daemon 1; update albedo on vassago`). a daemon
   from before moves has no `GET /transfers/protocol` and counts as 0.
+  last it asks the target (`POST /transfers/runs-there`, through the relay)
+  whether each session in scope can run there: the target has the
+  session's profile and that profile offers its model
+  (`child_models.fits`, the lists a spawn would read). `runs_there` answers
+  per session `{session_id, name, ok, profile, model, reason, alternatives}`,
+  where alternatives are the target's other profiles offering the model.
+  one that can't and has no alternative makes the move unavailable with its
+  reason (`vassago has no claude profile: sign in there first`, `vassago's
+  claude profile does not list claude-opus-4`); one with alternatives leaves
+  the pick to the client. a cold model list can make this answer take up to
+  the target's first fetch (8 s) more.
 - **the relay**: the driver probes the host as a remote kernel does (the
   same ControlMaster and staged bundle) and runs one ssh to it with the
   probe's `relay` command, `albedo_transfer_relay.py` from the bundle. the
   relay reads `daemon.json` from the host's `$ALBEDO_HOME` (default
   `~/.albedo`) and forwards framed calls to that loopback daemon with its
   token, so the token never leaves the host or reaches a command line.
-  frames are 4-byte big-endian lengths: a hello, then a JSON header and the
-  raw body each way per call.
+  frames are 4-byte big-endian lengths: a hello, then a JSON header (its
+  optional `timeout`, in seconds, bounds the call there; 60 s otherwise) and
+  the raw body each way per call.
 - **the move** (`POST /sessions/{id}/move` with `{transfer_id, target}`,
   `202`; a repeat answers it as it stands, another session or target under
   the id is `409 transfer_conflict`, a second move of a session in flight
   or at its checklist `409 move_in_progress`) is one `moves` row. its
+  optional `profiles` (session id to the target's profile) is part of the
+  move: a repeat with another mapping is `409 transfer_conflict`, and one
+  naming a session outside the move `422 profile_unavailable`. its
   driver goes `checking`
   (connecting over ssh, starting the relay and asking the protocol again,
   then waiting for every session in scope to be at rest; `reason` names each
@@ -318,7 +333,13 @@ and web only read its progress.
   it there with `?workspace=` the destination), `copying` (each segment
   from where the target's status says it ends, `progress` after every
   chunk), `activating` (activate, then polling the import until it is
-  `active`; nothing is activated before the target says ready) and
+  `active`; nothing is activated before the target says ready; a ready
+  import is first checked as preflight checks it, the mapping applied, and
+  a session that can't run there fails the move with `profile_unavailable`
+  naming it. the activation body repeats what each session runs on and the
+  mapping; the target checks again before anything applies (`422
+  profile_unavailable`) and switches those sessions' profile and protocol in
+  the commit that makes them live) and
   `checklist`. `GET /transfers/{id}` reads it. a target out of reach (a laptop
   asleep, wifi gone) is retried with backoff up to every 30 s for as long
   as it takes, `reason` saying so; a host that can't run albedo's python
@@ -374,12 +395,67 @@ and web only read its progress.
   (`moved_to`, `moved_noted`), later ones only get the `410`; a discord
   letter turns the session's bot off here. every refused letter is settled
   with the refusal as its `last_error`. a letter from another agent (task,
-  request, message, answer) is not lost: the moved session writes back to
-  its sender, `not delivered: <name> moved to <host> (<session id>);
-  resend there` (session ids are the same on the target), which also
-  answers an open request; a sender that moved too is not written to.
+  request, message, answer) from a session here goes on to the target
+  (below); one whose sender moved too is settled and not written back.
   notes go through `daemon/session_notes.gleam`: a loaded session's actor
   appends its own, otherwise the row is written directly.
+
+### mail and handles after a move
+
+the source can always reach the target over its own ssh; the target
+usually can't reach the source (a laptop asleep). so the source drives
+both directions (`daemon/forwarding.gleam`, over `daemon/relays.gleam`,
+the relay the move driver uses, sharing the host's ControlMaster).
+
+- **family stubs**: as the import goes live the driver sends the target,
+  for each moved session, the relatives that stay here (its parent, its
+  children and siblings outside the move) with the names it says them by
+  (`POST /transfers/{id}/import/family`). the target keeps them in
+  `family_remote` with the source's identity and host. here the moved
+  sessions' rows stay, with `sessions.moved` as their locator. so "parent"
+  and family names resolve to the same session ids on both sides
+  (`family.locate`); nothing is discovered beyond what the move recorded.
+- **to a moved session** (`push`): a letter from a session here to a moved
+  one is stored and settled here, as delivered from now, and queued in
+  `mail_outbox` for the move's target. one pusher per target sends what
+  waits (`POST /mail/forwarded`, batches of 50) and stops when nothing
+  does; the target admits each letter once by its id (a resend is
+  acknowledged again without a copy) and keeps where its sender lives in
+  `mail_remote`, so the letter shows `session="<id>"` and a reply goes
+  back. a full inbox there is retried; a refusal bounces. a target out of
+  reach is retried with backoff up to every 30 s, and `mail_peers` records
+  since when: the receipt (`status: queued`, `forwarding`) and `mail.open()`
+  say `queued for vassago, unreachable since …`.
+- **from a moved session** (`pull`): a letter there to a relative here (by
+  stub, or to a session that wrote to it) waits in the target's
+  `mail_outbox` for the source's identity. while sessions here are related
+  to sessions moved to a target (family, or they wrote to one), the source
+  keeps one call open to it, `POST /mail/forwarded/collect`, which the
+  target answers as soon as a letter waits, or empty after five minutes,
+  and the source calls again at once, acknowledging what it admitted in
+  that call (a lost acknowledgement means a resend, admitted once). a
+  dropped connection (sleep, wifi, a killed ssh) is reopened with backoff;
+  the registry's tick restarts a collector that stopped and wakes pushers
+  with letters waiting. delivery is immediate rather than polled, and idle
+  costs one held connection. the relay takes a per-call `timeout` for it.
+- **answers**: a forwarded request counts as delivered when it was sent, and
+  the answer as written when it arrives, so a reply from there closes the
+  request on the side that opened it; `mail.open()` on the target also
+  lists requests it sent here until a letter from here answers.
+- **a day**: a letter that waits a day (scaled by `ALBEDO_TEST_TIME_SCALE`)
+  bounces to its sender as a letter from its recipient, `not delivered:
+  <name> on <host> (<id>): vassago was out of reach for a day` (or `did not
+  collect it for a day`), which closes an open request.
+- **handles**: here `agents.get(<moved id>)` answers a handle as before;
+  `messages`, `search_messages`, `cancel`, `close` and `switch` are
+  authorized here as before and then run on the target
+  (`POST /extensions/agents/sessions/{id}/{op}` through a relay). on the
+  target a handle on a relative left here answers, but every call on it is
+  refused: `<name> lives on <host>, which this daemon can't reach; ask from
+  there`.
+- **not planned**: forwarding the source's own inbound bindings (a hook
+  url, a bot) to the target; finish still disarms them. it could be a later
+  feature.
 
 **next step, not built yet**: a *new* session whose folder is picked on another
 host that runs a reachable daemon (the TUI's and the web's New Session) should

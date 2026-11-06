@@ -99,6 +99,37 @@ CREATE TABLE IF NOT EXISTS mail (
 CREATE INDEX IF NOT EXISTS mail_pending ON mail(created_at) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS mail_conversation ON mail(recipient,sender,created_at);
 CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
+CREATE TABLE IF NOT EXISTS mail_remote (
+ letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
+ sender TEXT NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS mail_remote_sender ON mail_remote(sender);
+CREATE TABLE IF NOT EXISTS mail_outbox (
+ id TEXT PRIMARY KEY,
+ recipient TEXT NOT NULL,
+ sender TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ sender_name TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ body TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL,
+ direction TEXT NOT NULL CHECK(direction IN ('push','pull')),
+ delivered_at INTEGER,
+ bounced_at INTEGER,
+ last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS mail_outbox_waiting ON mail_outbox(direction,peer,created_at) WHERE delivered_at IS NULL AND bounced_at IS NULL;
+CREATE INDEX IF NOT EXISTS mail_outbox_sender ON mail_outbox(sender,recipient,created_at);
+CREATE TABLE IF NOT EXISTS mail_peers (
+ peer TEXT PRIMARY KEY,
+ host TEXT NOT NULL,
+ unreachable_since INTEGER,
+ last_error TEXT,
+ collected_at INTEGER
+) WITHOUT ROWID;
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -131,7 +162,7 @@ pub fn kind_name(kind: Kind) -> String {
   }
 }
 
-fn parse_kind(name: String) -> Result(Kind, Nil) {
+pub fn parse_kind(name: String) -> Result(Kind, Nil) {
   case name {
     "task" -> Ok(Task)
     "request" -> Ok(RequestLetter)
@@ -146,6 +177,11 @@ fn parse_kind(name: String) -> Result(Kind, Nil) {
 }
 
 const columns = "id,recipient,sender,sender_name,kind,body,created_at"
+
+/// `columns` as read: a sender on another daemon (`mail_remote`) stands in
+/// for the local one a letter from there has not.
+const selected =
+  "id,recipient,COALESCE(sender,(SELECT r.sender FROM mail_remote r WHERE r.letter=mail.id)),sender_name,kind,body,created_at"
 
 pub type Request {
   Request(id: String, text: String)
@@ -191,7 +227,7 @@ pub fn history_in(
       store.rows(
         db,
         "SELECT "
-          <> columns
+          <> selected
           <> " FROM mail WHERE recipient=? AND id IN ("
           <> string.join(list.map(ids, fn(_) { "?" }), ",")
           <> ")",
@@ -239,15 +275,7 @@ pub fn post(
   kind: Kind,
   body: String,
 ) -> Result(Letter, String) {
-  let empty = string.trim(body) == ""
-  let oversize = string.byte_size(body) > body_limit
-  use _ <- result.try(case empty, oversize, sender == Some(recipient) {
-    True, _, _ -> Error("mail body is empty")
-    _, True, _ ->
-      Error("mail body is over 1 MiB; write it to a file and send the path")
-    _, _, True -> Error("an agent cannot mail itself")
-    False, False, False -> Ok(Nil)
-  })
+  use _ <- result.try(check(body, sender, recipient))
   let letter =
     Letter(id, recipient, sender, sender_name, kind, body, usage.now())
   store.query(db, fn(connection) { insert(connection, letter, Inbox) })
@@ -257,6 +285,23 @@ pub fn post(
       False -> Error("recipient's inbox is full")
     }
   })
+}
+
+/// Refuses an empty or oversize body and a letter to its own sender.
+pub fn check(
+  body: String,
+  sender: Option(String),
+  recipient: String,
+) -> Result(Nil, String) {
+  let empty = string.trim(body) == ""
+  let oversize = string.byte_size(body) > body_limit
+  case empty, oversize, sender == Some(recipient) {
+    True, _, _ -> Error("mail body is empty")
+    _, True, _ ->
+      Error("mail body is over 1 MiB; write it to a file and send the path")
+    _, _, True -> Error("an agent cannot mail itself")
+    False, False, False -> Ok(Nil)
+  }
 }
 
 /// Store a letter inside the caller's transaction: False when the recipient's
@@ -324,7 +369,7 @@ pub fn pending(db: store.Store, limit: Int) -> Result(List(Letter), String) {
   store.read(
     db,
     "SELECT "
-      <> columns
+      <> selected
       <> " FROM mail WHERE delivered_at IS NULL AND delivery_owner='mail' AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL) ORDER BY created_at,id LIMIT ?",
     [sqlight.int(limit)],
     decoder(),
@@ -535,7 +580,14 @@ fn is_webhook(text: String) -> Bool {
 }
 
 pub type Receipt {
-  Receipt(id: String, recipient: String, name: String, status: String)
+  Receipt(
+    id: String,
+    recipient: String,
+    name: String,
+    status: String,
+    /// Where a letter for another daemon waits (`forwarding_text`).
+    forwarding: Option(String),
+  )
 }
 
 /// A receipt as both the HTTP route and the python tool report it.
@@ -545,39 +597,20 @@ pub fn receipt_json(receipt: Receipt) -> json.Json {
     #("to", json.string(receipt.recipient)),
     #("name", json.string(receipt.name)),
     #("status", json.string(receipt.status)),
+    #("forwarding", json.nullable(receipt.forwarding, json.string)),
   ])
 }
 
-/// Send a request that the recipient owes until it sends any letter back.
-pub fn request(
+/// One agent writes to another here, at `address` (`family.locate`). The
+/// letter is stored first, so it arrives even when the hand-off below cannot
+/// happen now.
+pub fn send_to(
   db: store.Store,
   from: String,
-  to: String,
-  body: String,
-) -> Result(Receipt, String) {
-  send_kind(db, from, to, body, RequestLetter)
-}
-
-/// One agent writes to another: `to` is "parent", a session id, or a name in
-/// the sender's family. The letter is stored first, so it arrives even when
-/// the hand-off below cannot happen now.
-pub fn send(
-  db: store.Store,
-  from: String,
-  to: String,
-  body: String,
-) -> Result(Receipt, String) {
-  send_kind(db, from, to, body, Message)
-}
-
-fn send_kind(
-  db: store.Store,
-  from: String,
-  to: String,
+  address: family.Address,
   body: String,
   kind: Kind,
 ) -> Result(Receipt, String) {
-  use address <- result.try(family.resolve(db, from, to))
   use letter <- result.try(post(
     db,
     new_id(),
@@ -592,8 +625,47 @@ fn send_kind(
     Ok(False) -> "delivered"
     Error(_) -> "pending"
   }
-  Ok(Receipt(letter.id, address.session, address.name, status))
+  Ok(Receipt(letter.id, address.session, address.name, status, None))
 }
+
+/// Where a letter for another daemon waits, for its sender to read: "queued
+/// for vassago", with since when that daemon was out of reach, or for one
+/// the other daemon collects, since when it has not.
+pub fn forwarding_text(
+  db: store.Store,
+  letter: String,
+) -> Result(Option(String), String) {
+  store.read(
+    db,
+    "SELECT o.host,o.direction,p.unreachable_since,p.collected_at FROM mail_outbox o LEFT JOIN mail_peers p ON p.peer=o.peer WHERE o.id=? AND o.delivered_at IS NULL AND o.bounced_at IS NULL",
+    [sqlight.text(letter)],
+    {
+      use host <- decode.field(0, decode.string)
+      use direction <- decode.field(1, decode.string)
+      use unreachable <- decode.field(2, decode.optional(decode.int))
+      use collected <- decode.field(3, decode.optional(decode.int))
+      decode.success(#(host, direction, unreachable, collected))
+    },
+  )
+  |> result.map(fn(rows) {
+    case rows {
+      [#(host, "push", Some(since), _), ..] ->
+        Some("queued for " <> host <> ", unreachable since " <> stamp(since))
+      [#(host, "pull", _, Some(since)), ..] ->
+        Some(
+          "queued for "
+          <> host
+          <> " to collect, last collected "
+          <> stamp(since),
+        )
+      [#(host, _, _, _), ..] -> Some("queued for " <> host)
+      [] -> None
+    }
+  })
+}
+
+@external(erlang, "albedo_http_api", "timestamp")
+fn stamp(milliseconds: Int) -> String
 
 /// Open requests this session owes and requests it sent without a reply.
 pub fn open_json(
@@ -621,6 +693,13 @@ pub fn open_json(
           #("letter", json.string(id)),
           #("preview", json.string(body)),
           #("since", json.int(since)),
+          #(
+            "forwarding",
+            json.nullable(
+              forwarding_text(db, id) |> result.unwrap(None),
+              json.string,
+            ),
+          ),
         ])
       }),
     )
@@ -654,11 +733,48 @@ pub fn open_json(
         _, _ -> found
       }
     })
+  use elsewhere <- result.try(awaiting_elsewhere(db, session))
   Ok(
     json.object([
       #("owed", json.array(owed, fn(x) { x })),
-      #("awaiting", json.array(awaiting, fn(x) { x })),
+      #("awaiting", json.array(list.append(awaiting, elsewhere), fn(x) { x })),
     ]),
+  )
+}
+
+/// Requests this session sent to a session on another daemon (`mail_outbox`
+/// rows it collects from here) that no letter from there has answered yet.
+fn awaiting_elsewhere(
+  db: store.Store,
+  session: String,
+) -> Result(List(json.Json), String) {
+  store.read(
+    db,
+    "SELECT o.id,o.recipient,substr(o.body,1,512),o.created_at,COALESCE(f.name,o.recipient) FROM mail_outbox o LEFT JOIN family_remote f ON f.session=o.sender AND f.member=o.recipient WHERE o.sender=?1 AND o.direction='pull' AND o.kind='request' AND o.bounced_at IS NULL AND o.created_at=(SELECT max(created_at) FROM mail_outbox WHERE sender=?1 AND recipient=o.recipient AND kind='request') AND NOT EXISTS (SELECT 1 FROM mail m JOIN mail_remote r ON r.letter=m.id WHERE m.recipient=?1 AND r.sender=o.recipient AND m.created_at>=o.created_at)",
+    [sqlight.text(session)],
+    {
+      use id <- decode.field(0, decode.string)
+      use other <- decode.field(1, decode.string)
+      use body <- decode.field(2, decode.string)
+      use since <- decode.field(3, decode.int)
+      use name <- decode.field(4, decode.string)
+      decode.success(
+        json.object([
+          #("session", json.string(other)),
+          #("name", json.string(name)),
+          #("letter", json.string(id)),
+          #("preview", json.string(body)),
+          #("since", json.int(since)),
+          #(
+            "forwarding",
+            json.nullable(
+              forwarding_text(db, id) |> result.unwrap(None),
+              json.string,
+            ),
+          ),
+        ]),
+      )
+    },
   )
 }
 

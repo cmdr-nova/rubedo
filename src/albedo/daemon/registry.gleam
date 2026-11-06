@@ -11,6 +11,7 @@ import albedo/daemon/child_models
 import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/family
+import albedo/daemon/forwarding
 import albedo/daemon/history
 import albedo/daemon/mail
 import albedo/daemon/maintenance
@@ -834,6 +835,8 @@ fn dispatch(state: State, schedules: Bool) -> State {
         True -> {
           let _ = operations.prune(db)
           let _ = conversation.prune_creation(db)
+          forwarding.sweep(db)
+          moves.collect_all(db)
           dispatch_schedules(host, registry)
         }
         False -> Nil

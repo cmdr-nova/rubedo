@@ -1,4 +1,4 @@
-import { browse, finishMove, preflightMove, readMove, startMove, uuidv7, type Move, type MoveBinding, type TransferPreflight } from '../api';
+import { browse, finishMove, preflightMove, readMove, startMove, uuidv7, type Move, type MoveBinding, type TransferPreflight, type TransferRunsThere } from '../api';
 import { bareHost, splitHost } from '../folderQuery';
 
 // The one question a /cd to another host's folder asks (cli/internal/tui
@@ -25,7 +25,11 @@ export class CdQuestion {
   move = $state<Move | null>(null);
   /** The highlight; `touched` keeps it where a key put it before the preflight answered. */
   yes = $state(false);
+  /** A profile line under yes holding the highlight, counted from 1 through every pick's lines; 0 when yes or no holds it. */
+  option = $state(0);
   touched = false;
+  /** The target profile picked for each session that needs one, sent with the move. */
+  profiles = $state<Record<string, string>>({});
   /** Put away while the daemon goes on moving; the chat shows a status line instead. */
   hidden = $state(false);
   #transferId = '';
@@ -59,9 +63,23 @@ export class CdQuestion {
     return !!this.preflight?.available;
   }
 
+  /** The moving sessions that run on the target only on another of its profiles, each to pick one for. */
+  get picks(): TransferRunsThere[] {
+    if (!this.canMove) return [];
+    return this.preflight!.runs_there.filter((r) => !r.ok && r.alternatives.length > 0);
+  }
+
+  /** Every pick's profile lines, in the order the box shows them. */
+  get options(): { session: string; profile: string }[] {
+    return this.picks.flatMap((r) => r.alternatives.map((profile) => ({ session: r.session_id, profile })));
+  }
+
   /** Why yes cannot be chosen, once that is known. */
   get unavailable(): string {
-    return this.preflight?.reason || this.failure || `no albedo daemon answered on ${this.host}`;
+    const reason = this.preflight?.reason;
+    const blocking = this.preflight?.runs_there.find((r) => !r.ok && !r.alternatives.length);
+    if (reason && blocking && blocking.session_id !== this.sessionId) return `${blocking.name}: ${reason}`;
+    return reason || this.failure || `no albedo daemon answered on ${this.host}`;
   }
 
   /** What yes moves: the sessions, the bytes, and where it lands. */
@@ -93,9 +111,22 @@ export class CdQuestion {
     return this.move!.state === 'activating' ? 1 : Math.min(1, p.bytes_done / p.bytes_total);
   }
 
-  toggle() {
+  /** Moves the highlight by delta through yes, the profile lines and no, wrapping round; it stays on no while yes is unavailable. */
+  step(delta: number) {
     this.touched = true;
-    if (this.canMove) this.yes = !this.yes;
+    if (!this.canMove) return;
+    const n = this.options.length + 2;
+    const at = (((this.option || (this.yes ? 0 : n - 1)) + delta) % n + n) % n;
+    this.yes = at === 0;
+    this.option = at > 0 && at < n - 1 ? at : 0;
+  }
+
+  /** Runs `session` there on `profile`, and leaves the highlight on that line. */
+  pick(session: string, profile: string) {
+    this.touched = true;
+    this.profiles[session] = profile;
+    this.yes = false;
+    this.option = this.options.findIndex((o) => o.session === session && o.profile === profile) + 1;
   }
 
   /** Starts the move, or follows it again after a failure: a failed move takes a new transfer id, a failed request asks again under the same one. */
@@ -107,7 +138,7 @@ export class CdQuestion {
     this.phase = 'moving';
     this.failure = '';
     try {
-      this.#took(await startMove(this.sessionId, this.#transferId, this.target));
+      this.#took(await startMove(this.sessionId, this.#transferId, this.target, this.profiles));
     } catch (error) {
       this.#failed(`could not move this session: ${message(error)}`);
     }
@@ -152,6 +183,8 @@ export class CdQuestion {
       const preflight = await preflightMove(this.sessionId, this.target, signal);
       this.preflight = preflight;
       this.yes = preflight.available && (this.yes || !this.touched);
+      this.option = 0;
+      this.profiles = Object.fromEntries(this.picks.map((r) => [r.session_id, r.alternatives[0]]));
     } catch (error) {
       if (this.#controller.signal.aborted) return;
       this.failure = `could not check ${this.host}: ${message(error)}`;

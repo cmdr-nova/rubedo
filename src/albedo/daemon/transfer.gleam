@@ -183,6 +183,22 @@ pub fn adapter() -> transfer.Adapter {
         ),
         transfer.Excluded("transfers", "this daemon's own transfer receipts"),
         transfer.Excluded(
+          "mail_outbox",
+          "letters waiting for or sent to another daemon; a later move starts fresh",
+        ),
+        transfer.Excluded(
+          "mail_peers",
+          "this daemon's reachability of the daemons it forwards letters to",
+        ),
+        transfer.Excluded(
+          "mail_remote",
+          "where a sender on another daemon lives, for letters admitted here",
+        ),
+        transfer.Excluded(
+          "family_remote",
+          "relatives on another daemon, recorded here when a move arrived",
+        ),
+        transfer.Excluded(
           "moves",
           "a move's driver ledger stays with the daemon that drove it",
         ),

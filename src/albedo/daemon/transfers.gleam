@@ -789,6 +789,8 @@ type Activation {
     cursor: codec.Cursor,
     lost: List(String),
     error: Option(Refusal),
+    /// Sessions to run on another profile here: (session, profile, protocol).
+    profiles: List(#(String, String, String)),
   )
 }
 
@@ -802,17 +804,20 @@ type Imported {
 }
 
 fn fresh() -> Activation {
-  Activation(None, 0, codec.Cursor(0, 0), [], None)
+  Activation(None, 0, codec.Cursor(0, 0), [], None, [])
 }
 
 /// Starts or resumes making a ready import live. Answers at once; the work
 /// runs in its own process, one per transfer, and `status` follows it.
-/// `adopt` is told each session once it is live.
+/// `adopt` is told each session once it is live. `profiles` (session,
+/// profile, protocol) are the sessions that go live on another profile than
+/// the one they arrived with; only the first activation records them.
 pub fn activate(
   ledger: store.Store,
   home: String,
   adapters: List(Adapter),
   id: String,
+  profiles: List(#(String, String, String)),
   adopt: fn(String) -> Nil,
 ) -> Result(Status, Refusal) {
   use found <- result.try(imported(ledger, id))
@@ -829,7 +834,7 @@ pub fn activate(
         ledger,
         "UPDATE transfers SET state='importing',activation=?,updated_at=? WHERE id=? AND role='import' AND state='ready'",
         [
-          sqlight.text(encode_activation(fresh())),
+          sqlight.text(encode_activation(Activation(..fresh(), profiles:))),
           sqlight.int(clock.system_ms()),
           sqlight.text(id),
         ],
@@ -1302,6 +1307,16 @@ fn install(
       "UPDATE sessions SET stage='idle',activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage='importing'",
       [sqlight.text(sessions_json(current))],
     ))
+    use _ <- result.try(
+      list.try_each(current.activation.profiles, fn(profile) {
+        let #(session, name, protocol) = profile
+        store.run(
+          db,
+          "UPDATE sessions SET provider=?,protocol=?,config_revision=config_revision+1 WHERE id=?",
+          [sqlight.text(name), sqlight.text(protocol), sqlight.text(session)],
+        )
+      }),
+    )
     Ok(#(
       "active",
       Activation(..current.activation, lost: list.unique(lost), error: None),
@@ -1611,6 +1626,16 @@ fn encode_activation(activation: Activation) -> String {
         ])
       }),
     ),
+    #(
+      "profiles",
+      json.array(activation.profiles, fn(profile) {
+        json.object([
+          #("session", json.string(profile.0)),
+          #("profile", json.string(profile.1)),
+          #("protocol", json.string(profile.2)),
+        ])
+      }),
+    ),
   ])
   |> json.to_string
 }
@@ -1632,12 +1657,23 @@ fn activation_decoder() -> decode.Decoder(Activation) {
   use bytes <- decode.field("bytes", decode.int)
   use lost <- decode.field("lost", decode.list(decode.string))
   use error <- decode.field("error", decode.optional(refusal))
+  use profiles <- decode.optional_field(
+    "profiles",
+    [],
+    decode.list({
+      use session <- decode.field("session", decode.string)
+      use profile <- decode.field("profile", decode.string)
+      use protocol <- decode.field("protocol", decode.string)
+      decode.success(#(session, profile, protocol))
+    }),
+  )
   decode.success(Activation(
     offsets,
     segment,
     codec.Cursor(rows, bytes),
     lost,
     error,
+    profiles,
   ))
 }
 

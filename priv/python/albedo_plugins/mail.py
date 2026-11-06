@@ -12,12 +12,15 @@ from albedo_plugins import hook
 class Receipt(Record):
     """receipt.id, .to (session id), .name, and .status: "delivered",
     "queued" behind a running turn, or "pending" until that session runs.
-    "delivered" may still be waiting for kernel preparation."""
+    "delivered" may still be waiting for kernel preparation. .forwarding
+    says where a letter for a session on another daemon waits ("queued for
+    vassago, unreachable since ..."), else None."""
 
     id: str
     to: str
     name: str
     status: str
+    forwarding: str | None
 
 
 host: Host

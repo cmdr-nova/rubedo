@@ -140,8 +140,6 @@ class MoveTests(unittest.TestCase):
     release: Path
 
     def setUp(self):
-        self.target = peer_daemon("move-target")
-
         def prepare(app):
             # The switches and logs are this test's; the ssh on the daemon's
             # PATH, and the host's home the daemon remembers, stay put for the
@@ -189,6 +187,13 @@ class MoveTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.addCleanup(lambda: self.release.touch())
+        # The target runs the source's profiles unless a test says otherwise.
+        self.target = peer_daemon(
+            "move-target",
+            prepare=lambda peer: shutil.copy(
+                self.app.home / "config.json", peer.home / "config.json"
+            ),
+        )
         for host in ("vassago", "oldpy"):
             (self.hosts / host).write_text(str(self.target.home))
         self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
@@ -367,6 +372,99 @@ class MoveTests(unittest.TestCase):
         self.assertGreaterEqual(len(relays), 2)
         with self.target.api(f"/sessions/{session}?tail=0") as response:
             self.assertEqual(json.load(response)["id"], session)
+
+    def target_profiles(self, **models):
+        """Gives the target only these profiles, by name and model."""
+        source = json.loads((self.app.home / "config.json").read_text())
+        [profile] = source["providers"].values()
+        providers = {
+            name: {**profile, "model": model} for name, model in models.items()
+        }
+        (self.target.home / "config.json").write_text(
+            json.dumps({"providers": providers, "active": next(iter(providers))})
+        )
+
+    def target_provider(self, session):
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            return db.execute(
+                "SELECT provider FROM sessions WHERE id=?", (session,)
+            ).fetchone()[0]
+
+    def test_a_target_without_the_sessions_profile_is_unavailable(self):
+        session = self.session()
+        self.target_profiles(other="other-model")
+        found = self.preflight(session, f"vassago:{self.destination}")
+        self.assertFalse(found["available"], found)
+        profile = self.app.profile
+        reason = f"vassago has no {profile} profile: sign in there first"
+        self.assertEqual(found["reason"], reason)
+        [run] = found["runs_there"]
+        self.assertEqual(run["session_id"], session)
+        self.assertFalse(run["ok"])
+        self.assertEqual(run["profile"], profile)
+        self.assertEqual(run["model"], "fixture-model")
+        self.assertEqual(run["reason"], reason)
+        self.assertEqual(run["alternatives"], [])
+        self.assertIsInstance(run["name"], str)
+
+    def test_a_session_moves_onto_another_profile_that_lists_its_model(self):
+        session = self.session()
+        self.target_profiles(other="fixture-model")
+        target = f"vassago:{self.destination}"
+        found = self.preflight(session, target)
+        self.assertTrue(found["available"], found)
+        [run] = found["runs_there"]
+        self.assertFalse(run["ok"])
+        self.assertEqual(run["alternatives"], ["other"])
+
+        transfer = operation_id()
+        with self.app.api(
+            f"/sessions/{session}/move",
+            {"transfer_id": transfer, "target": target, "profiles": {session: "other"}},
+        ) as response:
+            self.assertEqual(response.status, 202)
+        # Another mapping under the same id is another move.
+        with self.assertRaises(urllib.error.HTTPError) as conflict:
+            self.app.api(
+                f"/sessions/{session}/move",
+                {"transfer_id": transfer, "target": target, "profiles": {}},
+            )
+        self.assertEqual(conflict.exception.code, 409)
+        moved = self.settled(transfer)
+        self.assertEqual(moved["state"], "checklist", moved)
+        self.assertEqual(self.target_provider(session), "other")
+
+    def test_a_mapping_the_target_cannot_run_fails_the_move(self):
+        session = self.session()
+        target = f"vassago:{self.destination}"
+        with self.assertRaises(urllib.error.HTTPError) as outside:
+            self.app.api(
+                f"/sessions/{session}/move",
+                {
+                    "transfer_id": operation_id(),
+                    "target": target,
+                    "profiles": {operation_id(): "other"},
+                },
+            )
+        self.assertEqual(outside.exception.code, 422)
+        self.assertEqual(json.load(outside.exception)["code"], "profile_unavailable")
+
+        transfer = operation_id()
+        with self.app.api(
+            f"/sessions/{session}/move",
+            {"transfer_id": transfer, "target": target, "profiles": {session: "nope"}},
+        ) as response:
+            self.assertEqual(response.status, 202)
+        failed = self.settled(transfer)
+        self.assertEqual(failed["state"], "failed", failed)
+        self.assertEqual(failed["error"]["code"], "profile_unavailable")
+        self.assertIn(session, failed["error"]["detail"])
+        self.assertIn("vassago has no nope profile", failed["error"]["detail"])
+        # Nothing went live there.
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            self.target.api(f"/sessions/{session}?tail=0")
+        self.assertEqual(missing.exception.code, 404)
 
 
 if __name__ == "__main__":

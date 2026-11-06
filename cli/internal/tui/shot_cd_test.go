@@ -17,6 +17,10 @@ func init() {
 	bytes := int64(48_600_000)
 	ready := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Bytes: &bytes, Sessions: []string{"a", "b"}}
 	refused := daemon.TransferPreflight{Reason: "vassago runs transfer protocol 1, this daemon 2; update albedo on vassago", Host: "vassago"}
+	pickOne := cdShotPicks(bytes, 1)
+	pickTwo := cdShotPicks(bytes, 2)
+	noProfile := daemon.TransferPreflight{Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
+		RunsThere: []daemon.RunsThere{{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first"}}}
 	registerShots("cd",
 		shotState{"checking", cdShot(func(q *cdQuestion) {})},
 		shotState{"available", cdShot(func(q *cdQuestion) { q.checked(ready, nil) })},
@@ -25,6 +29,19 @@ func init() {
 			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
 		})},
 		shotState{"unavailable", cdShot(func(q *cdQuestion) { q.checked(refused, nil) })},
+		shotState{"pick-one", cdShot(func(q *cdQuestion) { q.checked(pickOne, nil) })},
+		shotState{"pick-one-second", cdShot(func(q *cdQuestion) {
+			q.checked(pickOne, nil)
+			q.key(keyDown)
+			q.key(keyDown)
+			q.key(keyEnter)
+		})},
+		shotState{"pick-two", cdShot(func(q *cdQuestion) {
+			q.checked(pickTwo, nil)
+			q.key(keyUp)
+			q.key(keyUp)
+		})},
+		shotState{"pick-none-available", cdShot(func(q *cdQuestion) { q.checked(noProfile, nil) })},
 		shotState{"unreachable", cdShot(func(q *cdQuestion) {
 			q.checked(daemon.TransferPreflight{}, errors.New("could not check vassago: ssh: connect to host vassago port 22: Operation timed out"))
 		})},
@@ -74,6 +91,22 @@ func init() {
 		shotState{"pending-in-list", pendingListShot(1)},
 		shotState{"pending-in-list-unselected", pendingListShot(0)},
 	)
+}
+
+// cdShotPicks is an available move of n sessions, each of which vassago can
+// run only on another profile than its own, beside one it runs as it is.
+func cdShotPicks(bytes int64, n int) daemon.TransferPreflight {
+	p := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Bytes: &bytes, Sessions: []string{"a", "b", "c"}}
+	p.RunsThere = []daemon.RunsThere{
+		{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first", Alternatives: []string{"bedrock", "vertex"}},
+		{SessionID: "b", Name: "scout", Profile: "codex", Model: "gpt-5.6-luna", OK: true},
+		{SessionID: "c", Name: "reviewer", Profile: "openrouter", Model: "kimi-k3", Reason: "vassago's openrouter profile does not list kimi-k3", Alternatives: []string{"opencode-zen"}},
+	}
+	if n == 1 {
+		p.RunsThere = p.RunsThere[:2]
+		p.Sessions = p.Sessions[:2]
+	}
+	return p
 }
 
 // cdShotBindings are one binding of every kind a checklist lists.

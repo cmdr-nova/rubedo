@@ -7,16 +7,17 @@
 import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/family
+import albedo/daemon/http_api
 import albedo/daemon/mail
+import albedo/daemon/moves
 import albedo/daemon/store
 import albedo/harness/extension
 import albedo/harness/extensions/agents/resources
+import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/hook
 import albedo/harness/host
 import albedo/harness/rpc
-import albedo/harness/search
-import albedo/harness/tool
 import albedo/text_scalars
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -37,6 +38,10 @@ pub fn extension() -> extension.Extension {
     "Spawn child agents, watch your family, and close children you are done with.",
     ["python", "mail"],
     [
+      extension.ServicePlugin(extension.Service(
+        fn(_, _) { extension.Admission(extension.DaemonToken, 65_536) },
+        service.handle,
+      )),
       extension.ToolPlugin(instructions, [], ["agents"], [
         #("agents", fn(context: host.Context, method, args) {
           handle(context.store, context.session, method, args)
@@ -213,14 +218,6 @@ fn cyber_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
   }
 }
 
-fn text(args: dynamic.Dynamic, name: String) -> Result(String, String) {
-  rpc.args(
-    args,
-    decode.field(name, decode.string, decode.success),
-    name <> " must be a string",
-  )
-}
-
 fn dispatch(
   db: store.Store,
   session: String,
@@ -258,9 +255,9 @@ fn dispatch(
       }
     }
     "agents.start" -> {
-      use task <- result.try(text(args, "task"))
-      use name <- result.try(text(args, "name"))
-      use model <- result.try(text(args, "model"))
+      use task <- result.try(service.text(args, "task"))
+      use name <- result.try(service.text(args, "name"))
+      use model <- result.try(service.text(args, "model"))
       let cwd =
         decode.run(
           args,
@@ -282,9 +279,9 @@ fn dispatch(
       }
     }
     "agents.spawn" -> {
-      use task <- result.try(text(args, "task"))
-      use name <- result.try(text(args, "name"))
-      use model <- result.try(text(args, "model"))
+      use task <- result.try(service.text(args, "task"))
+      use name <- result.try(service.text(args, "name"))
+      use model <- result.try(service.text(args, "model"))
       let verifier =
         decode.run(
           args,
@@ -321,10 +318,26 @@ fn dispatch(
       }
     }
     "agents.get" -> {
-      use to <- result.try(text(args, "to"))
-      use address <- result.try(family.resolve(db, session, to))
-      use member <- result.try(family.get(db, address.session))
-      Ok(status_json(db, address.session, member))
+      use to <- result.try(service.text(args, "to"))
+      use destination <- result.try(family.locate(db, session, to))
+      case destination {
+        family.Here(address) -> {
+          use member <- result.try(family.get(db, address.session))
+          Ok(status_json(db, address.session, member))
+        }
+        // Its handle names it; every call on it is refused (`elsewhere`).
+        family.There(address, _, _) ->
+          Ok(
+            json.object([
+              #("id", json.string(address.session)),
+              #("name", json.string(address.name)),
+              #("depth", json.int(0)),
+              #("parent", json.null()),
+              #("running", json.bool(False)),
+              #("closed", json.bool(False)),
+            ]),
+          )
+      }
     }
     "agents.children" -> {
       use members <- result.try(family.children(db, session))
@@ -343,81 +356,33 @@ fn dispatch(
       }
     "agents.switch" -> {
       use child <- result.try(own_target(db, session, args))
-      use model <- result.try(text(args, "model"))
-      use changed <- result.try(
-        agents.call(agents.Switch(session, child, model)),
-      )
-      case changed {
-        agents.Switched(model, pending) ->
-          Ok(
-            json.object([
-              #("model", json.string(model)),
-              #("pending", json.bool(pending)),
-            ]),
-          )
-        _ -> Error("switch answered unexpectedly")
-      }
+      use <- moved_here(db, child, "switch", args)
+      service.act(db, session, child, "switch", args)
     }
     "agents.close" -> {
       use child <- result.try(own_target(db, session, args))
-      agents.call(agents.Close(child))
-      |> result.replace(json.bool(True))
+      use <- moved_here(db, child, "close", args)
+      service.act(db, session, child, "close", args)
     }
     "agents.cancel" -> {
-      use child_id <- result.try(own_target(db, session, args))
-      use tree <- result.try(tree_flag(args))
-      use child <- result.try(family.get(db, child_id))
-      case child {
-        Some(member) -> stop_all(db, [member], tree)
-        None ->
-          agents.call(agents.Stop(child_id))
-          |> result.replace(json.array([], json.string))
-      }
+      use child <- result.try(own_target(db, session, args))
+      use <- moved_here(db, child, "cancel", args)
+      service.act(db, session, child, "cancel", args)
     }
     "agents.cancel_all" -> {
-      use tree <- result.try(tree_flag(args))
+      use tree <- result.try(service.tree_flag(args))
       use children <- result.try(family.children(db, session))
-      stop_all(db, children, tree)
+      service.stop_all(db, children, tree)
     }
     "agents.messages" -> {
       use target <- result.try(addressed(db, session, args))
-      use #(seq, through, offset, limit) <- result.try(rpc.args(
-        args,
-        {
-          use seq <- decode.field("seq", decode.int)
-          use through <- decode.field("through", decode.optional(decode.int))
-          use offset <- decode.field("offset", decode.int)
-          use limit <- decode.field("limit", decode.int)
-          decode.success(#(seq, through, offset, limit))
-        },
-        "seq, offset and limit must be integers; through an integer or null",
-      ))
-      tool.transcript_read(db, target, seq, through, offset, limit)
+      use <- moved_here(db, target, "messages", args)
+      service.act(db, session, target, "messages", args)
     }
     "agents.search_messages" -> {
       use target <- result.try(addressed(db, session, args))
-      use #(pattern, limit, offset, after, before) <- result.try(rpc.args(
-        args,
-        {
-          use pattern <- decode.field("pattern", decode.string)
-          use limit <- decode.field("limit", decode.int)
-          use offset <- decode.field("offset", decode.int)
-          use after <- decode.field("after_seq", decode.optional(decode.int))
-          use before <- decode.field("before_seq", decode.optional(decode.int))
-          decode.success(#(pattern, limit, offset, after, before))
-        },
-        "pattern must be a string; limit and offset integers; after_seq and before_seq integers or null",
-      ))
-      search.transcript_grep(
-        db,
-        target,
-        pattern,
-        limit,
-        offset,
-        after,
-        before,
-        target == session,
-      )
+      use <- moved_here(db, target, "search_messages", args)
+      service.act(db, session, target, "search_messages", args)
     }
     "agents.sessions" -> {
       use #(query, cwd, limit, offset) <- result.try(rpc.args(
@@ -465,7 +430,7 @@ fn dispatch(
         "only the user deletes agents, because deleting loses the child's work. Ask them; they can delete it from the session browser. close() keeps everything and frees its kernel.",
       )
     "agents.set_role" -> {
-      use role <- result.try(text(args, "role"))
+      use role <- result.try(service.text(args, "role"))
       let target =
         decode.run(
           args,
@@ -488,7 +453,7 @@ fn dispatch(
       family.set_role(db, target, role) |> result.map(fn(_) { json.bool(True) })
     }
     "agents.progress" -> {
-      use note <- result.try(text(args, "text"))
+      use note <- result.try(service.text(args, "text"))
       case string.trim(note), text_scalars.length(note) > 512 {
         "", _ -> Error("progress text is empty")
         _, True ->
@@ -503,61 +468,16 @@ fn dispatch(
   }
 }
 
-fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
-  rpc.args(
-    args,
-    decode.field("tree", decode.bool, decode.success),
-    "tree must be a boolean",
-  )
-}
-
-/// Interrupts each member's running turn, and with `tree` the turns of
-/// everything beneath it, parents first so none can answer a stop by spawning.
-/// Answers the sessions that were running.
-fn stop_all(
-  db: store.Store,
-  members: List(family.Member),
-  tree: Bool,
-) -> Result(json.Json, String) {
-  use stopped <- result.try(stop_each(db, members, tree))
-  Ok(json.array(stopped, json.string))
-}
-
-fn stop_each(
-  db: store.Store,
-  members: List(family.Member),
-  tree: Bool,
-) -> Result(List(String), String) {
-  list.try_fold(members, [], fn(stopped, member) {
-    use reply <- result.try(agents.call(agents.Stop(member.session)))
-    let running = case reply {
-      agents.Stopped(running) -> running
-      _ -> False
-    }
-    let stopped = case running {
-      True -> list.append(stopped, [member.session])
-      False -> stopped
-    }
-    case tree {
-      False -> Ok(stopped)
-      True -> {
-        use below <- result.try(family.children(db, member.session))
-        use more <- result.try(stop_each(db, below, tree))
-        Ok(list.append(stopped, more))
-      }
-    }
-  })
-}
-
 fn own_target(
   db: store.Store,
   session: String,
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
-  use id <- result.try(text(args, "id"))
-  case family.owns(db, session, id) {
-    True -> Ok(id)
-    False ->
+  use id <- result.try(service.text(args, "id"))
+  case family.owns(db, session, id), family.remote(db, session, id) {
+    _, Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
+    True, _ -> Ok(id)
+    False, _ ->
       Error("you can only switch, cancel or close your own children or peers")
   }
 }
@@ -569,8 +489,45 @@ fn addressed(
   session: String,
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
-  use id <- result.try(text(args, "id"))
-  family.resolve(db, session, id) |> result.map(fn(address) { address.session })
+  use id <- result.try(service.text(args, "id"))
+  use destination <- result.try(family.locate(db, session, id))
+  case destination {
+    family.Here(address) -> Ok(address.session)
+    family.There(address, _, host) -> Error(elsewhere(address.name, host))
+  }
+}
+
+/// What a call on a relative that lives on another daemon answers: this one
+/// can't reach that daemon (it reaches this one, not the other way round).
+fn elsewhere(name: String, host: String) -> String {
+  name
+  <> " lives on "
+  <> host
+  <> ", which this daemon can't reach; ask from there"
+}
+
+/// Runs `op` on the daemon `target` moved to, with the caller's own
+/// arguments, once the caller was authorized here as before; `here` when
+/// the session still lives on this daemon.
+fn moved_here(
+  db: store.Store,
+  target: String,
+  op: String,
+  args: dynamic.Dynamic,
+  here: fn() -> Result(json.Json, String),
+) -> Result(json.Json, String) {
+  case
+    moves.ask_moved(
+      db,
+      target,
+      "/extensions/agents/sessions/" <> target <> "/" <> op,
+      http_api.encode_dynamic(args),
+    )
+  {
+    Ok(None) -> here()
+    Ok(Some(answer)) -> Ok(http_api.dynamic_json(answer))
+    Error(reason) -> Error(reason)
+  }
 }
 
 fn parent_json(db: store.Store, id: String, depth: Int) -> json.Json {

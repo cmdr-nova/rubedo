@@ -10,6 +10,7 @@ import albedo/daemon/http_auth
 import albedo/daemon/http_catalog
 import albedo/daemon/http_coding
 import albedo/daemon/http_events
+import albedo/daemon/http_forwarding
 import albedo/daemon/http_moves
 import albedo/daemon/http_resources
 import albedo/daemon/http_session_collection
@@ -698,9 +699,17 @@ fn daemon_route(
     Get, ["terminals", id] -> http_terminals.attach(registry, id, req, live)
     Delete, ["terminals", id] -> http_terminals.delete(id, req)
     Get, ["transfers", "protocol"] -> http_moves.protocol()
-    Get, ["transfers", "preflight"] -> http_moves.preflight(registry, req)
+    Get, ["transfers", "preflight"] ->
+      http_moves.preflight(config, registry, req)
+    Post, ["transfers", "runs-there"] ->
+      http_moves.runs_there(config, registry, req)
     Get, ["transfers", id] -> http_moves.read(registry, id)
     Post, ["transfers", id, "finish"] -> http_moves.finish(registry, id)
+    Post, ["mail", "forwarded"] -> http_forwarding.admit(registry, req)
+    Post, ["mail", "forwarded", "collect"] ->
+      http_forwarding.collect(registry, req)
+    Post, ["transfers", _, "import", "family"] ->
+      http_forwarding.family(registry, req)
     Post, ["transfers", id, "import", "occurrences"] ->
       http_moves.occurrences(registry, id, req)
     Post, ["sessions", id, "move"] ->

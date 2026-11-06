@@ -488,6 +488,7 @@ export async function moveWorkspace(sessionId: string, workspace: string): Promi
 }
 
 export type TransferPreflight = components['schemas']['TransferPreflight'];
+export type TransferRunsThere = components['schemas']['TransferRunsThere'];
 export type Move = components['schemas']['Move'];
 export type SessionMoved = components['schemas']['SessionMoved'];
 export type MoveBinding = components['schemas']['MoveBinding'];
@@ -497,9 +498,10 @@ export function preflightMove(sessionId: string, target: string, signal?: AbortS
   return get(`/transfers/preflight?${new URLSearchParams({ session_id: sessionId, target })}`, signal);
 }
 
-/** Starts moving the session to target's daemon, or answers the move already under `transferId`. */
-export function startMove(sessionId: string, transferId: string, target: string): Promise<Move> {
-  return request('POST', `/sessions/${sessionId}/move`, { body: { transfer_id: transferId, target } });
+/** Starts moving the session to target's daemon, or answers the move already under `transferId`; `profiles` names the target profile for each session preflight offered alternatives for. */
+export function startMove(sessionId: string, transferId: string, target: string, profiles: Record<string, string> = {}): Promise<Move> {
+  const body = Object.keys(profiles).length ? { transfer_id: transferId, target, profiles } : { transfer_id: transferId, target };
+  return request('POST', `/sessions/${sessionId}/move`, { body });
 }
 
 export function readMove(transferId: string, signal?: AbortSignal): Promise<Move> {

@@ -5,6 +5,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"albedo/cli/internal/daemon"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -92,11 +94,77 @@ func TestCDTypedLocalFolderAsksNothing(t *testing.T) {
 	}
 }
 
-// moveDaemon is a fake source daemon that can move a session.
+func TestCDQuestionPicksATargetProfileForEachSessionThatNeedsOne(t *testing.T) {
+	q := newCDQuestion("a", cdShotTarget, nil)
+	q.checked(cdShotPicks(1, 2), nil)
+	if !q.yes || q.profiles["a"] != "bedrock" || q.profiles["c"] != "opencode-zen" || len(q.profiles) != 2 {
+		t.Fatalf("each pick must default to its first alternative, on yes: %v", q.profiles)
+	}
+	// yes, bedrock, vertex, opencode-zen, no
+	q.key(keyDown)
+	q.key(keyDown)
+	if q.yes || q.option != 2 || q.key(keyEnter) != cdNothing || q.profiles["a"] != "vertex" {
+		t.Fatalf("enter on a profile line must pick it and do nothing else: option %d, %v", q.option, q.profiles)
+	}
+	q.key(keyDown)
+	if q.key(keyDown); q.option != 0 || q.yes || q.key(keyEnter) != cdChooseNo {
+		t.Fatal("↓ past the last profile line reaches no")
+	}
+	if q.key(keyDown); !q.yes || q.key(keyEnter) != cdChooseYes {
+		t.Fatal("↓ from no wraps to yes")
+	}
+	if q.key(keyUp); q.yes || q.option != 0 {
+		t.Fatal("↑ from yes wraps to no")
+	}
+	if q.key(keyUp); q.option != 3 {
+		t.Fatalf("↑ from no reaches the last profile line, at %d", q.option)
+	}
+	if q.key(keyEsc) != cdClose {
+		t.Fatal("esc must close from a profile line")
+	}
+}
+
+func TestCDQuestionWithPicksFitsAShortScreen(t *testing.T) {
+	q := newCDQuestion("a", cdShotTarget, nil)
+	q.checked(cdShotPicks(1, 2), nil)
+	box := q.view(70, 20)
+	text := ansi.Strip(strings.Join(box, "\n"))
+	for _, want := range []string{"no claude profile: sign in there", "vertex", "opencode-zen", "no", "enter move"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("a %d-row box lacks %q:\n%s", len(box), want, text)
+		}
+	}
+	if len(box) > 20 {
+		t.Fatalf("the box is %d rows on a 20-row screen:\n%s", len(box), text)
+	}
+}
+
+func TestCDQuestionWithoutAnAlternativeShowsWhyAndOffersOnlyNo(t *testing.T) {
+	q := newCDQuestion("a", cdShotTarget, nil)
+	reason := "vassago has no claude profile: sign in there first"
+	q.checked(daemon.TransferPreflight{Reason: reason, RunsThere: []daemon.RunsThere{{SessionID: "a", Profile: "claude", Reason: reason}}}, nil)
+	if q.key(keyDown); q.yes || q.option != 0 || q.profiles != nil || q.key(keyEnter) != cdChooseNo {
+		t.Fatal("an unavailable move must offer only no")
+	}
+	if box := ansi.Strip(strings.Join(q.view(120, 30), "\n")); !strings.Contains(box, "sign in there first") {
+		t.Fatalf("the box does not say why:\n%s", box)
+	}
+}
+
+// moveBody is what a move's POST asked for.
+type moveBody struct {
+	Profiles   map[string]string `json:"profiles"`
+	Target     string            `json:"target"`
+	TransferID string            `json:"transfer_id"`
+}
+
+// moveDaemon is a fake source daemon that can move a session; preflight is
+// its answer, an available move of one session when empty.
 type moveDaemon struct {
-	moves []map[string]string
-	mu    sync.Mutex
-	polls int
+	preflight string
+	moves     []moveBody
+	mu        sync.Mutex
+	polls     int
 }
 
 func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
@@ -109,13 +177,15 @@ func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
 			if r.URL.Query().Get("target") != cdShotTarget || r.URL.Query().Get("session_id") != "a" {
 				t.Errorf("preflight asked %s", r.URL.RawQuery)
 			}
-			_, _ = io.WriteString(w, `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":1024,"sessions":["a"]}`)
+			_, _ = io.WriteString(w, cmp.Or(d.preflight, `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":1024,"sessions":["a"],"runs_there":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/sessions/a/move":
-			var body map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			var body moveBody
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("move body: %v", err)
+			}
 			d.moves = append(d.moves, body)
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"id":"`+body["transfer_id"]+`","session_id":"a","target":"`+cdShotTarget+`","state":"copying","progress":{"bytes_done":10,"bytes_total":1024},"error":null,"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`)
+			_, _ = io.WriteString(w, `{"id":"`+body.TransferID+`","session_id":"a","target":"`+cdShotTarget+`","state":"copying","progress":{"bytes_done":10,"bytes_total":1024},"error":null,"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/transfers/"):
 			d.polls++
 			_, _ = io.WriteString(w, `{"id":"x","session_id":"a","target":"`+cdShotTarget+`","state":"active","progress":{"bytes_done":1024,"bytes_total":1024},"error":null,"reason":null,"target_session_id":"a","target_home":"/home/ana/.albedo","lost":["python namespace"],"bindings":[]}`)
@@ -174,7 +244,7 @@ func TestCDYesMovesThenShowsAnUnreachableTargetInTheBanner(t *testing.T) {
 	}
 	_, cmd = app.Update(keyEnter)
 	settleCD(t, app, cmd)
-	if len(fake.moves) != 1 || fake.moves[0]["target"] != cdShotTarget || fake.moves[0]["transfer_id"] == "" {
+	if len(fake.moves) != 1 || fake.moves[0].Target != cdShotTarget || fake.moves[0].TransferID == "" || fake.moves[0].Profiles != nil {
 		t.Fatalf("moves = %v", fake.moves)
 	}
 	if len(opened) != 1 || opened[0] != "vassago /home/ana/.albedo" {
@@ -188,6 +258,29 @@ func TestCDYesMovesThenShowsAnUnreachableTargetInTheBanner(t *testing.T) {
 		if !strings.Contains(banner, want) {
 			t.Fatalf("banner lacks %q:\n%s", want, banner)
 		}
+	}
+}
+
+func TestCDYesSendsTheProfilesPicked(t *testing.T) {
+	fake := &moveDaemon{preflight: `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":1024,"sessions":["a","b"],"runs_there":[` +
+		`{"session_id":"a","name":"fleet rollout","ok":false,"profile":"claude","model":"claude-opus-5-5","reason":"vassago has no claude profile: sign in there first","alternatives":["bedrock","vertex"]},` +
+		`{"session_id":"b","name":"scout","ok":true,"profile":"codex","model":"gpt-5.6-luna","reason":null,"alternatives":[]}]}`}
+	session := cdShotSession()
+	app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	defer app.Chat.Close()
+	app.openAttachment = func(context.Context, string, string) (*attach.Attachment, error) {
+		return nil, errors.New("connection refused")
+	}
+	app.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	_, cmd := app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
+	settleCD(t, app, cmd)
+	for _, key := range []tea.KeyPressMsg{keyDown, keyDown, keyEnter, keyUp, keyUp} {
+		app.Update(key)
+	}
+	_, cmd = app.Update(keyEnter)
+	settleCD(t, app, cmd)
+	if len(fake.moves) != 1 || len(fake.moves[0].Profiles) != 1 || fake.moves[0].Profiles["a"] != "vertex" {
+		t.Fatalf("moves = %+v", fake.moves)
 	}
 }
 

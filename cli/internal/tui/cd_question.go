@@ -33,11 +33,15 @@ const (
 
 // cdQuestion is the box /cd opens over the screen for a folder on another
 // host: yes moves the whole session to that host's daemon, no moves only
-// its kernel there, as /cd always did. ↑↓ moves between the two, enter does
-// the highlighted one, esc changes nothing.
+// its kernel there, as /cd always did. A session the target can only run on
+// another of its profiles lists them under yes, to pick one. ↑↓ moves
+// between the lines, enter does the highlighted one, esc changes nothing.
 type cdQuestion struct {
-	retry      *WorkspaceRetry
-	preflight  *daemon.TransferPreflight
+	retry     *WorkspaceRetry
+	preflight *daemon.TransferPreflight
+	// profiles is the target profile picked for each session that can't
+	// run there on its own, sent with the move.
+	profiles   map[string]string
 	sessionID  string
 	target     string
 	transferID string
@@ -47,8 +51,10 @@ type cdQuestion struct {
 	gen     int64
 	frame   int
 	phase   cdPhase
-	// yes is the highlight; touched says a key moved it before the
-	// preflight answered, so the answer leaves it where it is.
+	// option, from 1, is a highlighted line of pickOptions; at 0 yes is the
+	// highlight, or no. touched says a key moved it before the preflight
+	// answered, so the answer leaves it where it is.
+	option       int
 	yes, touched bool
 	// hidden is a box put away with esc while the daemon goes on moving.
 	hidden bool
@@ -88,6 +94,64 @@ func (q *cdQuestion) checked(preflight daemon.TransferPreflight, err error) {
 	}
 	q.preflight = &preflight
 	q.yes = preflight.Available && (q.yes || !q.touched)
+	q.option = 0
+	q.profiles = nil
+	for _, r := range q.picks() {
+		if q.profiles == nil {
+			q.profiles = map[string]string{}
+		}
+		q.profiles[r.SessionID] = r.Alternatives[0]
+	}
+}
+
+// picks are the moving sessions that run on the target only on another of
+// its profiles, each to pick one for.
+func (q *cdQuestion) picks() []daemon.RunsThere {
+	if !q.canMove() {
+		return nil
+	}
+	var picks []daemon.RunsThere
+	for _, r := range q.preflight.RunsThere {
+		if !r.OK && len(r.Alternatives) > 0 {
+			picks = append(picks, r)
+		}
+	}
+	return picks
+}
+
+// cdOption is one profile line under yes: session runs there on profile.
+type cdOption struct{ session, profile string }
+
+// pickOptions are the lines of every pick, in the order the box shows them.
+func (q *cdQuestion) pickOptions() []cdOption {
+	var options []cdOption
+	for _, r := range q.picks() {
+		for _, profile := range r.Alternatives {
+			options = append(options, cdOption{r.SessionID, profile})
+		}
+	}
+	return options
+}
+
+// step moves the highlight by delta through yes, the profile lines and no,
+// wrapping round. It stays on no while yes is unavailable.
+func (q *cdQuestion) step(delta int) {
+	if !q.canMove() {
+		return
+	}
+	n := len(q.pickOptions()) + 2
+	at := n - 1 // no
+	switch {
+	case q.option > 0:
+		at = q.option
+	case q.yes:
+		at = 0
+	}
+	at = (at + delta + n) % n
+	q.yes, q.option = at == 0, 0
+	if at > 0 && at < n-1 {
+		q.option = at
+	}
 }
 
 // cdChoice is what a key on the box asks for.
@@ -124,12 +188,18 @@ func (q *cdQuestion) key(msg tea.KeyPressMsg) cdChoice {
 		return cdNothing
 	}
 	switch msg.String() {
-	case "up", "down", "ctrl+p", "ctrl+n", "tab", "shift+tab":
+	case "down", "ctrl+n", "tab":
 		q.touched = true
-		if q.canMove() {
-			q.yes = !q.yes
-		}
+		q.step(1)
+	case "up", "ctrl+p", "shift+tab":
+		q.touched = true
+		q.step(-1)
 	case "enter":
+		if q.option > 0 {
+			o := q.pickOptions()[q.option-1]
+			q.profiles[o.session] = o.profile
+			return cdNothing
+		}
 		if q.yes && q.canMove() {
 			return cdChooseYes
 		}
@@ -149,11 +219,25 @@ func cdBoxWidth(width int) int {
 	return 60
 }
 
-// view draws the box, width columns wide and height rows tall at most.
+// cdTightest is the most a box gives up to fit a short screen.
+const cdTightest = 3
+
+// view draws the box, width columns wide and height rows tall at most: a box
+// that does not fit drops the note, then the gaps between picks, then the
+// facts past their first line and its outer gaps.
 func (q *cdQuestion) view(width, height int) []string {
 	if q.listed {
 		return q.checklistView(width, height)
 	}
+	for tight := 0; ; tight++ {
+		if box := q.draw(width, tight); len(box) <= height || tight == cdTightest {
+			return box
+		}
+	}
+}
+
+// draw is the box with tight steps of view's dropped.
+func (q *cdQuestion) draw(width, tight int) []string {
 	outer := cdBoxWidth(width)
 	inner := outer - 6 // a border and two spaces each side
 	var body []string
@@ -167,17 +251,24 @@ func (q *cdQuestion) view(width, height int) []string {
 	host := q.host()
 	face := connectingFace(host, q.frame)
 
-	body = append(body, "")
+	if tight < cdTightest {
+		body = append(body, "")
+	}
 	wrap(func(s string) string { return DefaultStyles.Muted.Render(s) }, q.target)
 	wrap(plain, cdQuestionText)
-	wrap(faint, cdQuestionNote)
+	if tight < 1 {
+		wrap(faint, cdQuestionNote)
+	}
 	body = append(body, "")
 	var keys []hint
 	switch q.phase {
 	case cdAsking:
-		body = append(body, q.choices(inner)...)
+		body = append(body, q.choices(inner, tight)...)
 		verb := "cd"
-		if q.yes {
+		switch {
+		case q.option > 0:
+			verb = "pick"
+		case q.yes:
 			verb = "move"
 		}
 		keys = []hint{{"esc", "cancel"}, {"enter", verb}}
@@ -195,13 +286,16 @@ func (q *cdQuestion) view(width, height int) []string {
 	}
 	body = append(body, "")
 	hints := cdKeys(keys)
-	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints, "")
+	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints)
+	if tight < cdTightest {
+		body = append(body, "")
+	}
 	return cdFrame("/cd", body, outer)
 }
 
 // choices are the yes and no lines, the highlighted one marked, each with
-// the facts that decide it under it.
-func (q *cdQuestion) choices(inner int) []string {
+// the facts that decide it under it, as tight as view asks.
+func (q *cdQuestion) choices(inner, tight int) []string {
 	host := q.host()
 	var rows []string
 	line := func(selected bool, label, aside string) string {
@@ -233,9 +327,50 @@ func (q *cdQuestion) choices(inner int) []string {
 		detail(reason)
 	default:
 		rows = append(rows, line(q.yes, "yes", ""))
-		detail(q.facts())
+		if tight < cdTightest {
+			detail(q.facts())
+		} else {
+			rows = append(rows, "    "+DefaultStyles.Faint.Render(ansi.Truncate(q.facts(), inner-4, "…")))
+		}
+		rows = append(rows, q.pickRows(inner, tight >= 2)...)
 	}
-	rows = append(rows, line(!q.yes, "no", ""))
+	rows = append(rows, line(!q.yes && q.option == 0, "no", ""))
+	return rows
+}
+
+// pickRows are, for each session that needs a pick, why it can't run on
+// its own profile there and the target's profiles it can run on, the
+// picked one filled in; gapless leaves out the blank lines around each.
+func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
+	var rows []string
+	n := 0
+	for _, r := range q.picks() {
+		if !gapless {
+			rows = append(rows, "")
+		}
+		rows = append(rows, "    "+DefaultStyles.Muted.Render(r.Name+" · "+r.Model))
+		for l := range strings.SplitSeq(ansi.Wrap(r.Reason+"; run it there on", inner-4, " "), "\n") {
+			rows = append(rows, "    "+DefaultStyles.Faint.Render(l))
+		}
+		for _, profile := range r.Alternatives {
+			n++
+			mark := "○ "
+			if q.profiles[r.SessionID] == profile {
+				mark = "● "
+			}
+			switch {
+			case q.option == n:
+				rows = append(rows, "    "+DefaultStyles.Prompt.Render("› "+mark+profile))
+			case mark == "● ":
+				rows = append(rows, "    "+DefaultStyles.Muted.Render("  "+mark+profile))
+			default:
+				rows = append(rows, "    "+DefaultStyles.Faint.Render("  "+mark+profile))
+			}
+		}
+	}
+	if len(rows) > 0 && !gapless {
+		rows = append(rows, "")
+	}
 	return rows
 }
 

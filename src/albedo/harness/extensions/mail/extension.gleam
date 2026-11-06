@@ -1,6 +1,7 @@
 //// Mail between sessions for the model: one call, `mail.submit`. The daemon
 //// derives the sender from the calling session, so python never names one.
 
+import albedo/daemon/forwarding
 import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/extension
@@ -16,7 +17,7 @@ pub fn extension() -> extension.Extension {
     ["python"],
     [
       extension.ToolPlugin(
-        "await mail.submit(to, body) sends a letter; await mail.request(to, body) sends a request that stays open until the recipient sends any letter back; await mail.open() returns {owed, awaiting}. `to` is \"parent\", the name of a child or sibling, an agent handle, or any session id; names outside your family do not resolve, so use the id. It returns a receipt (id, to, name, status): \"delivered\" was accepted by an idle recipient (its kernel may still be booting), \"queued\" waits behind its running turn, \"pending\" is stored and arrives once that session is running. There is no mail.read: letters to you arrive in your conversation as <mail> blocks. Bodies over 1 MiB fail; write big results to a file and send the path.",
+        "await mail.submit(to, body) sends a letter; await mail.request(to, body) sends a request that stays open until the recipient sends any letter back; await mail.open() returns {owed, awaiting}. `to` is \"parent\", the name of a child or sibling, an agent handle, or any session id; names outside your family do not resolve, so use the id. It returns a receipt (id, to, name, status, forwarding): \"delivered\" was accepted by an idle recipient (its kernel may still be booting), \"queued\" waits behind its running turn or, with forwarding saying where (\"queued for vassago, unreachable since …\"), for a session on another daemon, \"pending\" is stored and arrives once that session is running. A letter another daemon does not take within a day comes back to you as not delivered. There is no mail.read: letters to you arrive in your conversation as <mail> blocks. Bodies over 1 MiB fail; write big results to a file and send the path.",
         [],
         ["mail"],
         [
@@ -45,7 +46,7 @@ fn handle(
       }
       case decode.run(args, decoder) {
         Ok(#(to, body)) ->
-          mail.request(db, session, to, body)
+          forwarding.send(db, session, to, body, mail.RequestLetter)
           |> result.map(mail.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         Error(_) ->
@@ -67,7 +68,7 @@ fn handle(
             True -> "[blocker] " <> body
             False -> body
           }
-          mail.send(db, session, to, body)
+          forwarding.send(db, session, to, body, mail.Message)
           |> result.map(mail.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         }

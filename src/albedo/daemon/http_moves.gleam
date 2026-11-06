@@ -2,6 +2,7 @@
 //// offers a move, the move itself (`daemon/moves.gleam` drives it), and the
 //// protocol a target answers to a source's preflight.
 
+import albedo/daemon/child_models
 import albedo/daemon/http_api
 import albedo/daemon/http_transfers
 import albedo/daemon/moves
@@ -10,13 +11,14 @@ import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
 import albedo/transfer
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import mist
 
@@ -28,6 +30,7 @@ fn failure(refusal: transfers.Refusal) -> http_api.Failure {
     | "session_moved"
     | "transfer_state" -> 409
     "invalid_request" -> 400
+    "profile_unavailable" -> 422
     _ -> 500
   }
   http_api.Failure(status, refusal.code, refusal.detail)
@@ -47,6 +50,7 @@ pub fn protocol() -> response.Response(mist.ResponseData) {
 /// `GET /transfers/preflight?session_id=&target=`: whether the session could
 /// move there now; a target out of reach is `available: false`, not an error.
 pub fn preflight(
+  config: registry.Config,
   registry: Subject(registry.Message),
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
@@ -65,7 +69,7 @@ pub fn preflight(
     )
     use host <- result.try(host(registry))
     use found <- result.try(
-      moves.preflight(runtime.ledger(host), session, target)
+      moves.preflight(runtime.ledger(host), config.home, session, target)
       |> result.map_error(failure),
     )
     Ok(http_api.reply(
@@ -83,13 +87,27 @@ pub fn preflight(
         ),
         #("bytes", json.null()),
         #("sessions", json.array(found.sessions, json.string)),
+        #("runs_there", json.array(found.runs_there, runs_json)),
       ]),
     ))
   })
 }
 
-/// `POST /sessions/{id}/move` with `{"transfer_id", "target"}`: 202 and the
-/// move, which goes on whether or not the client stays.
+fn runs_json(run: moves.RunsThere) -> json.Json {
+  json.object([
+    #("session_id", json.string(run.session)),
+    #("name", json.string(run.name)),
+    #("ok", json.bool(run.ok)),
+    #("profile", json.string(run.profile)),
+    #("model", json.string(run.model)),
+    #("reason", json.nullable(run.reason, json.string)),
+    #("alternatives", json.array(run.alternatives, json.string)),
+  ])
+}
+
+/// `POST /sessions/{id}/move` with `{"transfer_id", "target"}` and optional
+/// `profiles` (session id to the target's profile): 202 and the move, which
+/// goes on whether or not the client stays.
 pub fn start(
   config: registry.Config,
   registry: Subject(registry.Message),
@@ -97,11 +115,16 @@ pub fn start(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
-    use #(id, target) <- result.try(
-      http_api.body(req, ["transfer_id", "target"], {
+    use #(id, target, profiles) <- result.try(
+      http_api.body(req, ["transfer_id", "target", "profiles"], {
         use id <- decode.field("transfer_id", decode.string)
         use target <- decode.field("target", decode.string)
-        decode.success(#(id, target))
+        use profiles <- decode.optional_field(
+          "profiles",
+          [],
+          decode.dict(decode.string, decode.string) |> decode.map(dict.to_list),
+        )
+        decode.success(#(id, target, profiles))
       }),
     )
     use host <- result.try(host(registry))
@@ -112,6 +135,7 @@ pub fn start(
       id,
       session,
       target,
+      profiles,
     )
     |> result.map(fn(move) { http_api.reply(202, moves.encode(move)) })
     |> result.map_error(failure)
@@ -143,6 +167,48 @@ pub fn finish(
     |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
     |> result.map_error(failure)
   })
+}
+
+/// `POST /transfers/runs-there` on the target: for each session moving here,
+/// whether its profile here offers its model, and which profiles do.
+pub fn runs_there(
+  config: registry.Config,
+  registry: Subject(registry.Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use wants <- result.try(
+      http_api.body(req, ["sessions"], {
+        use wants <- decode.field(
+          "sessions",
+          decode.list(http_transfers.want_decoder()),
+        )
+        decode.success(wants)
+      }),
+    )
+    use host <- result.try(host(registry))
+    let fits = child_models.fits(host, config.home, wants)
+    Ok(http_api.reply(
+      200,
+      json.object([#("sessions", json.array(fits, fit_json))]),
+    ))
+  })
+}
+
+fn fit_json(fit: child_models.Fit) -> json.Json {
+  let problem = case fit.ok, fit.has_profile {
+    True, _ -> None
+    False, False -> Some("no_profile")
+    False, True -> Some("no_model")
+  }
+  json.object([
+    #("session_id", json.string(fit.session)),
+    #("ok", json.bool(fit.ok)),
+    #("profile", json.string(fit.profile)),
+    #("model", json.string(fit.model)),
+    #("problem", json.nullable(problem, json.string)),
+    #("alternatives", json.array(fit.alternatives, json.string)),
+  ])
 }
 
 /// `POST /transfers/{id}/import/occurrences` on the target: what the source

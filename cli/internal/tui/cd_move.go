@@ -221,9 +221,9 @@ func (m *AppModel) startMove() tea.Cmd {
 		q.transferID, q.move = id, daemon.Move{}
 	}
 	q.phase, q.failure = cdMoving, ""
-	conn, session, target, gen, id := m.Conn, q.sessionID, q.target, q.gen, q.transferID
+	conn, session, target, gen, id, profiles := m.Conn, q.sessionID, q.target, q.gen, q.transferID, q.profiles
 	return tea.Batch(func() tea.Msg {
-		move, err := daemon.MoveToDaemon(context.Background(), conn, session, id, target)
+		move, err := daemon.MoveToDaemon(context.Background(), conn, session, id, target, profiles)
 		return cdMoveMsg{Gen: gen, Move: move, Err: err}
 	}, m.cdTick(gen))
 }

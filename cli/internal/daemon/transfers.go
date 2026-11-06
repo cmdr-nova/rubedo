@@ -18,7 +18,22 @@ type TransferPreflight struct {
 	// albedo home there, where its daemon.json is.
 	Host, Home string
 	Sessions   []string
-	Available  bool
+	// RunsThere says, for each of Sessions, whether it can run on the
+	// target; empty when the target was not reached.
+	RunsThere []RunsThere
+	Available bool
+}
+
+// RunsThere is whether one moving session can run on the target with its
+// own profile and model. Alternatives are the target's other profiles that
+// list the same model; the move must name one of them for a session that
+// is not OK, or it fails.
+type RunsThere struct {
+	SessionID, Name, Profile, Model string
+	// Reason says why it can't run there, when it can't.
+	Reason       string
+	Alternatives []string
+	OK           bool
 }
 
 // Move is one session's transfer to another daemon, as the source daemon
@@ -100,7 +115,11 @@ func PreflightTransfer(ctx context.Context, conn *Connection, id, target string)
 	if err != nil {
 		return TransferPreflight{}, err
 	}
-	return TransferPreflight{Available: w.Available, Reason: value(w.Reason), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Bytes: w.Bytes, Sessions: w.Sessions}, nil
+	preflight := TransferPreflight{Available: w.Available, Reason: value(w.Reason), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Bytes: w.Bytes, Sessions: w.Sessions}
+	for _, r := range w.RunsThere {
+		preflight.RunsThere = append(preflight.RunsThere, RunsThere{SessionID: r.SessionID, Name: r.Name, Profile: r.Profile, Model: r.Model, Reason: value(r.Reason), Alternatives: r.Alternatives, OK: r.Ok})
+	}
+	return preflight, nil
 }
 
 // NewTransferID is the id a client picks for a move, so asking again with it
@@ -108,10 +127,11 @@ func PreflightTransfer(ctx context.Context, conn *Connection, id, target string)
 func NewTransferID() (string, error) { return operationID() }
 
 // MoveToDaemon starts moving session id and its descendants to the daemon on
-// target's host.
-func MoveToDaemon(ctx context.Context, conn *Connection, id, transferID, target string) (Move, error) {
+// target's host. profiles names the target profile, by session id, for each
+// session whose own profile the target lacks.
+func MoveToDaemon(ctx context.Context, conn *Connection, id, transferID, target string, profiles map[string]string) (Move, error) {
 	var w protocol.Move
-	err := executeMutation(ctx, conn, operation{Name: "move session", Body: protocol.MoveSessionToDaemonJSONRequestBody{TransferID: transferID, Target: target}, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+	err := executeMutation(ctx, conn, operation{Name: "move session", Body: protocol.MoveSessionToDaemonJSONRequestBody{TransferID: transferID, Target: target, Profiles: profiles}, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewMoveSessionToDaemonRequestWithBody(base, id, "application/json", body)
 	}, Policy: noRecovery}, []int{200, 202}, func(data []byte, _ int) error { return decodeRequired(data, &w) })
 	return moveValue(w), err

@@ -185,6 +185,15 @@ CREATE TABLE IF NOT EXISTS session_family (
  UNIQUE(parent,name)
 );
 CREATE INDEX IF NOT EXISTS session_family_parent ON session_family(parent);
+CREATE TABLE IF NOT EXISTS family_remote (
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ member TEXT NOT NULL,
+ relation TEXT NOT NULL CHECK(relation IN ('parent','child','sibling')),
+ name TEXT NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL,
+ PRIMARY KEY(session,member)
+) WITHOUT ROWID;
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -533,6 +542,93 @@ pub fn resolve(
         }
       }
     }
+  })
+}
+
+/// A relative of a session that lives on another daemon: who it is to the
+/// session, the daemon (`peer`, its identity) and the host it runs on.
+pub type Stub {
+  Stub(
+    member: String,
+    relation: String,
+    name: String,
+    peer: String,
+    host: String,
+  )
+}
+
+/// Where `to` lives when `caller` says it: a session here, or one on another
+/// daemon, named by a stub a move left (`family_remote`) or by a letter it
+/// wrote from there (`mail_remote`).
+pub type Destination {
+  Here(Address)
+  There(Address, peer: String, host: String)
+}
+
+/// `resolve`, then the caller's relatives and correspondents on other daemons.
+pub fn locate(
+  db: store.Store,
+  caller: String,
+  to: String,
+) -> Result(Destination, String) {
+  case resolve(db, caller, to) {
+    Ok(address) -> Ok(Here(address))
+    Error(reason) ->
+      case remote(db, caller, to) {
+        Ok(Some(stub)) ->
+          Ok(There(Address(stub.member, stub.name), stub.peer, stub.host))
+        _ -> Error(reason)
+      }
+  }
+}
+
+/// The relative or correspondent on another daemon `to` names for `caller`:
+/// "parent", a stub's name or id, or the id of a session that wrote to it.
+pub fn remote(
+  db: store.Store,
+  caller: String,
+  to: String,
+) -> Result(Option(Stub), String) {
+  let stub = {
+    use member <- decode.field(0, decode.string)
+    use relation <- decode.field(1, decode.string)
+    use name <- decode.field(2, decode.string)
+    use peer <- decode.field(3, decode.string)
+    use host <- decode.field(4, decode.string)
+    decode.success(Stub(member, relation, name, peer, host))
+  }
+  store.read(
+    db,
+    "SELECT member,relation,name,peer,host FROM family_remote WHERE session=?1 AND (member=?2 OR (?2='parent' AND relation='parent') OR name=?2) UNION ALL SELECT r.sender,'',m.sender_name,r.peer,r.host FROM mail m JOIN mail_remote r ON r.letter=m.id WHERE m.recipient=?1 AND r.sender=?2 LIMIT 1",
+    [sqlight.text(caller), sqlight.text(to)],
+    stub,
+  )
+  |> result.map(fn(found) { list.first(found) |> option.from_result })
+}
+
+/// Records `stubs` for `session`; a member already recorded is updated.
+pub fn record_stubs(
+  db: store.Store,
+  session: String,
+  stubs: List(Stub),
+) -> Result(Nil, String) {
+  store.query(db, fn(connection) {
+    store.transaction(connection, fn() {
+      list.try_each(stubs, fn(stub) {
+        store.run(
+          connection,
+          "INSERT INTO family_remote(session,member,relation,name,peer,host) VALUES(?,?,?,?,?,?) ON CONFLICT(session,member) DO UPDATE SET relation=excluded.relation,name=excluded.name,peer=excluded.peer,host=excluded.host",
+          [
+            sqlight.text(session),
+            sqlight.text(stub.member),
+            sqlight.text(stub.relation),
+            sqlight.text(stub.name),
+            sqlight.text(stub.peer),
+            sqlight.text(stub.host),
+          ],
+        )
+      })
+    })
   })
 }
 

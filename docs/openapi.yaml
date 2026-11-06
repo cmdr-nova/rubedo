@@ -147,6 +147,13 @@ paths:
                 target:
                   type: string
                   description: '[user@]host:/absolute/path'
+                profiles:
+                  type: object
+                  description: The target profile a session runs on there, by session id, for sessions whose own
+                    profile the target lacks (preflight's alternatives). Part of the move; a repeat with another
+                    mapping is 409 transfer_conflict. Activation fails the move with profile_unavailable when a
+                    session still can't run there.
+                  additionalProperties: {type: string}
       responses:
         '202':
           description: The move, started or as it stands.
@@ -162,6 +169,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
   /transfers/{transfer_id}/finish:
     post:
       operationId: finishTransfer
@@ -501,12 +510,145 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
-  /transfers/{transfer_id}/import/activate:
+  /transfers/runs-there:
     post:
-      operationId: activateTransfer
-      summary: Make a ready import live, in bounded batches
+      operationId: checkTransferProfiles
+      summary: Whether sessions moving here can run on the profiles they name
       tags: [transfers]
-      description: Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+      description: Called by a source through the relay. For each session, ok when this daemon has the profile and it
+        offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering
+        the model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRunsThereRequest'
+      responses:
+        '200':
+          description: One answer per session, in order.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [session_id, ok, profile, model, problem, alternatives]
+                      properties:
+                        session_id:
+                          $ref: '#/components/schemas/ID'
+                        ok: {type: boolean}
+                        profile: {type: string}
+                        model: {type: string}
+                        problem:
+                          type: [string, 'null']
+                          enum: [no_profile, no_model, null]
+                        alternatives:
+                          type: array
+                          items: {type: string}
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /mail/forwarded:
+    post:
+      operationId: admitForwardedMail
+      summary: Admit letters from a daemon this one's sessions moved from
+      tags: [transfers]
+      description: Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is
+        acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host,
+        so a reply goes back there.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [origin, host, letters]
+              properties:
+                origin: {type: string, description: The sending daemon's identity.}
+                host: {type: string, description: The sending daemon's host name.}
+                letters:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ForwardedLetter'
+      responses:
+        '200':
+          description: One acknowledgement per letter.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [acks]
+                properties:
+                  acks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ForwardedAck'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /mail/forwarded/collect:
+    post:
+      operationId: collectForwardedMail
+      summary: Collect the letters waiting here for the calling daemon
+      tags: [transfers]
+      description: A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters
+        the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the
+        letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [origin, host, acks, wait_ms]
+              properties:
+                origin: {type: string, description: The collecting daemon's identity.}
+                host: {type: string}
+                acks:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ForwardedAck'
+                wait_ms: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: The letters waiting for the caller, possibly none.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [letters]
+                properties:
+                  letters:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ForwardedLetter'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /transfers/{transfer_id}/import/family:
+    post:
+      operationId: recordTransferFamily
+      summary: Record the relatives the moved sessions left on the source
+      tags: [transfers]
+      description: Called by the source as the import goes live. Each stub names a moved session, a relative of it
+        on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names
+        keep resolving here to the same session ids. A repeat updates them.
       parameters:
       - name: transfer_id
         in: path
@@ -514,6 +656,108 @@ paths:
         schema:
           type: string
           pattern: '^[0-9a-fA-F-]{8,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [origin, host, stubs]
+              properties:
+                origin: {type: string}
+                host: {type: string}
+                stubs:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [session_id, member, relation, name]
+                    properties:
+                      session_id:
+                        $ref: '#/components/schemas/ID'
+                      member:
+                        $ref: '#/components/schemas/ID'
+                      relation:
+                        type: string
+                        enum: [parent, child, sibling]
+                      name: {type: string}
+      responses:
+        '200':
+          description: How many stubs were recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [recorded]
+                properties:
+                  recorded: {type: integer, minimum: 0}
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/agents/sessions/{session_id}/{op}:
+    post:
+      operationId: runMovedAgentCall
+      summary: Run a handle call on a session that moved here
+      tags: [transfers]
+      description: Called by the daemon the session moved from, through its relay, after it authorized the caller as
+        it would have before the move. The body is the handle call's own arguments; the answer is what the call
+        answers.
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: op
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [messages, search_messages, cancel, close, switch]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: The call's answer.
+          content:
+            application/json:
+              schema: {}
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+  /transfers/{transfer_id}/import/activate:
+    post:
+      operationId: activateTransfer
+      summary: Make a ready import live, in bounded batches
+      tags: [transfers]
+      description: Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-fA-F-]{8,64}$'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRunsThereRequest'
       responses:
         '202':
           description: The import, activating.
@@ -529,6 +773,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
   /terminals/{terminal_id}:
     get:
       operationId: attachTerminal
@@ -6490,7 +6736,7 @@ components:
     TransferPreflight:
       type: object
       additionalProperties: false
-      required: [available, reason, target_daemon, bytes, sessions]
+      required: [available, reason, target_daemon, bytes, sessions, runs_there]
       properties:
         available: {type: boolean}
         reason:
@@ -6506,6 +6752,78 @@ components:
           description: The session and its same-workspace descendants, which move together.
           items:
             $ref: '#/components/schemas/ID'
+        runs_there:
+          type: array
+          description: Whether each session can run on the target, in the order of sessions; empty when the target
+            was not reached. A session that can't and has no alternative makes available false with its reason; one
+            with alternatives leaves the pick to the client (the move's profiles).
+          items:
+            $ref: '#/components/schemas/TransferRunsThere'
+    ForwardedLetter:
+      type: object
+      additionalProperties: false
+      required: [id, recipient, sender, sender_name, kind, body]
+      properties:
+        id: {type: string}
+        recipient:
+          $ref: '#/components/schemas/ID'
+        sender:
+          $ref: '#/components/schemas/ID'
+        sender_name: {type: string}
+        kind:
+          type: string
+          enum: [task, request, message, result, unreviewed]
+        body: {type: string}
+    ForwardedAck:
+      type: object
+      additionalProperties: false
+      required: [id, error, retry]
+      properties:
+        id: {type: string}
+        error:
+          type: [string, 'null']
+          description: Why the letter was not admitted; null when it was.
+        retry: {type: boolean, description: Send it again later (a full inbox) rather than bouncing it.}
+    TransferRunsThere:
+      type: object
+      additionalProperties: false
+      required: [session_id, name, ok, profile, model, reason, alternatives]
+      properties:
+        session_id:
+          $ref: '#/components/schemas/ID'
+        name: {type: string, description: The session's family name, else its name or title.}
+        ok: {type: boolean, description: The target has this profile and it offers this model.}
+        profile: {type: string}
+        model: {type: string}
+        reason:
+          type: [string, 'null']
+          description: Why it can't run there, in words for a person.
+        alternatives:
+          type: array
+          description: The target's other profiles offering the model, when this one does not.
+          items: {type: string}
+    TransferRunsThereRequest:
+      type: object
+      additionalProperties: false
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferSessionProfile'
+        profiles:
+          type: object
+          description: Sessions to switch to another profile as they go live, session id to profile.
+          additionalProperties: {type: string}
+    TransferSessionProfile:
+      type: object
+      additionalProperties: false
+      required: [session_id, profile, model]
+      properties:
+        session_id:
+          $ref: '#/components/schemas/ID'
+        profile: {type: string}
+        model: {type: string}
     TransferTargetDaemon:
       type: object
       additionalProperties: false

@@ -1311,6 +1311,30 @@ type FormField struct {
 	Type        string   `json:"type"`
 }
 
+// ForwardedAck defines model for ForwardedAck.
+type ForwardedAck struct {
+	// Error Why the letter was not admitted; null when it was.
+	Error *string `json:"error" nullable:"true"`
+	ID    string  `json:"id"`
+
+	// Retry Send it again later (a full inbox) rather than bouncing it.
+	Retry bool `json:"retry"`
+}
+
+// ForwardedLetter defines model for ForwardedLetter.
+type ForwardedLetter struct {
+	Body string `json:"body"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+
+	// Recipient Opaque identity. Never infer a resource type or route from its contents.
+	Recipient ID `json:"recipient"`
+
+	// Sender Opaque identity. Never infer a resource type or route from its contents.
+	Sender     ID     `json:"sender"`
+	SenderName string `json:"sender_name"`
+}
+
 // Generation 128 random bits encoded as unpadded base64url; new for each session actor lifetime.
 type Generation = string
 
@@ -3855,9 +3879,48 @@ type TransferPreflight struct {
 	// Reason Why the move is unavailable, in words for a person.
 	Reason *string `json:"reason" nullable:"true"`
 
+	// RunsThere Whether each session can run on the target, in the order of sessions; empty when the target was not reached. A session that can't and has no alternative makes available false with its reason; one with alternatives leaves the pick to the client (the move's profiles).
+	RunsThere []TransferRunsThere `json:"runs_there"`
+
 	// Sessions The session and its same-workspace descendants, which move together.
 	Sessions     []ID                 `json:"sessions"`
 	TargetDaemon TransferTargetDaemon `json:"target_daemon"`
+}
+
+// TransferRunsThere defines model for TransferRunsThere.
+type TransferRunsThere struct {
+	// Alternatives The target's other profiles offering the model, when this one does not.
+	Alternatives []string `json:"alternatives"`
+	Model        string   `json:"model"`
+
+	// Name The session's family name
+	Name string `json:"name"`
+
+	// Ok The target has this profile and it offers this model.
+	Ok      bool   `json:"ok"`
+	Profile string `json:"profile"`
+
+	// Reason Why it can't run there, in words for a person.
+	Reason *string `json:"reason" nullable:"true"`
+
+	// SessionID Opaque identity. Never infer a resource type or route from its contents.
+	SessionID ID `json:"session_id"`
+}
+
+// TransferRunsThereRequest defines model for TransferRunsThereRequest.
+type TransferRunsThereRequest struct {
+	// Profiles Sessions to switch to another profile as they go live, session id to profile.
+	Profiles map[string]string        `json:"profiles,omitempty"`
+	Sessions []TransferSessionProfile `json:"sessions"`
+}
+
+// TransferSessionProfile defines model for TransferSessionProfile.
+type TransferSessionProfile struct {
+	Model   string `json:"model"`
+	Profile string `json:"profile"`
+
+	// SessionID Opaque identity. Never infer a resource type or route from its contents.
+	SessionID ID `json:"session_id"`
 }
 
 // TransferStatus defines model for TransferStatus.
@@ -4269,6 +4332,9 @@ type AnswerLoginParams struct {
 	IfMatch IfMatch `json:"If-Match"`
 }
 
+// RunMovedAgentCallJSONBody defines parameters for RunMovedAgentCall.
+type RunMovedAgentCallJSONBody = map[string]interface{}
+
 // GetArtifactLatestVersionParams defines parameters for GetArtifactLatestVersion.
 type GetArtifactLatestVersionParams struct {
 	// After The version the page shows; the answer waits for one past it.
@@ -4464,6 +4530,26 @@ type ListHostsParams struct {
 	Target *ID    `form:"target,omitempty" json:"target,omitempty"`
 	Limit  *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 	Next   *Next  `form:"next,omitempty" json:"next,omitempty"`
+}
+
+// AdmitForwardedMailJSONBody defines parameters for AdmitForwardedMail.
+type AdmitForwardedMailJSONBody struct {
+	// Host The sending daemon's host name.
+	Host    string            `json:"host"`
+	Letters []ForwardedLetter `json:"letters"`
+
+	// Origin The sending daemon's identity.
+	Origin string `json:"origin"`
+}
+
+// CollectForwardedMailJSONBody defines parameters for CollectForwardedMail.
+type CollectForwardedMailJSONBody struct {
+	Acks []ForwardedAck `json:"acks"`
+	Host string         `json:"host"`
+
+	// Origin The collecting daemon's identity.
+	Origin string `json:"origin"`
+	WaitMs int64  `json:"wait_ms"`
 }
 
 // ListModelsParams defines parameters for ListModels.
@@ -4668,6 +4754,9 @@ type CancelInputParams struct {
 
 // MoveSessionToDaemonJSONBody defines parameters for MoveSessionToDaemon.
 type MoveSessionToDaemonJSONBody struct {
+	// Profiles The target profile a session runs on there, by session id, for sessions whose own profile the target lacks (preflight's alternatives). Part of the move; a repeat with another mapping is 409 transfer_conflict. Activation fails the move with profile_unavailable when a session still can't run there.
+	Profiles map[string]string `json:"profiles,omitempty"`
+
 	// Target [user@]host:/absolute/path
 	Target     string `json:"target"`
 	TransferID string `json:"transfer_id"`
@@ -4742,6 +4831,21 @@ type StageTransferParams struct {
 	Workspace string `form:"workspace" json:"workspace"`
 }
 
+// RecordTransferFamilyJSONBody defines parameters for RecordTransferFamily.
+type RecordTransferFamilyJSONBody struct {
+	Host   string `json:"host"`
+	Origin string `json:"origin"`
+	Stubs  []struct {
+		// Member Opaque identity. Never infer a resource type or route from its contents.
+		Member   ID     `json:"member"`
+		Name     string `json:"name"`
+		Relation string `json:"relation"`
+
+		// SessionID Opaque identity. Never infer a resource type or route from its contents.
+		SessionID ID `json:"session_id"`
+	} `json:"stubs"`
+}
+
 // PutTransferSegmentParams defines parameters for PutTransferSegment.
 type PutTransferSegmentParams struct {
 	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
@@ -4768,6 +4872,9 @@ type AnswerLoginApplicationMergePatchPlusJSONRequestBody = LoginPatch
 
 // CreateLoginJSONRequestBody defines body for CreateLogin for application/json ContentType.
 type CreateLoginJSONRequestBody = LoginRequest
+
+// RunMovedAgentCallJSONRequestBody defines body for RunMovedAgentCall for application/json ContentType.
+type RunMovedAgentCallJSONRequestBody = RunMovedAgentCallJSONBody
 
 // ReportArtifactErrorTextRequestBody defines body for ReportArtifactError for text/plain ContentType.
 type ReportArtifactErrorTextRequestBody = ArtifactError
@@ -4832,6 +4939,12 @@ type PatchWorkApplicationMergePatchPlusJSONRequestBody = WorkPatch
 // ProbeHostJSONRequestBody defines body for ProbeHost for application/json ContentType.
 type ProbeHostJSONRequestBody = EmptyRequest
 
+// AdmitForwardedMailJSONRequestBody defines body for AdmitForwardedMail for application/json ContentType.
+type AdmitForwardedMailJSONRequestBody AdmitForwardedMailJSONBody
+
+// CollectForwardedMailJSONRequestBody defines body for CollectForwardedMail for application/json ContentType.
+type CollectForwardedMailJSONRequestBody CollectForwardedMailJSONBody
+
 // ShutdownServerJSONRequestBody defines body for ShutdownServer for application/json ContentType.
 type ShutdownServerJSONRequestBody = ShutdownRequest
 
@@ -4886,11 +4999,20 @@ type RecordVisitJSONRequestBody = EmptyRequest
 // PatchSettingsApplicationMergePatchPlusJSONRequestBody defines body for PatchSettings for application/merge-patch+json ContentType.
 type PatchSettingsApplicationMergePatchPlusJSONRequestBody = SettingsPatch
 
+// CheckTransferProfilesJSONRequestBody defines body for CheckTransferProfiles for application/json ContentType.
+type CheckTransferProfilesJSONRequestBody = TransferRunsThereRequest
+
 // ExportTransferJSONRequestBody defines body for ExportTransfer for application/json ContentType.
 type ExportTransferJSONRequestBody ExportTransferJSONBody
 
 // StageTransferJSONRequestBody defines body for StageTransfer for application/json ContentType.
 type StageTransferJSONRequestBody = TransferManifest
+
+// ActivateTransferJSONRequestBody defines body for ActivateTransfer for application/json ContentType.
+type ActivateTransferJSONRequestBody = TransferRunsThereRequest
+
+// RecordTransferFamilyJSONRequestBody defines body for RecordTransferFamily for application/json ContentType.
+type RecordTransferFamilyJSONRequestBody RecordTransferFamilyJSONBody
 
 // RecordTransferOccurrencesJSONRequestBody defines body for RecordTransferOccurrences for application/json ContentType.
 type RecordTransferOccurrencesJSONRequestBody = TransferOccurrences
@@ -5093,6 +5215,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /events (the `GetEvents` operationId).
 	GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RunMovedAgentCallWithBody Run a handle call on a session that moved here
+	//
+	// Called by the daemon the session moved from, through its relay, after it authorized the caller as it would have before the move. The body is the handle call's own arguments; the answer is what the call answers.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/agents/sessions/{session_id}/{op} (the `RunMovedAgentCall` operationId).
+	RunMovedAgentCallWithBody(ctx context.Context, sessionID ID, op string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RunMovedAgentCall Run a handle call on a session that moved here
+	//
+	// Called by the daemon the session moved from, through its relay, after it authorized the caller as it would have before the move. The body is the handle call's own arguments; the answer is what the call answers.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/agents/sessions/{session_id}/{op} (the `RunMovedAgentCall` operationId).
+	RunMovedAgentCall(ctx context.Context, sessionID ID, op string, body RunMovedAgentCallJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReportArtifactErrorWithBody Record a failure in the page
 	//
@@ -5697,6 +5837,42 @@ type ClientInterface interface {
 	// Corresponds with POST /hosts/{host}/probe (the `ProbeHost` operationId).
 	ProbeHost(ctx context.Context, host ID, body ProbeHostJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// AdmitForwardedMailWithBody Admit letters from a daemon this one's sessions moved from
+	//
+	// Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host, so a reply goes back there.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /mail/forwarded (the `AdmitForwardedMail` operationId).
+	AdmitForwardedMailWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AdmitForwardedMail Admit letters from a daemon this one's sessions moved from
+	//
+	// Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host, so a reply goes back there.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /mail/forwarded (the `AdmitForwardedMail` operationId).
+	AdmitForwardedMail(ctx context.Context, body AdmitForwardedMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CollectForwardedMailWithBody Collect the letters waiting here for the calling daemon
+	//
+	// A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /mail/forwarded/collect (the `CollectForwardedMail` operationId).
+	CollectForwardedMailWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CollectForwardedMail Collect the letters waiting here for the calling daemon
+	//
+	// A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /mail/forwarded/collect (the `CollectForwardedMail` operationId).
+	CollectForwardedMail(ctx context.Context, body CollectForwardedMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModels Read provider model metadata
 	//
 	// In catalogue view, exactly one of provider_profile/provider is required. Endpoint is allowed only with provider. Unknown facts are null. A manual unlisted ID remains usable. Optional model returns one metadata row, including cap_key, for an unlisted manual ID; unknown facts stay null.
@@ -6220,6 +6396,24 @@ type ClientInterface interface {
 	// Corresponds with GET /transfers/protocol (the `GetTransferProtocol` operationId).
 	GetTransferProtocol(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckTransferProfilesWithBody Whether sessions moving here can run on the profiles they name
+	//
+	// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
+	CheckTransferProfilesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckTransferProfiles Whether sessions moving here can run on the profiles they name
+	//
+	// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
+	CheckTransferProfiles(ctx context.Context, body CheckTransferProfilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetTransfer Read a move this daemon drives
 	//
 	// Corresponds with GET /transfers/{transfer_id} (the `GetTransfer` operationId).
@@ -6292,12 +6486,41 @@ type ClientInterface interface {
 	// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
 	StageTransfer(ctx context.Context, transferID string, params *StageTransferParams, body StageTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ActivateTransfer Make a ready import live, in bounded batches
+	// ActivateTransferWithBody Make a ready import live, in bounded batches
 	//
-	// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+	// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+	//
+	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
-	ActivateTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ActivateTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ActivateTransfer Make a ready import live, in bounded batches
+	//
+	// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
+	ActivateTransfer(ctx context.Context, transferID string, body ActivateTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordTransferFamilyWithBody Record the relatives the moved sessions left on the source
+	//
+	// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
+	RecordTransferFamilyWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordTransferFamily Record the relatives the moved sessions left on the source
+	//
+	// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
+	RecordTransferFamily(ctx context.Context, transferID string, body RecordTransferFamilyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RecordTransferOccurrencesWithBody Record what the source delivered after its export, so this daemon skips it
 	//
@@ -6586,6 +6809,44 @@ func (c *Client) CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLog
 // Corresponds with GET /events (the `GetEvents` operationId).
 func (c *Client) GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetEventsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RunMovedAgentCallWithBody Run a handle call on a session that moved here
+//
+// Called by the daemon the session moved from, through its relay, after it authorized the caller as it would have before the move. The body is the handle call's own arguments; the answer is what the call answers.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/agents/sessions/{session_id}/{op} (the `RunMovedAgentCall` operationId).
+func (c *Client) RunMovedAgentCallWithBody(ctx context.Context, sessionID ID, op string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRunMovedAgentCallRequestWithBody(c.Server, sessionID, op, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RunMovedAgentCall Run a handle call on a session that moved here
+//
+// Called by the daemon the session moved from, through its relay, after it authorized the caller as it would have before the move. The body is the handle call's own arguments; the answer is what the call answers.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/agents/sessions/{session_id}/{op} (the `RunMovedAgentCall` operationId).
+func (c *Client) RunMovedAgentCall(ctx context.Context, sessionID ID, op string, body RunMovedAgentCallJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRunMovedAgentCallRequest(c.Server, sessionID, op, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7989,6 +8250,82 @@ func (c *Client) ProbeHost(ctx context.Context, host ID, body ProbeHostJSONReque
 	return c.Client.Do(req)
 }
 
+// AdmitForwardedMailWithBody Admit letters from a daemon this one's sessions moved from
+//
+// Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host, so a reply goes back there.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /mail/forwarded (the `AdmitForwardedMail` operationId).
+func (c *Client) AdmitForwardedMailWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAdmitForwardedMailRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AdmitForwardedMail Admit letters from a daemon this one's sessions moved from
+//
+// Called by that daemon through its relay. Each letter is admitted once by its id; a repeat is acknowledged again without a copy. A sender that does not live here is kept with the origin daemon and host, so a reply goes back there.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /mail/forwarded (the `AdmitForwardedMail` operationId).
+func (c *Client) AdmitForwardedMail(ctx context.Context, body AdmitForwardedMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAdmitForwardedMailRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CollectForwardedMailWithBody Collect the letters waiting here for the calling daemon
+//
+// A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /mail/forwarded/collect (the `CollectForwardedMail` operationId).
+func (c *Client) CollectForwardedMailWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCollectForwardedMailRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CollectForwardedMail Collect the letters waiting here for the calling daemon
+//
+// A long-poll the daemon sessions moved from keeps open through its relay. It settles the letters the caller acknowledges (admitted, or refused, which bounces them to their sender here), then answers the letters waiting for it, holding the call until one is queued or wait_ms (at most five minutes) ends.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /mail/forwarded/collect (the `CollectForwardedMail` operationId).
+func (c *Client) CollectForwardedMail(ctx context.Context, body CollectForwardedMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCollectForwardedMailRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModels Read provider model metadata
 //
 // In catalogue view, exactly one of provider_profile/provider is required. Endpoint is allowed only with provider. Unknown facts are null. A manual unlisted ID remains usable. Optional model returns one metadata row, including cap_key, for an unlisted manual ID; unknown facts stay null.
@@ -9142,6 +9479,44 @@ func (c *Client) GetTransferProtocol(ctx context.Context, reqEditors ...RequestE
 	return c.Client.Do(req)
 }
 
+// CheckTransferProfilesWithBody Whether sessions moving here can run on the profiles they name
+//
+// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
+func (c *Client) CheckTransferProfilesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckTransferProfilesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckTransferProfiles Whether sessions moving here can run on the profiles they name
+//
+// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
+func (c *Client) CheckTransferProfiles(ctx context.Context, body CheckTransferProfilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckTransferProfilesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetTransfer Read a move this daemon drives
 //
 // Corresponds with GET /transfers/{transfer_id} (the `GetTransfer` operationId).
@@ -9314,13 +9689,72 @@ func (c *Client) StageTransfer(ctx context.Context, transferID string, params *S
 	return c.Client.Do(req)
 }
 
-// ActivateTransfer Make a ready import live, in bounded batches
+// ActivateTransferWithBody Make a ready import live, in bounded batches
 //
-// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
+// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+//
+// Takes any type of body and a specified content type.
 //
 // Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
-func (c *Client) ActivateTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewActivateTransferRequest(c.Server, transferID)
+func (c *Client) ActivateTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewActivateTransferRequestWithBody(c.Server, transferID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ActivateTransfer Make a ready import live, in bounded batches
+//
+// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
+func (c *Client) ActivateTransfer(ctx context.Context, transferID string, body ActivateTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewActivateTransferRequest(c.Server, transferID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RecordTransferFamilyWithBody Record the relatives the moved sessions left on the source
+//
+// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
+func (c *Client) RecordTransferFamilyWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordTransferFamilyRequestWithBody(c.Server, transferID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RecordTransferFamily Record the relatives the moved sessions left on the source
+//
+// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
+func (c *Client) RecordTransferFamily(ctx context.Context, transferID string, body RecordTransferFamilyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordTransferFamilyRequest(c.Server, transferID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9775,6 +10209,60 @@ func NewGetEventsRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewRunMovedAgentCallRequest calls the generic RunMovedAgentCall builder with application/json body
+func NewRunMovedAgentCallRequest(server string, sessionID ID, op string, body RunMovedAgentCallJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRunMovedAgentCallRequestWithBody(server, sessionID, op, "application/json", bodyReader)
+}
+
+// NewRunMovedAgentCallRequestWithBody constructs an http.Request for the RunMovedAgentCall method, with any body, and a specified content type
+func NewRunMovedAgentCallRequestWithBody(server string, sessionID ID, op string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "op", op, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/agents/sessions/%s/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -12877,6 +13365,86 @@ func NewProbeHostRequestWithBody(server string, host ID, contentType string, bod
 	}
 
 	operationPath := fmt.Sprintf("/hosts/%s/probe", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAdmitForwardedMailRequest calls the generic AdmitForwardedMail builder with application/json body
+func NewAdmitForwardedMailRequest(server string, body AdmitForwardedMailJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAdmitForwardedMailRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewAdmitForwardedMailRequestWithBody constructs an http.Request for the AdmitForwardedMail method, with any body, and a specified content type
+func NewAdmitForwardedMailRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mail/forwarded")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCollectForwardedMailRequest calls the generic CollectForwardedMail builder with application/json body
+func NewCollectForwardedMailRequest(server string, body CollectForwardedMailJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCollectForwardedMailRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCollectForwardedMailRequestWithBody constructs an http.Request for the CollectForwardedMail method, with any body, and a specified content type
+func NewCollectForwardedMailRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/mail/forwarded/collect")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -16020,6 +16588,46 @@ func NewGetTransferProtocolRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCheckTransferProfilesRequest calls the generic CheckTransferProfiles builder with application/json body
+func NewCheckTransferProfilesRequest(server string, body CheckTransferProfilesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckTransferProfilesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckTransferProfilesRequestWithBody constructs an http.Request for the CheckTransferProfiles method, with any body, and a specified content type
+func NewCheckTransferProfilesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/runs-there")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetTransferRequest constructs an http.Request for the GetTransfer method
 func NewGetTransferRequest(server string, transferID string) (*http.Request, error) {
 	var err error
@@ -16375,8 +16983,19 @@ func NewStageTransferRequestWithBody(server string, transferID string, params *S
 	return req, nil
 }
 
-// NewActivateTransferRequest constructs an http.Request for the ActivateTransfer method
-func NewActivateTransferRequest(server string, transferID string) (*http.Request, error) {
+// NewActivateTransferRequest calls the generic ActivateTransfer builder with application/json body
+func NewActivateTransferRequest(server string, transferID string, body ActivateTransferJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewActivateTransferRequestWithBody(server, transferID, "application/json", bodyReader)
+}
+
+// NewActivateTransferRequestWithBody constructs an http.Request for the ActivateTransfer method, with any body, and a specified content type
+func NewActivateTransferRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16401,10 +17020,59 @@ func NewActivateTransferRequest(server string, transferID string) (*http.Request
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRecordTransferFamilyRequest calls the generic RecordTransferFamily builder with application/json body
+func NewRecordTransferFamilyRequest(server string, transferID string, body RecordTransferFamilyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRecordTransferFamilyRequestWithBody(server, transferID, "application/json", bodyReader)
+}
+
+// NewRecordTransferFamilyRequestWithBody constructs an http.Request for the RecordTransferFamily method, with any body, and a specified content type
+func NewRecordTransferFamilyRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/%s/import/family", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

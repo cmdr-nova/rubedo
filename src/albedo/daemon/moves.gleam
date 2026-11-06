@@ -12,10 +12,13 @@
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
 import albedo/clock
+import albedo/daemon/configuration
 import albedo/daemon/family
+import albedo/daemon/forwarding
 import albedo/daemon/http_api
 import albedo/daemon/mail
 import albedo/daemon/note
+import albedo/daemon/relays
 import albedo/daemon/session_notes
 import albedo/daemon/store
 import albedo/daemon/transfers.{type Refusal, Refusal}
@@ -24,6 +27,8 @@ import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
 import gleam/bit_array
 import gleam/bool
+import gleam/dict
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
@@ -32,7 +37,6 @@ import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/order
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -54,6 +58,8 @@ pub type Move {
     target_home: Option(String),
     lost: List(String),
     bindings: List(Binding),
+    /// The target profile each session mapped here runs on there.
+    profiles: List(#(String, String)),
   )
 }
 
@@ -83,6 +89,21 @@ pub type Preflight {
     protocol: Option(Int),
     home: Option(String),
     sessions: List(String),
+    runs_there: List(RunsThere),
+  )
+}
+
+/// Whether one session of a move can run on the target: its profile there
+/// offering its model, else why not and which other profiles there offer it.
+pub type RunsThere {
+  RunsThere(
+    session: String,
+    name: String,
+    ok: Bool,
+    profile: String,
+    model: String,
+    reason: Option(String),
+    alternatives: List(String),
   )
 }
 
@@ -100,6 +121,7 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
         #("sessions", "TEXT NOT NULL DEFAULT '[]'"),
         #("since", "INTEGER"),
         #("bindings", "TEXT NOT NULL DEFAULT '[]'"),
+        #("profiles", "TEXT NOT NULL DEFAULT '{}'"),
       ]),
     )
     store.add_columns(db, "sessions", [#("moved", "TEXT")])
@@ -171,7 +193,7 @@ pub fn moved_field(
       json.nullable(pending, fn(pending) {
         json.object([
           #("transfer_id", json.string(pending.0)),
-          #("host", json.string(target_host(pending.1))),
+          #("host", json.string(relays.target_host(pending.1))),
         ])
       }),
     ),
@@ -194,7 +216,7 @@ pub fn read(ledger: store.Store, id: String) -> Result(Move, Refusal) {
   use rows <- result.try(
     store.read(
       ledger,
-      "SELECT id,session,target,state,reason,error_code,error_detail,bytes_done,bytes_total,target_session,target_home,lost,bindings FROM moves WHERE id=?",
+      "SELECT id,session,target,state,reason,error_code,error_detail,bytes_done,bytes_total,target_session,target_home,lost,bindings,profiles FROM moves WHERE id=?",
       [sqlight.text(id)],
       move_row(),
     )
@@ -220,6 +242,12 @@ fn move_row() -> decode.Decoder(Move) {
   use target_home <- decode.field(10, decode.optional(decode.string))
   use lost <- decode.field(11, decode.string)
   use bindings <- decode.field(12, decode.string)
+  use profiles <- decode.field(13, decode.string)
+  let profiles =
+    json.parse(profiles, decode.dict(decode.string, decode.string))
+    |> result.map(dict.to_list)
+    |> result.unwrap([])
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
   let bindings =
     json.parse(bindings, decode.list(binding_decoder())) |> result.unwrap([])
   let error = case code {
@@ -240,7 +268,15 @@ fn move_row() -> decode.Decoder(Move) {
     target_home,
     lost,
     bindings,
+    profiles,
   ))
+}
+
+fn profiles_json(profiles: List(#(String, String))) -> String {
+  profiles
+  |> list.map(fn(pair) { #(pair.0, json.string(pair.1)) })
+  |> json.object
+  |> json.to_string
 }
 
 fn binding_decoder() -> decode.Decoder(Binding) {
@@ -326,7 +362,8 @@ pub fn encode(move: Move) -> json.Json {
 // ---- starting ---------------------------------------------------------------
 
 /// Records a move of `session` to `target` under `id` and starts its driver.
-/// A repeat of the same move answers it as it stands.
+/// `profiles` maps sessions to the target's profile they run on there. A
+/// repeat of the same move answers it as it stands.
 pub fn start(
   home: String,
   ledger: store.Store,
@@ -334,17 +371,24 @@ pub fn start(
   id: String,
   session: String,
   target: String,
+  profiles: List(#(String, String)),
 ) -> Result(Move, Refusal) {
   use _ <- result.try(transfers.valid_id(id))
-  use #(_, path) <- result.try(remote(target))
+  use #(_, path) <- result.try(relays.remote(target))
   let target = location.to_string(path)
+  let profiles = list.sort(profiles, fn(a, b) { string.compare(a.0, b.0) })
+  let mapping = profiles_json(profiles)
   use prior <- result.try(case read(ledger, id) {
     Ok(move) -> Ok(Some(move))
     Error(Refusal("transfer_not_found", _)) -> Ok(None)
     Error(refusal) -> Error(refusal)
   })
   case prior {
-    Some(move) if move.session == session && move.target == target -> {
+    Some(move)
+      if move.session == session
+      && move.target == target
+      && move.profiles == profiles
+    -> {
       launch(home, ledger, adapters, id)
       Ok(move)
     }
@@ -390,15 +434,33 @@ pub fn start(
         exists == [],
         Error(Refusal("session_not_found", "session not found")),
       )
+      // A session busy now is checked at activation instead.
+      use _ <- result.try(
+        case store.snapshot(ledger, transfers.scope(_, session)) {
+          Ok(#(_, _, sessions)) ->
+            case
+              list.find(profiles, fn(pair) { !list.contains(sessions, pair.0) })
+            {
+              Ok(#(outside, _)) ->
+                Error(Refusal(
+                  "profile_unavailable",
+                  outside <> " is not part of this move",
+                ))
+              Error(_) -> Ok(Nil)
+            }
+          Error(_) -> Ok(Nil)
+        },
+      )
       let now = clock.system_ms()
       use _ <- result.try(
         store.write(
           ledger,
-          "INSERT INTO moves(id,session,target,state,created_at,updated_at) VALUES(?,?,?,'checking',?,?)",
+          "INSERT INTO moves(id,session,target,state,profiles,created_at,updated_at) VALUES(?,?,?,'checking',?,?,?)",
           [
             sqlight.text(id),
             sqlight.text(session),
             sqlight.text(target),
+            sqlight.text(mapping),
             sqlight.int(now),
             sqlight.int(now),
           ],
@@ -424,7 +486,21 @@ pub fn resume(
     decode.field(0, decode.string, decode.success),
   ))
   list.each(unfinished, launch(home, ledger, adapters, _))
+  collect_all(ledger)
   Ok(Nil)
+}
+
+/// Starts a collector for every target sessions moved to, unless one runs;
+/// each stops at once when nothing here is related to what moved there.
+pub fn collect_all(ledger: store.Store) -> Nil {
+  store.read(
+    ledger,
+    "SELECT DISTINCT target FROM moves WHERE state IN ('checklist','active')",
+    [],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.unwrap([])
+  |> list.each(collect(ledger, _))
 }
 
 fn launch(
@@ -442,50 +518,29 @@ fn launch(
   Nil
 }
 
-/// `host:/abs` as a remote location: the ssh target and the location.
-fn remote(target: String) -> Result(#(String, location.Location), Refusal) {
-  let invalid = Refusal("invalid_request", "target must be host:/absolute/path")
-  use parsed <- result.try(
-    location.parse(target) |> result.map_error(Refusal("invalid_request", _)),
-  )
-  case parsed, location.ssh_target(parsed) {
-    location.Remote(..), Ok(ssh_target) -> Ok(#(ssh_target, parsed))
-    _, _ -> Error(invalid)
-  }
-}
-
-/// The host of a move's `host:/abs` target.
-fn target_host(target: String) -> String {
-  remote(target)
-  |> result.map(fn(found) { host_name(found.1) })
-  |> result.unwrap(target)
-}
-
-fn host_name(target: location.Location) -> String {
-  case target {
-    location.Remote(_, host, _) -> host
-    location.Local(path) -> path
-  }
-}
-
 // ---- preflight --------------------------------------------------------------
 
 const preflight_ssh_ms = 5000
 
 const preflight_relay_ms = 2500
 
+/// A target lists a profile's models within one first fetch (8 s).
+const preflight_runs_ms = 10_000
+
 /// Whether `session` could move to `target` now, answered within about ten
 /// seconds: the session's scope at rest, the target's daemon reachable over
-/// ssh, and its transfer protocol this daemon's.
+/// ssh, its transfer protocol this daemon's, and every session in scope able
+/// to run there.
 pub fn preflight(
   ledger: store.Store,
+  home_dir: String,
   session: String,
   target: String,
 ) -> Result(Preflight, Refusal) {
-  use #(ssh_target, parsed) <- result.try(remote(target))
-  let host = host_name(parsed)
+  use #(ssh_target, parsed) <- result.try(relays.remote(target))
+  let host = relays.host_name(parsed)
   let unavailable = fn(reason, protocol, home, sessions) {
-    Ok(Preflight(False, Some(reason), host, protocol, home, sessions))
+    Ok(Preflight(False, Some(reason), host, protocol, home, sessions, []))
   }
   use moved <- result.try(moved(ledger, session) |> storage)
   use scope <- result.try(
@@ -500,251 +555,184 @@ pub fn preflight(
     None, Error(busy) -> unavailable(busy, None, None, [])
     None, Ok(sessions) ->
       case
-        connect(
+        relays.connect(
           ssh_target,
           host,
           preflight_ssh_ms,
           preflight_relay_ms,
-          unobserved,
+          relays.unobserved,
         )
       {
-        Error(Transport(why)) | Error(Flaky(why)) ->
+        Error(relays.Transport(why)) | Error(relays.Flaky(why)) ->
           unavailable(why, None, None, sessions)
-        Error(Refused(refusal)) ->
+        Error(relays.Refused(refusal)) ->
           unavailable(refusal.detail, None, None, sessions)
         Ok(relay) -> {
-          let found = target_protocol(relay, preflight_relay_ms)
-          close(relay.port)
           let home = Some(relay.home)
-          case found {
+          let answer = case relays.target_protocol(relay, preflight_relay_ms) {
+            Error(trouble) ->
+              unavailable(relays.describe(trouble), None, home, sessions)
             Ok(theirs) ->
-              case compatible(host, theirs) {
-                Ok(_) ->
-                  Ok(Preflight(True, None, host, Some(theirs), home, sessions))
+              case relays.compatible(host, theirs) {
                 Error(refusal) ->
                   unavailable(refusal.detail, Some(theirs), home, sessions)
+                Ok(_) ->
+                  case
+                    runs_there(
+                      ledger,
+                      home_dir,
+                      relay,
+                      host,
+                      sessions,
+                      [],
+                      preflight_runs_ms,
+                    )
+                  {
+                    Error(trouble) ->
+                      unavailable(
+                        relays.describe(trouble),
+                        Some(theirs),
+                        home,
+                        sessions,
+                      )
+                    Ok(runs) -> {
+                      let reason = cannot_run(runs)
+                      Ok(Preflight(
+                        reason == None,
+                        reason,
+                        host,
+                        Some(theirs),
+                        home,
+                        sessions,
+                        runs,
+                      ))
+                    }
+                  }
               }
-            Error(Refused(refusal)) ->
-              unavailable(refusal.detail, None, home, sessions)
-            Error(Transport(why)) | Error(Flaky(why)) ->
-              unavailable(why, None, home, sessions)
           }
+          relays.close(relay.port)
+          answer
         }
       }
   }
 }
 
-// ---- the relay --------------------------------------------------------------
-
-type Port
-
-type Relay {
-  Relay(port: Port, home: String)
+/// The reason of the first session that can't run there and has no other
+/// profile to run on.
+fn cannot_run(runs: List(RunsThere)) -> Option(String) {
+  list.find_map(runs, fn(run) {
+    case run.ok, run.alternatives, run.reason {
+      False, [], Some(reason) -> Ok(reason)
+      _, _, _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
 }
 
-/// Why a step did not finish: the target out of reach (tried again for as
-/// long as it takes), a step that failed in a way a retry may fix (tried a
-/// few times), or a refusal that ends the move.
-type Trouble {
-  Transport(String)
-  Flaky(String)
-  Refused(Refusal)
-}
-
-const call_ms = 120_000
-
-/// The `waiting` of a connect nobody watches.
-fn unobserved(_reason: String) -> Nil {
-  Nil
-}
-
-/// The relay to the daemon on `host`, telling `waiting` what it waits on
-/// before each step. A host that can't run albedo's python is refused; one
-/// out of reach or needing a sign-in is tried again.
-fn connect(
-  ssh_target: String,
+/// Asks the target whether each of `sessions` can run there on its profile,
+/// or on the one `profiles` maps it to.
+fn runs_there(
+  ledger: store.Store,
+  home: String,
+  relay: relays.Relay,
   host: String,
-  ssh_ms: Int,
-  relay_ms: Int,
-  waiting: fn(String) -> Nil,
-) -> Result(Relay, Trouble) {
-  waiting("connecting to " <> host <> " over ssh")
-  use found <- result.try(
-    ssh.ready(ssh_target, ssh_ms)
-    |> result.map_error(fn(failure) {
-      case failure {
-        ssh.Unsupported(_) ->
-          Refused(Refusal("host_unsupported", ssh.describe(host, failure)))
-        _ -> Transport(ssh.describe(host, failure))
-      }
-    }),
-  )
-  let commands = found.commands
-  waiting("starting the relay to the albedo daemon on " <> host)
-  use #(port, hello) <- result.try(
-    open(commands.argv, commands.relay, commands.auth_sock, relay_ms)
-    |> result.map_error(fn(why) {
-      Transport("can't reach the albedo daemon on " <> host <> ": " <> why)
-    }),
-  )
-  let greeting = {
-    use error <- decode.optional_field(
-      "error",
-      None,
-      decode.optional(decode.string),
-    )
-    use home <- decode.optional_field(
-      "home",
-      None,
-      decode.optional(decode.string),
-    )
-    decode.success(#(error, home))
-  }
-  case
-    bit_array.to_string(hello)
-    |> result.try(fn(text) {
-      json.parse(text, greeting) |> result.replace_error(Nil)
-    })
-  {
-    Ok(#(None, Some(home))) -> Ok(Relay(port, home))
-    Ok(#(Some(error), _)) -> {
-      close(port)
-      Error(Transport("no albedo daemon on " <> host <> ": " <> error))
-    }
-    _ -> {
-      close(port)
-      Error(Transport("the relay on " <> host <> " answered badly"))
-    }
-  }
-}
-
-/// One HTTP call on the target: its status and body.
-fn call(
-  relay: Relay,
-  method: String,
-  path: String,
-  content_type: String,
-  body: BitArray,
+  sessions: List(String),
+  profiles: List(#(String, String)),
   timeout_ms: Int,
-) -> Result(#(Int, BitArray), Trouble) {
-  let header =
-    json.object([
-      #("method", json.string(method)),
-      #("path", json.string(path)),
-      #("content_type", json.string(content_type)),
-    ])
-    |> json.to_string
-    |> bit_array.from_string
-  use #(answer, bytes) <- result.try(
-    relay_call(relay.port, header, body, timeout_ms)
-    |> result.map_error(Transport),
-  )
-  let decoder = {
-    use status <- decode.optional_field("status", 0, decode.int)
-    use error <- decode.optional_field("error", "", decode.string)
-    decode.success(#(status, error))
+) -> Result(List(RunsThere), relays.Trouble) {
+  use wants <- result.try(wanted(ledger, home, sessions, profiles) |> retried)
+  let body =
+    json.object([#("sessions", json.array(wants, want_json))]) |> json.to_string
+  let answer = {
+    use session <- decode.field("session_id", decode.string)
+    use ok <- decode.field("ok", decode.bool)
+    use problem <- decode.field("problem", decode.optional(decode.string))
+    use alternatives <- decode.field("alternatives", decode.list(decode.string))
+    decode.success(#(session, ok, problem, alternatives))
   }
-  case
-    bit_array.to_string(answer)
-    |> result.try(fn(text) {
-      json.parse(text, decoder) |> result.replace_error(Nil)
-    })
-  {
-    Ok(#(status, _)) if status > 0 -> Ok(#(status, bytes))
-    Ok(#(_, error)) -> Error(Transport(error))
-    Error(_) -> Error(Transport("the relay answered badly"))
-  }
-}
-
-/// A call answering JSON: decoded on 2xx, a refusal on 4xx, and a 5xx (the
-/// target stopping, its storage busy) is tried again.
-fn call_json(
-  relay: Relay,
-  method: String,
-  path: String,
-  body: String,
-  decoder: decode.Decoder(a),
-) -> Result(a, Trouble) {
-  let content_type = case body {
-    "" -> ""
-    _ -> "application/json"
-  }
-  use answer <- result.try(call(
+  use answers <- result.try(relays.call_json_within(
     relay,
-    method,
-    path,
-    content_type,
-    bit_array.from_string(body),
-    call_ms,
-  ))
-  answered(answer, decoder)
-}
-
-fn answered(
-  answer: #(Int, BitArray),
-  decoder: decode.Decoder(a),
-) -> Result(a, Trouble) {
-  let #(status, bytes) = answer
-  let text = bit_array.to_string(bytes) |> result.unwrap("")
-  case status >= 200 && status < 300 {
-    True ->
-      json.parse(text, decoder)
-      |> result.replace_error(Flaky("the target answered badly"))
-    False -> {
-      let problem = {
-        use code <- decode.optional_field("code", "target_error", decode.string)
-        use detail <- decode.optional_field("detail", text, decode.string)
-        decode.success(Refusal(code, detail))
-      }
-      let refusal =
-        json.parse(text, problem)
-        |> result.unwrap(Refusal("target_error", text))
-      case status >= 500 {
-        True -> Error(Flaky("the target failed: " <> refusal.detail))
-        False -> Error(Refused(refusal))
-      }
-    }
-  }
-}
-
-/// The transfer protocol the target's daemon speaks; 0 for a daemon from
-/// before moves, which has no such route.
-fn target_protocol(relay: Relay, timeout_ms: Int) -> Result(Int, Trouble) {
-  use answer <- result.try(call(
-    relay,
-    "GET",
-    "/transfers/protocol",
-    "",
-    <<>>,
+    "POST",
+    "/transfers/runs-there",
+    body,
+    decode.field("sessions", decode.list(answer), decode.success),
     timeout_ms,
   ))
-  case answer.0 {
-    404 -> Ok(0)
-    _ -> answered(answer, decode.field("protocol", decode.int, decode.success))
-  }
+  list.map(wants, fn(want) {
+    let #(session, profile, model) = want
+    let #(ok, problem, alternatives) =
+      list.find_map(answers, fn(found) {
+        case found.0 == session {
+          True -> Ok(#(found.1, found.2, found.3))
+          False -> Error(Nil)
+        }
+      })
+      |> result.unwrap(#(False, Some("no_profile"), []))
+    let reason = case ok, problem {
+      True, _ -> None
+      False, Some("no_model") ->
+        Some(host <> "'s " <> profile <> " profile does not list " <> model)
+      False, _ ->
+        Some(host <> " has no " <> profile <> " profile: sign in there first")
+    }
+    RunsThere(
+      session,
+      family.name_of(ledger, session),
+      ok,
+      profile,
+      model,
+      reason,
+      alternatives,
+    )
+  })
+  |> Ok
 }
 
-/// Refuses a target whose protocol is not this daemon's, naming both and
-/// which side to update.
-fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
-  let ours = transfer.protocol
-  let refuse = fn(side) {
-    Error(Refusal(
-      "transfer_protocol",
-      host
-        <> " runs transfer protocol "
-        <> int.to_string(theirs)
-        <> ", this daemon "
-        <> int.to_string(ours)
-        <> "; update albedo on "
-        <> side,
-    ))
-  }
-  case int.compare(theirs, ours) {
-    order.Eq -> Ok(Nil)
-    order.Lt -> refuse(host)
-    order.Gt -> refuse("this machine")
-  }
+/// Each session's (id, profile, model): the profile `profiles` maps it to,
+/// else its own (a legacy session's is the flat config's).
+fn wanted(
+  ledger: store.Store,
+  home: String,
+  sessions: List(String),
+  profiles: List(#(String, String)),
+) -> Result(List(#(String, String, String)), String) {
+  use rows <- result.try(
+    store.read(
+      ledger,
+      "SELECT id,COALESCE(provider,''),model FROM sessions WHERE id IN (SELECT value FROM json_each(?))",
+      [sqlight.text(json.to_string(json.array(sessions, json.string)))],
+      {
+        use id <- decode.field(0, decode.string)
+        use provider <- decode.field(1, decode.string)
+        use model <- decode.field(2, decode.string)
+        decode.success(#(id, provider, model))
+      },
+    ),
+  )
+  list.filter_map(sessions, fn(session) {
+    list.find(rows, fn(row) { row.0 == session })
+  })
+  |> list.map(fn(row) {
+    let #(id, provider, model) = row
+    let profile = case list.key_find(profiles, id), provider {
+      Ok(mapped), _ -> mapped
+      Error(_), "" ->
+        configuration.legacy(home)
+        |> result.map(fn(found) { found.name })
+        |> result.unwrap("")
+      Error(_), own -> own
+    }
+    #(id, profile, model)
+  })
+  |> Ok
+}
+
+fn want_json(want: #(String, String, String)) -> json.Json {
+  json.object([
+    #("session_id", json.string(want.0)),
+    #("profile", json.string(want.1)),
+    #("model", json.string(want.2)),
+  ])
 }
 
 // ---- the driver -------------------------------------------------------------
@@ -774,13 +762,15 @@ const settle_ms = 1000
 
 const poll_ms = 500
 
-const backoff_limit_ms = 30_000
-
 const flaky_limit = 5
 
 const relay_open_ms = 30_000
 
-fn drive(driver: Driver, relay: Option(Relay), attempts: Attempts) -> Nil {
+fn drive(
+  driver: Driver,
+  relay: Option(relays.Relay),
+  attempts: Attempts,
+) -> Nil {
   case read(driver.ledger, driver.id) {
     Ok(Move(state: "checking", ..) as move)
     | Ok(Move(state: "exporting", ..) as move)
@@ -794,7 +784,7 @@ fn drive(driver: Driver, relay: Option(Relay), attempts: Attempts) -> Nil {
         advance(driver, move, relay)
         |> result.map(fn(step) { #(relay, step) })
         |> result.map_error(fn(trouble) {
-          close(relay.port)
+          relays.close(relay.port)
           trouble
         })
       }
@@ -808,22 +798,22 @@ fn drive(driver: Driver, relay: Option(Relay), attempts: Attempts) -> Nil {
           clock.sleep(settle_ms)
           drive(driver, Some(relay), attempts)
         }
-        Error(Refused(refusal)) -> {
+        Error(relays.Refused(refusal)) -> {
           let _ = fail(driver, refusal)
           Nil
         }
-        Error(Flaky(why)) if attempts.flaky + 1 >= flaky_limit -> {
+        Error(relays.Flaky(why)) if attempts.flaky + 1 >= flaky_limit -> {
           let _ = fail(driver, Refusal("move_failed", why))
           Nil
         }
-        Error(Flaky(why)) -> {
+        Error(relays.Flaky(why)) -> {
           let _ = note(driver, Some(why <> "; trying again"))
-          clock.sleep(backoff(attempts.flaky))
+          clock.sleep(relays.backoff(attempts.flaky))
           drive(driver, None, Attempts(..attempts, flaky: attempts.flaky + 1))
         }
-        Error(Transport(why)) -> {
+        Error(relays.Transport(why)) -> {
           let _ = note(driver, Some(why <> "; trying again"))
-          clock.sleep(backoff(attempts.transport))
+          clock.sleep(relays.backoff(attempts.transport))
           drive(
             driver,
             None,
@@ -835,31 +825,24 @@ fn drive(driver: Driver, relay: Option(Relay), attempts: Attempts) -> Nil {
     // Finished, failed, or the store gone with the daemon.
     _ ->
       case relay {
-        Some(relay) -> close(relay.port)
+        Some(relay) -> relays.close(relay.port)
         None -> Nil
       }
   }
 }
 
-fn backoff(attempt: Int) -> Int {
-  int.min(
-    backoff_limit_ms,
-    1000 * int.bitwise_shift_left(1, int.min(attempt, 5)),
-  )
-}
-
 /// The relay to the move's target, checked to speak this daemon's protocol.
 /// The move's `reason` names each wait on the way.
-fn reach(driver: Driver, move: Move) -> Result(Relay, Trouble) {
+fn reach(driver: Driver, move: Move) -> Result(relays.Relay, relays.Trouble) {
   use #(ssh_target, parsed) <- result.try(
-    remote(move.target) |> result.map_error(Refused),
+    relays.remote(move.target) |> result.map_error(relays.Refused),
   )
-  let host = host_name(parsed)
+  let host = relays.host_name(parsed)
   let waiting = fn(reason) {
     let _ = note(driver, Some(reason))
     Nil
   }
-  use relay <- result.try(connect(
+  use relay <- result.try(relays.connect(
     ssh_target,
     host,
     ssh.boot_wait_ms,
@@ -868,8 +851,8 @@ fn reach(driver: Driver, move: Move) -> Result(Relay, Trouble) {
   ))
   let checked = {
     waiting("asking the albedo daemon on " <> host <> " for its protocol")
-    use theirs <- result.try(target_protocol(relay, call_ms))
-    compatible(host, theirs) |> result.map_error(Refused)
+    use theirs <- result.try(relays.target_protocol(relay, relays.call_ms))
+    relays.compatible(host, theirs) |> result.map_error(relays.Refused)
   }
   case checked {
     Ok(_) -> {
@@ -877,13 +860,17 @@ fn reach(driver: Driver, move: Move) -> Result(Relay, Trouble) {
       Ok(relay)
     }
     Error(trouble) -> {
-      close(relay.port)
+      relays.close(relay.port)
       Error(trouble)
     }
   }
 }
 
-fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
+fn advance(
+  driver: Driver,
+  move: Move,
+  relay: relays.Relay,
+) -> Result(Step, relays.Trouble) {
   let ledger = driver.ledger
   case move.state {
     "checking" ->
@@ -904,7 +891,7 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
           |> retried
           |> result.replace(Next)
         Error(Refusal("session_busy", detail)) -> Ok(Waiting(detail))
-        Error(refusal) -> Error(Refused(refusal))
+        Error(refusal) -> Error(relays.Refused(refusal))
       }
     "exporting" ->
       case
@@ -920,7 +907,7 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
           use _ <- result.try(set_state(driver, "checking"))
           Ok(Waiting(detail))
         }
-        Error(refusal) -> Error(Refused(refusal))
+        Error(refusal) -> Error(relays.Refused(refusal))
         Ok(_) -> {
           use status <- result.try(stage(driver, move, relay))
           use _ <- result.try(
@@ -943,7 +930,7 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
       use status <- result.try(stage(driver, move, relay))
       use _ <- result.try(copy(driver, relay, status))
       case
-        call_json(
+        relays.call_json(
           relay,
           "POST",
           imports(driver.id) <> "/ready",
@@ -953,30 +940,35 @@ fn advance(driver: Driver, move: Move, relay: Relay) -> Result(Step, Trouble) {
       {
         Ok(_) -> set_state(driver, "activating")
         // A segment that failed its check was dropped there: send it again.
-        Error(Refused(Refusal(code, detail)))
+        Error(relays.Refused(Refusal(code, detail)))
           if code == "segment_invalid" || code == "segment_incomplete"
-        -> Error(Flaky(detail))
+        -> Error(relays.Flaky(detail))
         Error(trouble) -> Error(trouble)
       }
     }
-    _ -> activate(driver, relay)
+    _ -> activate(driver, move, relay)
   }
 }
 
 /// The target's status for this transfer, staging the manifest there first
 /// (a repeat answers what already arrived).
-fn stage(driver: Driver, move: Move, relay: Relay) -> Result(Status, Trouble) {
+fn stage(
+  driver: Driver,
+  move: Move,
+  relay: relays.Relay,
+) -> Result(Status, relays.Trouble) {
   use manifest <- result.try(
-    transfers.exported(driver.ledger, driver.id) |> result.map_error(Refused),
+    transfers.exported(driver.ledger, driver.id)
+    |> result.map_error(relays.Refused),
   )
   use #(_, parsed) <- result.try(
-    remote(move.target) |> result.map_error(Refused),
+    relays.remote(move.target) |> result.map_error(relays.Refused),
   )
   let path = case parsed {
     location.Remote(_, _, path) -> path
     location.Local(path) -> path
   }
-  call_json(
+  relays.call_json(
     relay,
     "PUT",
     imports(driver.id) <> "?workspace=" <> uri.percent_encode(path),
@@ -986,11 +978,15 @@ fn stage(driver: Driver, move: Move, relay: Relay) -> Result(Status, Trouble) {
 }
 
 /// Sends every segment from where the target's copy ends.
-fn copy(driver: Driver, relay: Relay, status: Status) -> Result(Nil, Trouble) {
+fn copy(
+  driver: Driver,
+  relay: relays.Relay,
+  status: Status,
+) -> Result(Nil, relays.Trouble) {
   use manifest <- result.try(
     transfers.exported(driver.ledger, driver.id)
     |> result.try(transfers.decode_manifest)
-    |> result.map_error(Refused),
+    |> result.map_error(relays.Refused),
   )
   let have = fn(index) {
     list.drop(status.received, index) |> list.first |> result.unwrap(0)
@@ -1008,23 +1004,25 @@ fn copy(driver: Driver, relay: Relay, status: Status) -> Result(Nil, Trouble) {
 /// each chunk; answers the bytes done overall.
 fn send(
   driver: Driver,
-  relay: Relay,
+  relay: relays.Relay,
   index: Int,
   offset: Int,
   bytes: Int,
   done: Int,
-) -> Result(Int, Trouble) {
+) -> Result(Int, relays.Trouble) {
   use <- bool.guard(offset >= bytes, Ok(done))
   use chunk <- result.try(
     transfers.export_chunk(driver.ledger, driver.home, driver.id, index, offset)
-    |> result.map_error(Refused),
+    |> result.map_error(relays.Refused),
   )
   let size = bit_array.byte_size(chunk)
   use <- bool.guard(
     size == 0,
-    Error(Flaky("segment " <> int.to_string(index) <> " ended early here")),
+    Error(relays.Flaky(
+      "segment " <> int.to_string(index) <> " ended early here",
+    )),
   )
-  use answer <- result.try(call(
+  use answer <- result.try(relays.call(
     relay,
     "PUT",
     imports(driver.id)
@@ -1034,9 +1032,9 @@ fn send(
       <> int.to_string(offset),
     "application/octet-stream",
     chunk,
-    call_ms,
+    relays.call_ms,
   ))
-  use _ <- result.try(answered(answer, import_status()))
+  use _ <- result.try(relays.answered(answer, import_status()))
   let done = done + size
   use _ <- result.try(
     store.write(
@@ -1056,43 +1054,188 @@ fn send(
 /// Asks the target to activate the ready import (a repeat is harmless), waits
 /// for it to go live, then lists what finish will disarm here and waits at
 /// the checklist; the sessions here stay live until then.
-fn activate(driver: Driver, relay: Relay) -> Result(Step, Trouble) {
-  use _ <- result.try(call_json(
+fn activate(
+  driver: Driver,
+  move: Move,
+  relay: relays.Relay,
+) -> Result(Step, relays.Trouble) {
+  use current <- result.try(relays.call_json(
+    relay,
+    "GET",
+    imports(driver.id),
+    "",
+    import_status(),
+  ))
+  use body <- result.try(case current.state {
+    "ready" -> checked_profiles(driver, move, relay)
+    _ -> Ok("")
+  })
+  use _ <- result.try(relays.call_json(
     relay,
     "POST",
     imports(driver.id) <> "/activate",
-    "",
+    body,
     import_status(),
   ))
   use status <- result.try(settled(driver, relay))
   use sessions <- result.try(sessions(driver.ledger, driver.id) |> retried)
+  use _ <- result.try(record_relatives(driver, relay, sessions))
   use bindings <- result.try(
     armed(driver.ledger, driver.adapters, sessions) |> retried,
   )
   let bindings = list.map(bindings, located(relay, _))
-  store.write(
-    driver.ledger,
-    "UPDATE moves SET state='checklist',reason=NULL,bytes_done=bytes_total,target_session=?,target_home=?,lost=?,bindings=?,updated_at=? WHERE id=?",
-    [
-      sqlight.nullable(sqlight.text, status.session),
-      sqlight.nullable(sqlight.text, status.home),
-      sqlight.text(json.to_string(json.array(status.lost, json.string))),
-      sqlight.text(stored_bindings(bindings)),
-      sqlight.int(clock.system_ms()),
-      sqlight.text(driver.id),
-    ],
+  use _ <- result.try(
+    store.write(
+      driver.ledger,
+      "UPDATE moves SET state='checklist',reason=NULL,bytes_done=bytes_total,target_session=?,target_home=?,lost=?,bindings=?,updated_at=? WHERE id=?",
+      [
+        sqlight.nullable(sqlight.text, status.session),
+        sqlight.nullable(sqlight.text, status.home),
+        sqlight.text(json.to_string(json.array(status.lost, json.string))),
+        sqlight.text(stored_bindings(bindings)),
+        sqlight.int(clock.system_ms()),
+        sqlight.text(driver.id),
+      ],
+    )
+    |> retried,
   )
-  |> retried
-  |> result.replace(Next)
+  // Letters the target's sessions write to their relatives here wait there
+  // until this daemon collects them.
+  collect(driver.ledger, move.target)
+  Ok(Next)
+}
+
+/// Tells the target which relatives of the moved sessions stay here, so
+/// "parent" and their names keep resolving there.
+fn record_relatives(
+  driver: Driver,
+  relay: relays.Relay,
+  sessions: List(String),
+) -> Result(Nil, relays.Trouble) {
+  let moved = json.to_string(json.array(sessions, json.string))
+  use found <- result.try(
+    store.read(
+      driver.ledger,
+      "SELECT f.session,f.parent,'parent',NULL FROM session_family f WHERE f.session IN (SELECT value FROM json_each(?1)) AND f.parent NOT IN (SELECT value FROM json_each(?1)) UNION ALL SELECT f.parent,f.session,'child',f.name FROM session_family f WHERE f.parent IN (SELECT value FROM json_each(?1)) AND f.session NOT IN (SELECT value FROM json_each(?1)) UNION ALL SELECT m.session,s.session,'sibling',s.name FROM session_family m JOIN session_family s ON s.parent=m.parent AND s.session<>m.session WHERE m.session IN (SELECT value FROM json_each(?1)) AND s.session NOT IN (SELECT value FROM json_each(?1))",
+      [sqlight.text(moved)],
+      {
+        use session <- decode.field(0, decode.string)
+        use member <- decode.field(1, decode.string)
+        use relation <- decode.field(2, decode.string)
+        use name <- decode.field(3, decode.optional(decode.string))
+        decode.success(#(session, member, relation, name))
+      },
+    )
+    |> retried,
+  )
+  use <- bool.guard(found == [], Ok(Nil))
+  let stub = fn(found: #(String, String, String, Option(String))) {
+    let #(session, member, relation, name) = found
+    json.object([
+      #("session_id", json.string(session)),
+      #("member", json.string(member)),
+      #("relation", json.string(relation)),
+      #(
+        "name",
+        json.string(
+          option.lazy_unwrap(name, fn() {
+            family.name_of(driver.ledger, member)
+          }),
+        ),
+      ),
+    ])
+  }
+  use origin <- result.try(transfers.identity(driver.home) |> retried)
+  relays.call_json(
+    relay,
+    "POST",
+    imports(driver.id) <> "/family",
+    json.object([
+      #("origin", json.string(origin)),
+      #("host", json.string(forwarding.hostname())),
+      #("stubs", json.array(found, stub)),
+    ])
+      |> json.to_string,
+    decode.field("recorded", decode.int, decode.success),
+  )
+  |> result.replace(Nil)
+}
+
+/// Keeps a collect call open to `target` while sessions here are related to
+/// sessions moved there.
+fn collect(ledger: store.Store, target: String) -> Nil {
+  forwarding.collect_from(ledger, target, fn() { related(ledger, target) })
+}
+
+/// Whether a session here, not moved itself, is family of a session moved
+/// to `target` or wrote to one.
+fn related(ledger: store.Store, target: String) -> Bool {
+  store.read(
+    ledger,
+    "SELECT 1 FROM moves m,json_each(m.sessions) s WHERE m.target=?1 AND m.state IN ('checklist','active') AND (EXISTS(SELECT 1 FROM session_family f JOIN sessions o ON o.id=f.parent WHERE f.session=s.value AND o.moved IS NULL AND f.parent NOT IN (SELECT value FROM json_each(m.sessions))) OR EXISTS(SELECT 1 FROM session_family f JOIN sessions o ON o.id=f.session WHERE f.parent=s.value AND o.moved IS NULL AND f.session NOT IN (SELECT value FROM json_each(m.sessions))) OR EXISTS(SELECT 1 FROM mail l JOIN sessions o ON o.id=l.sender WHERE l.recipient=s.value AND o.moved IS NULL AND l.sender NOT IN (SELECT value FROM json_each(m.sessions)))) LIMIT 1",
+    [sqlight.text(target)],
+    decode.field(0, decode.int, decode.success),
+  )
+  == Ok([1])
+}
+
+/// The activation body for an import not started yet: what each session
+/// runs on there and the profile switches, once the target says every
+/// session can run; a session that can't fails the move, naming it.
+fn checked_profiles(
+  driver: Driver,
+  move: Move,
+  relay: relays.Relay,
+) -> Result(String, relays.Trouble) {
+  use sessions <- result.try(sessions(driver.ledger, driver.id) |> retried)
+  use runs <- result.try(runs_there(
+    driver.ledger,
+    driver.home,
+    relay,
+    relays.target_host(move.target),
+    sessions,
+    move.profiles,
+    relays.call_ms,
+  ))
+  use _ <- result.try(case list.find(runs, fn(run) { !run.ok }) {
+    Ok(run) ->
+      Error(
+        relays.Refused(Refusal(
+          "profile_unavailable",
+          run.name
+            <> " ("
+            <> run.session
+            <> "): "
+            <> option.unwrap(run.reason, "it can't run there"),
+        )),
+      )
+    Error(_) -> Ok(Nil)
+  })
+  json.object([
+    #(
+      "sessions",
+      json.array(runs, fn(run) {
+        want_json(#(run.session, run.profile, run.model))
+      }),
+    ),
+    #(
+      "profiles",
+      json.object(
+        list.map(move.profiles, fn(pair) { #(pair.0, json.string(pair.1)) }),
+      ),
+    ),
+  ])
+  |> json.to_string
+  |> Ok
 }
 
 /// A binding with its url on the target, read from the owner's route there;
 /// none when the target has no such route or no url for it.
-fn located(relay: Relay, binding: Binding) -> Binding {
+fn located(relay: relays.Relay, binding: Binding) -> Binding {
   case binding.found.locate {
     Some(path) -> {
       let new_url =
-        call_json(
+        relays.call_json(
           relay,
           "GET",
           path,
@@ -1111,8 +1254,11 @@ fn located(relay: Relay, binding: Binding) -> Binding {
 }
 
 /// Polls the target's import until it is active.
-fn settled(driver: Driver, relay: Relay) -> Result(Status, Trouble) {
-  use status <- result.try(call_json(
+fn settled(
+  driver: Driver,
+  relay: relays.Relay,
+) -> Result(Status, relays.Trouble) {
+  use status <- result.try(relays.call_json(
     relay,
     "GET",
     imports(driver.id),
@@ -1122,14 +1268,17 @@ fn settled(driver: Driver, relay: Relay) -> Result(Status, Trouble) {
   case status.state, status.error {
     "active", _ -> Ok(status)
     _, Some(error) ->
-      Error(Flaky("the target's import stopped: " <> error.detail))
+      Error(relays.Flaky("the target's import stopped: " <> error.detail))
     "importing", None | "installing", None | "ready", None -> {
       clock.sleep(poll_ms)
       settled(driver, relay)
     }
     state, None ->
       Error(
-        Refused(Refusal("transfer_state", "the target's import is " <> state)),
+        relays.Refused(Refusal(
+          "transfer_state",
+          "the target's import is " <> state,
+        )),
       )
   }
 }
@@ -1178,7 +1327,7 @@ fn imports(id: String) -> String {
   "/transfers/" <> id <> "/import"
 }
 
-fn set_state(driver: Driver, state: String) -> Result(Step, Trouble) {
+fn set_state(driver: Driver, state: String) -> Result(Step, relays.Trouble) {
   store.write(
     driver.ledger,
     "UPDATE moves SET state=?,reason=NULL,updated_at=? WHERE id=?",
@@ -1218,8 +1367,8 @@ fn fail(driver: Driver, refusal: Refusal) -> Result(Nil, String) {
 }
 
 /// A ledger write that failed here is tried again, like a dropped target.
-fn retried(outcome: Result(a, String)) -> Result(a, Trouble) {
-  result.map_error(outcome, fn(reason) { Flaky("storage: " <> reason) })
+fn retried(outcome: Result(a, String)) -> Result(a, relays.Trouble) {
+  result.map_error(outcome, fn(reason) { relays.Flaky("storage: " <> reason) })
 }
 
 fn storage(outcome: Result(a, String)) -> Result(a, Refusal) {
@@ -1399,14 +1548,20 @@ fn report(
   let unreachable = fn(why) {
     Refusal("target_unreachable", why <> "; finish again once it is back")
   }
-  use #(ssh_target, parsed) <- result.try(remote(move.target))
-  let host = host_name(parsed)
+  use #(ssh_target, parsed) <- result.try(relays.remote(move.target))
+  let host = relays.host_name(parsed)
   use relay <- result.try(
-    connect(ssh_target, host, finish_ssh_ms, finish_relay_ms, unobserved)
+    relays.connect(
+      ssh_target,
+      host,
+      finish_ssh_ms,
+      finish_relay_ms,
+      relays.unobserved,
+    )
     |> result.map_error(fn(trouble) {
       case trouble {
-        Transport(why) | Flaky(why) -> unreachable(why)
-        Refused(refusal) -> refusal
+        relays.Transport(why) | relays.Flaky(why) -> unreachable(why)
+        relays.Refused(refusal) -> refusal
       }
     }),
   )
@@ -1426,18 +1581,19 @@ fn report(
     ])
     |> json.to_string
   let sent =
-    call_json(
+    relays.call_json(
       relay,
       "POST",
       imports(move.id) <> "/occurrences",
       body,
       decode.field("recorded", decode.int, decode.success),
     )
-  close(relay.port)
+  relays.close(relay.port)
   case sent {
     Ok(_) -> Ok(Nil)
-    Error(Refused(refusal)) -> Error(refusal)
-    Error(Transport(why)) | Error(Flaky(why)) -> Error(unreachable(why))
+    Error(relays.Refused(refusal)) -> Error(refusal)
+    Error(relays.Transport(why)) | Error(relays.Flaky(why)) ->
+      Error(unreachable(why))
   }
 }
 
@@ -1499,7 +1655,7 @@ fn mark_moved(
   sessions: List(String),
 ) -> Result(Moved, String) {
   let now = clock.system_ms()
-  let moved = Moved(target_host(move.target), move.target, move.id, now)
+  let moved = Moved(relays.target_host(move.target), move.target, move.id, now)
   let record =
     json.object([
       #("host", json.string(moved.host)),
@@ -1561,6 +1717,30 @@ fn registry_call(
   crashed: Nil,
 ) -> Nil
 
+/// Calls `path` with the JSON `body` on the daemon `session` moved to,
+/// through a relay of its own, and answers what it said; None while the
+/// session lives here.
+pub fn ask_moved(
+  ledger: store.Store,
+  session: String,
+  path: String,
+  body: String,
+) -> Result(Option(dynamic.Dynamic), String) {
+  use record <- result.try(moved(ledger, session))
+  case record {
+    None -> Ok(None)
+    Some(record) -> {
+      use relay <- result.try(
+        relays.reach(record.workspace, ssh.boot_wait_ms, relay_open_ms)
+        |> result.map_error(relays.describe),
+      )
+      let answer = relays.call_json(relay, "POST", path, body, decode.dynamic)
+      relays.close(relay.port)
+      answer |> result.map(Some) |> result.map_error(relays.describe)
+    }
+  }
+}
+
 /// Records that `session` ran schedule `job` due at `due` (seconds) while a
 /// move of it is under way, for finish to report.
 pub fn ran_schedule(
@@ -1607,28 +1787,38 @@ pub fn refuse(
 }
 
 /// A letter a moved session refused: settled here so it is not offered
-/// again. A letter from another agent goes back to its sender saying where
-/// the session is now; any other goes to `refuse`.
+/// again. A letter from a session here is forwarded to where it moved; one
+/// from another agent that can't be goes back to its sender saying where the
+/// session is now; any other goes to `refuse`.
 pub fn refuse_letter(
   ledger: store.Store,
   adapters: List(transfer.Adapter),
   letter: mail.Letter,
   reason: String,
 ) -> Nil {
+  // A letter from a session here goes on to where the recipient moved.
+  let forwarded = forwarding.forward(ledger, letter)
   let _ =
     store.write(
       ledger,
       "UPDATE mail SET delivered_at=?,last_error=? WHERE id=? AND delivered_at IS NULL",
       [
         sqlight.int(clock.system_ms()),
-        sqlight.text(reason),
+        sqlight.nullable(sqlight.text, case forwarded {
+          True -> None
+          False -> Some(reason)
+        }),
         sqlight.text(letter.id),
       ],
     )
-  case letter.kind {
-    mail.Task | mail.RequestLetter | mail.Message | mail.Answer(_) ->
-      bounce(ledger, letter)
-    kind ->
+  case forwarded, letter.kind {
+    True, _ -> Nil
+    False, mail.Task
+    | False, mail.RequestLetter
+    | False, mail.Message
+    | False, mail.Answer(_)
+    -> bounce(ledger, letter)
+    False, kind ->
       refuse(
         ledger,
         adapters,
@@ -1731,22 +1921,3 @@ pub fn hook_gone(
 
 @external(erlang, "albedo_moves", "claim")
 fn claim(id: String) -> Bool
-
-@external(erlang, "albedo_moves", "open")
-fn open(
-  argv: List(String),
-  command: String,
-  auth_sock: Option(String),
-  timeout_ms: Int,
-) -> Result(#(Port, BitArray), String)
-
-@external(erlang, "albedo_moves", "call")
-fn relay_call(
-  port: Port,
-  header: BitArray,
-  body: BitArray,
-  timeout_ms: Int,
-) -> Result(#(BitArray, BitArray), String)
-
-@external(erlang, "albedo_moves", "close")
-fn close(port: Port) -> Nil

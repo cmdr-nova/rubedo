@@ -1,14 +1,18 @@
 //// Transfer routes: a source exports, a target stages, verifies and
 //// activates. All answer under the daemon token.
 
+import albedo/daemon/child_models
+import albedo/daemon/configuration
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
+import albedo/openai_api/types
 import albedo/transfer
 import gleam/bit_array
 import gleam/bytes_tree
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -224,7 +228,10 @@ pub fn ready(
 }
 
 /// `POST /transfers/{id}/import/activate`: starts or resumes making a ready
-/// import live; 202 with the status to poll.
+/// import live; 202 with the status to poll. A body names what each session
+/// runs on here (`sessions`) and the ones to switch profile (`profiles`);
+/// a ready import whose sessions can't run here is refused (422
+/// profile_unavailable) before anything applies.
 pub fn activate(
   config: registry.Config,
   registry: Subject(registry.Message),
@@ -232,18 +239,92 @@ pub fn activate(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use _ <- result.try(http_api.empty_body(req))
+    use #(wants, mapped) <- result.try(case bit_array.byte_size(req.body) {
+      0 -> Ok(#([], []))
+      _ ->
+        http_api.body(req, ["sessions", "profiles"], {
+          use wants <- decode.field("sessions", decode.list(want_decoder()))
+          use mapped <- decode.optional_field(
+            "profiles",
+            [],
+            decode.dict(decode.string, decode.string)
+              |> decode.map(dict.to_list),
+          )
+          decode.success(#(wants, mapped))
+        })
+    })
     use host <- result.try(host(registry))
+    let ledger = runtime.ledger(host)
+    use found <- result.try(
+      transfers.status(ledger, config.home, id) |> result.map_error(failure),
+    )
+    use profiles <- result.try(case found.state {
+      "ready" -> runnable(host, config.home, wants, mapped)
+      _ -> Ok([])
+    })
     transfers.activate(
-      runtime.ledger(host),
+      ledger,
       config.home,
       adapters(host),
       id,
+      profiles,
       registry.adopt(registry, _),
     )
     |> result.map(status_with(config, 202, _))
     |> result.map_error(failure)
   })
+}
+
+fn unavailable(detail: String) -> Result(a, http_api.Failure) {
+  Error(http_api.Failure(422, "profile_unavailable", detail))
+}
+
+/// One session's (id, profile, model) as a source names it.
+pub fn want_decoder() -> decode.Decoder(#(String, String, String)) {
+  use session <- decode.field("session_id", decode.string)
+  use profile <- decode.field("profile", decode.string)
+  use model <- decode.field("model", decode.string)
+  decode.success(#(session, profile, model))
+}
+
+/// The profile switches to apply, (session, profile, protocol), once every
+/// session in `wants` can run here on the profile it names.
+fn runnable(
+  host: runtime.Runtime,
+  home: String,
+  wants: List(#(String, String, String)),
+  mapped: List(#(String, String)),
+) -> Result(List(#(String, String, String)), http_api.Failure) {
+  let fits = child_models.fits(host, home, wants)
+  case list.find(fits, fn(fit) { !fit.ok }) {
+    Ok(fit) if fit.has_profile ->
+      unavailable(
+        fit.session
+        <> ": this daemon's "
+        <> fit.profile
+        <> " profile does not list "
+        <> fit.model,
+      )
+    Ok(fit) ->
+      unavailable(
+        fit.session <> ": this daemon has no " <> fit.profile <> " profile",
+      )
+    Error(_) ->
+      list.try_map(mapped, fn(pair) {
+        let #(session, profile) = pair
+        case
+          list.any(wants, fn(want) { want.0 == session && want.1 == profile }),
+          configuration.named(home, profile)
+        {
+          True, Ok(provider) ->
+            Ok(#(session, profile, types.protocol_name(provider.protocol)))
+          _, _ ->
+            unavailable(
+              session <> ": not checked to run on " <> profile <> " here",
+            )
+        }
+      })
+  }
 }
 
 /// `DELETE /transfers/{id}/import`: cancels an import that is not live yet,
