@@ -2,7 +2,11 @@
 // Exercise the real picker/cache: mode changes must invalidate a stretch without
 // rerolling on every render or changing connection, compaction and stopping cues.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -19,20 +23,25 @@ function fixture() {
 }
 
 
-// The two clients mirror animation assets; drift in order changes the seeded face.
-test('web fast frames keep the terminal pool order and seeded choice', async () => {
-  const go = await readFile(new URL('../../cli/internal/tui/moods.go', import.meta.url), 'utf8');
-  const block = go.match(/var fastAnimations = \[\]\[\]string\{([\s\S]*?)\n\}/)?.[1];
-  assert.ok(block, 'terminal fast pool must be declared');
-  const pool = [...block.matchAll(/\{([^{}]+)\}/g)].map((row) => [...row[1].matchAll(/"(?:[^"\\]|\\.)*"/g)].map((value) => JSON.parse(value[0])));
-  assert.ok(pool.length > 0);
-  const mask = (1n << 64n) - 1n;
-  for (const mood of ['preparing', 'thinking', 'responding', 'working']) {
-    for (let seed = 0; seed < 64; seed++) {
-      let hash = BigInt(seed);
-      for (const byte of new TextEncoder().encode(mood)) hash = ((hash ^ BigInt(byte)) * 1099511628211n) & mask;
-      assert.deepEqual(moods.frames(mood, seed, true), pool[Number(hash % BigInt(pool.length))]);
+// Compare executable selectors, including asset order, without parsing Go source
+// or duplicating either client's hash algorithm.
+test('web frames match real terminal selections in both modes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'albedo-mood-parity-'));
+  try {
+    const output = join(directory, 'selections.json');
+    execFileSync('go', ['test', './internal/tui', '-run', '^TestMoodSelectorParityBridge$', '-count=1'], {
+      cwd: fileURLToPath(new URL('../../cli/', import.meta.url)),
+      env: { ...process.env, ALBEDO_TEST_MOOD_OUTPUT: output },
+      stdio: 'pipe',
+    });
+    const selections = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(selections.length, 7 * 2 * 67);
+    for (const { mood, seed, fast, frames } of selections) {
+      const web = moods.frames(mood, seed, fast);
+      assert.deepEqual(frames, Array.from({ length: 12 }, (_, tick) => web[tick % web.length]), `${mood} seed=${seed} fast=${fast}`);
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
