@@ -125,6 +125,8 @@ class StateRetentionTests(unittest.TestCase):
                 ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 ALBEDO_STATE_EXPIRY_SECONDS=str(10 * 86400),
+                # Image and state expiry share the shorter retention cadence.
+                ALBEDO_IMAGE_RETENTION_SECONDS="1",
             ),
         )
         self.app.__enter__()
@@ -151,5 +153,20 @@ class StateRetentionTests(unittest.TestCase):
         two_days_ago = time.time() - 2 * 86400
         os.utime(state, (two_days_ago, two_days_ago))
         self.app.restart()
-        time.sleep(3)  # the first periodic sweep runs within a second of startup
+        # Create the expired control after startup so only a periodic sweep
+        # can remove it. The sweep logs its reclaim count once it has walked
+        # every state file, so the retained file has been judged by then.
+        log = self.app.home / "daemon.log"
+        offset = log.stat().st_size
+        expired = state.with_name("expired-control.state")
+        expired.write_bytes(b"expired orphan")
+        os.utime(expired, (two_days_ago, two_days_ago))
+
+        def reclaimed():
+            with log.open("rb") as stream:
+                stream.seek(offset)
+                return b"python state expiry: reclaimed" in stream.read()
+
+        wait_until(reclaimed, 15, "the expiry sweep never ran")
+        self.assertFalse(expired.exists(), "the expired control survived the sweep")
         self.assertTrue(state.exists(), "a session inside its retention lost its state")
