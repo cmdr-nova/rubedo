@@ -137,9 +137,13 @@ floor = 1_000_000
 # 1,683,456 in one (N), so the floor only catches a step past that. On main
 # with session_prompts (402a7545): 1,605,632 B (P). The store now backfills
 # up to 30 s after a commit; boot waits for it, 1,650,688 B in A and B.
+# The /cd move's ledgers (transfers, transfer_occurrences, moves,
+# move_occurrences), created with the core schema in its one commit: +49 KB,
+# six root pages and a schema page, WAL plus backfill; 1,781,760 B in CI
+# (abf1651e, MAD 0).
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 1_780_000
+ceiling = 1_830_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
