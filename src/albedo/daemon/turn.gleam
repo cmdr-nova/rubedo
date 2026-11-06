@@ -103,6 +103,8 @@ pub type Run {
     started: Option(String),
     /// The tools of calls still being written when the run was cancelled.
     cut_off: List(String),
+    /// Whether the session opened it (`open`): its inputs are committed.
+    opened: Bool,
   )
 }
 
@@ -113,7 +115,7 @@ pub fn new_run(
   stop: Latch,
   work: Work,
 ) -> Run {
-  Run(id, pid, monitor, False, stop, work, None, [])
+  Run(id, pid, monitor, False, stop, work, None, [], False)
 }
 
 /// A flag the session raises once and a worker reads without asking. A call
@@ -161,9 +163,11 @@ pub fn select_stop(
 }
 
 /// Lets a turn's worker begin: the inputs it answers are committed, and
-/// `upper` is the transcript's newest seq right after that commit.
-pub fn open(run: Run, upper: Int) -> Nil {
+/// `upper` is the transcript's newest seq right after that commit. Returns
+/// the run marked opened.
+pub fn open(run: Run, upper: Int) -> Run {
   open_run(run.pid, upper)
+  Run(..run, opened: True)
 }
 
 @external(erlang, "albedo_session", "open_run")

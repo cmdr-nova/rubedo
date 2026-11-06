@@ -9,7 +9,7 @@
 import albedo/clock
 import albedo/daemon/store
 import albedo/harness/protect
-import albedo/transfer.{type Adapter, type Occurrence, type Segment, Occurrence}
+import albedo/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
 import gleam/bit_array
 import gleam/bool

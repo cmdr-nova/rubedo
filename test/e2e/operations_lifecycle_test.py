@@ -273,6 +273,38 @@ class OperationLifecycleTests(InputScenario):
             )
 
     @exclusive
+    def test_cancel_while_turn_opens_waits_for_its_commit(self):
+        session = self.app.session()
+        input_id = operation_id()
+        with self.database() as database:
+            database.execute(
+                "CREATE TRIGGER hold_consumption BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+            )
+            database.execute(
+                "CREATE TRIGGER fail_cancellation BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+            )
+        self.put_input(session, input_id, {"kind": "message", "text": "never opens"})
+        resource = f"/sessions/{session}/inputs/{input_id}/cancel"
+        # Cancels land throughout the first turn's opening, whose commit fails
+        # and blocks the input; each must wait for it and fail as the queued
+        # input's cancellation does, never claim the turn took it.
+        while True:
+            with self.database() as database:
+                blocked = database.execute(
+                    "SELECT blocking_reason FROM operations WHERE id=?", (input_id,)
+                ).fetchone()[0]
+            with self.assertRaises(urllib.error.HTTPError):
+                with self.app.api(resource, {}) as response:
+                    self.fail(json.load(response)["result"])
+            if blocked is not None:
+                break
+        with self.database() as database:
+            database.execute("DROP TRIGGER fail_cancellation")
+        with self.app.api(resource, {}) as response:
+            self.assertEqual(json.load(response)["result"], "cancelled")
+        self.assertEqual(self.receipt(session, input_id)["delivery"], "cancelled")
+
+    @exclusive
     def test_failed_cancellation_does_not_discard_pending_input(self):
         session = self.app.session()
         input_id = operation_id()

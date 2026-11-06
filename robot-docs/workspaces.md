@@ -359,7 +359,10 @@ and web only read its progress.
   (`{host, workspace, transfer_id, at}`), shown as `moved` in session
   representations, and refuses new input with `409 session_moved` naming
   the host; the session actor refuses every submission (`session.Moved`)
-  however it comes. its history stays readable here. what still reaches it
+  however it comes. the actor holds that in memory, never asking the store
+  per submission: it reads `sessions.moved` once as it starts, after
+  `moves.watch` registers it, and finish tells a live one as it commits.
+  its history stays readable here. what still reaches it
   is refused once per binding with a note in its transcript naming the new
   home, and that binding is disarmed so nothing loops or logs. the core
   hands each refusal to the owners as a `transfer.Arrival` (`moves.refuse`)

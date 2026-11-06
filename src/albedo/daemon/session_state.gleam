@@ -96,6 +96,9 @@ pub type State(message) {
     workspace_probe: Option(String),
     releasing: Option(List(message)),
     closing: Bool,
+    /// What this session answers to new input once it moved to another
+    /// daemon (`moves.watch`), or None while it lives here.
+    moved: Option(String),
     blocked_until: Int,
     /// A child's failure letter waits briefly for its siblings' before its
     /// turn starts; the session reports itself preparing meanwhile.

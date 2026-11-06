@@ -25,6 +25,7 @@ import albedo/transfer.{type Occurrence, Occurrence}
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/io
@@ -1321,7 +1322,11 @@ fn finished(
     )),
   )
   use _ <- result.try(report(ledger, adapters, move, sessions))
-  mark_moved(ledger, move, sessions) |> storage
+  use moved <- result.map(mark_moved(ledger, move, sessions) |> storage)
+  // The live actors of these sessions refuse new input from now on.
+  list.each(sessions, fn(session) {
+    registry_call(watchers(), session, 1, [moved], Nil, Nil)
+  })
 }
 
 /// Disarms one binding through its owner; one already disarmed stays so.
@@ -1451,18 +1456,20 @@ fn occurrences(
   )
 }
 
-/// Marks every session the move carried moved and the move active.
+/// Marks every session the move carried moved and the move active; returns
+/// the record they now answer with.
 fn mark_moved(
   ledger: store.Store,
   move: Move,
   sessions: List(String),
-) -> Result(Nil, String) {
+) -> Result(Moved, String) {
   let now = clock.system_ms()
+  let moved = Moved(target_host(move.target), move.target, move.id, now)
   let record =
     json.object([
-      #("host", json.string(target_host(move.target))),
-      #("workspace", json.string(move.target)),
-      #("transfer_id", json.string(move.id)),
+      #("host", json.string(moved.host)),
+      #("workspace", json.string(moved.workspace)),
+      #("transfer_id", json.string(moved.transfer_id)),
       #("at", json.int(now)),
     ])
     |> json.to_string
@@ -1482,7 +1489,42 @@ fn mark_moved(
       [sqlight.int(now), sqlight.text(move.id)],
     )
   })
+  |> result.replace(moved)
 }
+
+/// Called by a session actor as it starts, before it reads `moved`: `tell`
+/// hands it the record once a move of it finishes while it is live.
+pub fn watch(session: String, tell: fn(Moved) -> Nil) -> Nil {
+  registry_register(watchers(), session, tell)
+}
+
+pub fn unwatch(session: String) -> Nil {
+  registry_forget(watchers(), session)
+}
+
+fn watchers() -> atom.Atom {
+  atom.create("albedo_session_moves")
+}
+
+@external(erlang, "albedo_registry", "register")
+fn registry_register(
+  table: atom.Atom,
+  session: String,
+  tell: fn(Moved) -> Nil,
+) -> Nil
+
+@external(erlang, "albedo_registry", "forget")
+fn registry_forget(table: atom.Atom, session: String) -> Nil
+
+@external(erlang, "albedo_registry", "call")
+fn registry_call(
+  table: atom.Atom,
+  session: String,
+  arity: Int,
+  arguments: List(Moved),
+  missing: Nil,
+  crashed: Nil,
+) -> Nil
 
 /// Records that `session` ran schedule `job` due at `due` (seconds) while a
 /// move of it is under way, for finish to report.

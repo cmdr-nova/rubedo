@@ -19,6 +19,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -30,7 +31,9 @@ from discord_fake_support import FakeDiscord
 from harness import (
     OFFLINE,
     Albedo,
+    Daemon,
     Provider,
+    current_daemon,
     exclusive_class,
     operation_id,
     peer_daemon,
@@ -75,19 +78,23 @@ def wait_for(predicate, timeout=60, message="condition not met"):
     raise AssertionError(message)
 
 
-_fake: FakeDiscord | None = None
+_fakes: dict[Daemon, FakeDiscord] = {}
+_fakes_lock = threading.Lock()
 
 
-def shared_fake():
-    """One fake Discord for the class: its tests share a daemon whose bots
-    must reach the same address, and the runner runs them one by one."""
-    global _fake
-    if _fake is None:
-        _fake = FakeDiscord()
-        atexit.register(_fake.stop)
-        _fake.add_user(OWNER, "ana", global_name="Ana")
-        _fake.add_guild(GUILD, "Lab", channels=[{"id": CHANNEL, "name": "general"}])
-    return _fake
+def daemon_fake():
+    """The fake Discord of the daemon this test runs on. The tests a class
+    daemon serves in turn must prepare the same address for it, and the
+    runner runs the class's batches at once, each on a daemon of its own."""
+    daemon = current_daemon()
+    with _fakes_lock:
+        if daemon not in _fakes:
+            fake = FakeDiscord()
+            atexit.register(fake.stop)
+            fake.add_user(OWNER, "ana", global_name="Ana")
+            fake.add_guild(GUILD, "Lab", channels=[{"id": CHANNEL, "name": "general"}])
+            _fakes[daemon] = fake
+        return _fakes[daemon]
 
 
 def extensions(home):
@@ -98,7 +105,7 @@ def extensions(home):
 
 
 # exclusive: the daemons' PATH holds the loopback ssh and their bots reach
-# this test's fake Discord; one test restarts the source daemon
+# their daemon's fake Discord; one test restarts the source daemon
 @exclusive_class
 class MoveChecklistTests(unittest.TestCase):
     remote_home: Path
@@ -106,7 +113,7 @@ class MoveChecklistTests(unittest.TestCase):
     down: Path
 
     def setUp(self):
-        self.fake = shared_fake()
+        self.fake = daemon_fake()
 
         def target_prepare(daemon):
             daemon.env["ALBEDO_DISCORD_API"] = self.fake.api_url

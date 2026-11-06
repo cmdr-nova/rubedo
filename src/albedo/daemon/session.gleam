@@ -257,6 +257,8 @@ pub type Message {
   ReadKernel(Subject(Option(python.Kernel)))
   /// A note for the transcript that starts no turn (`session_notes`).
   RecordNote(String, Subject(session_notes.Outcome))
+  /// A move of this session finished; the words name where it went.
+  MovedAway(String)
   SwitchModel(String, String, String, Subject(Result(Bool, String)))
   RequestBoundary(String, Subject(Result(Option(loop.Selection), String)))
   ChangeConfiguration(
@@ -514,6 +516,14 @@ pub fn start(
         shell_commands.interrupt_orphans_in(db, info.id)
       }),
     )
+    // Watched before the read, so a move finishing in between still lands.
+    moves.watch(info.id, fn(record) {
+      process.send(self, MovedAway(moves.refusal(record).detail))
+    })
+    let moved =
+      moves.moved(runtime.ledger(host), info.id)
+      |> result.unwrap(None)
+      |> option.map(fn(record) { moves.refusal(record).detail })
     use latest_usage <- result.try(conversation.load_usage(
       runtime.ledger(host),
       info.id,
@@ -617,6 +627,7 @@ pub fn start(
         landed: Landed,
         writing: 0,
         captures: [],
+        moved: moved,
       )
     // Background jobs and cells wake through their kernel host routes; the
     // registered closure lands a completion notice as an ordinary submit, so
@@ -1593,6 +1604,7 @@ fn cleanup_registrations(id: String) -> Nil {
   commands_forget(id)
   mailbox_forget(id)
   session_notes.forget(id)
+  moves.unwatch(id)
   live_forget(id)
 }
 
@@ -1744,6 +1756,8 @@ fn handle(
           answer(state, reply, session_notes.Appended)
         }
       }
+    MovedAway(detail) ->
+      actor.continue(session_state.State(..state, moved: Some(detail)))
     SwitchModel(caller, provider, model, reply) -> {
       let #(state, changed) =
         session_switch.queue(state, caller, provider, model)
@@ -1940,7 +1954,7 @@ fn handle(
           digest,
         )
       {
-        Ok(_) -> cancel_input_in(state, id, reply)
+        Ok(_) -> actor.continue(cancel_input_in(state, id, reply))
         Error(reason) -> answer(state, reply, Error(reason))
       }
     }
@@ -4186,11 +4200,10 @@ fn admit(
 ) -> actor.Next(State, Message) {
   // Anything a client submits counts as attention.
   let state = stirred(state)
-  case moves.moved(runtime.ledger(state.host), state.info.id) {
+  case state.moved {
     // Whoever sent it decides what a refusal means (`registry` notes it once).
-    Ok(Some(record)) ->
-      answer(state, reply, Error(Moved(moves.refusal(record).detail)))
-    _ -> {
+    Some(detail) -> answer(state, reply, Error(Moved(detail)))
+    None -> {
       let closed = case submission.source {
         turn.Mail(..) -> family_closed(state)
         _ -> Ok(False)
@@ -4665,11 +4678,11 @@ fn opened(
 ) -> State {
   case committed, turn.owner(state.activity, run_id) {
     Ok(#(timestamp, boundary)), run -> {
-      case run {
-        Some(run) -> turn.open(run, boundary.upper)
-        None -> Nil
+      let activity = case run {
+        Some(run) -> turn.Running(turn.open(run, boundary.upper))
+        None -> state.activity
       }
-      session_state.State(..state, notice: None)
+      session_state.State(..state, activity: activity, notice: None)
       |> session_history.remember_committed(accepted, timestamp, boundary)
       |> session_submission.emit(submissions, timestamp)
       |> session_state.announce
@@ -6092,7 +6105,7 @@ fn cancel_input_in(
   state: State,
   id: String,
   reply: Subject(Result(InputCancellation, String)),
-) -> actor.Next(session_state.State(Message), Message) {
+) -> State {
   let #(selected, remaining) =
     list.partition(state.steering, fn(submission) {
       submission.operation_id == Some(id)
@@ -6106,44 +6119,53 @@ fn cancel_input_in(
           turn.operations(selected),
         )
       {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(_) ->
-          answer(
-            session_state.State(..state, steering: remaining)
-              |> session_submission.refresh_ids([id])
-              |> session_state.announce,
-            reply,
-            Ok(Cancelled),
-          )
+        Error(error) -> {
+          process.send(reply, Error(error))
+          state
+        }
+        Ok(_) -> {
+          process.send(reply, Ok(Cancelled))
+          session_state.State(..state, steering: remaining)
+          |> session_submission.refresh_ids([id])
+          |> session_state.announce
+        }
       }
     False ->
       case turn.running(state.activity), state.active_submissions {
+        // The turn's opening commit is still on the writer: once it lands,
+        // the input is the open turn's or back in the queue, so decide then.
+        // A write queued now lands after it.
+        Some(run), [submission]
+          if submission.operation_id == Some(id) && !run.opened
+        ->
+          session_state.write_then(state, fn() { Nil }, fn(state, _) {
+            cancel_input_in(state, id, reply)
+          })
         Some(run), [submission] if submission.operation_id == Some(id) -> {
           interrupt_kernel(state)
           let _ = clock.send_after(state.self, 2500, Abort(run.id))
-          answer(
-            session_state.State(..state, activity: cancel_turn(state))
-              |> session_state.announce,
-            reply,
-            Ok(InterruptRequested),
-          )
+          process.send(reply, Ok(InterruptRequested))
+          session_state.State(..state, activity: cancel_turn(state))
+          |> session_state.announce
         }
-        Some(_), submissions ->
-          answer(
-            state,
+        Some(_), submissions -> {
+          let shared =
+            list.any(submissions, fn(submission) {
+              submission.operation_id == Some(id)
+            })
+          process.send(
             reply,
-            Ok(
-              case
-                list.any(submissions, fn(submission) {
-                  submission.operation_id == Some(id)
-                })
-              {
-                True -> SharedRunning
-                False -> NotPending
-              },
-            ),
+            Ok(case shared {
+              True -> SharedRunning
+              False -> NotPending
+            }),
           )
-        _, _ -> answer(state, reply, Ok(NotPending))
+          state
+        }
+        _, _ -> {
+          process.send(reply, Ok(NotPending))
+          state
+        }
       }
   }
 }

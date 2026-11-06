@@ -52,8 +52,11 @@ for the contract's recovery window.
 The Go adapter retains an operation handle with its immutable identity and
 encoded request. Recovery stays within the caller's deadline and uses the same
 identity. Canceling a client request stops waiting, rather than undoing accepted
-work. Targeted input cancellation is a separate operation. Uncertain UI rows
-remain until a matching receipt or durable event resolves them.
+work. Targeted input cancellation is a separate operation; one that arrives
+while the turn taking that input is still committing it waits for that commit:
+`cancelled` if it failed and put the input back, `interrupt_requested` if the
+turn opened. Uncertain UI rows remain until a matching receipt or durable event
+resolves them.
 
 ## Human shell identity
 

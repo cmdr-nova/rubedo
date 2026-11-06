@@ -205,6 +205,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     landed: fn(_) { Nil },
     writing: 0,
     captures: [],
+    moved: None,
   )
 }
 
