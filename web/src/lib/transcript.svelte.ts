@@ -306,7 +306,8 @@ export class Transcript {
   shellCommands = $state.raw<ShellCommand[]>([]);
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
-  #replacing: 'all' | string[] = [];
+  /** Live output ids history has committed, kept until a read that began after their commit succeeds. */
+  #replacing = new Set<string>();
   more = $state(false);
   error = $state<string | null>(null);
   /**
@@ -347,7 +348,9 @@ export class Transcript {
   #expansion: Promise<void> | null = null;
   /** The ids `entries` holds, so a page is checked against them without a pass over all of it. */
   #ids = new Set<string>();
-  #polling = false;
+  /** The history read in flight, which a poll during it shares, and whether one asked while it ran. */
+  #reading: Promise<void> | null = null;
+  #again = false;
   #shellRefresh: AbortController | undefined;
 
   constructor(
@@ -407,15 +410,28 @@ export class Transcript {
     return added;
   }
 
-  /** Reads everything after the newest entry. One poll runs at a time. */
-  async poll() {
-    if (this.#polling) return;
-    this.#polling = true;
+  /**
+   * Reads everything after the newest entry, then drops the live output that
+   * committed before the read began. A poll while one runs shares it, and it
+   * reads once more, since what that caller was told committed may have
+   * landed after its request went out.
+   */
+  poll(): Promise<void> {
+    if (this.#reading) {
+      this.#again = true;
+      return this.#reading;
+    }
+    return (this.#reading = this.#readNewer().finally(() => (this.#reading = null)));
+  }
+
+  async #readNewer() {
     // A read racing the first load may return history from before the chat
     // opened; only what follows that load counts as arriving.
     const opened = !this.loading;
-    try {
-      await this.#opening;
+    await this.#opening;
+    do {
+      this.#again = false;
+      const committed = new Set(this.#replacing);
       for (;;) {
         const last = this.entries.at(-1);
         const page = await readHistory(this.sessionId, last ? { after: last.position } : {});
@@ -427,13 +443,11 @@ export class Transcript {
           if (made.length) this.made = [...this.made, ...made];
           const answered = new Set(arrived.map((entry) => entry.input_id));
           this.pending = this.pending.filter((send) => !answered.has(send.id));
-          if (arrived.some((entry) => ['thinking', 'assistant', 'tool_call'].includes(entry.kind))) this.#clearReplaced();
         }
-        if (!page.newer || !fresh.length) return;
+        if (!page.newer || !fresh.length) break;
       }
-    } finally {
-      this.#polling = false;
-    }
+      this.#dropLive(committed);
+    } while (this.#again);
   }
 
   /** Follows the session's stream: live output as it is written, and history as it commits. */
@@ -534,16 +548,21 @@ export class Transcript {
    */
   #commit(replaces: 'all' | string[] | null) {
     // Events arrive in bursts (a commit, then its tool, then a status), so
-    // one read serves them all; what each burst replaces adds up rather than
-    // the last event's list winning.
-    if (replaces === 'all') this.#replacing = 'all';
-    else if (replaces && this.#replacing !== 'all') this.#replacing = [...this.#replacing, ...replaces];
+    // one read serves them all; what each burst replaces adds up. A model
+    // commit retires everything streamed so far and a resting session has
+    // nothing left streaming, but output that starts later is not theirs.
+    const retired = replaces === 'all' || this.phase === 'idle' ? this.live.map((item) => item.id) : (replaces ?? []);
+    for (const id of retired) this.#replacing.add(id);
     clearTimeout(this.#settle);
     this.#settle = setTimeout(async () => {
-      await this.poll().catch(() => {});
-      this.#clearReplaced();
+      // A failed read keeps the live output; the next poll drops it once history has it.
+      try {
+        await this.poll();
+      } catch {
+        return;
+      }
       if (this.phase === 'idle') {
-        [this.live, this.progress] = [[], []];
+        this.progress = [];
         await this.#readFailures().catch(() => {});
       }
     }, 60);
@@ -584,11 +603,10 @@ export class Transcript {
     this.failures = failures;
   }
 
-  #clearReplaced() {
-    const replacing = this.#replacing;
-    this.#replacing = [];
-    if (replacing === 'all') this.live = [];
-    else if (replacing.length) this.live = this.live.filter((item) => !replacing.includes(item.id));
+  #dropLive(committed: Set<string>) {
+    if (!committed.size) return;
+    for (const id of committed) this.#replacing.delete(id);
+    this.live = this.live.filter((item) => !committed.has(item.id));
   }
 
   async send(text: string, images: Attached[] = []) {

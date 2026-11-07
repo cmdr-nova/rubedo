@@ -1,5 +1,6 @@
 // A daemon E2E cannot see client-only grouping or whether the web client hydrates
-// referenced history. Compile the real Svelte state, stubbing only its transports:
+// referenced history, or when live output yields to history its reads have not
+// returned yet. Compile the real Svelte state, stubbing only its transports:
 // shell outcomes must survive reload and stay outside the preceding model turn.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -9,10 +10,11 @@ import { compileModule } from 'svelte/compiler';
 
 const moduleURL = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0;
-  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; }
+  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history;
+  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; }
+  export function answerHistory(read) { history = read; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
-  export async function readHistory() { return page; }
+  export async function readHistory(session, at) { return history ? history(at) : page; }
   export async function readEntryContent(url) { reads.push(url); return fields[url]; }
   export async function readContentBatch(session, ids) {
     batches++;
@@ -244,4 +246,67 @@ test('sending a lone dot submits a continue input without adding a user bubble o
   assert.deepEqual(transcript.blocks.map((b) => b.kind), ['user', 'assistant', 'end']);
   assert.deepEqual(transcript.take(['input-1']), []);
   assert.equal(transcript.pending.length, 0);
+});
+
+/** History reads that answer only when the test says so, in the order they were asked. */
+function heldReads() {
+  const asked = [];
+  api.answerHistory((at) => new Promise((resolve, reject) => asked.push({ at, resolve, reject })));
+  return asked;
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+const liveIds = (transcript) => transcript.live.map((item) => item.id);
+
+test('a reply committed while an earlier read is in flight stays live until a later read brings its entry', async () => {
+  api.reset([]);
+  const asked = heldReads();
+  const transcript = new Transcript('session');
+  transcript.entries = conversation();
+  transcript.attach();
+  try {
+    stream.emit({ events: [{ type: 'text', data: { message_id: 'm1', text: 'first' } }, { type: 'committed', data: { replaces_live_ids: ['m1'] } }] });
+    await settle();
+    assert.equal(asked.length, 1);
+    stream.emit({ events: [{ type: 'text', data: { message_id: 'm2', text: 'second' } }, { type: 'committed', data: { replaces_live_ids: ['m2'] } }] });
+    await settle();
+    assert.deepEqual(liveIds(transcript), ['m1', 'm2']);
+
+    // The first read went out before m2 committed, so its answer lacks m2.
+    asked[0].resolve({ items: [message('assistant', 3, 3, 'first')], newer: null });
+    await settle();
+    assert.deepEqual(liveIds(transcript), ['m2']);
+    assert.equal(asked.length, 2, 'the shared poll reads again for the commit that came during it');
+    assert.deepEqual(asked[1].at, { after: 3 });
+
+    asked[1].resolve({ items: [message('assistant', 4, 4, 'second')], newer: null });
+    await settle();
+    assert.deepEqual(liveIds(transcript), []);
+    assert.deepEqual(transcript.entries.map((e) => e.position), [1, 2, 3, 4]);
+  } finally { transcript.detach(); }
+});
+
+test('a failed history read keeps the committed reply live, even once the session rests', async () => {
+  api.reset([]);
+  const asked = heldReads();
+  const transcript = new Transcript('session');
+  transcript.entries = conversation();
+  transcript.attach();
+  try {
+    stream.emit({ events: [
+      { type: 'text', data: { message_id: 'm1', text: 'answer' } },
+      { type: 'committed', data: { replaces_all_live: true } },
+      { type: 'status', data: { phase: 'idle' } },
+    ] });
+    await settle();
+    asked[0].reject(new Error('daemon unreachable'));
+    await settle();
+    assert.deepEqual(liveIds(transcript), ['m1']);
+
+    // The next poll that succeeds is what retires it.
+    const poll = transcript.poll();
+    await settle();
+    asked[1].resolve({ items: [message('assistant', 3, 3, 'answer')], newer: null });
+    await poll;
+    assert.deepEqual(liveIds(transcript), []);
+  } finally { transcript.detach(); }
 });
