@@ -1969,8 +1969,15 @@ async def finish_background(
                 "outcome is unconfirmed; this result lives only in this kernel, "
                 "so a kernel restart may lose it]\n"
             )
-            capture.write(warning)
-            reread_output(done, capture)
+            try:
+                capture.write(warning)
+                reread_output(done, capture)
+            except BaseException as error:
+                done["output"] = str(done.get("output", "")) + (
+                    "\n[background result formatting failed: "
+                    + fault_description(error)
+                    + "]\n"
+                )
             if warning not in str(done["output"]):
                 done["output"] = str(done["output"]) + warning
     else:
