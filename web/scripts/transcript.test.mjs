@@ -293,6 +293,7 @@ test('a failed history read keeps the committed reply live, even once the sessio
   transcript.attach();
   try {
     stream.emit({ events: [
+      { type: 'tool_progress', data: { progress: { call_id: 'pending-tool', name: 'python' } } },
       { type: 'text', data: { message_id: 'm1', text: 'answer' } },
       { type: 'committed', data: { replaces_all_live: true } },
       { type: 'status', data: { phase: 'idle' } },
@@ -301,6 +302,7 @@ test('a failed history read keeps the committed reply live, even once the sessio
     asked[0].reject(new Error('daemon unreachable'));
     await settle();
     assert.deepEqual(liveIds(transcript), ['m1']);
+    assert.deepEqual(transcript.progress, []);
 
     // The next poll that succeeds is what retires it.
     const poll = transcript.poll();
@@ -308,5 +310,6 @@ test('a failed history read keeps the committed reply live, even once the sessio
     asked[1].resolve({ items: [message('assistant', 3, 3, 'answer')], newer: null });
     await poll;
     assert.deepEqual(liveIds(transcript), []);
+    assert.deepEqual(transcript.progress, []);
   } finally { transcript.detach(); }
 });

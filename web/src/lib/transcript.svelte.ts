@@ -559,7 +559,7 @@ export class Transcript {
       try {
         await this.poll();
       } catch {
-        return;
+        // Idle cleanup is independent of whether durable history is reachable.
       }
       if (this.phase === 'idle') {
         this.progress = [];
