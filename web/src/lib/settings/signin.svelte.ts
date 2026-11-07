@@ -1,0 +1,98 @@
+import { answerLogin, cancelLogin, readLogin, startLogin, type Account, type LoginProvider } from '../api';
+import { safeHref } from '../markdown';
+
+const pollMs = 1000;
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * One daemon sign-in at a time for SignIn.svelte. Every start, retry, cancel
+ * or teardown begins a new attempt; a reply that arrives for an older attempt
+ * changes nothing on screen, and a login the daemon started for it is
+ * cancelled so its listener closes.
+ */
+export class SignInFlow {
+  id = $state('');
+  url = $state<string | null>(null);
+  progress = $state('starting the sign-in');
+  problem = $state('');
+  #attempt = 0;
+  // The login the daemon still runs for the current attempt; null once it ends.
+  #live: string | null = null;
+  #provider: () => LoginProvider;
+  #ondone: (accounts: Account[]) => void;
+
+  constructor(provider: () => LoginProvider, ondone: (accounts: Account[]) => void) {
+    this.#provider = provider;
+    this.#ondone = ondone;
+  }
+
+  /** Starts a sign-in, cancelling the one before it (Try again). */
+  async start() {
+    this.stop();
+    const mine = this.#attempt;
+    this.id = '';
+    this.url = null;
+    this.progress = 'starting the sign-in';
+    this.problem = '';
+    try {
+      const provider = this.#provider();
+      const login = await startLogin(provider.id, provider.flows.includes('browser') ? 'browser' : 'manual');
+      if (mine !== this.#attempt) {
+        cancelLogin(login.id).catch(() => {});
+        return;
+      }
+      this.#live = login.id;
+      this.id = login.id;
+      this.url = login.url ? safeHref(login.url) : null;
+      this.progress = login.instructions || 'Finish signing in on the page that opened.';
+      if (this.url) window.open(this.url, '_blank', 'noopener');
+      await this.#follow(mine, login.id);
+    } catch (error) {
+      if (mine === this.#attempt) this.problem = describe(error);
+    }
+  }
+
+  /** Ends the current attempt: Cancel, or the component leaving the page. */
+  stop() {
+    this.#attempt++;
+    if (this.#live) cancelLogin(this.#live).catch(() => {});
+    this.#live = null;
+  }
+
+  /** Hands the daemon a pasted code or callback address. */
+  async answer(response: string) {
+    const mine = this.#attempt;
+    const login = this.#live;
+    if (!login) return;
+    this.progress = 'Checking the code…';
+    try {
+      await answerLogin(login, response);
+    } catch (error) {
+      if (mine === this.#attempt) this.problem = describe(error);
+    }
+  }
+
+  async #follow(mine: number, login: string) {
+    for (;;) {
+      await new Promise((done) => setTimeout(done, pollMs));
+      if (mine !== this.#attempt) return;
+      const state = await readLogin(login);
+      if (mine !== this.#attempt) return;
+      if (state.state === 'complete') {
+        this.#live = null;
+        this.#ondone(state.accounts);
+        return;
+      }
+      if (state.state !== 'waiting' && state.state !== 'exchanging') {
+        this.#live = null;
+        this.problem = `Sign-in ${state.state}${state.failure ? `: ${state.failure.detail}` : ''}`;
+        return;
+      }
+      if (state.progress) this.progress = state.progress;
+      if (!this.url && state.url) this.url = safeHref(state.url);
+    }
+  }
+}
