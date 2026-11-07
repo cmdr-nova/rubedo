@@ -7,6 +7,7 @@
 //// (`albedo/transfer`); this module never names an extension's table.
 
 import albedo/clock
+import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/protect
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
@@ -1204,8 +1205,11 @@ fn insert_step(
         "core", "sessions" ->
           store.run(
             db,
-            "UPDATE sessions SET stage='importing' WHERE id IN (SELECT value FROM json_each(?))",
-            [sqlight.text(sessions_json(found))],
+            "UPDATE sessions SET stage=? WHERE id IN (SELECT value FROM json_each(?))",
+            [
+              sqlight.text(conversation.stage_name(conversation.Importing)),
+              sqlight.text(sessions_json(found)),
+            ],
           )
         _, _ -> Ok(Nil)
       })
@@ -1304,8 +1308,12 @@ fn install(
       db,
       // The transcript insert trigger counted every imported row on top of
       // the count the sessions row arrived with.
-      "UPDATE sessions SET stage='idle',activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage='importing'",
-      [sqlight.text(sessions_json(current))],
+      "UPDATE sessions SET stage=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage=?",
+      [
+        sqlight.text(conversation.stage_name(conversation.Idle)),
+        sqlight.text(sessions_json(current)),
+        sqlight.text(conversation.stage_name(conversation.Importing)),
+      ],
     ))
     use _ <- result.try(
       list.try_each(current.activation.profiles, fn(profile) {

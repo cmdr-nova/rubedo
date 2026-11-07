@@ -467,12 +467,14 @@ pub fn finish_turn(
 
 /// Where a session's turn stood at its last commit. A daemon restart resumes
 /// a session left at `Model` or `Tool`; `Interrupted` is a turn that ended
-/// cancelled or failed and is not resumed.
+/// cancelled or failed and is not resumed. `Importing` is a session a transfer
+/// has inserted but not yet activated (`daemon/transfers`); it is not resumed.
 pub type Stage {
   Idle
   Model
   Tool
   Interrupted
+  Importing
 }
 
 /// The stored and reported spelling of a stage.
@@ -482,6 +484,7 @@ pub fn stage_name(stage: Stage) -> String {
     Model -> "model"
     Tool -> "tool"
     Interrupted -> "interrupted"
+    Importing -> "importing"
   }
 }
 
@@ -491,6 +494,7 @@ fn parse_stage(name: String) -> Stage {
     "idle" -> Idle
     "model" -> Model
     "tool" -> Tool
+    "importing" -> Importing
     _ -> Interrupted
   }
 }

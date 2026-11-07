@@ -214,3 +214,25 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   runtime.stop(restarted)
   cleanup(path)
 }
+
+/// A session a transfer is still importing reads back as `importing`, not as an
+/// interrupted turn.
+pub fn importing_stage_reads_back_as_importing_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(host) = runtime.start(path)
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = conversation.create(ledger, session("session"))
+  let assert Ok(_) =
+    store.write(ledger, "UPDATE sessions SET stage='importing'", [])
+  let assert Ok([info]) =
+    store.read(
+      ledger,
+      "SELECT " <> conversation.info_columns <> " FROM sessions",
+      [],
+      conversation.info_decoder(),
+    )
+  conversation.stage_name(info.stage) |> should.equal("importing")
+  runtime.stop(host)
+  cleanup(path)
+}

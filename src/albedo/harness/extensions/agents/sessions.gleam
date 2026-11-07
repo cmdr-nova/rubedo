@@ -85,7 +85,7 @@ fn listed(
     db,
     "SELECT "
       <> conversation.info_columns
-      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE ?='' OR cwd=? ORDER BY activity_seq DESC,rowid DESC",
+      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!='importing' AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
     [sqlight.text(cwd), sqlight.text(cwd)],
     {
       use info <- decode.then(conversation.info_decoder())
