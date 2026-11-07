@@ -2203,6 +2203,7 @@ async def serve():
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""
         remember(capture)
+        interrupted = INTERRUPTS.pop(capture.id, None)
         if len(CELL_TASKS) >= LIMITS["cell"]:
             done: dict[str, object] = {
                 "type": "done",
@@ -2229,7 +2230,6 @@ async def serve():
         CELL_CAPTURES[capture.id] = capture
         CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
         publish_work()
-        interrupted = INTERRUPTS.pop(capture.id, None)
         if interrupted is not None:
             capture.interruption = interrupted
         (
