@@ -405,7 +405,7 @@ start({boot, Owner, Python, Bridge, Cwd, Host, Modules, Link, RunDir, Kernel, To
               modules => Modules, run_dir => RunDir, kernel => Kernel, token => Token,
               observation_table => ObservationTable,
               grace => Grace, in => 0, acked => 0, kack => 0, kdropped => 0, out => OutSeq,
-              calls => #{}, stopping => #{}, asking => #{}, bundle => none, kernel_bundle => none, retries => 0, flush => none, give_up => none, stale => none,
+              calls => #{}, stopping => #{}, asking => #{}, bundle => none, kernel_bundle => none, retries => 0, reattach => none, flush => none, give_up => none, stale => none,
               %% Cells sent and not yet answered (by id: deadline, start, first
               %% line, journaled), those answered as backgrounded and still kept
               %% to their deadline here, and the liveness probe (below).
@@ -706,8 +706,7 @@ no_hello_at_attach(S, Parent, Ref) ->
     end.
 
 detached_start(S, Parent, Ref) ->
-    albedo_clock:send_after(backoff(S), self(), reattach),
-    started(lost_at(S), Parent, Ref).
+    started(lost_at(reattach_later(S)), Parent, Ref).
 
 startup_fail(S, Parent, Ref, Error0) ->
     Error = with_log_tail(S, Error0),
@@ -1077,14 +1076,16 @@ loop(S0) ->
                 wedged -> wedged;
                 S1 -> loop(S1)
             end;
-        {backstop, Id} -> loop(backstop(Id, S));
-        {backstop_kill, Id} ->
-            case maps:is_key(Id, maps:get(running, S)) of
-                %% It ended between the interrupt and now: nothing to do.
-                false -> loop(S);
-                true -> wedged({deadline, Id}, S)
+        {backstop, Id, Token} -> loop(backstop(Id, Token, S));
+        {backstop_kill, Id, Token} ->
+            case maps:get(running, S) of
+                #{Id := #{timer := Token}} -> wedged({deadline, Id}, S);
+                %% It ended between the interrupt and now, or went to the
+                %% background again since: nothing to do.
+                _ -> loop(S)
             end;
-        reattach when Port =:= none -> reattach(S);
+        {reattach, Token} when Port =:= none, map_get(reattach, S) =:= Token ->
+            reattach(S#{reattach => none});
         {hello_timeout, Port} when Port =/= none, map_get(greeted, S) =:= false -> no_hello(S);
         flush_ack -> loop(flush_ack(S));
         {host_reply, Id, Reply} -> loop(host_reply(Id, Reply, S));
@@ -1139,9 +1140,15 @@ bridge_lost(S, ?GONE) ->
         false -> bridge_lost(S, refused)
     end;
 bridge_lost(S, _) ->
-    albedo_clock:send_after(backoff(S), self(), reattach),
-    Lost = lost_at(S#{port => none, busy => false}),
+    Lost = lost_at(reattach_later(S#{port => none, busy => false})),
     loop(notice(S, Lost)).
+
+%% Arms the one reattach timer. Only the message carrying the latest token is
+%% acted on, so a timer armed for an earlier loss cannot spend a later try.
+reattach_later(S) ->
+    Token = make_ref(),
+    albedo_clock:send_after(backoff(S), self(), {reattach, Token}),
+    S#{reattach => Token}.
 
 %% When a remote kernel's connection dropped, its grace started at the
 %% latest: once that has surely passed, the kernel has ended itself.
@@ -1189,9 +1196,7 @@ attach_again(S = #{retries := Tries}) ->
         {ok, S1} -> loop(notice(S, await_hello(S1#{retries => Tries + 1})));
         {error, Reason} ->
             log({bridge_failed, detail(Reason)}),
-            S1 = S#{retries => Tries + 1},
-            albedo_clock:send_after(backoff(S1), self(), reattach),
-            loop(S1)
+            loop(reattach_later(S#{retries => Tries + 1}))
     end.
 
 %% No hello on an open local connection. A kernel whose process is gone is let
@@ -1655,21 +1660,24 @@ backgrounded(Id, Timeout, At, Summary, Durable, Synthesized, S = #{running := Ru
         true -> albedo_clock:delay(Left);
         false -> Left + albedo_clock:delay(?BACKSTOP_GRACE_MS)
     end,
-    erlang:send_after(Due, self(), {backstop, Id}),
+    Token = make_ref(),
+    erlang:send_after(Due, self(), {backstop, Id, Token}),
     S#{running => Running#{Id => #{timeout => Timeout, at => At, summary => Summary,
-                                   durable => Durable, synthesized => Synthesized}},
+                                   durable => Durable, synthesized => Synthesized,
+                                   timer => Token}},
        started => maps:remove(Id, Started)}.
 
-backstop(Id, S = #{running := Running, port := Port}) ->
-    case maps:is_key(Id, Running) of
-        false -> S;
-        true when Port =:= none ->
+%% Acts only on the timer the cell was last backgrounded with.
+backstop(Id, Token, S = #{running := Running, port := Port}) ->
+    case Running of
+        #{Id := #{timer := Token}} when Port =:= none ->
             %% Out of reach: the kernel keeps running it; look again once attached.
-            erlang:send_after(albedo_clock:delay(?REATTACH_MAX_MS), self(), {backstop, Id}),
+            albedo_clock:send_after(?REATTACH_MAX_MS, self(), {backstop, Id, Token}),
             S;
-        true ->
-            albedo_clock:send_after(?BACKSTOP_KILL_MS, self(), {backstop_kill, Id}),
-            send(#{type => <<"interrupt">>, id => Id, reason => <<"deadline">>}, S)
+        #{Id := #{timer := Token}} ->
+            albedo_clock:send_after(?BACKSTOP_KILL_MS, self(), {backstop_kill, Id, Token}),
+            send(#{type => <<"interrupt">>, id => Id, reason => <<"deadline">>}, S);
+        _ -> S
     end.
 
 %% Whether the kernel has work the probe should watch: a cell someone waits
