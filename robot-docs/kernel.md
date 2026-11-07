@@ -420,6 +420,16 @@ as soon as it rests, without waiting out the idle window or the budget, under th
 rules: a live cell or job, or a name the save could not keep retain the
 kernel (a client watching the session does not), and the note says the process stays above the cap.
 
+Moving values to disk and delivering the file-change trace run after the cell's
+code has finished, so neither may change how the cell ended. A value whose size
+probe raises (its own `nbytes` or `__sizeof__`, like an h5py dataset whose file
+closed) counts as size 0 and stays in memory while the rest still move. If the
+move or the trace raises anyway, the cell keeps its status and its output gets a
+line naming the fault. If the done frame itself cannot be built
+(`cell_outcome`), the cell still ends, as an `error` naming the fault. Both
+foreground and background cells then clear their live bookkeeping, a background
+cell still wakes the session, and the kernel goes on serving.
+
 `open()` (and `io.open`, so `Path.read_text`) returns a thin wrapper for a file
 larger than the cap opened for reading: `read()` without a bounded size and
 `readlines()` raise `MemoryError` naming the file and pointing at `files.read`,

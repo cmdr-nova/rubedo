@@ -32,7 +32,15 @@ SAMPLE = 200
 
 def size_of(value: object) -> int:
     """What a value holds, cheaply: exact for str, bytes and arrays, sampled
-    for containers, shallow for anything else."""
+    for containers, shallow for anything else. A value whose size probe raises
+    (an `nbytes` or `__sizeof__` of its own) counts as 0 and stays in memory."""
+    try:
+        return _measure(value)
+    except Exception:
+        return 0
+
+
+def _measure(value: object) -> int:
     if isinstance(value, (str, bytes, bytearray)):
         return sys.getsizeof(value)
     if isinstance(value, memoryview):

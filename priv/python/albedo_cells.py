@@ -1902,10 +1902,19 @@ async def execute_cell(
         _ = drain()
         _ = swap_sink(None)
         CELL.reset(token)
-    moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+    # The cell's code has finished; what follows is optional bookkeeping, and
+    # its failure (even an interrupt arriving now) must not replace the
+    # cell's status or end the kernel.
+    try:
+        moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+    except BaseException as error:
+        moved = f"[large values were not moved to disk: {error!r}]\n"
     if moved:
         capture.write("\n" + moved)
-    deliver_trace(capture, message["code"])
+    try:
+        deliver_trace(capture, message["code"])
+    except BaseException as error:
+        capture.write(f"\n[file-change trace not delivered: {error!r}]\n")
     result = {
         "type": "done",
         "id": capture.id,
@@ -1925,8 +1934,9 @@ async def finish_background(
     message: albedo_api.Execute, task: asyncio.Task[dict[str, object]]
 ) -> None:
     global CELL_ANNOUNCER
-    done = await task
+    _ = await asyncio.wait({task})
     capture = ARCHIVES[message["id"]]
+    done = cell_outcome(task, capture)
     if done["value"]:
         capture.write("\n[result]\n" + str(done["value"]) + "\n")
         done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
@@ -1990,6 +2000,30 @@ def refresh_work() -> None:
     LOOP.call_later(1.0, refresh_work)
 
 
+def cell_outcome(
+    task: asyncio.Task[dict[str, object]], capture: Capture
+) -> dict[str, object]:
+    """The finished cell task's done frame. A task that raised anyway still
+    ends its cell, as an error naming the fault, so the cell's bookkeeping
+    clears and the kernel goes on serving."""
+    try:
+        return task.result()
+    except BaseException as error:
+        started = CELL_STARTS.get(capture.id)
+        return {
+            "type": "done",
+            "id": capture.id,
+            "status": "error",
+            "duration": round(time.monotonic() - started[1], 3) if started else 0.0,
+            "output": f"[the kernel could not finish cell {capture.id}: {error!r};"
+            f" output.read({capture.id!r}) reads what it printed]\n",
+            "value": "",
+            "truncated": False,
+            "images": [],
+            "failed": capture.id,
+        }
+
+
 def retain_cell_result(id: str, done: dict[str, object]) -> None:
     FINISHED[id] = done
     _ = CLAIMS.pop(id, None)
@@ -2050,7 +2084,7 @@ def cell_timers(
             if detached.is_set():
                 return background_reply(capture, ran)
             if settled.is_set() or task.done():
-                return task.result()
+                return cell_outcome(task, capture)
             detached.set()
         LOOP.call_soon_threadsafe(released.set_result, None)
         return background_reply(capture, ran)
@@ -2143,7 +2177,7 @@ async def serve():
             watch_output(capture.id, lambda id=capture.id: cell_read(id))
             _ = LOOP.create_task(finish_background(message, task))
         else:
-            done = task.result()
+            done = cell_outcome(task, capture)
             retain_cell_result(capture.id, done)
             READ_CELLS.discard(capture.id)
             send(done)

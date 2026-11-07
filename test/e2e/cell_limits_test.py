@@ -120,6 +120,25 @@ finally:
     chain = None
 """
 
+# A binding whose size probe raises (an h5py dataset after its file closes) beside
+# a value past the cap: the text still moves and the kernel lives on.
+ODD_SIZE = (
+    """
+import os
+class Closed:
+    @property
+    def nbytes(self):
+        raise RuntimeError("dataset closed")
+closed = Closed()
+"""
+    + BIG_TEXT
+    + 'print("pid", os.getpid())\n'
+)
+
+ODD_AFTER = (
+    'import os\nprint("pid", os.getpid(), type(closed).__name__, type(text).__name__)'
+)
+
 PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 
 
@@ -174,6 +193,10 @@ class CellLimitsTests(unittest.TestCase):
                 return python(PAGE_ROWS)
             if "bloatkernel" in user:
                 return python(BLOAT)
+            if "oddsize" in user:
+                return python(ODD_SIZE)
+            if "oddafter" in user:
+                return python(ODD_AFTER)
             if "pidnow" in user:
                 return python(PID)
             if "alive" in user:
@@ -293,6 +316,16 @@ class CellLimitsTests(unittest.TestCase):
         self.assertIn("iter '0123456789\\n'", out)
         self.assertIn("load refused: True", out)
         self.assertIn("pickled True 0123", out)
+
+    def test_a_value_whose_size_probe_raises_stays_while_others_move_to_disk(self):
+        built = self.cell("oddsize")
+        self.assertEqual(built["status"], "ok", built)
+        self.assertIn("text (", built["output"])
+        self.assertIn("moved to disk", built["output"])
+        before = int(built["output"].split("pid ", 1)[1].split()[0])
+        after, out = self.pid("oddafter")
+        self.assertEqual(before, after)
+        self.assertIn("Closed Paged", out)
 
     def test_a_cell_stopped_by_the_cap_has_its_partial_list_moved_to_disk(self):
         grown = self.cell("growrows")
