@@ -1976,7 +1976,7 @@ fn handle(
               }
             })
           let state = session_state.State(..state, steering: steering)
-          let requested = case turn.running(state.activity), run_id {
+          let requested = case interruptible_run(state), run_id {
             Some(run), Some(id) if run.id == id -> {
               interrupt_kernel(state)
               let _ = clock.send_after(state.self, 2500, Abort(run.id))
@@ -5931,7 +5931,7 @@ fn interrupt_waiting(
 /// what was queued behind it; the Bool says whether there was any.
 fn stop_waiting(state: State) -> #(State, Bool) {
   let waiting = state.steering != [] || waiting_turn(state)
-  case turn.running(state.activity), waiting {
+  case interruptible_run(state), waiting {
     None, True -> {
       let state =
         clear_tool_progress(state)
@@ -5940,7 +5940,11 @@ fn stop_waiting(state: State) -> #(State, Bool) {
         session_state.State(
           ..state,
           steering: [],
-          active_submissions: [],
+          // A finishing run still reports its inputs when its end lands.
+          active_submissions: case state.finishing {
+            True -> state.active_submissions
+            False -> []
+          },
           blocked_until: 0,
           workspace_probe: None,
           booting: option.map(state.booting, fn(boot) {
@@ -5971,6 +5975,15 @@ fn stop_waiting(state: State) -> #(State, Bool) {
         True,
       )
     }
+  }
+}
+
+/// The run an interrupt can still stop. Once its end is being committed the
+/// outcome is fixed, so the run has already ended for an interrupt.
+fn interruptible_run(state: State) -> Option(turn.Run) {
+  case state.finishing {
+    True -> None
+    False -> turn.running(state.activity)
   }
 }
 
@@ -6131,7 +6144,7 @@ fn cancel_input_in(
         }
       }
     False ->
-      case turn.running(state.activity), state.active_submissions {
+      case interruptible_run(state), state.active_submissions {
         // The turn's opening commit is still on the writer: once it lands,
         // the input is the open turn's or back in the queue, so decide then.
         // A write queued now lands after it.

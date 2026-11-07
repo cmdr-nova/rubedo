@@ -300,6 +300,12 @@ The CLI uses a separate five-second cleanup deadline and reports unconfirmed
 cancellation when cleanup fails. An interruption acknowledgement does not claim
 that work stopped.
 
+Once a turn has returned and its end is being committed (`finishing`), its
+outcome is fixed: `POST /sessions/{session_id}/interrupt` answers
+`already_ended`, an input cancel for that turn answers `not_pending`, and a
+session-wide stop leaves the run alone. Queued inputs they name are still
+cancelled. `session.interruptible_run` is that one boundary.
+
 Live turn membership precedes worker output and expands when queued input
 steers a turn. Completion follows its final output or failure. The durable input
 read retains membership and terminal outcome across reconnects and restarts.
