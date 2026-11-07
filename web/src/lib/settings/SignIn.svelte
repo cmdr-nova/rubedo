@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
   import { providerLabel } from './providers';
-  import { SignInFlow } from './signin.svelte';
+  import { SignInFlow } from './sign-in-flow.svelte';
 
   // One daemon sign-in, start to finish: open the provider's page, poll the
   // login every second, and take a pasted code or callback address when the

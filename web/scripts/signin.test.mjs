@@ -26,8 +26,8 @@ const apiURL = moduleURL(`
 const api = await import(apiURL);
 const markdownURL = moduleURL('export const safeHref = (href) => href;');
 const imports = new Map([['../api', apiURL], ['../markdown', markdownURL]]);
-const source = await readFile(new URL('../src/lib/settings/signin.svelte.ts', import.meta.url), 'utf8');
-let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), { filename: 'signin.svelte.js', generate: 'client' }).js.code;
+const source = await readFile(new URL('../src/lib/settings/sign-in-flow.svelte.ts', import.meta.url), 'utf8');
+let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), { filename: 'sign-in-flow.svelte.js', generate: 'client' }).js.code;
 code = code.replace(/from (['"])(.*?)\1/g, (_, _quote, path) => `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`);
 const { SignInFlow } = await import(moduleURL(code));
 
