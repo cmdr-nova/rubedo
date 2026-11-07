@@ -1,5 +1,6 @@
 """Long cells detach without losing output, deadlines, or completion wakes."""
 
+import sqlite3
 import time
 import unittest
 
@@ -163,6 +164,33 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertNotIn("other cell output", self.results[-1]["output"])
         time.sleep(2.5)
         self.assertEqual(len(self.wakes()), 1)
+
+    def test_a_result_the_journal_refuses_is_announced_as_not_journaled(self):
+        session = self.start()
+        refuse = (
+            "CREATE TRIGGER refuse_cell_finish BEFORE UPDATE ON cells "
+            f"WHEN NEW.id = '{self.cell_id}' AND NEW.status = 'finished' "
+            "BEGIN SELECT RAISE(ABORT, 'journal write refused'); END"
+        )
+        with sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10) as db:
+            db.execute(refuse)
+
+        def allow():
+            with sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10) as db:
+                db.execute("DROP TRIGGER IF EXISTS refuse_cell_finish")
+
+        self.addCleanup(allow)
+        self.prompt(session, "release cell")
+        wait_for(lambda: self.wakes())
+        self.app.idle(session)
+        wake = latest_user(self.wakes()[0]["request"])
+        self.assertIn(f"{self.cell_id}: status=ok, result not journaled", wake)
+        self.prompt(session, "inspect cell")
+        shown = self.results[-1]["output"]
+        self.assertIn("'status': 'started'", shown)
+        self.assertIn("journal write refused", shown)
+        self.assertIn("{'answer': 42}", shown)
+        self.assertEqual(shown.count("after detach"), 1, shown)
 
     def test_reading_finished_output_suppresses_the_wake(self):
         self.read_before_idle = True

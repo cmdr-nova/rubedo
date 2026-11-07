@@ -1830,15 +1830,19 @@ def first_line(code: str) -> str:
     return "python cell"
 
 
+def unjournaled(result: dict[str, object]) -> str:
+    return "" if result.get("journaled", True) else ", result not journaled"
+
+
 async def announce_cells() -> None:
     while BACKGROUND_RESULTS:
         batch = dict(BACKGROUND_RESULTS)
         display = "\n".join(
-            f"cell finished (status={result['status']}, ran {result['duration']}s): {result['summary']}"
+            f"cell finished (status={result['status']}{unjournaled(result)}, ran {result['duration']}s): {result['summary']}"
             for result in batch.values()
         )
         listed = "; ".join(
-            f"{id}: status={result['status']}, ran {result['duration']}s"
+            f"{id}: status={result['status']}{unjournaled(result)}, ran {result['duration']}s"
             for id, result in batch.items()
         )
         text = (
@@ -1947,8 +1951,7 @@ async def finish_background(
     try:
         if done["value"]:
             capture.write("\n[result]\n" + str(done["value"]) + "\n")
-            done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
-            done["truncated"] = capture.seen > CELL_PREVIEW
+            reread_output(done, capture)
     except BaseException as error:
         done["output"] = str(done.get("output", "")) + (
             "\n[background result formatting failed: "
@@ -1956,22 +1959,56 @@ async def finish_background(
             + "]\n"
         )
     # Commit before the wake, so cells.info/read see the terminal outcome.
+    journaled = True
     if message.get("durable", False):
-        try:
-            await host("cells.finish", {"id": message["id"], "outcome": done})
-        except Exception as error:
-            ARCHIVES[message["id"]].write(
-                f"\n[cell result could not be journaled: {error}]\n"
+        failure = await journal_result(message["id"], done)
+        if failure is not None:
+            journaled = False
+            capture.write(
+                f"\n[cell result could not be journaled: {failure}. cells.info "
+                "still says started, and the result above lives only in this "
+                "kernel, so a kernel restart loses it]\n"
             )
+            reread_output(done, capture)
     else:
         send(done)
     retain_cell_result(message["id"], done)
     if message["id"] in READ_CELLS:
         READ_CELLS.discard(message["id"])
         return
-    BACKGROUND_RESULTS[message["id"]] = {**done, "summary": first_line(message["code"])}
+    BACKGROUND_RESULTS[message["id"]] = {
+        **done,
+        "summary": first_line(message["code"]),
+        "journaled": journaled,
+    }
     if CELL_ANNOUNCER is None or CELL_ANNOUNCER.done():
         CELL_ANNOUNCER = LOOP.create_task(announce_cells())
+
+
+async def journal_result(id: str, done: dict[str, object]) -> str | None:
+    """Record a durable cell's result through `cells.finish`: None once the
+    journal holds an outcome for the cell, this one or one recorded earlier,
+    else why it does not. A call the daemon restarted under may or may not
+    have committed, so it is sent once more, which commits or finds it did."""
+    retried = False
+    while True:
+        try:
+            _ = await host("cells.finish", {"id": id, "outcome": done})
+            return None
+        except WorkError as error:
+            if error.code == "finished":
+                return None
+            if error.code != "unknown" or retried:
+                return str(error)
+            retried = True
+        except Exception as error:
+            return str(error)
+
+
+def reread_output(done: dict[str, object], capture: Capture) -> None:
+    """Refresh a finished result's output after more was written to its capture."""
+    done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
+    done["truncated"] = capture.seen > CELL_PREVIEW
 
 
 def link_resources() -> tuple[set[threading.Thread], set[int]]:

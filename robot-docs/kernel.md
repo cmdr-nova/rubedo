@@ -468,7 +468,14 @@ a daemon restart merely reattaches. Internal `cells` count frames, replayed in
 the hello, keep idle reaping and automatic stale-kernel replacement from ending
 a running cell without pretending the cells are process jobs in the public API.
 
-Completion is committed before `cells.completed` sends a wake. The transcript
+Completion is committed before `cells.completed` sends a wake. A journal that
+already holds an outcome for the cell (`cells.finish` answers code `finished`)
+counts as committed. A call the daemon restarted under (code `unknown`) is sent
+once more, which commits it or finds it committed; the cell's code never runs
+again. Any other failure leaves the journal saying `started`: the kernel writes
+the reason into the cell's output, keeps the original status, and the wake
+reads `status=<status>, result not journaled`, since the result then lives only in
+this kernel's retained output and a kernel restart loses it. The transcript
 gets a one-line `cell finished (status=ok, ran 90.0s): <first code line>` from
 `cell`, while the model gets the full notice with the cell id separately. Unread completions share a wake and retry
 every two seconds while the session is busy; there is no model polling. A wake

@@ -70,6 +70,7 @@ pub fn handle(
     fn(message) {
       case message {
         "session is busy" -> #("busy", message)
+        _ if message == journal.already_finished -> #("finished", message)
         _ -> #("cell", message)
       }
     },

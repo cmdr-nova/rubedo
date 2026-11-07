@@ -149,9 +149,12 @@ fn finish_in(
   ))
   case rows {
     [_] -> Ok(Nil)
-    _ -> Error("cell already finished or missing")
+    _ -> Error(already_finished)
   }
 }
+
+/// Why `settle` refused an outcome: the journal holds one for the cell already.
+pub const already_finished = "cell already finished or missing"
 
 /// Record how an execution ended, unless it has not: a cell that outlived
 /// its deadline while out of reach, or returns early as backgrounded, stays
