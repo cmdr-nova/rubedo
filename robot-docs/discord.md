@@ -89,7 +89,7 @@ A DM reaction event names no one, so the process asks Discord who it was once an
 
 The page and `discord.status()` show one state with a detail:
 
-- `disabled`: the bot is disabled, or the extension is off globally.
+- `disabled`: the bot is disabled, or the extension is off globally. Lines its closed process still had in flight are dropped, so they cannot change this state.
 - `connecting` / `online` / `reconnecting`: as the process reports.
 - `reconnecting` with "the bot process exited …; restarting in Ns": the process died; the daemon restarts it after a doubling pause (1 s up to 60 s), reset by the next `online`.
 - `failed`: a fatal close (4004 bad token, 4010–4013, 4014 Message Content intent not enabled). The daemon does not restart it until the bot's token or enabled flag changes.

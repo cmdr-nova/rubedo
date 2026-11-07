@@ -12,7 +12,8 @@ import unittest
 import urllib.error
 
 from discord_fake_support import FakeDiscord
-from harness import Albedo, Provider, exclusive, python, text, wait_until
+from harness import ROOT, Albedo, Provider, exclusive, python, text, wait_until
+from inspect_support import Inspection
 
 
 def local_zone():
@@ -74,6 +75,7 @@ class DiscordTests(unittest.TestCase):
 
         def prepare(app):
             app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
+            app.daemon.env["ALBEDO_INSPECT"] = "1"
             app.write_extensions({"enabled": {"discord": True}})
 
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
@@ -628,6 +630,26 @@ class DiscordTests(unittest.TestCase):
         ) as response:
             patched = json.load(response)
         self.assertEqual((patched["enabled"], patched["state"]), (False, "disabled"))
+
+    def test_a_line_in_flight_cannot_undo_a_disable(self):
+        bot = self.create_bot()
+        probe = Inspection(self.app, ROOT / "test/e2e/albedo_discord_reader_probe.erl")
+        probe.call("hold")
+        try:
+            # The helper reports "reconnecting"; the held reader forwards it only
+            # after the manager has already disabled the bot.
+            self.fake.drop_connection()
+            time.sleep(1)
+            with self.app.api(
+                self.route,
+                {"revision": bot["revision"], "enabled": False},
+                method="PATCH",
+            ) as response:
+                self.assertEqual(json.load(response)["state"], "disabled")
+        finally:
+            probe.call("release")
+        time.sleep(1)
+        self.assertEqual(self.bot()["state"], "disabled")
 
 
 if __name__ == "__main__":

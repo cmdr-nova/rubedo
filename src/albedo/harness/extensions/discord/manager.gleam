@@ -302,12 +302,14 @@ fn disabled(live: Live, detail: String) -> Live {
   )
 }
 
+/// Closes the process and drops its lines still in flight: launched
+/// generations start at 1, so none matches 0.
 fn stop(live: Live) -> Live {
   case live.pid {
     Some(pid) -> port.close(pid)
     None -> Nil
   }
-  Live(..live, pid: None)
+  Live(..live, pid: None, generation: 0)
 }
 
 fn launch(state: State, bot: String, live: Live) -> State {
