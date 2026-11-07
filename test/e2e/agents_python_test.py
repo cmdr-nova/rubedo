@@ -375,6 +375,98 @@ class AgentsPythonTests(unittest.TestCase):
         finally:
             provider.close()
 
+    def test_parent_clears_a_failing_verifier_and_only_the_parent_may(self):
+        lead_code = (
+            "models = await agents.models()\n"
+            "worker = await agents.self.spawn('finish up', name='worker', model=models[0], verifier='echo NEVER_PASSES >&2; exit 1')\n"
+            "buddy = await agents.self.spawn('wait', name='buddy', model=models[0])\n"
+            "print('SPAWNED_GATED', worker.id, buddy.id)\n"
+        )
+        clear_code = (
+            "worker = await agents.get('worker')\n"
+            "try:\n"
+            "    await worker.set_verifier('  ')\n"
+            "except TypeError as error:\n"
+            "    print('EMPTY_REFUSED', error)\n"
+            "print('CLEARED', await worker.set_verifier(None))\n"
+            "await mail.submit('worker', 'retry now')\n"
+        )
+        worker_code = (
+            "try:\n"
+            "    await mail.submit('parent', 'too early')\n"
+            "except PermissionError as error:\n"
+            "    print('GATE_BLOCKED', error)\n"
+        )
+        worker_retry = (
+            "receipt = await mail.submit('parent', 'done after clear')\n"
+            "print('SENT_AFTER_CLEAR', receipt.status)\n"
+        )
+        buddy_code = (
+            "peer = await agents.get('worker')\n"
+            "try:\n"
+            "    await peer.set_verifier('true')\n"
+            "except AgentsError as error:\n"
+            "    print('PEER_REFUSED', error)\n"
+        )
+
+        def script(request):
+            last = request["messages"][-1]
+            user = latest_user(request)
+            tool = str(last.get("content", ""))
+            if last.get("role") == "user" and user == "gate worker":
+                return python(lead_code)
+            if last.get("role") == "tool" and "SPAWNED_GATED" in tool:
+                return text("spawned")
+            if last.get("role") == "user" and user == "now clear it":
+                return python(clear_code)
+            if last.get("role") == "user" and 'kind="task"' in user:
+                return python(worker_code if "finish up" in user else buddy_code)
+            if last.get("role") == "tool" and "GATE_BLOCKED" in tool:
+                return text("waiting for my parent")
+            if (
+                last.get("role") == "user"
+                and "retry now" in user
+                and "cleared your verifier" in json.dumps(request["messages"])
+            ):
+                return python(worker_retry)
+            return text("ok")
+
+        provider = Provider(script)
+        try:
+            with Albedo(provider) as app:
+                lead = app.session()
+                app.prompt(lead, "gate worker").close()
+
+                def tools():
+                    return " ".join(
+                        str(m.get("content", ""))
+                        for item in provider.requests
+                        for m in item["request"]["messages"]
+                        if m.get("role") == "tool"
+                    )
+
+                blocked = wait_for(lambda: "GATE_BLOCKED" in tools() and tools())
+                self.assertIn("NEVER_PASSES", blocked)
+                refused = wait_for(lambda: "PEER_REFUSED" in tools() and tools())
+                self.assertIn("only a child's parent can change its verifier", refused)
+                app.idle(lead, timeout=60)
+                spawned = re.search(r"SPAWNED_GATED (\w+)", tools())
+                assert spawned, tools()
+                worker_id = spawned.group(1)
+                app.idle(worker_id, timeout=60)
+                app.prompt(lead, "now clear it").close()
+                cleared = wait_for(lambda: "SENT_AFTER_CLEAR" in tools() and tools())
+                self.assertIn("EMPTY_REFUSED", cleared)
+                self.assertIn("CLEARED True", cleared)
+                self.assertNotIn(
+                    "too early",
+                    " ".join(
+                        latest_user(item["request"]) for item in provider.requests
+                    ),
+                )
+        finally:
+            provider.close()
+
     def test_resources_attribute_a_sessions_processes_to_its_jobs(self):
         def script(request):
             if request["messages"][-1].get("role") == "user":

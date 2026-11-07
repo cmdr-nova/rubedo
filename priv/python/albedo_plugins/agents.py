@@ -147,6 +147,21 @@ class Agent:
             cast(dict, await _act("agents.switch", {"id": self.id, "model": model}))
         )
 
+    async def set_verifier(self, command: str | None) -> bool:
+        """Replace this child's verifier command, or clear it with None. Only its
+        parent may; a cleared verifier stops gating at once, and the child is told."""
+        if command is not None and (
+            not isinstance(command, str) or not command.strip()
+        ):
+            raise TypeError("verifier must be a non-empty str or None")
+        if command is not None and len(command.strip()) > 4096:
+            raise ValueError("verifier is at most 4096 characters")
+        payload = {
+            "id": self.id,
+            "command": None if command is None else command.strip(),
+        }
+        return bool(await _act("agents.set_verifier", payload))
+
     async def close(self) -> bool:
         """Done with this child: stop it, keep its messages and files, free its kernel."""
         return bool(await _act("agents.close", {"id": self.id}))
