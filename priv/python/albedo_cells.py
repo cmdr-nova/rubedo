@@ -1964,12 +1964,15 @@ async def finish_background(
         failure = await journal_result(message["id"], done)
         if failure is not None:
             journaled = False
-            capture.write(
-                f"\n[cell result could not be journaled: {failure}. cells.info "
-                "still says started, and the result above lives only in this "
-                "kernel, so a kernel restart loses it]\n"
+            warning = (
+                f"\n[cell result could not be journaled: {failure}. Its durable "
+                "outcome is unconfirmed; this result lives only in this kernel, "
+                "so a kernel restart may lose it]\n"
             )
+            capture.write(warning)
             reread_output(done, capture)
+            if warning not in str(done["output"]):
+                done["output"] = str(done["output"]) + warning
     else:
         send(done)
     retain_cell_result(message["id"], done)
