@@ -11,14 +11,30 @@ from remote_kernel_test import OwnerChannel
 
 class CellJournalResultTest(unittest.TestCase):
     def test_long_output_replay_keeps_the_persistence_warning(self):
+        self.check_replay(False)
+
+    def test_warning_capture_failure_still_retires_and_keeps_warning(self):
+        self.check_replay(True)
+
+    def check_replay(self, break_capture):
         channel = OwnerChannel([])
         self.addCleanup(channel.close)
         self.assertEqual(channel.recv()["type"], "ready")
+        setup = "import albedo_cells as kernel\nkernel.BACKGROUND_SECONDS = 0.01"
+        if break_capture:
+            setup += (
+                "\noriginal_write = kernel.Capture.write\n"
+                "def fail_warning(self, text):\n"
+                '    if text.startswith("\\n[cell result could not be journaled:"):\n'
+                '        raise MemoryError("warning capture failed")\n'
+                "    return original_write(self, text)\n"
+                "kernel.Capture.write = fail_warning\n"
+            )
         channel.send(
             {
                 "type": "execute",
                 "id": "setup",
-                "code": "import albedo_cells as kernel\nkernel.BACKGROUND_SECONDS = 0.01",
+                "code": setup,
             }
         )
         channel.wait_for(lambda f: f["type"] == "done" and f["id"] == "setup")
@@ -78,3 +94,5 @@ class CellJournalResultTest(unittest.TestCase):
         self.assertIn("could not be journaled", replay["output"])
         self.assertIn("journal write refused", replay["output"])
         self.assertTrue(replay["truncated"])
+        if break_capture:
+            self.assertIn("warning capture failed", replay["output"])
