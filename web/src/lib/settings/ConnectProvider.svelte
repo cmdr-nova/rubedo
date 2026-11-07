@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { providerModels, saveKeyAccount, type Account, type LoginProvider, type Model, type ProviderSettings, type ProviderSettingsPatch } from '../api';
+  import { onDestroy } from 'svelte';
+  import type { LoginProvider, ProviderSettings, ProviderSettingsPatch } from '../api';
+  import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
-  import { connectOptions, freeName, keyAccountExtensions, providerLabel, validName, type ConnectOption } from './providers';
+  import { connectOptions, keyAccountExtensions, providerLabel, validName } from './providers';
 
   // Connecting a provider: choose it, sign in or give a key, choose the
   // model new sessions start with. That makes an account (sign-ins and
@@ -21,69 +23,24 @@
   } = $props();
 
   const options = $derived(connectOptions(providers));
-  let option = $state<ConnectOption | null>(null);
-  let step = $state<'choose' | 'credentials' | 'model'>('choose');
-  let account = $state<string | null>(null);
-  let form = $state({ endpoint: '', protocol: 'chat_completions', key: '', project: '', location: '' });
-  let list = $state<Model[] | null | undefined>(undefined);
-  let pick = $state({ model: '', effort: '', name: '', start: false });
-  let busy = $state(false);
-  let problem = $state('');
+  const flow = new ConnectFlow(() => settings, () => reloadAuth());
+  onDestroy(() => flow.close());
 
   $effect.pre(() => {
-    if (preset && step === 'choose' && !option) {
+    if (preset && flow.step === 'choose' && !flow.option) {
       const found = options.find((item) => item.login === preset.extension) ?? options.find((item) => item.extension === preset.extension);
-      if (found) { option = found; account = preset.account; toModel(); }
+      if (found) flow.preset(found, preset.account);
     }
   });
 
-  const login = $derived(option?.login ? providers.find((provider) => provider.id === option!.login) : undefined);
-  const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-  function choose(next: ConnectOption) {
-    option = next; problem = ''; account = null;
-    form = { endpoint: next.endpoint ?? '', protocol: next.protocol ?? 'chat_completions', key: '', project: '', location: '' };
-    step = 'credentials';
-  }
-
-  async function credentials() {
-    if (!option) return;
-    problem = '';
-    if (keyAccountExtensions.has(option.extension) && form.key.trim()) {
-      busy = true;
-      try {
-        const saved = await saveKeyAccount(option.extension, form.endpoint.trim(), form.key.trim(), option.label);
-        account = saved.id;
-        await reloadAuth();
-      } catch (error) { problem = message(error); return; } finally { busy = false; }
-    }
-    toModel();
-  }
-
-  async function toModel() {
-    if (!option) return;
-    step = 'model';
-    list = undefined;
-    pick = { model: '', effort: '', name: freeName(option.name, Object.keys(settings.profiles)), start: !settings.default_profile };
-    try {
-      const models = await providerModels(option.extension, option.login ? undefined : form.endpoint.trim() || undefined);
-      list = models;
-      if (models.length) chooseModel(models[0].id);
-    } catch { list = null; }
-  }
-
-  function chooseModel(id: string) {
-    pick.model = id;
-    const efforts = list?.find((model) => model.id === id)?.efforts.map((effort) => effort.id) ?? [];
-    pick.effort = efforts.includes('high') ? 'high' : '';
-  }
-
-  const efforts = $derived(list?.find((model) => model.id === pick.model)?.efforts.map((effort) => effort.id) ?? []);
-  const keyNeeded = $derived(!!option && !option.login && !option.scoped && !option.optional);
+  const login = $derived(flow.option?.login ? providers.find((provider) => provider.id === flow.option!.login) : undefined);
+  const efforts = $derived(flow.list?.find((model) => model.id === flow.pick.model)?.efforts.map((effort) => effort.id) ?? []);
+  const keyNeeded = $derived(!!flow.option && !flow.option.login && !flow.option.scoped && !flow.option.optional);
 
   async function create() {
+    const { option, pick, form, account } = flow;
     if (!option || !pick.model.trim() || !validName(pick.name) || settings.profiles[pick.name]) return;
-    busy = true;
+    flow.busy = true;
     const profile: NonNullable<ProviderSettingsPatch['profiles']>[string] = {
       extension: option.extension,
       model: pick.model.trim(),
@@ -97,63 +54,61 @@
     const patch: ProviderSettingsPatch = { profiles: { [pick.name]: profile } };
     if (pick.start) patch.default_profile = pick.name;
     const ok = await save(patch);
-    busy = false;
+    flow.busy = false;
     if (ok) onclose();
   }
-
-  const signedIn = (accounts: Account[]) => { account = accounts[0]?.id ?? null; reloadAuth(); toModel(); };
 </script>
 
 <section class="connect" aria-label="Connect a provider">
   <div class="head">
-    <h3>{step === 'choose' ? 'Connect a provider' : `Connect ${option ? option.label : ''}`}</h3>
+    <h3>{flow.step === 'choose' ? 'Connect a provider' : `Connect ${flow.option ? flow.option.label : ''}`}</h3>
     <button onclick={onclose}>Cancel</button>
   </div>
-  {#if problem}<p class="bad" role="alert">{problem}</p>{/if}
+  {#if flow.problem}<p class="bad" role="alert">{flow.problem}</p>{/if}
 
-  {#if step === 'choose'}
+  {#if flow.step === 'choose'}
     <ul class="options">
       {#each options as item (item.id)}
-        <li><button class="option" onclick={() => choose(item)}><ProviderIcon name={iconFor({ option: item.id, extension: item.extension })} label={item.label} size={16} /><span class="text"><strong>{item.label}</strong><span>{item.detail}</span></span></button></li>
+        <li><button class="option" onclick={() => flow.choose(item)}><ProviderIcon name={iconFor({ option: item.id, extension: item.extension })} label={item.label} size={16} /><span class="text"><strong>{item.label}</strong><span>{item.detail}</span></span></button></li>
       {/each}
     </ul>
-  {:else if step === 'credentials' && option}
+  {:else if flow.step === 'credentials' && flow.option}
     {#if login}
-      <SignIn provider={login} ondone={signedIn} oncancel={() => (step = 'choose')} />
+      <SignIn provider={login} ondone={(accounts) => flow.signedIn(accounts)} oncancel={() => flow.back()} />
     {:else}
-      <form class="grid" onsubmit={(event) => { event.preventDefault(); credentials(); }}>
-        {#if option.endpoint !== undefined}<label><span>Endpoint</span><input bind:value={form.endpoint} spellcheck="false" required /></label>{/if}
-        {#if !option.protocol}<label><span>Protocol</span><select bind:value={form.protocol}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>{/if}
-        {#if option.scoped}
-          <label><span>Google Cloud project</span><input bind:value={form.project} spellcheck="false" /></label>
-          <label><span>Location</span><input bind:value={form.location} spellcheck="false" placeholder="e.g. us-central1" /></label>
+      <form class="grid" onsubmit={(event) => { event.preventDefault(); flow.credentials(); }}>
+        {#if flow.option.endpoint !== undefined}<label><span>Endpoint</span><input bind:value={flow.form.endpoint} spellcheck="false" required /></label>{/if}
+        {#if !flow.option.protocol}<label><span>Protocol</span><select bind:value={flow.form.protocol}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>{/if}
+        {#if flow.option.scoped}
+          <label><span>Google Cloud project</span><input bind:value={flow.form.project} spellcheck="false" /></label>
+          <label><span>Location</span><input bind:value={flow.form.location} spellcheck="false" placeholder="e.g. us-central1" /></label>
         {:else}
-          <label><span>API key{option.optional ? ' (optional: the daemon host\'s environment can supply one)' : ''}</span><input type="password" bind:value={form.key} autocomplete="off" spellcheck="false" /></label>
+          <label><span>API key{flow.option.optional ? ' (optional: the daemon host\'s environment can supply one)' : ''}</span><input type="password" bind:value={flow.form.key} autocomplete="off" spellcheck="false" /></label>
         {/if}
         <div class="actions">
-          <button class="primary" type="submit" disabled={busy || (keyNeeded && !form.key.trim()) || (option.endpoint !== undefined && !form.endpoint.trim())}>{busy ? 'Saving…' : 'Continue'}</button>
-          <button type="button" onclick={() => (step = 'choose')}>Back</button>
+          <button class="primary" type="submit" disabled={flow.busy || (keyNeeded && !flow.form.key.trim()) || (flow.option.endpoint !== undefined && !flow.form.endpoint.trim())}>{flow.busy ? 'Saving…' : 'Continue'}</button>
+          <button type="button" onclick={() => flow.back()}>Back</button>
         </div>
       </form>
     {/if}
-  {:else if step === 'model' && option}
+  {:else if flow.step === 'model' && flow.option}
     <form class="grid" onsubmit={(event) => { event.preventDefault(); create(); }}>
       <div class="row">
         <label class="grow"><span>Model new sessions start with</span>
-          {#if list === undefined}<select disabled><option>Loading {providerLabel(option.extension)}'s models…</option></select>
-          {:else if list && list.length}
-            <select value={pick.model} onchange={(event) => chooseModel(event.currentTarget.value)}>{#each list as model (model.id)}<option value={model.id}>{model.label}</option>{/each}</select>
-          {:else}<input bind:value={pick.model} spellcheck="false" placeholder="model id" />{/if}
+          {#if flow.list === undefined}<select disabled><option>Loading {providerLabel(flow.option.extension)}'s models…</option></select>
+          {:else if flow.list && flow.list.length}
+            <select value={flow.pick.model} onchange={(event) => flow.chooseModel(event.currentTarget.value)}>{#each flow.list as model (model.id)}<option value={model.id}>{model.label}</option>{/each}</select>
+          {:else}<input bind:value={flow.pick.model} spellcheck="false" placeholder="model id" />{/if}
         </label>
         <label><span>Effort</span>
-          <select bind:value={pick.effort} disabled={!efforts.length}><option value="">default</option>{#each efforts as effort (effort)}<option value={effort}>{effort}</option>{/each}</select>
+          <select bind:value={flow.pick.effort} disabled={!efforts.length}><option value="">default</option>{#each efforts as effort (effort)}<option value={effort}>{effort}</option>{/each}</select>
         </label>
       </div>
-      <label><span>Name <em>(shown when a provider has more than one setup)</em></span><input bind:value={pick.name} maxlength="64" spellcheck="false" /></label>
-      <label class="check"><input type="checkbox" bind:checked={pick.start} /> Start new sessions with it</label>
+      <label><span>Name <em>(shown when a provider has more than one setup)</em></span><input bind:value={flow.pick.name} maxlength="64" spellcheck="false" /></label>
+      <label class="check"><input type="checkbox" bind:checked={flow.pick.start} /> Start new sessions with it</label>
       <div class="actions">
-        <button class="primary" type="submit" disabled={busy || !pick.model.trim() || !validName(pick.name) || !!settings.profiles[pick.name]}>{busy ? 'Saving…' : `Connect ${option.label}`}</button>
-        {#if settings.profiles[pick.name]}<span class="bad small">{pick.name} is taken</span>{/if}
+        <button class="primary" type="submit" disabled={flow.busy || !flow.pick.model.trim() || !validName(flow.pick.name) || !!settings.profiles[flow.pick.name]}>{flow.busy ? 'Saving…' : `Connect ${flow.option.label}`}</button>
+        {#if settings.profiles[flow.pick.name]}<span class="bad small">{flow.pick.name} is taken</span>{/if}
       </div>
     </form>
   {/if}
