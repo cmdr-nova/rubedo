@@ -227,12 +227,12 @@ and the [OpenAPI](../docs/openapi.yaml) `transfers` tag.
 - **activation** (`POST /transfers/{id}/import/activate`, `202`, then poll
   `GET /transfers/{id}/import`): `ready` -> `importing` -> `installing` ->
   `active`. it runs in its own process, one per transfer, and a repeat answers
-  the status without applying anything twice; before `ready` it is `409
+  the status without applying anything twice, and one that lands while the worker is on its last step makes it read the row again; before `ready` it is `409
   transfer_state`. rows go in bounded batches (256 rows or 1 MiB), each its own
   short commit among the target's other writes, so a large import never holds
   the writer other sessions use. the imported sessions are inert until the
-  last commit: their rows carry `stage='importing'` from the batch that
-  inserts them, and `conversation.read_info`, the session lists, pending-input
+  last commit: their rows carry `stage='importing'` (`conversation.Importing`) from the batch that
+  inserts them, and `conversation.read_info`, the session lists (the agents' too), pending-input
   recovery and mail delivery skip that stage, as do the schedule due scan,
   webhook intake and the discord manager, so nothing lists, opens, admits,
   fires or delivers to a partial import.

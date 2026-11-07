@@ -235,16 +235,52 @@ install_file(From, To) ->
     end.
 
 %% Runs `Work` in a new process unless one already runs for `Key`. Answers
-%% whether this call started it.
+%% whether this call started it. A call that finds one running wakes it: the
+%% worker runs `Work` again once it returns, so a wake that lands after the
+%% worker's last read is not lost. The worker leaves the name before it looks
+%% for wakes, and a wake it never saw (it exited between the caller's look-up
+%% and send) is re-run by the caller's watcher.
 run_once(Key, Work) ->
     Parent = self(),
     Pid = spawn(fun() ->
         receive
-            {Parent, go} -> Work();
+            {Parent, go} -> worker(Key, Work);
             {Parent, stop} -> ok
         end
     end),
     case global:register_name({albedo_transfer, Key}, Pid) of
         yes -> Pid ! {Parent, go}, true;
-        no -> Pid ! {Parent, stop}, false
+        no -> Pid ! {Parent, stop}, wake(Key, Work), false
     end.
+
+worker(Key, Work) ->
+    Work(),
+    global:unregister_name({albedo_transfer, Key}),
+    case collect_wakes([]) of
+        [] -> ok;
+        Wakers ->
+            case global:register_name({albedo_transfer, Key}, self()) of
+                yes -> [W ! {acked, self()} || W <- Wakers], worker(Key, Work);
+                no -> [W ! {acked, self()} || W <- Wakers], ok
+            end
+    end.
+
+collect_wakes(Acc) ->
+    receive {wake, From} -> collect_wakes([From | Acc])
+    after 0 -> Acc
+    end.
+
+wake(Key, Work) ->
+    spawn(fun() ->
+        case global:whereis_name({albedo_transfer, Key}) of
+            undefined -> run_once(Key, Work);
+            Worker ->
+                Monitor = erlang:monitor(process, Worker),
+                Worker ! {wake, self()},
+                receive
+                    {acked, Worker} -> erlang:demonitor(Monitor, [flush]);
+                    {'DOWN', Monitor, process, Worker, _} -> run_once(Key, Work)
+                end
+        end
+    end),
+    ok.
