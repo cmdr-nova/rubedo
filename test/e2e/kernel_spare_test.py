@@ -48,3 +48,18 @@ class KernelSpareTests(unittest.TestCase):
             self.assertEqual(result["recalled"]["status"], "ok", result)
             self.assertIn("SPARE_OK", result["recalled"]["output"])
             self.assertEqual(result["live_work"], 0)
+
+    def test_a_spare_that_cannot_be_stopped_fails_the_open_without_leaking_its_kernel(
+        self,
+    ):
+        with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
+            session = app.session()
+            probe = Inspection(
+                app, Path(__file__).with_name("albedo_kernel_spare_probe.erl")
+            )
+            result = probe.call_json(
+                "stop_failure_json", f'[<<"{session}">>, <<"{app.workspace}">>]'
+            )
+            self.assertTrue(result["failed"], result)
+            self.assertEqual(result["booted"], 1, result)
+            self.assertEqual(result["outlived"], 0, result)

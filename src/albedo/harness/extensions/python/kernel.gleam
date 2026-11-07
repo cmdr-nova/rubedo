@@ -661,6 +661,8 @@ pub fn open(
 }
 
 /// Open the session's kernel, consuming the supplied spare on every outcome.
+/// A spare that cannot be stopped fails the open, and the kernel it booted is
+/// stopped.
 pub fn open_with_spare(
   store: store.Store,
   session: String,
@@ -674,9 +676,14 @@ pub fn open_with_spare(
     Some(spare) -> stop_spare(spare)
     None -> Ok(Nil)
   }
-  case cleanup {
-    Ok(_) -> opened
-    Error(reason) -> Error(Unavailable("spare cleanup failed: " <> reason))
+  case cleanup, opened {
+    Ok(_), _ -> opened
+    Error(reason), Ok(#(kernel, _)) -> {
+      let _ = stop(kernel)
+      Error(Unavailable("spare cleanup failed: " <> reason))
+    }
+    Error(reason), Error(_) ->
+      Error(Unavailable("spare cleanup failed: " <> reason))
   }
 }
 
