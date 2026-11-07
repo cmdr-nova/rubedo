@@ -113,6 +113,70 @@ class CellFinalizationTest(unittest.TestCase):
         )
         self.assert_kernel_continues()
 
+    def test_unprintable_result_fault_and_system_exit_are_contained(self):
+        for expression in ("SystemExit('result fault')", "Bad()"):
+            with self.subTest(expression=expression):
+                done = self.done(
+                    "bad-" + expression,
+                    "class Bad(Exception):\n"
+                    "    def __repr__(self): raise RuntimeError('repr failed')\n"
+                    "def boom(self):\n"
+                    f"    raise {expression}\n"
+                    "kernel.Capture.encoded_images = boom\nkept = 41\n",
+                )
+                self.assertEqual(done["status"], "error", done)
+                self.done(
+                    "repair-" + expression,
+                    "kernel.Capture.encoded_images = lambda self: []",
+                )
+                self.assert_kernel_continues()
+
+    def test_background_value_append_failure_still_retires_and_wakes(self):
+        self.done(
+            "append-setup",
+            """
+original_write = kernel.Capture.write
+def fail_result(self, text):
+    if text.startswith('\\n[result]'):
+        raise MemoryError('result append failed')
+    return original_write(self, text)
+kernel.Capture.write = fail_result
+kept = 41
+""",
+        )
+        self.channel.send(
+            {
+                "type": "execute",
+                "id": "append",
+                "code": "await kernel.host('test.gate', {})\n42",
+            }
+        )
+        gate = self.channel.wait_for(
+            lambda f: f["type"] == "call" and f.get("method") == "test.gate"
+        )
+        self.channel.send({"type": "cell_claim", "id": "claim", "cell": "append"})
+        claim = self.channel.wait_for(
+            lambda f: f["type"] == "cell_claim" and f["id"] == "claim"
+        )
+        self.assertEqual(claim["done"]["status"], "backgrounded")
+        self.channel.send(
+            {"type": "reply", "id": gate["id"], "value": {"ok": True, "value": None}}
+        )
+        done = self.channel.wait_for(
+            lambda f: f["type"] == "done" and f["id"] == "append"
+        )
+        self.assertEqual(done["status"], "ok", done)
+        self.assertIn("result append failed", done["output"])
+        self.channel.wait_for(lambda f: f["type"] == "cells" and f["live"] == 0)
+        wake = self.channel.wait_for(
+            lambda f: f["type"] == "call" and f.get("method") == "cells.completed"
+        )
+        self.channel.send(
+            {"type": "reply", "id": wake["id"], "value": {"ok": True, "value": None}}
+        )
+        self.done("restore-write", "kernel.Capture.write = original_write")
+        self.assert_kernel_continues()
+
 
 if __name__ == "__main__":
     unittest.main()

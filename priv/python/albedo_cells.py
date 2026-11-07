@@ -1902,32 +1902,39 @@ async def execute_cell(
         _ = drain()
         _ = swap_sink(None)
         CELL.reset(token)
-    # The cell's code has finished; what follows is optional bookkeeping, and
-    # its failure (even an interrupt arriving now) must not replace the
-    # cell's status or end the kernel.
     try:
-        moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+        # The cell's code has finished; what follows is optional bookkeeping, and
+        # its failure (even an interrupt arriving now) must not replace the
+        # cell's status or end the kernel.
+        try:
+            moved = albedo_spill.relieve(NAMESPACE, INJECTED)
+        except BaseException as error:
+            moved = (
+                f"[large values were not moved to disk: {fault_description(error)}]\n"
+            )
+        if moved:
+            capture.write("\n" + moved)
+        try:
+            deliver_trace(capture, message["code"])
+        except BaseException as error:
+            capture.write(
+                f"\n[file-change trace not delivered: {fault_description(error)}]\n"
+            )
+        result = {
+            "type": "done",
+            "id": capture.id,
+            "status": status,
+            "duration": round(LOOP.time() - began, 3),
+            "output": capture.preview(status) + capture.spill_note(),
+            "value": value,
+            "truncated": capture.seen > CELL_PREVIEW,
+            "images": capture.encoded_images(),
+            "failed": failed,
+        }
+        tail.close()
+        return result
     except BaseException as error:
-        moved = f"[large values were not moved to disk: {error!r}]\n"
-    if moved:
-        capture.write("\n" + moved)
-    try:
-        deliver_trace(capture, message["code"])
-    except BaseException as error:
-        capture.write(f"\n[file-change trace not delivered: {error!r}]\n")
-    result = {
-        "type": "done",
-        "id": capture.id,
-        "status": status,
-        "duration": round(LOOP.time() - began, 3),
-        "output": capture.preview(status) + capture.spill_note(),
-        "value": value,
-        "truncated": capture.seen > CELL_PREVIEW,
-        "images": capture.encoded_images(),
-        "failed": failed,
-    }
-    tail.close()
-    return result
+        return failed_outcome(capture, error)
 
 
 async def finish_background(
@@ -1937,10 +1944,17 @@ async def finish_background(
     _ = await asyncio.wait({task})
     capture = ARCHIVES[message["id"]]
     done = cell_outcome(task, capture)
-    if done["value"]:
-        capture.write("\n[result]\n" + str(done["value"]) + "\n")
-        done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
-        done["truncated"] = capture.seen > CELL_PREVIEW
+    try:
+        if done["value"]:
+            capture.write("\n[result]\n" + str(done["value"]) + "\n")
+            done["output"] = capture.preview(str(done["status"])) + capture.spill_note()
+            done["truncated"] = capture.seen > CELL_PREVIEW
+    except BaseException as error:
+        done["output"] = str(done.get("output", "")) + (
+            "\n[background result formatting failed: "
+            + fault_description(error)
+            + "]\n"
+        )
     # Commit before the wake, so cells.info/read see the terminal outcome.
     if message.get("durable", False):
         try:
@@ -2009,19 +2023,30 @@ def cell_outcome(
     try:
         return task.result()
     except BaseException as error:
-        started = CELL_STARTS.get(capture.id)
-        return {
-            "type": "done",
-            "id": capture.id,
-            "status": "error",
-            "duration": round(time.monotonic() - started[1], 3) if started else 0.0,
-            "output": f"[the kernel could not finish cell {capture.id}: {error!r};"
-            f" output.read({capture.id!r}) reads what it printed]\n",
-            "value": "",
-            "truncated": False,
-            "images": [],
-            "failed": capture.id,
-        }
+        return failed_outcome(capture, error)
+
+
+def fault_description(error: BaseException) -> str:
+    try:
+        return repr(error)
+    except BaseException:
+        return "unprintable finalization error"
+
+
+def failed_outcome(capture: Capture, error: BaseException) -> dict[str, object]:
+    started = CELL_STARTS.get(capture.id)
+    return {
+        "type": "done",
+        "id": capture.id,
+        "status": "error",
+        "duration": round(time.monotonic() - started[1], 3) if started else 0.0,
+        "output": f"[the kernel could not finish cell {capture.id}: {fault_description(error)};"
+        f" output.read({capture.id!r}) reads what it printed]\n",
+        "value": "",
+        "truncated": False,
+        "images": [],
+        "failed": capture.id,
+    }
 
 
 def retain_cell_result(id: str, done: dict[str, object]) -> None:
