@@ -224,10 +224,14 @@ that keeps repeating hears it once per `steps` steps. It holds only the
 previous step and a count.
 
 These steps never count and end a run: a step with no python cell, a step
-whose cells called no binding or only ones that wait or read back earlier work
+whose cells called no binding (or `open`, or `syntax_error` on a parse failure)
+or only ones that wait or read back earlier work
 (`cells.info/read/trace/list`, `output.read/list`, `mail.open`,
 `agents.self.children/siblings`). A backgrounded cell adds no calls, since its
-trace arrives after the step. The watch belongs to one turn, so heartbeat
+trace arrives after the step. Degenerate python cell source (null bytes,
+repeated-line collapse, or newline-escape prefix corruption) is elided to a
+short marker in replayed assistant tool calls so it does not poison subsequent
+requests. The watch belongs to one turn, so heartbeat
 and wake turns, a step or two each, never add up.
 
 The daemon's own `repetition` section of `extensions.json` holds `steps`

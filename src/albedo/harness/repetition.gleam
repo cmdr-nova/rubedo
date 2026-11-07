@@ -93,7 +93,7 @@ fn signature(cells: List(Cell)) -> Option(Step) {
     list.flat_map(cells, fn(cell) { cell.calls })
     |> list.unique
     |> list.sort(string.compare)
-  case list.all(calls, list.contains(waiting, _)) {
+  case calls == [] || list.all(calls, list.contains(waiting, _)) {
     True -> None
     False -> {
       let code =

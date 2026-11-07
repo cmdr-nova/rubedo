@@ -14,6 +14,7 @@ import albedo/harness/extensions/python/place
 import albedo/harness/extensions/python/rpc as cells
 import albedo/harness/extensions/python/transfer
 import albedo/harness/host
+import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dict
 import gleam/dynamic/decode
@@ -404,7 +405,8 @@ fn outcome_json(
 
 /// How to fix the saved cell an error came from in place, written here from
 /// the journal rather than by the kernel, so code the cell imported cannot
-/// reword it. A cell under 10 lines is cheaper to resend, so it gets none.
+/// reword it. A cell under 10 lines, or an unstarted cell with degenerate
+/// source, gets none.
 fn repair_note(cell: journal.Cell) -> Option(String) {
   let lines = list.length(string.split(string.trim_end(cell.source), "\n"))
   let run = "await cells.run('" <> cell.id <> "', replacements=[(old, new)]"
@@ -418,9 +420,16 @@ fn repair_note(cell: journal.Cell) -> Option(String) {
         <> ", allow_partial=True), which reruns the lines before the failure too",
       )
     True, False ->
-      Some(
-        int.to_string(lines) <> " lines; fix it in place with " <> run <> ")",
-      )
+      case replay.degenerate_python_source(cell.source) {
+        True -> None
+        False ->
+          Some(
+            int.to_string(lines)
+            <> " lines; fix it in place with "
+            <> run
+            <> ")",
+          )
+      }
   }
 }
 

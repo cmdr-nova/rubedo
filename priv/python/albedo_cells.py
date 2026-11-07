@@ -815,9 +815,41 @@ def cell_traceback(error: BaseException) -> str:
     return CELL_FILE.sub("<cell>", "".join(report.format()))
 
 
-def _raise_tool(
-    source: str, filename: str, node: ast.AST, name: str, deleting: bool = False
-) -> None:
+_COUNTER_SUFFIX = re.compile(r"\b([A-Za-z_]+)[0-9A-F]\b")
+_CORRUPTED_PREFIX = re.compile(
+    r"^(?:n+|u32|u33|u4e|u00004e|(?:gpui)+)(?:[ ]{2,}\S|\}\s*$)"
+)
+
+
+def degenerate_reason(source: str) -> str | None:
+    """Why an unstarted cell's source looks like token-stream corruption, or None."""
+    if "\x00" in source:
+        return "null bytes in cell source"
+    lines = [
+        _COUNTER_SUFFIX.sub(r"\1", line.strip())
+        for line in source.splitlines()
+        if len(line.strip()) > 20 and not line.strip().startswith("#")
+    ]
+    run = 1
+    for prev, cur in zip(lines, lines[1:]):
+        run = run + 1 if prev == cur else 1
+        if run >= 4:
+            return "repeated-line generation loop"
+    for idx in range(len(lines) - 5):
+        if (
+            lines[idx] == lines[idx + 2] == lines[idx + 4]
+            and lines[idx + 1] == lines[idx + 3] == lines[idx + 5]
+        ):
+            return "repeated-line generation loop"
+    stray = sum(
+        1 for line in source.splitlines() if _CORRUPTED_PREFIX.match(line) is not None
+    )
+    if stray >= 2:
+        return "corrupted newline prefixes in multiline string"
+    return None
+
+
+def _raise_syntax(source: str, filename: str, node: ast.AST, message: str) -> None:
     lineno = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
     end_lineno = getattr(node, "end_lineno", lineno)
@@ -825,11 +857,103 @@ def _raise_tool(
     end_col = col if end_col_offset is None else end_col_offset + 1
     lines = source.splitlines(keepends=True)
     line = lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
-    message = _cannot_delete_tool(name) if deleting else _cannot_assign_tool(name)
     raise SyntaxError(message, (filename, lineno, col, line, end_lineno, end_col))
 
 
+def _raise_tool(
+    source: str, filename: str, node: ast.AST, name: str, deleting: bool = False
+) -> None:
+    message = _cannot_delete_tool(name) if deleting else _cannot_assign_tool(name)
+    _raise_syntax(source, filename, node, message)
+
+
+def _open_call(call: ast.Call) -> tuple[ast.AST | None, ast.AST | None]:
+    target: ast.AST | None = None
+    mode: ast.AST | None = None
+    if isinstance(call.func, ast.Name) and call.func.id == "open" and call.args:
+        target = call.args[0]
+        mode = call.args[1] if len(call.args) >= 2 else None
+    elif (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "open"
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "io"
+        and call.args
+    ):
+        target = call.args[0]
+        mode = call.args[1] if len(call.args) >= 2 else None
+    elif isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+        target = call.func.value
+        mode = call.args[0] if call.args else None
+    for kw in call.keywords:
+        if kw.arg == "mode":
+            mode = kw.value
+    return target, mode
+
+
+def _open_write_target(node: ast.AST) -> str | None:
+    if not isinstance(node, ast.Call):
+        return None
+    target, mode = _open_call(node)
+    if (
+        target is not None
+        and isinstance(mode, ast.Constant)
+        and isinstance(mode.value, str)
+        and "w" in mode.value
+    ):
+        return ast.dump(target)
+    return None
+
+
+def _open_read_target(node: ast.AST) -> str | None:
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Attribute) and node.func.attr in (
+        "read_text",
+        "read_bytes",
+    ):
+        return ast.dump(node.func.value)
+    target, mode = _open_call(node)
+    if target is not None and (
+        mode is None
+        or (
+            isinstance(mode, ast.Constant)
+            and isinstance(mode.value, str)
+            and "r" in mode.value
+            and "w" not in mode.value
+        )
+    ):
+        return ast.dump(target)
+    return None
+
+
+def _guard_truncate_before_read(source: str, tree: ast.Module, filename: str) -> None:
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("write", "writelines")
+        ):
+            target = _open_write_target(node.func.value)
+            if target is None:
+                continue
+            for arg in [*node.args, *(kw.value for kw in node.keywords)]:
+                if any(
+                    _open_read_target(sub) == target
+                    for sub in ast.walk(arg)
+                    if isinstance(sub, ast.Call)
+                ):
+                    _raise_syntax(
+                        source,
+                        filename,
+                        node,
+                        "open(path, 'w') truncates the file before evaluating .write(...) arguments; "
+                        "read the file into a variable first, or use files.edit(path, old, new)",
+                    )
+
+
 def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
+    _guard_truncate_before_read(source, tree, filename)
     protected = NAMESPACE.protected
     if not protected:
         return
@@ -1077,6 +1201,8 @@ async def evaluate(
         )
         if "tree" in locals() and line is not None:
             capture_definitions(source, tree, line)
+        if "prefix" not in locals():
+            setattr(error, "_albedo_unstarted", True)
         if not hasattr(error, "_albedo_cell_id"):
             setattr(error, "_albedo_cell_id", cell_id)
         raise
@@ -1787,7 +1913,7 @@ def called_bindings(source: str) -> list[str]:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
-        return []
+        return ["syntax_error"]
     names: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -1799,7 +1925,7 @@ def called_bindings(source: str) -> list[str]:
             target = target.value
         if (
             isinstance(target, ast.Name)
-            and target.id in INJECTED
+            and (target.id in INJECTED or target.id == "open")
             and not target.id.startswith("_")
         ):
             names.add(".".join([target.id, *reversed(parts)][:3]))
@@ -1902,6 +2028,16 @@ async def execute_cell(
             # until the result is built.
             _ = tail.enter_context(albedo_memory.headroom())
         capture.write(cell_traceback(error))
+        if getattr(error, "_albedo_unstarted", False):
+            reason = degenerate_reason(message["code"])
+            if reason is not None:
+                capture.write(
+                    f"\n[albedo: this cell failed to compile before any code ran, so no files or "
+                    f"variables were changed. The cell source contains corrupted output ({reason}). "
+                    "Do not repair this cell in place or patch string literals with regexes inside "
+                    "the cell; write a new, short cell (<40 lines) using files.write(path, content) "
+                    "or files.edit(path, old, new).]\n"
+                )
     finally:
         _ = drain()
         _ = swap_sink(None)

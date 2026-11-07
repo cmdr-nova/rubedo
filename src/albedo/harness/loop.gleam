@@ -470,7 +470,12 @@ fn converse(
       run(
         state,
         id,
-        unshift(inputs, [replay, results, added, steering]),
+        unshift(inputs, [
+          list.map(replay, projection.elide_degenerate),
+          results,
+          added,
+          steering,
+        ]),
         step + 1,
       )
     }

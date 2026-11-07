@@ -32,6 +32,14 @@ pub fn for_model_chronological(
   project(entries, provider, protocol, [], empty_chat())
 }
 
+/// `input` with any degenerate python cell source elided from its replay item.
+pub fn elide_degenerate(input: types.Input) -> types.Input {
+  case input {
+    types.Replay(item) -> types.Replay(replay.elide_degenerate_item(item))
+    other -> other
+  }
+}
+
 fn project(
   entries: List(transcript.Entry),
   provider: String,
@@ -57,14 +65,15 @@ fn project(
         project(rest, provider, protocol, projected, chat)
       }
       case entry.input {
-        types.Replay(item) ->
+        types.Replay(item) -> {
+          let item = replay.elide_degenerate_item(item)
           case
             unfinished(item),
             types.replay_protocol(item) == protocol
             && entry.provider == Some(provider)
           {
             True, _ -> ahead(unfinished_inputs(item))
-            False, True -> ahead([entry.input])
+            False, True -> ahead([types.Replay(item)])
             False, False ->
               case types.replay_protocol(item), protocol {
                 types.Responses, types.ChatCompletions ->
@@ -91,6 +100,7 @@ fn project(
                 }
               }
           }
+        }
         input -> ahead([input])
       }
     }

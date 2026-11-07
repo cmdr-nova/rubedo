@@ -114,3 +114,12 @@ pub fn message_decoder(
   )
   decode.success(Message(option.unwrap(text, ""), calls, option.values(details)))
 }
+
+/// Whether a python cell's source shows token-stream corruption: null bytes,
+/// repeated-line collapse, or newline-escape prefixes.
+@external(erlang, "albedo_openai_json", "degenerate_python_source")
+pub fn degenerate_python_source(code: String) -> Bool
+
+/// `item` with any degenerate python tool call source replaced by a short marker.
+@external(erlang, "albedo_openai_json", "elide_degenerate_item")
+pub fn elide_degenerate_item(item: types.ReplayItem) -> types.ReplayItem

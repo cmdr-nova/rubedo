@@ -80,10 +80,11 @@ before/after text in `cell_traces` for editor diff rendering and replay: a small
 can store roughly twice the file size, up to 256 KiB of snapshot text per trace,
 until session deletion. Ordinary sessions do not produce or store these snapshots.
 
-A cell the model ran also records `calls`, the injected bindings its code calls
-as dotted names (`files.find`, `run`, `agents.self.spawn`), sorted, at most 64,
-read from its syntax tree (`albedo_cells.called_bindings`) rather than from what
-ran. The loop compares them between steps ([sessions](sessions.md#repeating-steps)).
+A cell the model ran also records `calls`, the injected bindings (plus `open`)
+its code calls as dotted names (`files.find`, `run`, `agents.self.spawn`),
+sorted, at most 64, read from its syntax tree (`albedo_cells.called_bindings`)
+rather than from what ran, or `["syntax_error"]` when the source fails to parse.
+The loop compares them between steps ([sessions](sessions.md#repeating-steps)).
 
 ## images
 
@@ -376,7 +377,10 @@ and names the cell's file `<cell>`. Compiling a cell ignores `SyntaxWarning`,
 so a regex in a plain string (`"\d"`) adds nothing. A cell has a value only
 when it ends in an expression; the coroutine an awaiting cell runs as is not
 one. A failed cell of 10 or more lines gets a one-line repair note naming
-`cells.run`; a shorter one is cheaper to resend and gets none.
+`cells.run`; a shorter one, or an unstarted cell with degenerate source (null
+bytes, repeated-line collapse, or newline-escape prefix corruption), gets none.
+`_guard_tools` also refuses `open(path, "w").write(...open(path).read()...)` at
+compile time before the file is truncated.
 
 ## memory cap
 

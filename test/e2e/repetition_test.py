@@ -94,6 +94,20 @@ class RepetitionTest(unittest.TestCase):
         self.assertFalse(any(notes))
         self.assertEqual(shown, [])
 
+    def test_repeating_syntax_error_steps_still_trigger_the_note(self):
+        notes, shown = self.run_turn(
+            [
+                f"# attempt {step}\n"
+                "src = 'fn main() {}\n'\n"
+                "errs = [line[:150] for line ;None]\n"
+                for step in range(8)
+            ]
+        )
+        self.assertEqual(len(notes), 9)
+        self.assertEqual([bool(found) for found in notes], [False] * 8 + [True])
+        self.assertIn("syntax_error", notes[8][0])
+        self.assertTrue(shown, "the user sees no repetition note")
+
 
 if __name__ == "__main__":
     unittest.main()

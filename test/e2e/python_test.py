@@ -854,3 +854,50 @@ class PythonToolsTests(unittest.TestCase):
             "time.sleep(1.5) blocks the kernel; use run() for programs or `await asyncio.sleep(1.5)`.",
             slp["output"],
         )
+
+    def test_truncate_before_read_is_refused_and_degenerate_cells_elide_on_replay(self):
+        session = self.app.session()
+        target = self.app.workspace / "important.rs"
+        target.write_text("fn main() {}\n")
+        refused = self.call(
+            {
+                "code": (
+                    "p = 'important.rs'\n"
+                    "open(p, 'w').write(open(p).read() + '// appended')"
+                )
+            },
+            session,
+        )
+        self.assertEqual(refused["status"], "error")
+        self.assertIn("truncates the file before evaluating .write", refused["output"])
+        self.assertEqual(target.read_text(), "fn main() {}\n")
+
+        corrupted = (
+            "# write reader.rs in one pass\n"
+            "src = '''\n"
+            "n        if words.len() < MIN_WORDS { return None; }\n"
+            "n        let max_orp = words.iter().count();\n"
+            "n}\n"
+            "'''\n"
+            + (
+                "errs = [line[:150] for line in out.splitlines() if ': error' in line]\n"
+                * 5
+            )
+            + "broken = [line for line ;None]\n"
+        )
+        failed = self.call({"code": corrupted}, session)
+        self.assertEqual(failed["status"], "error")
+        self.assertNotIn("repair", failed)
+        self.assertIn(
+            "this cell failed to compile before any code ran", failed["output"]
+        )
+        # Both the in-turn follow-up request and the next turn's projection elide the garbage.
+        followup_msgs = json.dumps(self.provider.requests[-1]["request"]["messages"])
+        self.assertNotIn("MIN_WORDS", followup_msgs)
+        self.assertIn("# write reader.rs in one pass", followup_msgs)
+        self.assertIn("cell source elided", followup_msgs)
+
+        self.run_cell("print('next turn')", session)
+        projected_msgs = json.dumps(self.provider.requests[-1]["request"]["messages"])
+        self.assertNotIn("MIN_WORDS", projected_msgs)
+        self.assertIn("cell source elided", projected_msgs)
