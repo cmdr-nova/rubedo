@@ -314,6 +314,7 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 		"ALBEDO_DAEMON="+daemonExe,
 		"ALBEDO_NO_BROWSER=1",
 		"ALBEDO_SYSTEMCTL="+filepath.Join(scratch, "no-systemctl"),
+		"ALBEDO_LAUNCHCTL="+filepath.Join(scratch, "no-launchctl"),
 		// An OS-picked intake port leaves 8088 to the developer's daemon.
 		"ALBEDO_WEBHOOK_PORT=0",
 		"ALBEDO_IDLE_SECONDS=10",

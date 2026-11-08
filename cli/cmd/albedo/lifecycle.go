@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -71,6 +72,22 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 				return localdaemon.Rediscover(ctx, connector.options.HomeDir)
 			}))
 			return connector.chosen, err
+		}
+		if runtime.GOOS == "darwin" {
+			if startPolicyErr := view.LaunchdStartError(); startPolicyErr != nil {
+				return nil, startPolicyErr
+			}
+			if view.Class == localdaemon.UnloadedService || view.Class == localdaemon.ServiceRetrying || view.Class == localdaemon.ServiceTransition {
+				connection, startErr := connector.startService(ctx)
+				if _, changed := errors.AsType[*localdaemon.ServicePolicyChanged](startErr); changed {
+					continue
+				}
+				if startErr != nil {
+					return nil, startErr
+				}
+				connector.chosen, err = checkedConnection(connection, nil)
+				return connector.chosen, err
+			}
 		}
 		if view.Class == localdaemon.ServiceTransition {
 			select {

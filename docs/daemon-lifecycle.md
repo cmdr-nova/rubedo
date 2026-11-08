@@ -70,14 +70,54 @@ the CLI cannot establish which build the service would start.
 The CLI can attach to a compatible daemon beside an edited or unsupported unit,
 but refuses lifecycle changes. Fedora's unmodified global timeout-abort drop-in
 is supported; other drop-ins are refused. On a systemd host, an unreachable user
-manager also prevents launch and shutdown. Hosts without systemd, including
-macOS, retain standalone launch. Real-manager checks covered systemd 249 and 257.
+manager also prevents launch and shutdown. A host with no service file and no
+registration keeps standalone launch. Real-manager checks covered systemd 249 and 257.
 
 A failed or cancelled install can leave a running service or enablement links.
 Inspect its status before changing anything by hand. Before trying start or
 enable, the installer may restore its unchanged file if the original process
 is unchanged and no job appeared. After either attempt, it leaves configuration
 in place and reports what it could observe.
+
+On macOS, `install` creates one LaunchAgent per Albedo home. It requires
+an exec-only packaged or sealed launcher and a captured `PATH`. Albedo checks
+the loaded launchd configuration and refuses service changes when it cannot
+safely interpret the output. Compatible attachment still works, and a home
+with no service file or registration runs standalone. The agent
+starts at load and restarts after a failed exit. Rapid failures are throttled,
+with no start limit. Clients bootstrap an owned agent that is not loaded, or
+kickstart a loaded idle one. They never replace a loaded registration.
+
+`daemon --stop` sends the authenticated shutdown to that one daemon instance.
+It never asks launchd to end the service. The agent stays loaded and idle, and
+kernels survive for the next start. `--kernels` ends the kernels too, and it
+needs a running daemon to ask. A daemon that keeps failing at startup stays in
+a retry loop. Status reports it as retrying, and stop cannot end it because no
+daemon is ready to ask. Uninstall removes the registration instead. The agent
+lives in the GUI user domain. Without a GUI session, a home that has a service
+file refuses service changes. A home without one still runs standalone.
+
+Running `install` again on a loaded agent rewrites only its file. There is no
+reload step. The loaded registration keeps its old definition, a running
+daemon keeps running, and an idle agent stays stopped. When the file and the
+loaded definition differ, attach still works but start refuses. Run
+`uninstall`, then `install`, to reconcile a supported difference. An edited
+file, a different loaded path, or a definition outside the supported shape
+refuses every service change. Inspect those by hand instead. A disabled
+override blocks install and start, and Albedo never changes it. Status prints
+the `launchctl enable` command to run by hand. Uninstall still works while
+disabled and leaves the override in place.
+
+`uninstall` asks a managed daemon to stop first, so kernels normally survive.
+If that shutdown fails, the uninstall ends there and forces nothing down.
+Otherwise it removes the registration with one label-level `bootout` at this
+home's label. A replacement that arrives after the last check can be ended by
+that bootout, work in progress included. The checks keep every replacement
+they can see, but the last check and the removal are not atomic. A failed or
+cancelled change leaves the service file in place. Albedo does not roll it
+back by deleting state. Native verification used macOS 27.2 on arm64. Other
+releases use the same configuration checks without a version gate. Changes
+that launchd status output cannot show are outside that evidence.
 
 ## Authentication and defaults
 

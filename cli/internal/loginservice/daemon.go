@@ -34,8 +34,11 @@ type Definition struct {
 }
 
 type Observation struct {
+	// Launchd.Definition is the loaded registration; drift compares it with Definition.
+	Launchd    *LaunchdObservation
 	Properties map[string]string
 	Info       os.FileInfo
+	// Definition is parsed from the service file on disk.
 	Definition Definition
 	File       string
 	Problem    string
@@ -47,6 +50,9 @@ func (s DaemonUnit) Name() string { return s.name }
 func (s DaemonUnit) Path() string { return s.path }
 
 func (s DaemonUnit) Run(ctx context.Context, verb string) error {
+	if runtime.GOOS == "darwin" {
+		return errors.New("systemd operations are unavailable under launchd")
+	}
 	budget := 15 * time.Second
 	if verb == "stop" {
 		budget = 60 * time.Second
@@ -56,6 +62,9 @@ func (s DaemonUnit) Run(ctx context.Context, verb string) error {
 }
 
 func (s DaemonUnit) Reload(ctx context.Context) error {
+	if runtime.GOOS == "darwin" {
+		return errors.New("systemd operations are unavailable under launchd")
+	}
 	_, err := s.command(ctx, 15*time.Second, "daemon-reload")
 	return err
 }
@@ -77,6 +86,9 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 const properties = "LoadState,ActiveState,SubState,MainPID,InvocationID,Job,FragmentPath,DropInPaths,TriggeredBy,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Environment,EnvironmentFiles,KillMode,Restart,RestartUSec,RestartPreventExitStatus,RestartForceExitStatus,NeedDaemonReload,Type,ExitType,RemainAfterExit,KillSignal,SendSIGHUP,SendSIGKILL,FinalKillSignal,TimeoutStopUSec,TimeoutStopFailureMode,StartLimitIntervalUSec,StartLimitBurst,StandardOutput,StandardError,UnitFileState,Result,NRestarts,ExecMainStatus"
 
 func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
+	if runtime.GOOS == "darwin" {
+		return s.observeLaunchd(ctx)
+	}
 	observation := Observation{File: "absent", Properties: map[string]string{}}
 	if runtime.GOOS != "linux" {
 		return observation, nil
@@ -137,6 +149,9 @@ func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
 }
 
 func (s DaemonUnit) Render(definition Definition) ([]byte, error) {
+	if runtime.GOOS == "darwin" {
+		return s.renderLaunchd(definition)
+	}
 	if !filepath.IsAbs(definition.Executable) || strings.ContainsAny(definition.Executable, "\x00\n\r;{}") {
 		return nil, errors.New("service requires an absolute executable path without control characters or semicolons/braces")
 	}

@@ -1,0 +1,180 @@
+package localdaemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/loginservice"
+)
+
+func SameServiceDefinition(left, right loginservice.Definition) bool {
+	return left.Executable == right.Executable && maps.Equal(left.Environment, right.Environment)
+}
+
+func LaunchdDrift(observation loginservice.Observation) bool {
+	return observation.Launchd != nil && observation.Launchd.Loaded && !SameServiceDefinition(observation.Definition, observation.Launchd.Definition)
+}
+
+func classifyLaunchd(observation loginservice.Observation, found Discovery) ServiceClass {
+	job := observation.Launchd
+	if observation.File == "absent" && !job.Loaded && observation.Problem == "" {
+		return NoService
+	}
+	if observation.Problem != "" || observation.File != "owned" {
+		return UnsafeService
+	}
+	if found.Kind == Running {
+		if found.Server.Pid <= 0 || found.Server.Pid != found.Snapshot.Pid || found.Snapshot.InstanceID == "" || found.Snapshot.InstanceID != found.Server.InstanceID {
+			return UnsafeService
+		}
+		if !job.Loaded || job.PID != found.Server.Pid {
+			return StandaloneBeside
+		}
+		if job.State == "running" {
+			return ManagedService
+		}
+	}
+	if !job.Loaded {
+		return UnloadedService
+	}
+	if found.Kind == Stopping || job.State == "SIGTERMed" || job.State == "running" || job.State == "xpcproxy" {
+		return ServiceTransition
+	}
+	if job.State == "spawn scheduled" || job.Signal != nil || (job.ExitCode != nil && *job.ExitCode != 0) {
+		return ServiceRetrying
+	}
+	if job.State == "not running" {
+		return ServiceIdle
+	}
+	return UnsafeService
+}
+
+func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) (ServiceView, error) {
+	view.Class = ClassifyService(view.Observation, view.Discovery)
+	view.Problem = view.Observation.Problem
+	if view.Class != ManagedService {
+		return view, nil
+	}
+	record, recordErr := os.Open(filepath.Join(home, "daemon.json"))
+	if recordErr != nil {
+		view.Class = ServiceTransition
+		view.Problem = "daemon record changed while checking daemon identity"
+		return view, nil
+	}
+	data, recordErr := io.ReadAll(io.LimitReader(record, 64*1024+1))
+	_ = record.Close()
+	var snapshot daemon.ConnectionSnapshot
+	// daemon.json carries no instance ID; discovery authenticated it through /server.
+	found := view.Discovery.Snapshot
+	if recordErr != nil || len(data) > 64*1024 || json.Unmarshal(data, &snapshot) != nil || snapshot.Pid != found.Pid || snapshot.Token != found.Token || snapshot.Port != found.Port || (snapshot.InstanceID != "" && snapshot.InstanceID != found.InstanceID) {
+		view.Class = ServiceTransition
+		view.Problem = "daemon record changed while checking daemon identity"
+		return view, nil
+	}
+	after, err := view.Unit.Observe(ctx)
+	if err != nil {
+		view.Class = UnknownService
+		view.Problem = err.Error()
+		return view, nil
+	}
+	beforeJob, afterJob := view.Observation.Launchd, after.Launchd
+	if afterJob == nil || ClassifyService(after, view.Discovery) != ManagedService || beforeJob.Path != afterJob.Path || beforeJob.PID != afterJob.PID || beforeJob.Runs != afterJob.Runs || !SameServiceDefinition(beforeJob.Definition, afterJob.Definition) {
+		view.Class = ServiceTransition
+		view.Problem = "service changed while checking daemon identity"
+	}
+	return view, nil
+}
+
+// LaunchdStartError refuses a start the registration cannot safely make.
+// A transient identity mismatch is a transition, not a refusal.
+func (view ServiceView) LaunchdStartError() error {
+	if view.Class == UnsafeService || view.Class == UnknownService {
+		return view.MutationError()
+	}
+	if job := view.Observation.Launchd; job != nil && job.Disabled {
+		return fmt.Errorf("service is disabled; an operator can run launchctl enable %s", view.Unit.Target())
+	}
+	if LaunchdDrift(view.Observation) {
+		return fmt.Errorf("loaded service differs from its file; run albedo daemon uninstall, then albedo daemon install")
+	}
+	return nil
+}
+
+// AwaitLaunchd waits for a bracket-validated managed daemon. Failure is
+// reported only once launchd has made an attempt after initial, so a reply
+// that precedes the spawn is not mistaken for a stopped service; runs may
+// also reset, which leaves the wait to the log-progress bound.
+func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observation, submitted bool) (*daemon.Connection, error) {
+	progress := watchStartup(home)
+	baseline := initial.Launchd
+	if baseline != nil && !baseline.Loaded {
+		baseline = nil
+	}
+	var initialRuns uint64
+	if baseline != nil {
+		initialRuns = baseline.Runs
+	}
+	for {
+		view, err := ObserveService(ctx, home)
+		if err != nil {
+			return nil, err
+		}
+		if err = view.LaunchdStartError(); err != nil {
+			return nil, err
+		}
+		job := view.Observation.Launchd
+		if job == nil || !job.Loaded {
+			return nil, errors.New("service disappeared during startup; configuration left in place")
+		}
+		if initial.File == "owned" && !SameServiceDefinition(initial.Definition, job.Definition) {
+			return nil, errors.New("loaded service definition changed during startup; file retained")
+		}
+		if baseline != nil && (baseline.Path != job.Path || !SameServiceDefinition(baseline.Definition, job.Definition)) {
+			return nil, errors.New("service definition changed during startup")
+		}
+		baseline = job
+		if view.Class == ManagedService {
+			return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
+		}
+		attempted := job.Runs > initialRuns
+		failed := job.Signal != nil || (job.ExitCode != nil && *job.ExitCode != 0)
+		if view.Class == ServiceRetrying && attempted && failed {
+			reason := "startup failure"
+			if job.ExitCode != nil && *job.ExitCode == 75 {
+				reason = "home in use (exit 75)"
+			}
+			return nil, fmt.Errorf("%s%s; launchd may retry; check %s/daemon.log; albedo daemon uninstall removes the registration", reason, launchdHistory(job), home)
+		}
+		if view.Class == ServiceIdle && (attempted || !submitted) {
+			return nil, fmt.Errorf("service exited before becoming ready; inspect %s/daemon.log; configuration left in place", home)
+		}
+		if view.Class != ServiceTransition && view.Class != ServiceRetrying && view.Class != ServiceIdle {
+			return nil, view.MutationError()
+		}
+		if progress.stalled() {
+			return nil, fmt.Errorf("service startup made no log progress; last state=%s; inspect %s/daemon.log and use albedo daemon uninstall to remove the registration", job.State, home)
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func launchdHistory(job *loginservice.LaunchdObservation) string {
+	if job.Signal != nil {
+		return fmt.Sprintf(" (signal %d, runs=%d)", *job.Signal, job.Runs)
+	}
+	return fmt.Sprintf(" (exit %d, runs=%d)", *job.ExitCode, job.Runs)
+}

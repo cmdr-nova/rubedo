@@ -107,9 +107,10 @@ Discovery rejects a recorded pid that differs from the authenticated `/server` r
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.
 
-The CLI connector sequences Linux daemon service operations; `localdaemon`
+The CLI connector sequences Linux and Darwin daemon service operations; `localdaemon`
 classifies daemon and manager observations, and `loginservice` writes and queries
-units. Direct launch and upgrade recheck registration under `launcher.lock`.
+systemd units and launchd agents. On Darwin `loginservice` checks the loaded
+configuration without a macOS version gate. There is no daemon-reload step. Direct launch and upgrade recheck registration under `launcher.lock`.
 `daemon --serve` execs the selected launcher without that lock and removes
 `ALBEDO_PARENT_PID` and `ALBEDO_STANDBY*`. `LocalCommand` removes provider overrides.
 See [daemon services](../docs/daemon-lifecycle.md#daemon-service).

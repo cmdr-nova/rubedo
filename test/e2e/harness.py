@@ -280,6 +280,7 @@ class Daemon:
             ALBEDO_ROOT=str(ROOT),
             ALBEDO_NO_BROWSER="1",
             ALBEDO_SYSTEMCTL=str(self.root / "no-systemctl"),
+            ALBEDO_LAUNCHCTL=str(self.root / "no-launchctl"),
             ALBEDO_PARENT_PID=str(os.getpid()),
             ALBEDO_STANDBY_DIR=str(STANDBY_DIR),
             ERL_FLAGS=TEST_VM_FLAGS,

@@ -20,6 +20,74 @@ import (
 
 const readyServer = `{"instance_id":"instance-a","protocol":3,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
 
+func TestAttachDoesNotRedirectObservedShutdown(t *testing.T) {
+	for _, test := range []struct {
+		name, instance string
+		pid            int
+		changed        bool
+	}{
+		{name: "same daemon", instance: "instance-a", pid: 111},
+		{name: "legacy pid omitted", instance: "instance-a"},
+		{name: "replacement instance", instance: "instance-b", pid: 111, changed: true},
+		{name: "replacement pid", instance: "instance-a", pid: 222, changed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var resource map[string]any
+			if err := json.Unmarshal([]byte(readyServer), &resource); err != nil {
+				t.Fatal(err)
+			}
+			resource["instance_id"] = test.instance
+			if test.pid != 0 {
+				resource["pid"] = test.pid
+			}
+			var shutdowns atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case "/server":
+					_ = json.NewEncoder(w).Encode(resource)
+				case "/server/shutdown":
+					shutdowns.Add(1)
+					var body protocol.ShutdownRequest
+					if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					if body.InstanceID != "instance-a" || body.StopKernels == nil || !*body.StopKernels {
+						t.Errorf("shutdown changed target or intent: %+v", body)
+					}
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = fmt.Fprint(w, `{"instance_id":"instance-a","state":"draining"}`)
+				default:
+					t.Errorf("unexpected route %s", request.URL.Path)
+				}
+			}))
+			defer server.Close()
+			snapshot := ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token", Pid: 111, InstanceID: "instance-a"}
+			connection, err := Attach(t.Context(), snapshot, nil)
+			if test.changed {
+				failure, ok := errors.AsType[*ProtocolError](err)
+				if connection != nil || !ok || failure.Code != "target_changed" {
+					t.Fatalf("changed daemon attached: %v %v", connection, err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer connection.HTTPClient().CloseIdleConnections()
+				if err = StopDaemon(t.Context(), connection, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := int64(1)
+			if test.changed {
+				want = 0
+			}
+			if shutdowns.Load() != want {
+				t.Fatalf("shutdown requests = %d, want %d", shutdowns.Load(), want)
+			}
+		})
+	}
+}
+
 func TestAttachValidatesServerIdentityAndRequiredCapabilities(t *testing.T) {
 	for _, change := range []struct {
 		name, key     string

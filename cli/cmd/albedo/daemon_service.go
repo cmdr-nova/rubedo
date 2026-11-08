@@ -25,6 +25,9 @@ func (connector *connector) Status(ctx context.Context) (localdaemon.ServiceStat
 	if err != nil {
 		return localdaemon.ServiceStatus{}, err
 	}
+	if runtime.GOOS == "darwin" {
+		return launchdStatus(view), nil
+	}
 	mainPID, _ := strconv.Atoi(view.Observation.Properties["MainPID"])
 	pid := 0
 	if view.Discovery.Kind == localdaemon.Running || view.Discovery.Kind == localdaemon.Stopping {
@@ -34,6 +37,9 @@ func (connector *connector) Status(ctx context.Context) (localdaemon.ServiceStat
 }
 
 func (connector *connector) startService(ctx context.Context) (*daemon.Connection, error) {
+	if runtime.GOOS == "darwin" {
+		return connector.startLaunchd(ctx)
+	}
 	lock, err := localdaemon.LockLauncher(ctx, connector.options.HomeDir)
 	if err != nil {
 		return nil, err
@@ -94,6 +100,9 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 }
 
 func (connector *connector) stopObserved(ctx context.Context, view localdaemon.ServiceView, kernels bool) error {
+	if runtime.GOOS == "darwin" {
+		return connector.stopLaunchd(ctx, view, kernels)
+	}
 	if view.Class != localdaemon.NoService && view.Class != localdaemon.StandaloneBeside && view.Class != localdaemon.ManagedService && view.Class != localdaemon.ServiceIdle {
 		return view.MutationError()
 	}
@@ -153,6 +162,9 @@ func (connector *connector) awaitInactive(parent context.Context, view localdaem
 }
 
 func (connector *connector) Install(parent context.Context) (string, error) {
+	if runtime.GOOS == "darwin" {
+		return connector.installLaunchd(parent)
+	}
 	if runtime.GOOS != "linux" {
 		return "", errors.New("daemon service installation currently requires Linux systemd user services")
 	}
@@ -301,6 +313,9 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 }
 
 func (connector *connector) Uninstall(parent context.Context) (string, error) {
+	if runtime.GOOS == "darwin" {
+		return connector.uninstallLaunchd(parent)
+	}
 	if runtime.GOOS != "linux" {
 		return "", errors.New("daemon service installation currently requires Linux")
 	}

@@ -1,0 +1,4 @@
+disabled services = {
+	"fixture.enabled" => enabled
+	"fixture.disabled" => disabled
+}

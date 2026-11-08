@@ -1,0 +1,13 @@
+	event triggers = {
+		com.apple.launchd.PathState => {
+			keepalive = 1
+			service = @LABEL@
+			stream = com.apple.fsevents.matching
+			monitor = com.apple.UserEventAgent-Aqua
+			descriptor = {
+				"PathState" => {
+					"/tmp/fixture-trigger" => false
+				}
+			}
+		}
+	}

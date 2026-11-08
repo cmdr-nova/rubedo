@@ -27,11 +27,158 @@ role = (
     if service_name.startswith("systems.albedo.")
     else "proxy"
 )
+if command == "print-disabled":
+    role = "daemon"
+    import hashlib
+
+    service_name = (
+        "systems.albedo.daemon-" + hashlib.sha256(str(root).encode()).hexdigest()[:16]
+    )
 state = root / (role + "-service-stub.json")
 with (root / "service-stub.log").open("a") as log:
     log.write(json.dumps(args) + "\n")
 if (root / "service-stub-fail").exists():
     sys.exit("service manager unavailable")
+
+# Share the canonical native output with the parser tests.
+DARWIN_PRINT = (
+    Path(__file__).resolve().parents[2]
+    / "internal/loginservice/testdata/launchd/idle.txt"
+).read_text()
+prefix, _, environment = DARWIN_PRINT.partition("\tenvironment = {\n")
+_, _, suffix = environment.partition("\n\t}\n")
+DARWIN_PRINT = (
+    (prefix + "\tenvironment = {\n@ENV@\n\t}\n" + suffix)
+    .replace("state = not running", "state = @STATE@")
+    .replace("runs = 1", "runs = @RUNS@")
+    .replace("\tlast exit code = 0", "@EXIT@")
+)
+
+
+def darwin_daemon() -> None:
+    label = service_name.removesuffix(".plist")
+    loaded = root / "daemon-launchd-loaded.plist"
+    path = Path.home() / "Library/LaunchAgents" / (label + ".plist")
+    record = json.loads(state.read_text()) if state.exists() else {}
+    pid = int(record.get("pid", 0))
+    if pid:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            pid = 0
+    if command == "print-disabled":
+        disabled = (root / "launchd-disabled").exists()
+        print("disabled services = {")
+        if disabled:
+            print(f'\t"{label}" => disabled')
+        print("}")
+        return
+    if command == "print":
+        # print-hook.json acts on the Nth print, before or after its reply, so a
+        # test can change state at a chosen observation boundary.
+        count_file = root / "print-count"
+        count = int(count_file.read_text()) + 1 if count_file.exists() else 1
+        count_file.write_text(str(count))
+        hook_file = root / "print-hook.json"
+        hook = json.loads(hook_file.read_text()) if hook_file.exists() else {}
+        if hook.get("call") != count:
+            hook = {}
+        for name, content in hook.get("write", {}).items():
+            Path(name).write_text(content)
+        fault = root / "launchd-print.json"
+        if fault.exists():
+            reply = json.loads(fault.read_text())
+            print(reply.get("stdout", ""), end="")
+            print(reply.get("stderr", ""), end="", file=sys.stderr)
+            sys.exit(reply.get("status", 0))
+        if not loaded.exists():
+            print(
+                f'Could not find service "{label}" in domain for user gui: {os.getuid()}',
+                file=sys.stderr,
+            )
+            sys.exit(113)
+        data = plistlib.loads(loaded.read_bytes())
+        environment = data["EnvironmentVariables"] | {
+            "OSLogRateLimit": "64",
+            "XPC_SERVICE_NAME": label,
+        }
+        values = {
+            "@UID@": str(os.getuid()),
+            "@LABEL@": label,
+            "@PATH@": str(path),
+            "@LOG@": str(root / "daemon.log"),
+            "@PROGRAM@": data["ProgramArguments"][0],
+            "@ENV@": "\n".join(
+                f"\t\t{key} => {value}" for key, value in environment.items()
+            ),
+            "@STATE@": "running" if pid else "not running",
+            "@RUNS@": str(record.get("runs", 1)),
+            "@EXIT@": f"\tpid = {pid}" if pid else "\tlast exit code = 0",
+        }
+        # launchd-retry.json replaces the history of a job with no live process.
+        retry = root / "launchd-retry.json"
+        if retry.exists() and not pid:
+            history = json.loads(retry.read_text())
+            values["@STATE@"] = history["state"]
+            values["@RUNS@"] = str(history["runs"])
+            values["@EXIT@"] = "\t" + history["history"]
+        output = DARWIN_PRINT
+        for key, value in values.items():
+            output = output.replace(key, value)
+        print(output, end="")
+        sys.stdout.flush()
+        if hook.get("kill_after_reply") and pid:
+            os.kill(pid, signal.SIGKILL)
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.01)
+        return
+    if command == "bootout":
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+        loaded.unlink(missing_ok=True)
+    elif command in {"bootstrap", "kickstart"}:
+        if "-k" in args:
+            sys.exit("destructive kickstart forbidden")
+        if command == "bootstrap":
+            loaded.write_bytes(Path(args[2]).read_bytes())
+        if not pid:
+            data = plistlib.loads(loaded.read_bytes())
+            with (root / "daemon.log").open("ab") as log:
+                child = subprocess.Popen(
+                    data["ProgramArguments"],
+                    env=os.environ | data["EnvironmentVariables"],
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
+            state.write_text(
+                json.dumps({"pid": child.pid, "runs": int(record.get("runs", 0)) + 1})
+            )
+    else:
+        sys.exit(f"unexpected launchctl mutation: {args}")
+    (root / (command + "-submitted")).touch()
+    gate = root / (command + "-reply-gate")
+    if gate.exists():
+        with gate.open() as stream:
+            stream.read()
+    if (root / ("fail-after-" + command)).exists():
+        sys.exit("mutation submitted but reply failed")
+
+
+if role == "daemon" and command in {
+    "print",
+    "print-disabled",
+    "bootstrap",
+    "kickstart",
+    "bootout",
+}:
+    darwin_daemon()
+    sys.exit(0)
+
 if role == "daemon" or command == "daemon-reload":
     import hashlib
 

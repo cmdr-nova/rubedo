@@ -96,6 +96,13 @@ func Attach(ctx context.Context, snapshot ConnectionSnapshot, rediscover Redisco
 	if err == nil {
 		err = CheckCompatible(server)
 	}
+	if err == nil && snapshot.InstanceID != "" {
+		changedInstance := server.InstanceID != snapshot.InstanceID
+		changedPID := snapshot.Pid > 0 && server.Pid > 0 && server.Pid != snapshot.Pid
+		if changedInstance || changedPID {
+			err = &ProtocolError{Code: "target_changed", Operation: "attach daemon", Cause: errors.New("daemon identity changed since discovery")}
+		}
+	}
 	if err != nil {
 		conn.HTTPClient().CloseIdleConnections()
 		return nil, err

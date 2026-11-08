@@ -370,7 +370,7 @@ func newDaemon(deps Dependencies) *cobra.Command {
 }
 
 func newDaemonInstall(deps Dependencies) *cobra.Command {
-	return &cobra.Command{Use: "install", Short: "install or refresh the systemd user service", Long: "Install and start a daemon user service on Linux. Requires a packaged daemon selected by ALBEDO_DAEMON; checkout and AppImage launchers are unsupported. A refresh leaves the running daemon unchanged and a stopped service stopped.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return &cobra.Command{Use: "install", Short: "install or refresh the daemon user service", Long: "Install and start a systemd user service on Linux or a GUI LaunchAgent on macOS. Requires a packaged daemon selected by ALBEDO_DAEMON; checkout and AppImage launchers are unsupported. A refresh leaves the running daemon unchanged and a stopped service stopped.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if deps.Lifecycle == nil {
 			return errors.New("daemon service controls are unavailable")
 		}
@@ -384,7 +384,7 @@ func newDaemonInstall(deps Dependencies) *cobra.Command {
 }
 
 func newDaemonUninstall(deps Dependencies) *cobra.Command {
-	return &cobra.Command{Use: "uninstall", Short: "remove the user service, keeping kernels for reconnection", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return &cobra.Command{Use: "uninstall", Short: "remove the daemon user service", Long: "Remove the registered service. On macOS this authorizes one label-level bootout, which may interrupt a concurrent same-label replacement and its work. Detected foreign definitions are refused. Persistent disabled overrides are unchanged.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if deps.Lifecycle == nil {
 			return errors.New("daemon service controls are unavailable")
 		}
@@ -425,6 +425,9 @@ func newDaemonStatus(deps Dependencies) *cobra.Command {
 			}
 		case localdaemon.ManagedService:
 			description = "running under systemd"
+			if status.Manager == "launchd" {
+				description = "running under launchd"
+			}
 		case localdaemon.ServiceIdle:
 			description = "installed, stopped"
 			if status.State == "failed" {
@@ -432,18 +435,29 @@ func newDaemonStatus(deps Dependencies) *cobra.Command {
 			}
 		case localdaemon.StandaloneBeside:
 			description = "installed; daemon is running independently"
+		case localdaemon.ServiceRetrying:
+			description = "retrying; launchd may restart the daemon"
 		case localdaemon.ServiceTransition:
 			description = "starting or stopping"
 		case localdaemon.UnsafeService:
 			description = "configuration or daemon identity is unsupported"
 		case localdaemon.UnloadedService:
 			description = "installed, not loaded by systemd"
+			if status.Manager == "launchd" {
+				description = "installed, unloaded"
+			}
 		case localdaemon.UnknownService:
 			description = "systemd user manager is unavailable"
+			if status.Manager == "launchd" {
+				description = "launchd state is unsupported or unavailable"
+			}
 		}
 		fmt.Fprintln(&output, "service: "+description)
 		if status.Class != localdaemon.NoService && status.Unit != "" {
 			fmt.Fprintln(&output, "unit: "+status.Unit)
+		}
+		if status.Note != "" {
+			fmt.Fprintln(&output, status.Note)
 		}
 		if status.Problem != "" {
 			fmt.Fprintln(&output, status.Problem)

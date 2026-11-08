@@ -18,6 +18,7 @@ type ServiceClass string
 
 const (
 	NoService         ServiceClass = "standalone"
+	ServiceRetrying   ServiceClass = "retrying"
 	ServiceIdle       ServiceClass = "idle"
 	ManagedService    ServiceClass = "managed"
 	StandaloneBeside  ServiceClass = "standalone_beside_service"
@@ -36,6 +37,9 @@ type ServiceView struct {
 }
 
 func ClassifyService(observation loginservice.Observation, found Discovery) ServiceClass {
+	if observation.Launchd != nil {
+		return classifyLaunchd(observation, found)
+	}
 	p := observation.Properties
 	if observation.File == "absent" && (!observation.Available || p["LoadState"] == "not-found") {
 		return NoService
@@ -81,7 +85,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	var unit loginservice.DaemonUnit
 	var before loginservice.Observation
 	var managerErr error
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		var err error
 		unit, err = loginservice.ForDaemon(home)
 		if err != nil {
@@ -95,7 +99,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 		return ServiceView{Unit: unit, Observation: before, Discovery: found}, err
 	}
 	view := ServiceView{Unit: unit, Observation: before, Discovery: found}
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		view.Class = NoService
 		return view, nil
 	}
@@ -103,6 +107,9 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 		view.Class = UnknownService
 		view.Problem = managerErr.Error()
 		return view, nil
+	}
+	if runtime.GOOS == "darwin" {
+		return observeLaunchdIdentity(ctx, home, view)
 	}
 	view.Class = ClassifyService(before, found)
 	view.Problem = before.Problem
@@ -137,7 +144,7 @@ func (*ServicePolicyChanged) Error() string {
 }
 
 func checkDirectLaunch(ctx context.Context, home string) error {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return nil
 	}
 	unit, err := loginservice.ForDaemon(home)
@@ -197,6 +204,8 @@ type ServiceStatus struct {
 	Class   ServiceClass `json:"class"`
 	State   string       `json:"state"`
 	Problem string       `json:"problem,omitempty"`
+	Note    string       `json:"note,omitempty"`
+	Manager string       `json:"manager,omitempty"`
 	Pid     int          `json:"pid"`
 	MainPID int          `json:"main_pid"`
 }

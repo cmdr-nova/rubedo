@@ -1,0 +1,413 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/loginservice"
+)
+
+func launchdStatus(view localdaemon.ServiceView) localdaemon.ServiceStatus {
+	status := localdaemon.ServiceStatus{Unit: view.Unit.Name(), Class: view.Class, Problem: view.Problem, Manager: "launchd"}
+	if view.Discovery.Kind == localdaemon.Running || view.Discovery.Kind == localdaemon.Stopping {
+		status.Pid = view.Discovery.Snapshot.Pid
+	}
+	if job := view.Observation.Launchd; job != nil {
+		status.MainPID, status.State = job.PID, job.State
+		var notes []string
+		if job.DomainAbsent {
+			notes = append(notes, "GUI domain absent; service lifecycle unavailable")
+		}
+		if job.Disabled {
+			notes = append(notes, "disabled override; operator command: launchctl enable "+view.Unit.Target())
+		}
+		if localdaemon.LaunchdDrift(view.Observation) {
+			notes = append(notes, "loaded definition differs from file; reconcile with albedo daemon uninstall, then albedo daemon install")
+		}
+		if view.Class == localdaemon.ServiceRetrying {
+			notes = append(notes, fmt.Sprintf("launchd may retry; runs=%d%s", job.Runs, launchdExit(job)))
+		}
+		status.Note = strings.Join(notes, "; ")
+	}
+	return status
+}
+
+func launchdExit(job *loginservice.LaunchdObservation) string {
+	if job.ExitCode != nil {
+		if *job.ExitCode == 75 {
+			return "; exit 75: home in use"
+		}
+		return fmt.Sprintf("; last exit=%d", *job.ExitCode)
+	}
+	if job.Signal != nil {
+		return fmt.Sprintf("; last signal=%d", *job.Signal)
+	}
+	return ""
+}
+
+func launchdPartial(unit loginservice.DaemonUnit, verb string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	after, err := unit.Observe(ctx)
+	state := "unknown"
+	if err == nil && after.Launchd != nil {
+		state = "unloaded"
+		if after.Launchd.Loaded {
+			state = after.Launchd.State
+		}
+	}
+	return fmt.Errorf("%s may have taken effect: %w; configuration left in place; service currently %s; inspect with albedo daemon status", verb, cause, state)
+}
+
+func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connection, error) {
+	lock, err := localdaemon.LockLauncher(ctx, connector.options.HomeDir)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return nil, err
+	}
+	if view.Class == localdaemon.ManagedService {
+		return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
+			return localdaemon.Rediscover(ctx, connector.options.HomeDir)
+		})
+	}
+	if err = view.LaunchdStartError(); err != nil {
+		return nil, err
+	}
+	switch view.Class {
+	case localdaemon.UnloadedService, localdaemon.ServiceIdle:
+		if localdaemon.HomeHeld(connector.options.HomeDir) {
+			return nil, errors.New("home is held; service start refused")
+		}
+		if !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
+			return nil, errors.New("service file changed before start; left in place")
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		verb := "kickstart"
+		if view.Class == localdaemon.UnloadedService {
+			verb = "bootstrap"
+			err = view.Unit.Bootstrap(ctx)
+		} else {
+			err = view.Unit.Kickstart(ctx)
+		}
+		if err != nil {
+			return nil, launchdPartial(view.Unit, verb, err)
+		}
+	case localdaemon.ServiceRetrying, localdaemon.ServiceTransition:
+	case localdaemon.NoService, localdaemon.StandaloneBeside:
+		return nil, &localdaemon.ServicePolicyChanged{}
+	default:
+		return nil, view.MutationError()
+	}
+	submitted := view.Class == localdaemon.ServiceIdle || view.Class == localdaemon.UnloadedService
+	connection, readyErr := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, submitted)
+	if readyErr != nil && submitted {
+		return nil, launchdPartial(view.Unit, "service start", readyErr)
+	}
+	return connection, readyErr
+}
+
+func sameLaunchdContract(before, after loginservice.Observation) bool {
+	left, right := before.Launchd, after.Launchd
+	return right != nil && left != nil && left.Loaded == right.Loaded && left.Path == right.Path && localdaemon.SameServiceDefinition(left.Definition, right.Definition)
+}
+
+func (connector *connector) stopLaunchd(ctx context.Context, view localdaemon.ServiceView, kernels bool) error {
+	switch view.Class {
+	case localdaemon.NoService, localdaemon.StandaloneBeside, localdaemon.ManagedService, localdaemon.ServiceIdle, localdaemon.UnloadedService:
+	case localdaemon.ServiceRetrying:
+		return fmt.Errorf("no ready daemon stopped; launchd may retry%s; albedo daemon uninstall removes the registration", launchdExit(view.Observation.Launchd))
+	default:
+		return view.MutationError()
+	}
+	if view.Discovery.Kind != localdaemon.Running && view.Discovery.Kind != localdaemon.Stopping {
+		if kernels && view.Class != localdaemon.NoService {
+			return errors.New("no authenticated daemon available to end detached kernels")
+		}
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if view.Discovery.Kind == localdaemon.Running {
+		connection, err := daemon.Attach(ctx, view.Discovery.Snapshot, nil)
+		if err != nil {
+			return err
+		}
+		defer connection.HTTPClient().CloseIdleConnections()
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if err = daemon.StopDaemon(ctx, connection, kernels); err != nil {
+			return err
+		}
+	}
+	if err := daemon.WaitForExit(ctx, view.Discovery.Snapshot.Pid); err != nil {
+		return err
+	}
+	if view.Class == localdaemon.StandaloneBeside {
+		fmt.Fprintln(connector.term.Err, "independent daemon stopped; the registration may now claim the home")
+		return nil
+	}
+	if view.Class != localdaemon.ManagedService {
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		after, err := view.Unit.Observe(wait)
+		if err != nil {
+			return err
+		}
+		job := after.Launchd
+		if after.Problem != "" || after.File != "owned" || !sameLaunchdContract(view.Observation, after) || job.Runs != view.Observation.Launchd.Runs || (job.PID != 0 && job.PID != view.Observation.Launchd.PID) || job.Signal != nil {
+			return errors.New("target stopped; service changed during shutdown; no further mutation performed")
+		}
+		if job.State == "not running" && job.PID == 0 && job.ExitCode != nil && *job.ExitCode == 0 {
+			fmt.Fprintln(connector.term.Err, "target stopped; service observed idle")
+			return nil
+		}
+		if err = launchdPoll(wait); err != nil {
+			return fmt.Errorf("target stopped; service not observed idle: %w", err)
+		}
+	}
+}
+
+func launchdPoll(ctx context.Context) error {
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func unchangedLaunchdFile(view localdaemon.ServiceView) bool {
+	if view.Observation.Info != nil {
+		return view.Unit.Unchanged(view.Observation.Info, view.Observation.Data)
+	}
+	_, err := os.Lstat(view.Unit.Path())
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func launchdInstallAllowed(view localdaemon.ServiceView) error {
+	if view.Problem != "" || !view.Observation.Available || view.Observation.Launchd == nil {
+		return view.MutationError()
+	}
+	if view.Observation.Launchd.Disabled {
+		return fmt.Errorf("service is disabled; operator command: launchctl enable %s", view.Unit.Target())
+	}
+	switch view.Class {
+	case localdaemon.NoService, localdaemon.UnloadedService, localdaemon.ManagedService, localdaemon.ServiceIdle, localdaemon.ServiceRetrying, localdaemon.StandaloneBeside:
+	default:
+		return view.MutationError()
+	}
+	if !view.Observation.Launchd.Loaded && (view.Discovery.Kind == localdaemon.Running || view.Discovery.Kind == localdaemon.Stopping) {
+		return errors.New("stop the independent daemon before install")
+	}
+	return nil
+}
+
+func (connector *connector) installLaunchd(parent context.Context) (string, error) {
+	if err := localdaemon.ValidateServiceLauncher(connector.options); err != nil {
+		return "", err
+	}
+	if _, err := localdaemon.LocalCommand(parent, connector.options); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	defer cancel()
+	lock, err := localdaemon.LockLauncher(ctx, connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	for view.Class == localdaemon.ServiceTransition {
+		if err = launchdPoll(ctx); err != nil {
+			return "", err
+		}
+		view, err = localdaemon.ObserveService(ctx, connector.options.HomeDir)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err = launchdInstallAllowed(view); err != nil {
+		return "", err
+	}
+	definition, err := view.Unit.Capture()
+	if err != nil {
+		return "", err
+	}
+	data, err := view.Unit.Render(definition)
+	if err != nil {
+		return "", err
+	}
+	current, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	if err = launchdInstallAllowed(current); err != nil {
+		return "", err
+	}
+	if !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) {
+		return "", errors.New("service changed before publication")
+	}
+	if !current.Observation.Launchd.Loaded && localdaemon.HomeHeld(connector.options.HomeDir) {
+		return "", errors.New("home is held; nothing published")
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	if !bytes.Equal(data, view.Observation.Data) {
+		if _, err = view.Unit.Publish(data); err != nil {
+			return "", launchdPartial(view.Unit, "publication", err)
+		}
+	}
+	after, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return "", launchdPartial(view.Unit, "publication", err)
+	}
+	if after.Observation.File != "owned" || !bytes.Equal(after.Observation.Data, data) {
+		return "", errors.New("file changed after publication; left in place")
+	}
+	if view.Observation.Launchd.Loaded {
+		if !sameLaunchdContract(view.Observation, after.Observation) {
+			return "", errors.New("registration changed after publication; file retained")
+		}
+		message := "service definition refreshed; registration state unchanged"
+		if view.Class == localdaemon.ServiceRetrying {
+			message += "; launchd retry remains active" + launchdExit(view.Observation.Launchd)
+		}
+		if localdaemon.LaunchdDrift(after.Observation) {
+			message += "; loaded definition differs; use albedo daemon uninstall, then albedo daemon install"
+		}
+		return message, nil
+	}
+	if err = launchdInstallAllowed(after); err != nil {
+		return "", fmt.Errorf("published file retained without bootstrap: %w", err)
+	}
+	if after.Observation.Launchd.Loaded || localdaemon.HomeHeld(connector.options.HomeDir) {
+		return "", errors.New("registration or home holder appeared; published file retained")
+	}
+	if !after.Unit.Unchanged(after.Observation.Info, after.Observation.Data) {
+		return "", errors.New("file changed before bootstrap; left in place")
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	if err = after.Unit.Bootstrap(ctx); err != nil {
+		return "", launchdPartial(after.Unit, "bootstrap", err)
+	}
+	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, after.Observation, true)
+	if err != nil {
+		return "", launchdPartial(after.Unit, "bootstrap", err)
+	}
+	connection.HTTPClient().CloseIdleConnections()
+	return "installed " + after.Unit.Name() + "; starts at login or through albedo", nil
+}
+
+func (connector *connector) uninstallLaunchd(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	defer cancel()
+	lock, err := localdaemon.LockLauncher(ctx, connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	// Removal authority comes from the file and manager contract, independently of discovery health.
+	unit, err := loginservice.ForDaemon(connector.options.HomeDir)
+	if err != nil {
+		return "", err
+	}
+	original, err := unit.Observe(ctx)
+	if err != nil {
+		return "", err
+	}
+	safe := func(observation loginservice.Observation) bool {
+		return observation.Problem == "" && observation.File == "owned" && observation.Available && observation.Launchd != nil
+	}
+	if original.File == "absent" && original.Problem == "" && original.Launchd != nil && !original.Launchd.Loaded {
+		return "no daemon service is installed", nil
+	}
+	if !safe(original) {
+		return "", errors.New("service contract unavailable or unsupported; registration and file retained")
+	}
+	view, discoverErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if discoverErr == nil && view.Class == localdaemon.ManagedService {
+		if err = connector.stopLaunchd(ctx, view, false); err != nil {
+			return "", err
+		}
+	}
+	before, err := unit.Observe(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !safe(before) || !unit.Unchanged(original.Info, original.Data) || (before.Launchd.Loaded && !sameLaunchdContract(original, before)) {
+		return "", errors.New("service changed before uninstall; file retained")
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	if before.Launchd.Loaded {
+		deadline := time.Now().Add(50 * time.Second)
+		if err = unit.Bootout(ctx); err != nil {
+			return "", launchdPartial(unit, "bootout", err)
+		}
+		wait, stop := context.WithDeadline(ctx, deadline)
+		defer stop()
+		for {
+			after, observeErr := unit.Observe(wait)
+			if observeErr != nil {
+				return "", launchdPartial(unit, "bootout", observeErr)
+			}
+			if !safe(after) || !unit.Unchanged(original.Info, original.Data) {
+				return "", errors.New("service or file changed after bootout; file retained")
+			}
+			if !after.Launchd.Loaded {
+				break
+			}
+			if err = launchdPoll(wait); err != nil {
+				return "", launchdPartial(unit, "bootout", err)
+			}
+		}
+	}
+	final, err := unit.Observe(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !safe(final) || final.Launchd.Loaded || !unit.Unchanged(original.Info, original.Data) {
+		return "", errors.New("service reappeared or file changed; file retained")
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	if err = os.Remove(unit.Path()); err != nil {
+		return "", err
+	}
+	after, observeErr := unit.Observe(ctx)
+	if observeErr != nil {
+		return "file removed; final registration state unknown", nil
+	}
+	if after.Launchd != nil && after.Launchd.Loaded {
+		return "file removed; registration has reappeared; no further mutation performed", nil
+	}
+	return "removed daemon registration and unchanged service file; next albedo starts standalone", nil
+}
