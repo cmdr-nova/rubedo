@@ -1,0 +1,128 @@
+# Evaluate the public module on both platforms without building the full package.
+{
+  inputs,
+  self,
+  system,
+}: let
+  pkgs = import inputs.nixpkgs {inherit system;};
+  inherit (pkgs) lib;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
+  homeDirectory = "/tmp/albedo-home-manager-check";
+  specialHomeDirectory = "/tmp/albedo home % $ \"";
+  serviceName =
+    if isLinux
+    then "albedo"
+    else "systems.albedo.daemon";
+  customPath = "/custom/bin:/usr/bin";
+  samplePackage = (pkgs.writeShellScriptBin "albedo" "exit 0").overrideAttrs (_: {
+    name = "custom-daemon";
+    meta = {};
+  });
+  evaluate = settings:
+    inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [
+        self.homeModules.default
+        {
+          home = {
+            username = "albedo-check";
+            inherit homeDirectory;
+            stateVersion = "25.11";
+          };
+        }
+        {config = settings;}
+      ];
+    };
+  cases = {
+    disabled = evaluate {};
+    client = evaluate {programs.albedo.enable = true;};
+    service = evaluate {
+      services.albedo.enable = true;
+      services.albedo.package = samplePackage;
+    };
+    both = evaluate {
+      home.homeDirectory = lib.mkForce specialHomeDirectory;
+      programs.albedo.enable = true;
+      programs.albedo.package = samplePackage;
+      services.albedo.enable = true;
+    };
+  };
+  pathOverride = evaluate (lib.mkMerge [
+    {services.albedo.enable = true;}
+    (lib.mkIf isLinux {systemd.user.sessionVariables.PATH = customPath;})
+    (lib.mkIf (!isLinux) {
+      launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH = lib.mkForce customPath;
+    })
+  ]);
+  withNix =
+    (evaluate {
+      services.albedo.enable = true;
+      nix.package = pkgs.nix;
+    }).config;
+  expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix];
+  configuredNixAvailable =
+    if isLinux
+    then lib.elem "\"PATH=${expectedNixPath}\"" withNix.systemd.user.services.${serviceName}.Service.Environment
+    else withNix.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == expectedNixPath;
+  checkConfiguration = evaluated: let
+    configuration = evaluated.config;
+    clientEnabled = configuration.programs.albedo.enable;
+    serviceEnabled = configuration.services.albedo.enable;
+    serviceDeclared =
+      if isLinux
+      then configuration.systemd.user.services != {}
+      else configuration.launchd.agents.albedo-daemon.enable or false;
+    activationOrder = map (entry: entry.name) (inputs.home-manager.lib.hm.dag.topoSort configuration.home.activation).result;
+    position = name:
+      lib.lists.findFirstIndex (entry: entry == name)
+      (throw "Missing activation entry ${name}")
+      activationOrder;
+    runsBefore = earlier: later: position earlier < position later;
+    nativeActivation =
+      if isLinux
+      then "reloadSystemd"
+      else "setupLaunchAgents";
+    activationOrdered =
+      !serviceEnabled
+      || (
+        runsBefore "checkAlbedoHome" "writeBoundary"
+        && runsBefore "writeBoundary" "albedoHome"
+        && runsBefore "albedoHome" nativeActivation
+      );
+  in
+    assert lib.assertMsg (lib.all (entry: entry.assertion) configuration.assertions) "Albedo module assertions failed";
+    assert lib.assertMsg (lib.elem configuration.programs.albedo.package configuration.home.packages == clientEnabled) "Client enable does not match package installation";
+    assert lib.assertMsg (serviceDeclared == serviceEnabled) "Service enable does not match its declaration";
+    assert lib.assertMsg (clientEnabled || !serviceEnabled || !(lib.elem configuration.services.albedo.package configuration.home.packages)) "Service-only enable installed a client";
+    assert lib.assertMsg activationOrdered "Albedo activation order changed";
+      evaluated.activationPackage.drvPath;
+  rejectsHome = home: let
+    evaluated = evaluate {
+      home.homeDirectory = lib.mkForce home;
+      services.albedo.enable = true;
+    };
+    result = builtins.tryEval (builtins.deepSeq evaluated.activationPackage.drvPath true);
+  in
+    !result.success;
+  invalidHomes =
+    [
+      "/tmp/invalid\nhome"
+      "/tmp/invalid${builtins.fromJSON ''"\u0080"''}home"
+    ]
+    ++ lib.optional (!isLinux) "/tmp/invalid{home}";
+  pathOverrideWorks =
+    if isLinux
+    then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment
+    else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
+in
+  assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
+  assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
+  assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH";
+  assert cases.service.config.programs.albedo.package == self.packages.${system}.albedo;
+  assert !(cases.service.config.services.albedo.package.meta ? mainProgram);
+  assert cases.disabled.config.services.albedo.package == cases.disabled.config.programs.albedo.package;
+  assert cases.both.config.services.albedo.package == cases.both.config.programs.albedo.package;
+    builtins.deepSeq (map checkConfiguration (builtins.attrValues cases)) {
+      inherit cases homeDirectory specialHomeDirectory serviceName;
+      passed = true;
+    }

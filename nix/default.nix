@@ -3,6 +3,7 @@
     ./devShells.nix
     ./packages
     ./treefmt.nix
+    ./home-manager.nix
   ];
 
   # The daemon needs OTP 29: its HTTP streams flush zstd frames per event.
