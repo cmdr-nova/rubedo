@@ -34,6 +34,13 @@ one. An absent or stale daemon needs no shutdown. Discovery failures are reporte
 Its Python kernels keep running for the next daemon to attach to; `--kernels`
 ends them as well, after each session saves its variables.
 
+SIGTERM to the PID in `daemon.json` runs the same shutdown as
+`albedo daemon --stop`: it interrupts turns and cells, stops shell commands,
+and keeps Python kernels for reconnection. Repeated SIGTERMs do not restart
+shutdown. The drain has 5 s; a fallback stops the VM within about 15 s if needed.
+Early in startup, SIGTERM can bypass the drain or be lost. Service managers
+that also kill the kernel processes prevent reconnection.
+
 A protocol 2 daemon has no `/server` resource. When that route returns 404 and
 `daemon.json` reports a different protocol, discovery reports incompatibility.
 It preserves the record and does not authorize attachment, shutdown, or launch.

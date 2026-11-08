@@ -136,6 +136,48 @@ class KernelDetachTests(unittest.TestCase):
         self.assertNotEqual(pid, kernel)
 
     @exclusive
+    def test_sigterm_stops_shell_commands_and_preserves_the_kernel(self):
+        """SIGTERM closes the session's shell command and keeps its kernel."""
+        first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
+        # Kernel run jobs intentionally survive detach. A human shell command
+        # belongs to the session and must stop when the drain closes it.
+        marker = self.app.workspace / "sigterm-shell-pid"
+        command_id = harness.operation_id()
+        with self.app.api(
+            f"/sessions/{self.session}/shell-commands/{command_id}",
+            {"command": "echo $$ > sigterm-shell-pid; exec sleep 120"},
+            method="PUT",
+        ) as response:
+            json.load(response)
+        harness.wait_until(
+            lambda: marker.exists() and marker.read_text().strip(),
+            10,
+            "the shell command did not start",
+        )
+        shell_pid = int(marker.read_text())
+        self.addCleanup(kill, shell_pid)
+        self.assertTrue(alive(shell_pid))
+        log = self.app.home / "daemon.log"
+        offset = log.stat().st_size
+        pid = self.app.connection["pid"]
+        os.kill(pid, signal.SIGTERM)
+        # The first signal may already have ended the VM.
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+        # The backstop forces a halt after 15 s, with room for scheduling.
+        if not self.app.daemon._gone(timeout=20):
+            self.fail("the daemon outlived SIGTERM")
+        tail = log.read_text(errors="replace")[offset:]
+        drains = [line for line in tail.splitlines() if line.startswith("shutdown: ")]
+        self.assertEqual(len(drains), 1, tail)
+        self.assertNotIn("SIGTERM received - shutting down", tail)
+        self.assertFalse(alive(shell_pid), "the session shell outlived the drain")
+        # The daemon is gone already, so restarting only boots the next one.
+        self.app.restart()
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        self.assertEqual(after["value"], f"(42, {first['value']})")
+
+    @exclusive
     def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(self):
         """The copy carries this daemon's kernel records (socket, token,
         process group); its daemon forgets them instead of attaching."""

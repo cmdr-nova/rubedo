@@ -109,6 +109,20 @@ pub fn start(
     |> supervisor.start
     |> result.map_error(string.inspect),
   )
+  case
+    install_sigterm_drain(
+      fn() {
+        process.send(
+          process.named_subject(name),
+          Shutdown(False, ordinary_drain_ms),
+        )
+      },
+      ordinary_drain_ms,
+    )
+  {
+    Ok(Nil) -> Nil
+    Error(reason) -> io.println_error("sigterm: " <> reason)
+  }
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
   // A move the last daemon left half way goes on from its recorded state.
@@ -176,6 +190,14 @@ pub fn start(
 }
 
 const listener_wait = 5000
+
+const ordinary_drain_ms = 5000
+
+@external(erlang, "albedo_sigterm", "install")
+fn install_sigterm_drain(
+  request: fn() -> Nil,
+  drain_ms: Int,
+) -> Result(Nil, String)
 
 const bind_attempts = 32
 
@@ -1289,7 +1311,11 @@ fn protocol_shutdown(
     use supplied <- result.try(
       http_api.body(req, ["instance_id", "timeout_ms", "stop_kernels"], {
         use instance <- decode.field("instance_id", decode.string)
-        use timeout <- decode.optional_field("timeout_ms", 5000, decode.int)
+        use timeout <- decode.optional_field(
+          "timeout_ms",
+          ordinary_drain_ms,
+          decode.int,
+        )
         use kernels <- decode.optional_field("stop_kernels", False, decode.bool)
         decode.success(#(instance, timeout, kernels))
       }),

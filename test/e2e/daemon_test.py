@@ -11,6 +11,7 @@ from pathlib import Path
 import resource
 import shutil
 import shlex
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -283,6 +284,40 @@ class DaemonTest(unittest.TestCase):
             tail = log.read_text(errors="replace")[before:]
             for marker in ("Noproc", "reached_max_restart_intensity", "callee exited"):
                 self.assertNotIn(marker, tail)
+
+    # exclusive: enables daemon inspection, kills the registry and stops the daemon
+    @exclusive
+    def test_sigterm_after_a_registry_restart_still_drains(self):
+        # The signal handler outlives the registry it was installed beside, so
+        # it has to reach the registry by name: one that kept the first pid
+        # would find it dead and skip the drain.
+        with Albedo(
+            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
+        ) as app:
+            pid = app.connection["pid"]
+            restarted = Inspection(app).evaluate(
+                '[Name] = [N || N <- Call(erlang, registered, []), lists:prefix("albedo_registry$", atom_to_list(N))], '
+                "Old = Call(erlang, whereis, [Name]), "
+                "true = Call(erlang, exit, [Old, kill]), "
+                "Wait = fun W(0) -> error(registry_not_restarted); "
+                "W(Tries) -> case Call(erlang, whereis, [Name]) of "
+                "New when is_pid(New), New =/= Old -> New; "
+                "_ -> timer:sleep(20), W(Tries - 1) end end, "
+                'io:format("~w", [Wait(500)])'
+            )
+            self.assertTrue(restarted.startswith("<"), restarted)
+            log = app.home / "daemon.log"
+            offset = log.stat().st_size
+            os.kill(pid, signal.SIGTERM)
+            # The backstop forces a halt after 15 s, with room for scheduling.
+            if not app.daemon._gone(timeout=20):
+                self.fail("the daemon outlived SIGTERM")
+            tail = log.read_text(errors="replace")[offset:]
+            drains = [
+                line for line in tail.splitlines() if line.startswith("shutdown: ")
+            ]
+            self.assertEqual(len(drains), 1, tail)
+            self.assertNotIn("SIGTERM received - shutting down", tail)
 
     # exclusive: writes an unreadable transcript row and restarts the daemon
     @exclusive

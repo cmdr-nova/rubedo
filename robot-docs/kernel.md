@@ -844,6 +844,13 @@ Kernels stay resident while their session uses them. A resting session releases 
   one that fails, is named in `daemon.log` and the vm halts without it, as in
   a crash, so kernels not yet ended keep running for the next daemon. a drain
   that finishes logs each step's time on one `shutdown:` line.
+- SIGTERM to the pid in `daemon.json` requests the ordinary 5 s drain once
+  the registry starts. it interrupts turns and cells, stops shell commands,
+  and keeps kernels. repeated signals do not reset the drain. if the daemon
+  remains alive after 10 s, `albedo_sigterm` calls `init:stop`; after another
+  5 s it forces `halt(0)`. before handler installation, OTP's default applies;
+  very early signals can be lost. killing kernel processes through a process
+  group or cgroup prevents reconnection.
 - daemon start: first `link.disown` forgets, without touching them, the
   records another daemon wrote: a row naming another home, or an older row
   without one whose local run directory is outside this home (an older
