@@ -48,7 +48,7 @@
 
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from 'svelte';
-  import { busy } from '../live.svelte';
+  import { busy, clock } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { popped } from '../board.svelte';
   import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
@@ -224,6 +224,30 @@
   }
   const last = $derived(transcript.groups.findLast((group) => group.kind !== 'user' || group.state === 'seen'));
   const activity = $derived(session?.activity?.lines.findLast((line) => line.text.trim())?.text.trim() ?? '');
+  const compaction = $derived(session?.status?.phase === 'compacting' ? session.status.compaction ?? null : null);
+  const compactionElapsed = $derived.by(() => {
+    clock.tick;
+    const started = compaction ? Date.parse(compaction.started_at) : NaN;
+    return Number.isFinite(started) ? formatElapsed(Math.max(0, Date.now() - started)) : '';
+  });
+  const compactionLabel = $derived.by(() => {
+    if (!compaction) return '';
+    const stages = {
+      preparing: 'preparing history',
+      summarizing: 'summarizing chunks',
+      merging: 'combining summaries',
+      notes: 'rewriting notes',
+    };
+    const hasBatchCount = compaction.total !== null && (compaction.stage === 'summarizing' || compaction.total > 1);
+    let count = '';
+    if (hasBatchCount) count = ` ${compaction.completed}/${compaction.total} completed`;
+    else if (compaction.stage === 'summarizing' && compaction.completed > 0) count = ` ${compaction.completed} completed`;
+    const strategy = compaction.strategy ? ` · ${compaction.strategy}` : '';
+    return `compacting${strategy} · ${stages[compaction.stage]}${count}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
+  });
+  $effect(() => {
+    if (compaction) return clock.use();
+  });
 
   let scroller = $state<HTMLElement>();
   let thread = $state<HTMLElement>();
@@ -776,8 +800,8 @@
         {/if}
       {/each}
 
-      {#if (running || answering) && !(prefs.collapseTraces && last?.kind === 'work')}
-        <p class="live" class:settling={!running}><LiveFace session={view} label />{#if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
+      {#if (running || answering) && (compaction || !(prefs.collapseTraces && last?.kind === 'work'))}
+        <p class="live" class:settling={!running} class:compacting={!!compactionLabel}><LiveFace session={view} label={!compactionLabel} />{#if compactionLabel}<span class="activity">{compactionLabel}</span>{:else if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
       {/if}
     </div>
   </div>
@@ -1464,6 +1488,15 @@
   }
   .live.settling {
     visibility: hidden;
+  }
+  .live.compacting {
+    flex-wrap: wrap;
+  }
+  .live.compacting .activity {
+    flex: 1 1 100%;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .activity {
     min-width: 0;
