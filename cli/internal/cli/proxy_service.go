@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"albedo/cli/internal/loginservice"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, options webui.Options, quiet, rotate, stop, save, installed bool) error {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	if stop {
-		if err := service.stop(ctx); err != nil {
+		if err := service.Stop(ctx); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "stopped albedo proxy. it will return at the next login; forget it with: albedo proxy --save")
@@ -52,7 +53,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 			return fmt.Errorf("cannot save the allowed networks: %w", err)
 		}
 		if installed {
-			if err := service.remove(ctx); err != nil {
+			if err := service.Remove(ctx); err != nil {
 				return err
 			}
 		} else if alive {
@@ -74,10 +75,10 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		if quiet {
 			args = append(args, "--quiet")
 		}
-		if err = service.install(ctx, args...); err != nil {
+		if err = service.Install(ctx, args...); err != nil {
 			return err
 		}
-	} else if err = service.start(ctx); err != nil {
+	} else if err = service.Start(ctx); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, webGrace)
@@ -96,7 +97,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		}
 	}
 	fmt.Fprintln(out, "albedo proxy is running through its login service.")
-	fmt.Fprint(out, serviceLingerNote(ctx))
+	fmt.Fprint(out, loginservice.LingerNote(ctx))
 	fmt.Fprint(out, "stop it with: albedo proxy --stop\n\n")
 	manifest.Providers, manifest.Unavailable = prepared.Providers, prepared.Unavailable
 	printProxySummary(out, key, manifest)

@@ -24,3 +24,5 @@ func endpointGone(error) bool { return false }
 func handOver(*exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) { return nil, nil, false }
 
 func startStandby(LocalOptions) {}
+
+func HomeHeld(string) bool { return true }

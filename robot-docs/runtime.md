@@ -107,6 +107,13 @@ Discovery rejects a recorded pid that differs from the authenticated `/server` r
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.
 
+The CLI connector sequences Linux daemon service operations; `localdaemon`
+classifies daemon and manager observations, and `loginservice` writes and queries
+units. Direct launch and upgrade recheck registration under `launcher.lock`.
+`daemon --serve` execs the selected launcher without that lock and removes
+`ALBEDO_PARENT_PID` and `ALBEDO_STANDBY*`. `LocalCommand` removes provider overrides.
+See [daemon services](../docs/daemon-lifecycle.md#daemon-service).
+
 ## standby
 
 A sealed build boots from a standby when one is waiting: a VM the CLI started

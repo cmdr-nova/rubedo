@@ -47,6 +47,38 @@ It preserves the record and does not authorize attachment, shutdown, or launch.
 Stop that daemon with its matching client, then launch the protocol 3 client.
 The current client does not call older API routes.
 
+## Daemon service
+
+On Linux, the first `albedo daemon install` creates, starts and enables a systemd user
+service. Running it again refreshes the definition without restarting the daemon
+or starting a stopped service. Installation requires a packaged daemon selected
+by `ALBEDO_DAEMON`; checkout and AppImage launchers are unsupported. Stop a running
+standalone daemon before first installation.
+
+Clients start an installed service through systemd. `albedo daemon --stop` uses
+the existing HTTP shutdown and leaves the service stopped until a client or the
+user manager starts it. Add `--kernels` to try saving variables before ending the kernels.
+`albedo daemon uninstall` removes the service and keeps kernels for reconnection.
+Use `albedo daemon status` to inspect it, or `status --json` for structured output.
+
+The unit uses `KillMode=process` so daemon stops leave kernels alive, and
+`Restart=on-failure` so crashes restart. Exit 75 means storage is held elsewhere
+and does not restart. Kernels end when the user manager exits or the host reboots.
+A managed build mismatch prints a notice instead of offering a restart, because
+the CLI cannot establish which build the service would start.
+
+The CLI can attach to a compatible daemon beside an edited or unsupported unit,
+but refuses lifecycle changes. Fedora's unmodified global timeout-abort drop-in
+is supported; other drop-ins are refused. On a systemd host, an unreachable user
+manager also prevents launch and shutdown. Hosts without systemd, including
+macOS, retain standalone launch. Real-manager checks covered systemd 249 and 257.
+
+A failed or cancelled install can leave a running service or enablement links.
+Inspect its status before changing anything by hand. Before trying start or
+enable, the installer may restore its unchanged file if the original process
+is unchanged and no job appeared. After either attempt, it leaves configuration
+in place and reports what it could observe.
+
 ## Authentication and defaults
 
 Bearer authentication remains the same. The daemon owns its home directory and

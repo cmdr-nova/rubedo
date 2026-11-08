@@ -88,6 +88,7 @@ An extension bundles plugins: context (system instructions), tool (model tools +
 ### `cli/` — the terminal (Go)
 
 - **`cli/cmd/albedo`** — production wiring, project-root discovery, and final error reporting
+- **`cli/internal/loginservice`** — native user-service definitions, publication and manager calls
 - **`cli/internal/cli`** — Cobra constructors, strict argument validation, and command rendering
 - **`cli/internal/app`** — typed session, prompt, model, and daemon workflows with lazy connections
 - **`cli/internal/acp`**. The Agent Client Protocol adapter behind `albedo acp` owns stdio JSON-RPC, prompt and session state, and history replay. See `robot-docs/acp.md`.

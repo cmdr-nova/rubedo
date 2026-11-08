@@ -389,6 +389,9 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 		return nil, &LocalError{Kind: LauncherLockFailure, HomeDir: home, Cause: err}
 	}
 	defer lock.Close() // Closing releases the advisory lock; its inode persists.
+	if err := checkDirectLaunch(lockCtx, home); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(parent, startupDelay(startupTimeout))
 	defer cancel()
 	discovery, discoveryErr := Discover(ctx, home)

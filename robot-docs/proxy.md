@@ -29,7 +29,7 @@ Each request logs its model, HTTP status and duration to `$ALBEDO_HOME/proxy.log
 
 If the daemon stops, the forwarder stays up and answers 503 with a message explaining how to start it again. A failed connection or daemon 401 refreshes the saved daemon endpoint, so a subsequent request reaches the replacement. A chat POST is never replayed automatically: retry it explicitly. Stopping the forwarder does not stop the daemon, and stopping it does not require a running daemon.
 
-Ownership: `cli/internal/app/proxy.go` reads the extension choice and model catalog; `cli/internal/proxyserver` owns keys, authentication and forwarding; `cli/internal/cli/proxy*.go` owns command rendering and lifecycle. `cli/internal/cli/login_service.go` owns the shared login-service definitions and manager calls; `proxy_service.go` owns the proxy workflow. `ALBEDO_LAUNCHCTL` and `ALBEDO_SYSTEMCTL` can override the manager executables for OS-boundary tests. The listener reuses `webui.Access`, network parsing, tailnet discovery and HTTPS claims, and the CLI's shared detached-process helpers.
+Ownership: `cli/internal/app/proxy.go` reads the extension choice and model catalog; `cli/internal/proxyserver` owns keys, authentication and forwarding; `cli/internal/cli/proxy*.go` owns command rendering and lifecycle. `cli/internal/loginservice` owns the shared login-service definitions and manager calls; `proxy_service.go` owns the proxy workflow. `ALBEDO_LAUNCHCTL` and `ALBEDO_SYSTEMCTL` can override the manager executables for OS-boundary tests. The listener reuses `webui.Access`, network parsing, tailnet discovery and HTTPS claims, and the CLI's shared detached-process helpers.
 
 ## endpoint
 

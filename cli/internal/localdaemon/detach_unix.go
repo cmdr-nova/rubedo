@@ -53,6 +53,22 @@ func ownsHome(home string, pid int) bool {
 	return lock.Type != syscall.F_UNLCK && (lock.Pid == 0 || int(lock.Pid) == pid)
 }
 
+func HomeHeld(home string) bool {
+	file, err := os.Open(filepath.Join(home, "daemon.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	defer file.Close()
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset, Len: 512}
+	if syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) != nil {
+		return true
+	}
+	return lock.Type != syscall.F_UNLCK
+}
+
 func tryLauncherLock(file *os.File) (bool, error) {
 	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

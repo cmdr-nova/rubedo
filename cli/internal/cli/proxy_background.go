@@ -65,7 +65,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return serviceErr
 	}
 	if serviceErr == nil {
-		installed, err := service.installed()
+		installed, err := service.Installed()
 		if err != nil {
 			return err
 		}

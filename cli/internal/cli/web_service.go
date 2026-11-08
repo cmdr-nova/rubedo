@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"albedo/cli/internal/loginservice"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 func managedWeb(cmd *cobra.Command, deps Dependencies, service loginService, options webui.Options, save, stop, rotate, noOpen, installed bool) error {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	if stop {
-		if err := service.stop(ctx); err != nil {
+		if err := service.Stop(ctx); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "stopped albedo web. it will return at the next login; forget it with: albedo web --save")
@@ -48,7 +49,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginService, opt
 			return fmt.Errorf("cannot save the allowed networks: %w", err)
 		}
 		if installed {
-			if err = service.remove(ctx); err != nil {
+			if err = service.Remove(ctx); err != nil {
 				return err
 			}
 		} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); readErr == nil && webui.ManifestAlive(manifest) {
@@ -62,7 +63,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginService, opt
 		}
 	}
 	if rotate {
-		if err = service.stop(ctx); err != nil {
+		if err = service.Stop(ctx); err != nil {
 			return err
 		}
 		if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
@@ -70,10 +71,10 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginService, opt
 		}
 	}
 	if save {
-		if err = service.install(ctx, "--no-open", "--port", strconv.Itoa(options.Port)); err != nil {
+		if err = service.Install(ctx, "--no-open", "--port", strconv.Itoa(options.Port)); err != nil {
 			return err
 		}
-	} else if err = service.start(ctx); err != nil {
+	} else if err = service.Start(ctx); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, webGrace)
@@ -97,6 +98,6 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginService, opt
 		return err
 	}
 	fmt.Fprintln(out, "albedo web is running through its login service.")
-	fmt.Fprint(out, serviceLingerNote(ctx))
+	fmt.Fprint(out, loginservice.LingerNote(ctx))
 	return printWebLinks(cmd, deps, string(key), manifest, noOpen)
 }
