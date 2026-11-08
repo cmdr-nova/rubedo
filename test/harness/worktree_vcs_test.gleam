@@ -129,21 +129,34 @@ pub fn git_worktrees_are_siblings_with_a_canonical_root_test() -> Nil {
   lifecycle(git.provider(), git_repo("git-lifecycle"), "feat-one")
 }
 
+fn with_jj(f: fn() -> Nil) -> Nil {
+  case worktree.exec("jj", ["--version"], ".", 5000) {
+    Ok(_) -> f()
+    Error(_) -> Nil
+  }
+}
+
 pub fn jj_workspaces_are_siblings_with_a_canonical_root_test() -> Nil {
-  lifecycle(jj.provider(), jj_repo("jj-lifecycle"), "feat-one")
+  with_jj(fn() { lifecycle(jj.provider(), jj_repo("jj-lifecycle"), "feat-one") })
 }
 
 pub fn a_colocated_repo_is_seen_by_both_providers_test() -> Nil {
-  let repo = scratch("colocated")
-  populate(repo)
-  run("git", ["init", "-q", "-b", "main"], repo)
-  run("jj", ["git", "init", "--colocate", "--no-pager", "--color=never"], repo)
-  let nested = worktree.join_path(repo, "sub")
-  let assert Some(from_jj) = jj.provider().detect(nested)
-  let assert Some(from_git) = git.provider().detect(nested)
-  assert from_jj.root == from_git.root
-  assert from_jj.subdir == "sub"
-  assert from_git.subdir == "sub"
+  with_jj(fn() {
+    let repo = scratch("colocated")
+    populate(repo)
+    run("git", ["init", "-q", "-b", "main"], repo)
+    run(
+      "jj",
+      ["git", "init", "--colocate", "--no-pager", "--color=never"],
+      repo,
+    )
+    let nested = worktree.join_path(repo, "sub")
+    let assert Some(from_jj) = jj.provider().detect(nested)
+    let assert Some(from_git) = git.provider().detect(nested)
+    assert from_jj.root == from_git.root
+    assert from_jj.subdir == "sub"
+    assert from_git.subdir == "sub"
+  })
 }
 
 pub fn a_plain_directory_is_not_a_repository_test() -> Nil {

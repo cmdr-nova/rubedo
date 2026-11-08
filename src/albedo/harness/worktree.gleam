@@ -75,8 +75,8 @@ const schema =
   "CREATE TABLE IF NOT EXISTS worktrees (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    path TEXT NOT NULL UNIQUE,
-    workspace TEXT NOT NULL UNIQUE,
+    path TEXT NOT NULL,
+    workspace TEXT NOT NULL,
     repo TEXT NOT NULL,
     origin TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -85,10 +85,7 @@ const schema =
     session TEXT,
     created_by TEXT,
     created_at INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS worktrees_repo ON worktrees(repo);
-  CREATE INDEX IF NOT EXISTS worktrees_origin ON worktrees(origin);
-  CREATE INDEX IF NOT EXISTS worktrees_session ON worktrees(session);"
+  ) WITHOUT ROWID;"
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
   store.exec(db, schema)

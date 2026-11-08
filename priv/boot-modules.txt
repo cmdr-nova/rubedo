@@ -75,6 +75,7 @@ albedo@harness@extensions@skills@service
 albedo@harness@extensions@vertex@extension
 albedo@harness@extensions@work@extension
 albedo@harness@extensions@work@service
+albedo@harness@extensions@worktrees@extension
 albedo@harness@hook
 albedo@harness@instruction_files
 albedo@harness@location

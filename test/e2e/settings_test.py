@@ -328,7 +328,7 @@ class SettingsTest(unittest.TestCase):
     def test_session_configuration_is_one_conditional_candidate(self):
         self.write_skill("compound-config", "COMPOUND_CONFIG_SKILL")
         self.assertIn("COMPOUND_CONFIG_SKILL", self.turn())
-        discovery = self.discovery()
+        discovery = self.discovery(kind="skills")
         skill = next(
             row
             for row in discovery["candidates"]
