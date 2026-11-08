@@ -197,6 +197,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 	for _, health := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stalled_health_%t", health), func(t *testing.T) {
 			home := t.TempDir()
+			t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 			var operation func(context.Context) error
 			if health {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))

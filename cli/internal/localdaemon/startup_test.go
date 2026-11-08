@@ -129,6 +129,7 @@ func startupHelper(t *testing.T, mode string) string {
 		t.Skip("executable wrapper requires Unix")
 	}
 	home := t.TempDir()
+	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

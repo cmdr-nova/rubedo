@@ -137,6 +137,7 @@ func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
 // A real daemon normally exits before cancellation can reach the stop wait.
 func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	owner := holdHomeLock(t, home)
 	executable := filepath.Join(t.TempDir(), "replacement")
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0700); err != nil {

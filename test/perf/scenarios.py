@@ -193,6 +193,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
     def prepare(app):
         executable = app.env.get("ALBEDO_DAEMON")
         cli = app.env.get("ALBEDO_TEST_CLI")
+        service_manager = app.env["ALBEDO_SYSTEMCTL"]
         app.env.clear()
         app.env.update(
             PATH=os.environ["PATH"],
@@ -202,6 +203,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             ALBEDO_HOME=str(app.home),
             ALBEDO_ROOT=str(ROOT),
             ALBEDO_NO_BROWSER="1",
+            ALBEDO_SYSTEMCTL=service_manager,
             ALBEDO_PARENT_PID=str(os.getpid()),
             ALBEDO_INSPECT="1",
             ALBEDO_STANDBY="0",
