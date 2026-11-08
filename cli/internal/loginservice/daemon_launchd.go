@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,7 +141,7 @@ func (s DaemonUnit) renderLaunchd(definition Definition) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// Exact re-rendering makes all edits, including duplicate keys, unowned.
+// Exact re-rendering keeps declaration support separate from file ownership.
 func (s DaemonUnit) parseLaunchdDefinition(data []byte) (Definition, error) {
 	definition, err := s.decodeLaunchdPlist(data)
 	if err != nil {
@@ -523,35 +522,28 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 }
 
 func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
-	observation := Observation{File: "absent", Properties: map[string]string{}, Launchd: &LaunchdObservation{}}
+	observation := Observation{File: AbsentFile, Properties: map[string]string{}, Launchd: &LaunchdObservation{}}
 	info, err := os.Lstat(s.path)
 	if err == nil {
 		observation.Info = info
-		observation.File = "foreign"
-		observation.Problem = "service file is not a regular file"
-		if info.Mode().IsRegular() {
-			observation.Problem = ""
-			if info.Size() > 64*1024 {
-				return observation, errors.New("plist exceeds 64 KiB")
-			}
-			file, e := os.Open(s.path)
-			if e != nil {
-				return observation, e
-			}
-			observation.Data, e = io.ReadAll(io.LimitReader(file, 64*1024+1))
-			_ = file.Close()
-			if e != nil {
-				return observation, e
-			}
-			if len(observation.Data) > 64*1024 {
-				return observation, errors.New("plist exceeds 64 KiB")
-			}
-			definition, e := s.parseLaunchdDefinition(observation.Data)
-			if e == nil {
-				observation.File = "owned"
+		observation.File = ForeignFile
+		snapshot, readErr := readDeclarationSnapshot(s.path)
+		if readErr != nil {
+			observation.Problem = readErr.Error()
+		} else {
+			data := snapshot.data
+			observation.Data = bytes.Clone(data)
+			definition, parseErr := s.parseLaunchdDefinition(data)
+			if info.Mode().IsRegular() && parseErr == nil {
+				observation.File = OwnedFile
 				observation.Definition = definition
+			} else if definition, parseErr = s.parseLaunchdDeclaration(data); parseErr == nil {
+				observation.File = DeclaredFile
+				observation.Definition = definition
+				observation.Snapshot = snapshot
+				observation.Info = snapshot.info
 			} else {
-				observation.Problem = e.Error()
+				observation.Problem = parseErr.Error()
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -559,13 +551,13 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 	}
 	output, diagnostic, err := launchdCommand(ctx, "print", s.Target())
 	if err != nil {
-		if (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == "absent" {
+		if (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
 			return observation, nil
 		}
 		absent, domainAbsent := launchdAbsent(err, output, diagnostic, s.name, os.Getuid())
 		if domainAbsent {
 			observation.Launchd.DomainAbsent = true
-			if observation.File != "absent" {
+			if observation.File != AbsentFile {
 				return observation, errors.New("GUI domain unavailable with service file present")
 			}
 			return observation, nil
@@ -582,6 +574,9 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 			return observation, e
 		}
 		observation.Launchd = loaded
+		if observation.File == DeclaredFile && !declarationExecutable(loaded.Definition.Executable) {
+			observation.Problem = "unsupported loaded declaration executable"
+		}
 	}
 	observation.Available = true
 	output, diagnostic, err = launchdCommand(ctx, "print-disabled", "gui/"+strconv.Itoa(os.Getuid()))

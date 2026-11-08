@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +17,9 @@ import (
 
 const daemonMarker = "# albedo daemon service v1\n"
 
-type DaemonUnit struct{ path, name, home string }
+type DaemonUnit struct {
+	path, name, home string
+}
 
 func ForDaemon(home string) (DaemonUnit, error) {
 	service, err := For("daemon", home)
@@ -56,11 +57,13 @@ type Observation struct {
 	Properties map[string]string
 	Info       os.FileInfo
 	// Definition is parsed from the service file on disk.
-	Definition Definition
-	File       ServiceFileKind
-	Problem    string
-	Data       []byte
-	Available  bool
+	Definition       Definition
+	LoadedDefinition Definition
+	Snapshot         *DeclarationSnapshot
+	File             ServiceFileKind
+	Problem          string
+	Data             []byte
+	Available        bool
 }
 
 func (s DaemonUnit) Name() string { return s.name }
@@ -100,34 +103,39 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 	return string(output), nil
 }
 
-const properties = "LoadState,ActiveState,SubState,MainPID,InvocationID,Job,FragmentPath,DropInPaths,TriggeredBy,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Environment,EnvironmentFiles,KillMode,Restart,RestartUSec,RestartPreventExitStatus,RestartForceExitStatus,NeedDaemonReload,Type,ExitType,RemainAfterExit,KillSignal,SendSIGHUP,SendSIGKILL,FinalKillSignal,TimeoutStopUSec,TimeoutStopFailureMode,StartLimitIntervalUSec,StartLimitBurst,StandardOutput,StandardError,UnitFileState,Result,NRestarts,ExecMainStatus"
+const properties = "LoadState,ActiveState,SubState,MainPID,InvocationID,Job,FragmentPath,DropInPaths,TriggeredBy,ExecStart,ExecCondition,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Environment,EnvironmentFiles,KillMode,Restart,RestartUSec,RestartPreventExitStatus,RestartForceExitStatus,NeedDaemonReload,Type,ExitType,RemainAfterExit,KillSignal,SendSIGHUP,SendSIGKILL,FinalKillSignal,TimeoutStopUSec,TimeoutStopFailureMode,StartLimitIntervalUSec,StartLimitBurst,StandardOutput,StandardError,UnitFileState,Result,NRestarts,ExecMainStatus"
 
 func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
 	if runtime.GOOS == "darwin" {
 		return s.observeLaunchd(ctx)
 	}
-	observation := Observation{File: "absent", Properties: map[string]string{}}
+	observation := Observation{File: AbsentFile, Properties: map[string]string{}}
 	if runtime.GOOS != "linux" {
 		return observation, nil
 	}
 	info, err := os.Lstat(s.path)
 	if err == nil {
 		observation.Info = info
-		observation.File = "foreign"
-		if info.Mode().IsRegular() {
-			if info.Size() > 64*1024 {
-				return observation, fmt.Errorf("unit file is too large: %s", s.path)
-			}
-			observation.Data, err = os.ReadFile(s.path)
-			if err != nil {
-				return observation, err
-			}
-			if bytes.HasPrefix(observation.Data, []byte(daemonMarker)) {
-				observation.File = "owned"
-				observation.Definition, err = s.parseDefinition(observation.Data)
-				if err != nil {
-					observation.Problem = err.Error()
+		observation.File = ForeignFile
+		snapshot, readErr := readDeclarationSnapshot(s.path)
+		if readErr != nil {
+			observation.Problem = readErr.Error()
+		} else {
+			data := snapshot.data
+			observation.Data = bytes.Clone(data)
+			if info.Mode().IsRegular() && bytes.HasPrefix(data, []byte(daemonMarker)) {
+				observation.File = OwnedFile
+				observation.Definition, err = s.parseDefinition(data)
+			} else if info.Mode()&os.ModeSymlink != 0 || len(snapshot.links) > 0 {
+				observation.Definition, err = s.parseDeclaration(data)
+				if err == nil {
+					observation.File = DeclaredFile
+					observation.Info = snapshot.info
+					observation.Snapshot = snapshot
 				}
+			}
+			if err != nil {
+				observation.Problem = err.Error()
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -137,10 +145,10 @@ func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
 	if name == "" {
 		name = "systemctl"
 	}
-	if _, err = exec.LookPath(name); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == "absent" {
+	if _, err = exec.LookPath(name); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
 		return observation, nil
 	}
-	if observation.File == "absent" && os.Getenv("ALBEDO_SYSTEMCTL") == "" {
+	if observation.File == AbsentFile && os.Getenv("ALBEDO_SYSTEMCTL") == "" {
 		if _, bootErr := os.Stat("/run/systemd/system"); errors.Is(bootErr, os.ErrNotExist) {
 			return observation, nil
 		}
@@ -159,8 +167,8 @@ func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
 	if observation.Properties["LoadState"] == "" {
 		return observation, errors.New("systemctl returned no unit load state")
 	}
-	if observation.File == "owned" && observation.Problem == "" && observation.Properties["LoadState"] == "loaded" {
-		observation.Problem = s.contract(observation)
+	if (observation.File == OwnedFile || observation.File == DeclaredFile) && observation.Problem == "" && observation.Properties["LoadState"] == "loaded" {
+		observation.LoadedDefinition, observation.Problem = s.loadedContract(observation)
 	}
 	return observation, nil
 }
@@ -246,11 +254,12 @@ func (s DaemonUnit) parseDefinition(data []byte) (Definition, error) {
 	return definition, nil
 }
 
-func (s DaemonUnit) contract(observation Observation) string {
+func (s DaemonUnit) loadedContract(observation Observation) (Definition, string) {
 	p := observation.Properties
 	expected := []struct{ key, value string }{
 		{"FragmentPath", s.path},
 		{"TriggeredBy", ""},
+		{"ExecCondition", ""},
 		{"ExecStartPre", ""},
 		{"ExecStartPost", ""},
 		{"ExecStop", ""},
@@ -274,62 +283,59 @@ func (s DaemonUnit) contract(observation Observation) string {
 	}
 	for _, property := range expected {
 		if p[property.key] != property.value {
-			return "unsupported loaded property " + property.key
+			return Definition{}, "unsupported loaded property " + property.key
 		}
 	}
 	if !allowedDaemonDropIns(p["DropInPaths"]) {
-		return "unsupported loaded property DropInPaths"
+		return Definition{}, "unsupported loaded property DropInPaths"
 	}
 	stopFailureMode := "terminate"
 	if p["DropInPaths"] != "" {
 		stopFailureMode = "abort"
 	}
 	if p["TimeoutStopFailureMode"] != stopFailureMode {
-		return "unsupported loaded property TimeoutStopFailureMode"
+		return Definition{}, "unsupported loaded property TimeoutStopFailureMode"
 	}
 	// Before systemd 250, services always followed the main process.
 	if p["ExitType"] != "" && p["ExitType"] != "main" {
-		return "unsupported loaded property ExitType"
+		return Definition{}, "unsupported loaded property ExitType"
 	}
 	if p["RestartPreventExitStatus"] != "75" {
-		return "unsupported loaded property RestartPreventExitStatus"
+		return Definition{}, "unsupported loaded property RestartPreventExitStatus"
 	}
-	loaded := observation.Definition
-	if p["NeedDaemonReload"] == "yes" {
-		command, ok := strings.CutPrefix(p["ExecStart"], "{ path=")
-		if !ok {
-			return "unsupported loaded property ExecStart"
-		}
-		loaded.Executable, _, ok = strings.Cut(command, " ; argv[]=")
-		if !ok {
-			return "unsupported loaded property ExecStart"
-		}
+	loaded := Definition{}
+	command, ok := strings.CutPrefix(p["ExecStart"], "{ path=")
+	if !ok {
+		return Definition{}, "unsupported loaded property ExecStart"
+	}
+	loaded.Executable, _, ok = strings.Cut(command, " ; argv[]=")
+	if !ok {
+		return Definition{}, "unsupported loaded property ExecStart"
 	}
 	prefix := "{ path=" + loaded.Executable + " ; argv[]=" + loaded.Executable + " daemon --serve ; "
 	if !strings.HasPrefix(p["ExecStart"], prefix) || strings.Count(p["ExecStart"], "{ path=") != 1 {
-		return "unsupported loaded property ExecStart"
+		return Definition{}, "unsupported loaded property ExecStart"
 	}
 	environment, err := splitWords(p["Environment"])
 	if err != nil {
-		return "unrecognized loaded Environment"
+		return Definition{}, "unrecognized loaded Environment"
 	}
 	actualEnvironment := make(map[string]string, len(environment))
 	for _, entry := range environment {
 		key, value, ok := strings.Cut(entry, "=")
 		if _, duplicate := actualEnvironment[key]; !ok || duplicate {
-			return "unsupported loaded Environment"
+			return Definition{}, "unsupported loaded Environment"
 		}
 		actualEnvironment[key] = value
 	}
-	if p["NeedDaemonReload"] == "yes" {
-		loaded.Environment = actualEnvironment
-		if _, err = s.Render(loaded); err != nil {
-			return "unsupported loaded Environment or executable"
-		}
-	} else if !maps.Equal(actualEnvironment, loaded.Environment) {
-		return "unsupported loaded Environment"
+	loaded.Environment = actualEnvironment
+	if _, err = s.Render(loaded); err != nil {
+		return Definition{}, "unsupported loaded Environment or executable"
 	}
-	return ""
+	if observation.File == DeclaredFile && !declarationExecutable(loaded.Executable) {
+		return Definition{}, "unsupported loaded declaration executable"
+	}
+	return loaded, ""
 }
 
 func allowedDaemonDropIns(value string) bool {

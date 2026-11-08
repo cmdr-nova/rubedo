@@ -1,0 +1,20 @@
+[Install]
+WantedBy=default.target
+
+[Service]
+Environment="ALBEDO_HOME=@HOME@"
+Environment="PATH=@PATH@"
+ExecStart=:"@EXECUTABLE@" daemon --serve
+KillMode=process
+Restart=on-failure
+RestartPreventExitStatus=75
+RestartSec=3
+StandardError=append:@HOME@/daemon.log
+StandardOutput=append:@HOME@/daemon.log
+TimeoutStopSec=45
+Type=exec
+
+[Unit]
+Description=albedo daemon
+StartLimitBurst=5
+StartLimitIntervalSec=60

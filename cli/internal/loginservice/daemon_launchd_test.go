@@ -267,7 +267,7 @@ func TestLaunchdFileOwnership(t *testing.T) {
 	if err = os.Symlink(target, unit.path); err != nil {
 		t.Fatal(err)
 	}
-	if observation, observeErr := unit.observeLaunchd(context.Background()); observeErr != nil || observation.File == "owned" || observation.Problem == "" {
+	if observation, observeErr := unit.observeLaunchd(context.Background()); observeErr != nil || observation.File == OwnedFile || observation.Problem == "" {
 		t.Fatalf("symlinked plist claimed: %+v %v", observation, observeErr)
 	}
 }
@@ -369,5 +369,48 @@ func TestLaunchdObservedShellDiagnostics(t *testing.T) {
 				t.Fatalf("accepted=%t: %v", test.accepted, err)
 			}
 		})
+	}
+}
+
+func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
+	data, err := os.ReadFile("testdata/home-manager/daemon.plist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := fixtureUnit
+	unit.path = filepath.Join(t.TempDir(), "agent.plist")
+	source := strings.NewReplacer("@HOME@", xmlText(unit.home), "@LABEL@", unit.name, "@PATH@", "/usr/bin:/bin", "@EXECUTABLE@", "/opt/albedo/bin/albedo").Replace(string(data))
+	definition, err := unit.parseLaunchdDeclaration([]byte(source))
+	if err != nil || definition.CommandShape != WaitForPathCommand || definition.Executable != "/opt/albedo/bin/albedo" {
+		t.Fatalf("actual HM rendering: %+v %v", definition, err)
+	}
+	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
+		t.Fatal("HM plist acquired file ownership")
+	}
+	if err = os.WriteFile(unit.path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Loading is the declaration owner's job; observation alone does not bootstrap.
+	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))
+	observation, err := unit.observeLaunchd(context.Background())
+	if err != nil || observation.File != DeclaredFile || observation.Snapshot == nil || !unit.DeclarationUnchanged(observation.Snapshot) {
+		t.Fatalf("external observation: %+v %v", observation, err)
+	}
+	replacement := unit.path + ".replacement"
+	if err = os.WriteFile(replacement, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(replacement, unit.path); err != nil {
+		t.Fatal(err)
+	}
+	if unit.DeclarationUnchanged(observation.Snapshot) {
+		t.Fatal("same-content external replacement escaped snapshot check")
+	}
+	loaded := strings.ReplaceAll(nativeCapture(t, "idle"), fixtureUnit.path, unit.path)
+	loaded = strings.ReplaceAll(loaded, "/opt/albedo/bin/albedo", "/opt/other-command")
+	fakeLaunchctl(t, 0, loaded, "")
+	observation, err = unit.observeLaunchd(context.Background())
+	if err != nil || observation.Problem != "unsupported loaded declaration executable" {
+		t.Fatalf("loaded external executable escaped declaration contract: %+v %v", observation, err)
 	}
 }
