@@ -41,16 +41,16 @@ func ClassifyService(observation loginservice.Observation, found Discovery) Serv
 		return classifyLaunchd(observation, found)
 	}
 	p := observation.Properties
-	if observation.File == "absent" && (!observation.Available || p["LoadState"] == "not-found") {
+	if observation.Problem == "" && observation.File == loginservice.AbsentFile && (!observation.Available || p["LoadState"] == "not-found") {
 		return NoService
 	}
-	if observation.File != "owned" || observation.Problem != "" || p["LoadState"] != "loaded" {
-		if observation.File == "owned" && observation.Problem == "" && p["LoadState"] == "not-found" {
+	if (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) || observation.Problem != "" || p["LoadState"] != "loaded" {
+		if observation.File == loginservice.OwnedFile && observation.Problem == "" && p["LoadState"] == "not-found" {
 			return UnloadedService
 		}
 		return UnsafeService
 	}
-	if p["NeedDaemonReload"] != "no" {
+	if p["NeedDaemonReload"] != "no" || (observation.LoadedDefinition.Executable != "" && !SameServiceDefinition(observation.Definition, observation.LoadedDefinition)) {
 		return UnsafeService
 	}
 	if found.Kind == Stopping || p["ActiveState"] == "activating" || p["ActiveState"] == "deactivating" || p["ActiveState"] == "reloading" || strings.HasPrefix(p["SubState"], "auto-restart") || p["Job"] != "" {
@@ -86,12 +86,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	var before loginservice.Observation
 	var managerErr error
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		var err error
-		unit, err = loginservice.ForDaemon(home)
-		if err != nil {
-			return ServiceView{}, err
-		}
-		before, managerErr = unit.Observe(ctx)
+		unit, before, managerErr = loginservice.FindDaemon(ctx, home)
 	}
 	found, err := Discover(ctx, home)
 	var compatibility *daemon.CompatibilityError
@@ -113,17 +108,28 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	}
 	view.Class = ClassifyService(before, found)
 	view.Problem = before.Problem
-	if before.Problem == "" && before.Properties["NeedDaemonReload"] == "yes" {
-		view.Problem = "unit needs daemon-reload; run albedo daemon install to reconcile its definition"
+	if before.Problem == "" && before.LoadedDefinition.Executable != "" && !SameServiceDefinition(before.Definition, before.LoadedDefinition) {
+		view.Problem = "loaded service definition differs from file; " + ServiceAdvice(before)
 	}
-	if view.Class == ManagedService {
+	if before.Problem == "" && before.Properties["NeedDaemonReload"] == "yes" {
+		view.Problem = "unit needs daemon-reload; " + ServiceAdvice(before)
+	}
+	if before.File == loginservice.DeclaredFile || view.Class == ManagedService {
 		after, err := unit.Observe(ctx)
 		if err != nil {
 			view.Class = UnknownService
 			view.Problem = err.Error()
-		} else if after.Properties["MainPID"] != before.Properties["MainPID"] || after.Properties["InvocationID"] != before.Properties["InvocationID"] || ClassifyService(after, found) != ManagedService {
+		} else if !RevalidateDeclaration(unit, before, after) {
+			view.Class = UnsafeService
+			view.Problem = "service declaration changed while checking daemon identity"
+		} else if view.Class == ManagedService && (after.Properties["MainPID"] != before.Properties["MainPID"] || after.Properties["InvocationID"] != before.Properties["InvocationID"] || ClassifyService(after, found) != ManagedService) {
 			view.Class = ServiceTransition
 			view.Problem = "service changed while checking daemon identity"
+		} else if before.File == loginservice.DeclaredFile {
+			// The manager may have started an idle declaration during discovery.
+			// Use its latest eligibility instead of submitting a redundant start.
+			view.Class = ClassifyService(after, found)
+			view.Observation = after
 		}
 	}
 	return view, nil
@@ -147,11 +153,7 @@ func checkDirectLaunch(ctx context.Context, home string) error {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return nil
 	}
-	unit, err := loginservice.ForDaemon(home)
-	if err != nil {
-		return err
-	}
-	observation, err := unit.Observe(ctx)
+	_, observation, err := loginservice.FindDaemon(ctx, home)
 	if err != nil || ClassifyService(observation, Discovery{}) != NoService {
 		return &ServicePolicyChanged{}
 	}
@@ -163,6 +165,14 @@ func LockLauncher(ctx context.Context, home string) (*os.File, error) {
 }
 
 func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot) (*daemon.Connection, error) {
+	return awaitManaged(ctx, home, dead, nil)
+}
+
+func AwaitManagedService(ctx context.Context, home string, initial ServiceView) (*daemon.Connection, error) {
+	return awaitManaged(ctx, home, initial.Discovery.Snapshot, &initial)
+}
+
+func awaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot, initial *ServiceView) (*daemon.Connection, error) {
 	progress := watchStartup(home)
 	for {
 		view, err := ObserveService(ctx, home)
@@ -172,6 +182,9 @@ func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapsh
 				return nil, err
 			}
 			view.Class = ServiceTransition
+		}
+		if initial != nil && !RevalidateDeclaration(initial.Unit, initial.Observation, view.Observation) {
+			return nil, errors.New("service declaration changed during startup; replacement left untouched")
 		}
 		if view.Class == ManagedService {
 			return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
@@ -208,4 +221,35 @@ type ServiceStatus struct {
 	Manager string       `json:"manager,omitempty"`
 	Pid     int          `json:"pid"`
 	MainPID int          `json:"main_pid"`
+}
+
+// RevalidateDeclaration compares an external operation's original source and loaded
+// contract with a later observation, then rereads the filesystem to catch replacements
+// during the manager reply. Nondeclared originals only reject becoming declared;
+// owned services retain their separate ownership checks.
+func RevalidateDeclaration(unit loginservice.DaemonUnit, before, after loginservice.Observation) bool {
+	if before.File != loginservice.DeclaredFile {
+		return after.File != loginservice.DeclaredFile
+	}
+	if before.Problem != "" || after.Problem != "" || after.File != loginservice.DeclaredFile || !before.Snapshot.Same(after.Snapshot) || !unit.DeclarationUnchanged(before.Snapshot) || !SameServiceDefinition(before.Definition, after.Definition) {
+		return false
+	}
+	if before.Launchd != nil {
+		return after.Launchd != nil && before.Launchd.Loaded == after.Launchd.Loaded && SameServiceDefinition(before.Launchd.Definition, after.Launchd.Definition)
+	}
+	return SameServiceDefinition(before.LoadedDefinition, after.LoadedDefinition)
+}
+
+func ServiceAdvice(observation loginservice.Observation) string {
+	if observation.File == loginservice.DeclaredFile {
+		return "reconcile or remove through the declaration owner, such as Home Manager"
+	}
+	return "reconcile with albedo daemon install, or remove with albedo daemon uninstall"
+}
+
+func ServiceOwnershipNote(observation loginservice.Observation) string {
+	if observation.File == loginservice.DeclaredFile {
+		return "externally managed by its declaration owner, such as Home Manager"
+	}
+	return ""
 }

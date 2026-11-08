@@ -23,10 +23,36 @@ func TestLaunchdHolderAndRetryPrecedence(t *testing.T) {
 		{name: "missing authenticated pid", state: "running", pid: 22, found: Discovery{Kind: Running, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}, want: UnsafeService},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			observation := loginservice.Observation{File: "owned", Available: true, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: test.state, PID: test.pid, ExitCode: test.exit}}
+			observation := loginservice.Observation{File: loginservice.OwnedFile, Available: true, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: test.state, PID: test.pid, ExitCode: test.exit}}
 			if got := ClassifyService(observation, test.found); got != test.want {
 				t.Fatalf("got %s, want %s", got, test.want)
 			}
 		})
+	}
+}
+
+func TestLaunchdDeclarationControlPreservesHolderAndStop(t *testing.T) {
+	found := Discovery{Kind: Running, Server: daemon.ServerInfo{Pid: 22, InstanceID: "current"}, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}
+	source := loginservice.Definition{Executable: "/opt/albedo/bin/albedo", Environment: map[string]string{"PATH": "/bin"}}
+	loaded := source
+	loaded.CommandShape = loginservice.WaitForPathCommand
+	observation := loginservice.Observation{File: loginservice.DeclaredFile, Definition: source, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: "running", PID: 22, Definition: loaded, Disabled: true}}
+	if got := ClassifyService(observation, found); got != ManagedService {
+		t.Fatalf("disabled drifted authenticated daemon: %s", got)
+	}
+	if !LaunchdDrift(observation) {
+		t.Fatal("wrapper change was not drift")
+	}
+	view := ServiceView{Class: ManagedService, Observation: observation}
+	if view.LaunchdStartError() == nil {
+		t.Fatal("disabled declaration allowed start")
+	}
+	observation.Launchd.PID = 33
+	if got := ClassifyService(observation, found); got != StandaloneBeside {
+		t.Fatalf("independent holder: %s", got)
+	}
+	observation.Launchd.Loaded = false
+	if got := ClassifyService(observation, found); got != UnsafeService {
+		t.Fatalf("unloaded declaration granted holder lifecycle: %s", got)
 	}
 }

@@ -26,10 +26,14 @@ func launchdStatus(view localdaemon.ServiceView) localdaemon.ServiceStatus {
 			notes = append(notes, "GUI domain absent; service lifecycle unavailable")
 		}
 		if job.Disabled {
-			notes = append(notes, "disabled override; operator command: launchctl enable "+view.Unit.Target())
+			notes = append(notes, "disabled override; to enable it, run launchctl enable "+view.Unit.Target())
 		}
 		if localdaemon.LaunchdDrift(view.Observation) {
-			notes = append(notes, "loaded definition differs from file; reconcile with albedo daemon uninstall, then albedo daemon install")
+			advice := "reconcile with albedo daemon uninstall, then albedo daemon install"
+			if view.Observation.File == loginservice.DeclaredFile {
+				advice = localdaemon.ServiceAdvice(view.Observation)
+			}
+			notes = append(notes, "loaded definition differs from file; "+advice)
 		}
 		if view.Class == localdaemon.ServiceRetrying {
 			notes = append(notes, fmt.Sprintf("launchd may retry; runs=%d%s", job.Runs, launchdExit(job)))
@@ -89,8 +93,29 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 		if localdaemon.HomeHeld(connector.options.HomeDir) {
 			return nil, errors.New("home is held; service start refused")
 		}
-		if !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
+		if !unchangedLaunchdFile(view) {
 			return nil, errors.New("service file changed before start; left in place")
+		}
+		current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+		if observeErr != nil {
+			return nil, observeErr
+		}
+		if !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, current.Observation) || !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) || !localdaemon.SameServiceDefinition(view.Observation.Definition, current.Observation.Definition) {
+			return nil, errors.New("service changed before start; configuration left in place")
+		}
+		if err = current.LaunchdStartError(); err != nil {
+			return nil, err
+		}
+		if current.Class == localdaemon.ManagedService {
+			return daemon.Attach(ctx, current.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
+				return localdaemon.Rediscover(ctx, connector.options.HomeDir)
+			})
+		}
+		if current.Class != view.Class {
+			return localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, false)
+		}
+		if localdaemon.HomeHeld(connector.options.HomeDir) {
+			return nil, errors.New("home is held; service start refused")
 		}
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -128,7 +153,8 @@ func (connector *connector) stopLaunchd(ctx context.Context, view localdaemon.Se
 	switch view.Class {
 	case localdaemon.NoService, localdaemon.StandaloneBeside, localdaemon.ManagedService, localdaemon.ServiceIdle, localdaemon.UnloadedService:
 	case localdaemon.ServiceRetrying:
-		return fmt.Errorf("no ready daemon stopped; launchd may retry%s; albedo daemon uninstall removes the registration", launchdExit(view.Observation.Launchd))
+		advice := localdaemon.ServiceAdvice(view.Observation)
+		return fmt.Errorf("no ready daemon stopped; launchd may retry%s; %s", launchdExit(view.Observation.Launchd), advice)
 	default:
 		return view.MutationError()
 	}
@@ -149,6 +175,15 @@ func (connector *connector) stopLaunchd(ctx context.Context, view localdaemon.Se
 		defer connection.HTTPClient().CloseIdleConnections()
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		if view.Observation.File == loginservice.DeclaredFile {
+			after, observeErr := view.Unit.Observe(ctx)
+			if observeErr != nil {
+				return observeErr
+			}
+			if !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, after) || !sameLaunchdContract(view.Observation, after) || after.Launchd.PID != view.Observation.Launchd.PID || after.Launchd.Runs != view.Observation.Launchd.Runs {
+				return errors.New("service declaration changed before shutdown; no mutation performed")
+			}
 		}
 		if err = daemon.StopDaemon(ctx, connection, kernels); err != nil {
 			return err
@@ -172,7 +207,7 @@ func (connector *connector) stopLaunchd(ctx context.Context, view localdaemon.Se
 			return err
 		}
 		job := after.Launchd
-		if after.Problem != "" || after.File != "owned" || !sameLaunchdContract(view.Observation, after) || job.Runs != view.Observation.Launchd.Runs || (job.PID != 0 && job.PID != view.Observation.Launchd.PID) || job.Signal != nil {
+		if after.Problem != "" || (after.File != loginservice.OwnedFile && after.File != loginservice.DeclaredFile) || !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, after) || !unchangedLaunchdFile(view) || !sameLaunchdContract(view.Observation, after) || job.Runs != view.Observation.Launchd.Runs || (job.PID != 0 && job.PID != view.Observation.Launchd.PID) || job.Signal != nil {
 			return errors.New("target stopped; service changed during shutdown; no further mutation performed")
 		}
 		if job.State == "not running" && job.PID == 0 && job.ExitCode != nil && *job.ExitCode == 0 {
@@ -197,6 +232,9 @@ func launchdPoll(ctx context.Context) error {
 }
 
 func unchangedLaunchdFile(view localdaemon.ServiceView) bool {
+	if view.Observation.File == loginservice.DeclaredFile {
+		return view.Unit.DeclarationUnchanged(view.Observation.Snapshot)
+	}
 	if view.Observation.Info != nil {
 		return view.Unit.Unchanged(view.Observation.Info, view.Observation.Data)
 	}
@@ -205,11 +243,14 @@ func unchangedLaunchdFile(view localdaemon.ServiceView) bool {
 }
 
 func launchdInstallAllowed(view localdaemon.ServiceView) error {
+	if view.Observation.File != loginservice.OwnedFile && view.Observation.File != loginservice.AbsentFile {
+		return view.Observation.FileOwnershipError()
+	}
 	if view.Problem != "" || !view.Observation.Available || view.Observation.Launchd == nil {
 		return view.MutationError()
 	}
 	if view.Observation.Launchd.Disabled {
-		return fmt.Errorf("service is disabled; operator command: launchctl enable %s", view.Unit.Target())
+		return fmt.Errorf("service is disabled; Albedo leaves the override unchanged; to enable it, run launchctl enable %s", view.Unit.Target())
 	}
 	switch view.Class {
 	case localdaemon.NoService, localdaemon.UnloadedService, localdaemon.ManagedService, localdaemon.ServiceIdle, localdaemon.ServiceRetrying, localdaemon.StandaloneBeside:
@@ -248,6 +289,9 @@ func (connector *connector) installLaunchd(parent context.Context) (string, erro
 		if err != nil {
 			return "", err
 		}
+		if view.Observation.File != loginservice.OwnedFile && view.Observation.File != loginservice.AbsentFile {
+			return "", view.Observation.FileOwnershipError()
+		}
 	}
 	if err = launchdInstallAllowed(view); err != nil {
 		return "", err
@@ -267,7 +311,7 @@ func (connector *connector) installLaunchd(parent context.Context) (string, erro
 	if err = launchdInstallAllowed(current); err != nil {
 		return "", err
 	}
-	if !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) {
+	if !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, current.Observation) || !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) {
 		return "", errors.New("service changed before publication")
 	}
 	if !current.Observation.Launchd.Loaded && localdaemon.HomeHeld(connector.options.HomeDir) {
@@ -285,7 +329,7 @@ func (connector *connector) installLaunchd(parent context.Context) (string, erro
 	if err != nil {
 		return "", launchdPartial(view.Unit, "publication", err)
 	}
-	if after.Observation.File != "owned" || !bytes.Equal(after.Observation.Data, data) {
+	if after.Observation.File != loginservice.OwnedFile || !bytes.Equal(after.Observation.Data, data) {
 		return "", errors.New("file changed after publication; left in place")
 	}
 	if view.Observation.Launchd.Loaded {
@@ -342,9 +386,9 @@ func (connector *connector) uninstallLaunchd(parent context.Context) (string, er
 		return "", err
 	}
 	safe := func(observation loginservice.Observation) bool {
-		return observation.Problem == "" && observation.File == "owned" && observation.Available && observation.Launchd != nil
+		return observation.Problem == "" && observation.File == loginservice.OwnedFile && observation.Available && observation.Launchd != nil
 	}
-	if original.File == "absent" && original.Problem == "" && original.Launchd != nil && !original.Launchd.Loaded {
+	if original.File == loginservice.AbsentFile && original.Problem == "" && original.Launchd != nil && !original.Launchd.Loaded {
 		return "no daemon service is installed", nil
 	}
 	if !safe(original) {

@@ -49,6 +49,24 @@ The current client does not call older API routes.
 
 ## Daemon service
 
+Home Manager and other declaration owners can supply a supported native service.
+For the default home, declarative services use `albedo.service` on Linux or
+`systems.albedo.daemon` on macOS. CLI-installed services retain their per-home
+names. If both are registered, clients may attach but refuse service mutations
+until the registrations are reconciled. Custom homes retain their per-home names.
+Albedo validates its source, loaded configuration, and file identity before
+control. A supported loaded idle declaration can start through its manager;
+an authenticated matching daemon can stop through HTTP. Albedo never installs,
+rewrites, reloads, enables, disables, bootstraps, or uninstalls an external
+declaration. Reconcile or remove it through its owner.
+
+Declaration checks retain symlink-chain and target identity across waits.
+They detect observed replacement but cannot lock another same-user writer or
+make the final check and native start atomic. A change after the final check can
+affect what the manager starts. Albedo reports uncertainty and does not roll back
+an unidentified replacement. Unsupported service control still permits compatible
+authenticated attachment.
+
 On Linux, the first `albedo daemon install` creates, starts and enables a systemd user
 service. Running it again refreshes the definition without restarting the daemon
 or starting a stopped service. Installation requires a packaged daemon selected
@@ -93,15 +111,18 @@ It never asks launchd to end the service. The agent stays loaded and idle, and
 kernels survive for the next start. `--kernels` ends the kernels too, and it
 needs a running daemon to ask. A daemon that keeps failing at startup stays in
 a retry loop. Status reports it as retrying, and stop cannot end it because no
-daemon is ready to ask. Uninstall removes the registration instead. The agent
-lives in the GUI user domain. Without a GUI session, a home that has a service
+daemon is ready to ask. For a CLI-owned agent, `albedo daemon uninstall` removes
+the registration. For a Home Manager agent, disable `services.albedo.enable`
+and activate the configuration. The agent lives in the GUI user domain.
+Without a GUI session, a home that has a service
 file refuses service changes. A home without one still runs standalone.
 
 Running `install` again on a loaded agent rewrites only its file. There is no
 reload step. The loaded registration keeps its old definition, a running
 daemon keeps running, and an idle agent stays stopped. When the file and the
 loaded definition differ, attach still works but start refuses. Run
-`uninstall`, then `install`, to reconcile a supported difference. An edited
+`uninstall`, then `install`, to reconcile a supported difference in a CLI-owned
+agent. For an external declaration, reconcile through its owner. An edited
 file, a different loaded path, or a definition outside the supported shape
 refuses every service change. Inspect those by hand instead. A disabled
 override blocks install and start, and Albedo never changes it. Status prints

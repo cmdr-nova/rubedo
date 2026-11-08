@@ -16,7 +16,7 @@ import (
 )
 
 func SameServiceDefinition(left, right loginservice.Definition) bool {
-	return left.Executable == right.Executable && maps.Equal(left.Environment, right.Environment)
+	return left.Executable == right.Executable && left.CommandShape == right.CommandShape && maps.Equal(left.Environment, right.Environment)
 }
 
 func LaunchdDrift(observation loginservice.Observation) bool {
@@ -25,10 +25,13 @@ func LaunchdDrift(observation loginservice.Observation) bool {
 
 func classifyLaunchd(observation loginservice.Observation, found Discovery) ServiceClass {
 	job := observation.Launchd
-	if observation.File == "absent" && !job.Loaded && observation.Problem == "" {
+	if observation.File == loginservice.AbsentFile && !job.Loaded && observation.Problem == "" {
 		return NoService
 	}
-	if observation.Problem != "" || observation.File != "owned" {
+	if observation.Problem != "" || (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) {
+		return UnsafeService
+	}
+	if observation.File == loginservice.DeclaredFile && !job.Loaded {
 		return UnsafeService
 	}
 	if found.Kind == Running {
@@ -60,24 +63,26 @@ func classifyLaunchd(observation loginservice.Observation, found Discovery) Serv
 func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) (ServiceView, error) {
 	view.Class = ClassifyService(view.Observation, view.Discovery)
 	view.Problem = view.Observation.Problem
-	if view.Class != ManagedService {
+	if view.Class != ManagedService && view.Observation.File != loginservice.DeclaredFile {
 		return view, nil
 	}
-	record, recordErr := os.Open(filepath.Join(home, "daemon.json"))
-	if recordErr != nil {
-		view.Class = ServiceTransition
-		view.Problem = "daemon record changed while checking daemon identity"
-		return view, nil
-	}
-	data, recordErr := io.ReadAll(io.LimitReader(record, 64*1024+1))
-	_ = record.Close()
-	var snapshot daemon.ConnectionSnapshot
-	// daemon.json carries no instance ID; discovery authenticated it through /server.
-	found := view.Discovery.Snapshot
-	if recordErr != nil || len(data) > 64*1024 || json.Unmarshal(data, &snapshot) != nil || snapshot.Pid != found.Pid || snapshot.Token != found.Token || snapshot.Port != found.Port || (snapshot.InstanceID != "" && snapshot.InstanceID != found.InstanceID) {
-		view.Class = ServiceTransition
-		view.Problem = "daemon record changed while checking daemon identity"
-		return view, nil
+	if view.Class == ManagedService {
+		record, recordErr := os.Open(filepath.Join(home, "daemon.json"))
+		if recordErr != nil {
+			view.Class = ServiceTransition
+			view.Problem = "daemon record changed while checking daemon identity"
+			return view, nil
+		}
+		data, recordErr := io.ReadAll(io.LimitReader(record, 64*1024+1))
+		_ = record.Close()
+		var snapshot daemon.ConnectionSnapshot
+		// daemon.json carries no instance ID; discovery authenticated it through /server.
+		found := view.Discovery.Snapshot
+		if recordErr != nil || len(data) > 64*1024 || json.Unmarshal(data, &snapshot) != nil || snapshot.Pid != found.Pid || snapshot.Token != found.Token || snapshot.Port != found.Port || (snapshot.InstanceID != "" && snapshot.InstanceID != found.InstanceID) {
+			view.Class = ServiceTransition
+			view.Problem = "daemon record changed while checking daemon identity"
+			return view, nil
+		}
 	}
 	after, err := view.Unit.Observe(ctx)
 	if err != nil {
@@ -86,7 +91,7 @@ func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) 
 		return view, nil
 	}
 	beforeJob, afterJob := view.Observation.Launchd, after.Launchd
-	if afterJob == nil || ClassifyService(after, view.Discovery) != ManagedService || beforeJob.Path != afterJob.Path || beforeJob.PID != afterJob.PID || beforeJob.Runs != afterJob.Runs || !SameServiceDefinition(beforeJob.Definition, afterJob.Definition) {
+	if !RevalidateDeclaration(view.Unit, view.Observation, after) || afterJob == nil || ClassifyService(after, view.Discovery) != view.Class || beforeJob.Path != afterJob.Path || beforeJob.PID != afterJob.PID || beforeJob.Runs != afterJob.Runs || !SameServiceDefinition(beforeJob.Definition, afterJob.Definition) {
 		view.Class = ServiceTransition
 		view.Problem = "service changed while checking daemon identity"
 	}
@@ -100,10 +105,13 @@ func (view ServiceView) LaunchdStartError() error {
 		return view.MutationError()
 	}
 	if job := view.Observation.Launchd; job != nil && job.Disabled {
-		return fmt.Errorf("service is disabled; an operator can run launchctl enable %s", view.Unit.Target())
+		return fmt.Errorf("service is disabled; Albedo leaves the override unchanged; to enable it, run launchctl enable %s", view.Unit.Target())
 	}
 	if LaunchdDrift(view.Observation) {
-		return fmt.Errorf("loaded service differs from its file; run albedo daemon uninstall, then albedo daemon install")
+		if view.Observation.File == loginservice.DeclaredFile {
+			return fmt.Errorf("loaded service differs from its file; %s", ServiceAdvice(view.Observation))
+		}
+		return errors.New("loaded service differs from its file; run albedo daemon uninstall, then albedo daemon install")
 	}
 	return nil
 }
@@ -127,6 +135,9 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 		if err != nil {
 			return nil, err
 		}
+		if !RevalidateDeclaration(view.Unit, initial, view.Observation) {
+			return nil, errors.New("service declaration changed during startup; reconcile through its owner")
+		}
 		if err = view.LaunchdStartError(); err != nil {
 			return nil, err
 		}
@@ -134,7 +145,7 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 		if job == nil || !job.Loaded {
 			return nil, errors.New("service disappeared during startup; configuration left in place")
 		}
-		if initial.File == "owned" && !SameServiceDefinition(initial.Definition, job.Definition) {
+		if (initial.File == loginservice.OwnedFile || initial.File == loginservice.DeclaredFile) && !SameServiceDefinition(initial.Definition, job.Definition) {
 			return nil, errors.New("loaded service definition changed during startup; file retained")
 		}
 		if baseline != nil && (baseline.Path != job.Path || !SameServiceDefinition(baseline.Definition, job.Definition)) {
@@ -151,7 +162,7 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 			if job.ExitCode != nil && *job.ExitCode == 75 {
 				reason = "home in use (exit 75)"
 			}
-			return nil, fmt.Errorf("%s%s; launchd may retry; check %s/daemon.log; albedo daemon uninstall removes the registration", reason, launchdHistory(job), home)
+			return nil, fmt.Errorf("%s%s; launchd may retry; check %s/daemon.log; %s", reason, launchdHistory(job), home, ServiceAdvice(initial))
 		}
 		if view.Class == ServiceIdle && (attempted || !submitted) {
 			return nil, fmt.Errorf("service exited before becoming ready; inspect %s/daemon.log; configuration left in place", home)
@@ -160,7 +171,7 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 			return nil, view.MutationError()
 		}
 		if progress.stalled() {
-			return nil, fmt.Errorf("service startup made no log progress; last state=%s; inspect %s/daemon.log and use albedo daemon uninstall to remove the registration", job.State, home)
+			return nil, fmt.Errorf("service startup made no log progress; last state=%s; inspect %s/daemon.log and %s", job.State, home, ServiceAdvice(initial))
 		}
 		timer := time.NewTimer(100 * time.Millisecond)
 		select {

@@ -26,14 +26,21 @@ func (connector *connector) Status(ctx context.Context) (localdaemon.ServiceStat
 		return localdaemon.ServiceStatus{}, err
 	}
 	if runtime.GOOS == "darwin" {
-		return launchdStatus(view), nil
+		status := launchdStatus(view)
+		if note := localdaemon.ServiceOwnershipNote(view.Observation); note != "" {
+			if status.Note != "" {
+				status.Note += "; "
+			}
+			status.Note += note
+		}
+		return status, nil
 	}
 	mainPID, _ := strconv.Atoi(view.Observation.Properties["MainPID"])
 	pid := 0
 	if view.Discovery.Kind == localdaemon.Running || view.Discovery.Kind == localdaemon.Stopping {
 		pid = view.Discovery.Snapshot.Pid
 	}
-	return localdaemon.ServiceStatus{Unit: view.Unit.Name(), Class: view.Class, State: view.Observation.Properties["ActiveState"], Pid: pid, MainPID: mainPID, Problem: view.Problem}, nil
+	return localdaemon.ServiceStatus{Unit: view.Unit.Name(), Class: view.Class, State: view.Observation.Properties["ActiveState"], Pid: pid, MainPID: mainPID, Problem: view.Problem, Note: localdaemon.ServiceOwnershipNote(view.Observation)}, nil
 }
 
 func (connector *connector) startService(ctx context.Context) (*daemon.Connection, error) {
@@ -60,17 +67,40 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 	if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ServiceTransition {
 		return nil, view.MutationError()
 	}
+	initial := view
 	if view.Class == localdaemon.ServiceIdle {
-		if view.Observation.Properties["ActiveState"] == "failed" {
+		refresh := func() error {
+			current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+			if observeErr != nil {
+				return observeErr
+			}
+			if !localdaemon.RevalidateDeclaration(initial.Unit, initial.Observation, current.Observation) {
+				return errors.New("service declaration changed before start; replacement left untouched")
+			}
+			view = current
+			if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ManagedService && view.Class != localdaemon.ServiceTransition {
+				return view.MutationError()
+			}
+			return nil
+		}
+		if err = refresh(); err != nil {
+			return nil, err
+		}
+		if view.Class == localdaemon.ServiceIdle && view.Observation.Properties["ActiveState"] == "failed" {
 			if err = view.Unit.Run(ctx, "reset-failed"); err != nil {
 				return nil, err
 			}
 		}
-		if err = view.Unit.Run(ctx, "start"); err != nil {
-			return nil, fmt.Errorf("start may have been submitted: %w; inspect with albedo daemon status", err)
+		if err = refresh(); err != nil {
+			return nil, err
+		}
+		if view.Class == localdaemon.ServiceIdle {
+			if err = view.Unit.Run(ctx, "start"); err != nil {
+				return nil, fmt.Errorf("start may have been submitted: %w; inspect with albedo daemon status", err)
+			}
 		}
 	}
-	return localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot)
+	return localdaemon.AwaitManagedService(ctx, connector.options.HomeDir, initial)
 }
 
 func (connector *connector) Stop(parent context.Context, kernels bool) error {
@@ -85,6 +115,7 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 	if err != nil {
 		return err
 	}
+	initial := view
 	for view.Class == localdaemon.ServiceTransition {
 		select {
 		case <-ctx.Done():
@@ -94,6 +125,9 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 		view, err = localdaemon.ObserveService(ctx, connector.options.HomeDir)
 		if err != nil {
 			return err
+		}
+		if !localdaemon.RevalidateDeclaration(initial.Unit, initial.Observation, view.Observation) {
+			return errors.New("service declaration changed while waiting to stop; replacement left untouched")
 		}
 	}
 	return connector.stopObserved(ctx, view, kernels)
@@ -111,6 +145,15 @@ func (connector *connector) stopObserved(ctx context.Context, view localdaemon.S
 	}
 	if view.Discovery.Kind == localdaemon.Stopping {
 		return daemon.WaitForExit(ctx, view.Discovery.Snapshot.Pid)
+	}
+	if view.Observation.File == loginservice.DeclaredFile {
+		current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+		if observeErr != nil {
+			return observeErr
+		}
+		if !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, current.Observation) || current.Class != view.Class || current.Discovery.Snapshot != view.Discovery.Snapshot || current.Observation.Properties["InvocationID"] != view.Observation.Properties["InvocationID"] {
+			return errors.New("service changed before shutdown; replacement left untouched")
+		}
 	}
 	connection, err := daemon.Attach(ctx, view.Discovery.Snapshot, nil)
 	if err != nil {
@@ -138,7 +181,7 @@ func (connector *connector) awaitInactive(parent context.Context, view localdaem
 			return err
 		}
 		p := observation.Properties
-		if observation.File != "owned" || observation.Problem != "" || p["NeedDaemonReload"] != "no" {
+		if (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) || observation.Problem != "" || p["NeedDaemonReload"] != "no" || !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, observation) {
 			return errors.New("service contract changed during shutdown; inspect with albedo daemon status")
 		}
 		if id := p["InvocationID"]; id != "" && id != view.Observation.Properties["InvocationID"] {
@@ -162,6 +205,9 @@ func (connector *connector) awaitInactive(parent context.Context, view localdaem
 }
 
 func (connector *connector) Install(parent context.Context) (string, error) {
+	if err := connector.serviceOwnershipPreflight(); err != nil {
+		return "", err
+	}
 	if runtime.GOOS == "darwin" {
 		return connector.installLaunchd(parent)
 	}
@@ -185,6 +231,9 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if view.Observation.File != loginservice.OwnedFile && view.Observation.File != loginservice.AbsentFile {
+		return "", view.Observation.FileOwnershipError()
+	}
 	if !view.Observation.Available {
 		return "", errors.New("systemd user manager is unavailable")
 	}
@@ -193,10 +242,12 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	}
 	observation := view.Observation
 	installationClass := view.Class
-	if observation.File == "owned" && observation.Problem == "" && observation.Properties["NeedDaemonReload"] == "yes" {
+	loadedDrift := observation.LoadedDefinition.Executable != "" && !localdaemon.SameServiceDefinition(observation.Definition, observation.LoadedDefinition)
+	if observation.File == loginservice.OwnedFile && observation.Problem == "" && (observation.Properties["NeedDaemonReload"] == "yes" || loadedDrift) {
 		loaded := observation
 		loaded.Properties = maps.Clone(observation.Properties)
 		loaded.Properties["NeedDaemonReload"] = "no"
+		loaded.Definition = observation.LoadedDefinition
 		installationClass = localdaemon.ClassifyService(loaded, view.Discovery)
 	}
 	allowed := installationClass == localdaemon.NoService || installationClass == localdaemon.ManagedService || installationClass == localdaemon.ServiceIdle || installationClass == localdaemon.StandaloneBeside || installationClass == localdaemon.UnloadedService
@@ -259,7 +310,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("service installation incomplete: %w; %s", cause, details)
 	}
-	if changed || observation.Properties["NeedDaemonReload"] != "no" {
+	if changed || loadedDrift || observation.Properties["NeedDaemonReload"] != "no" {
 		if err = view.Unit.Reload(ctx); err != nil {
 			return fail(err)
 		}
@@ -272,7 +323,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	if reloaded.Class == localdaemon.UnknownService {
 		return fail(reloaded.MutationError())
 	}
-	if after.File != "owned" || after.Problem != "" || after.Properties["LoadState"] != "loaded" || after.Properties["NeedDaemonReload"] != "no" {
+	if after.File != loginservice.OwnedFile || after.Problem != "" || after.Properties["LoadState"] != "loaded" || after.Properties["NeedDaemonReload"] != "no" {
 		if after.Properties["LoadState"] != "loaded" {
 			return fail(fmt.Errorf("user manager did not load %s; check its unit search path", view.Unit.Path()))
 		}
@@ -316,6 +367,9 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 }
 
 func (connector *connector) Uninstall(parent context.Context) (string, error) {
+	if err := connector.serviceOwnershipPreflight(); err != nil {
+		return "", err
+	}
 	if runtime.GOOS == "darwin" {
 		return connector.uninstallLaunchd(parent)
 	}
@@ -333,6 +387,9 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if view.Observation.File != loginservice.OwnedFile && view.Observation.File != loginservice.AbsentFile {
+		return "", view.Observation.FileOwnershipError()
+	}
 	if view.Class == localdaemon.NoService {
 		return "no daemon service is installed", nil
 	}
@@ -348,7 +405,7 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if after.Problem != "" || after.File != "owned" || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || after.Properties["NeedDaemonReload"] == "yes" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
+	if after.Problem != "" || after.File != loginservice.OwnedFile || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || after.Properties["NeedDaemonReload"] == "yes" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
 		return "", errors.New("service changed during uninstall; registration left intact")
 	}
 	if err = view.Unit.Run(ctx, "disable"); err != nil {
@@ -358,7 +415,7 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if after.Problem != "" || after.File != "owned" || after.Properties["NeedDaemonReload"] == "yes" || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
+	if after.Problem != "" || after.File != loginservice.OwnedFile || after.Properties["NeedDaemonReload"] == "yes" || after.Properties["MainPID"] != "0" || after.Properties["Job"] != "" || !view.Unit.Unchanged(view.Observation.Info, view.Observation.Data) {
 		return "", errors.New("service changed after disable; file left intact")
 	}
 	if err = os.Remove(view.Unit.Path()); err != nil {
@@ -368,4 +425,15 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 		return "", fmt.Errorf("service file removed but reload failed: %w", err)
 	}
 	return "removed daemon service; kernels are kept and the next albedo starts standalone", nil
+}
+
+func (connector *connector) serviceOwnershipPreflight() error {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return nil
+	}
+	unit, err := loginservice.ForDaemon(connector.options.HomeDir)
+	if err != nil {
+		return err
+	}
+	return unit.CheckFileOwnership()
 }

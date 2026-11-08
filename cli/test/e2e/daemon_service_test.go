@@ -113,6 +113,29 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 	if status().Pid != first.Pid {
 		t.Fatal("attach/refresh replaced managed daemon")
 	}
+	// A stale loaded definition can need reconciliation even without the reload flag.
+	loadedFile := filepath.Join(home, "daemon-unit-loaded")
+	loaded, readErr := os.ReadFile(loadedFile)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err := os.WriteFile(loadedFile, bytes.ReplaceAll(loaded, []byte(suite.cli), []byte("/old/bin/albedo")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	properties := filepath.Join(home, "daemon-properties.json")
+	if err := os.WriteFile(properties, []byte(`{"NeedDaemonReload":"no"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status().Class != localdaemon.UnsafeService {
+		t.Fatal("loaded drift was accepted")
+	}
+	must("daemon", "install")
+	if status().Class != localdaemon.ManagedService || status().Pid != first.Pid {
+		t.Fatal("install did not reconcile the loaded definition without a restart")
+	}
+	if err := os.Remove(properties); err != nil {
+		t.Fatal(err)
+	}
 	must("daemon", "--stop", "--kernels")
 	if stopped := status(); stopped.Class != localdaemon.ServiceIdle || stopped.Pid != 0 {
 		t.Fatal("HTTP stop did not leave unit idle")
@@ -121,7 +144,37 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 	if status().Class != localdaemon.ServiceIdle {
 		t.Fatal("refresh started a stopped service")
 	}
-	must("daemon")
+	// Connect must wait for a stop in progress, then start the idle service.
+	if err := os.WriteFile(properties, []byte(`{"ActiveState":"deactivating"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(home, "show-count"))
+	connected := make(chan error, 1)
+	go func() {
+		output, err := run("daemon")
+		if err != nil {
+			err = fmt.Errorf("connect during stop: %w: %s", err, output)
+		}
+		connected <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		data, _ := os.ReadFile(filepath.Join(home, "show-count"))
+		count, _ := strconv.Atoi(string(data))
+		if count >= 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Connect did not observe the stopping service")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(properties); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-connected; err != nil {
+		t.Fatal(err)
+	}
 	if status().Pid == first.Pid {
 		t.Fatal("service did not start again")
 	}
@@ -201,8 +254,16 @@ func TestDaemonServiceForeignSymlinkIsNeverReplaced(t *testing.T) {
 	if err = os.Symlink(target, unit.Path()); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := run("daemon", "install"); err == nil {
-		t.Fatalf("foreign symlink accepted: %s", output)
+	if err = os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"install", "uninstall"} {
+		if output, runErr := run("daemon", verb); runErr == nil {
+			t.Fatalf("foreign symlink accepted: %s", output)
+		}
+	}
+	if _, err = os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("foreign refusal created daemon home")
 	}
 	if value, err := os.Readlink(unit.Path()); err != nil || value != target {
 		t.Fatalf("foreign symlink changed: %q %v", value, err)
@@ -603,5 +664,290 @@ func TestDaemonServiceFailedRunningRefreshRestoresItsDefinition(t *testing.T) {
 	after, err := readDaemonSnapshot(home)
 	if err != nil || after.Pid != before.Pid {
 		t.Fatal("running refresh replaced the daemon")
+	}
+}
+
+// declaredDaemonFixture uses a real generated HM sample and a private symlink.
+// Cleanup owns that exact stub registration; production uninstall must refuse it.
+func declaredDaemonFixture(t *testing.T) (string, string, string, func(...string) (string, error)) {
+	t.Helper()
+	home, env, run := daemonServiceFixture(t)
+	var config string
+	for index, entry := range env {
+		if strings.HasPrefix(entry, "HOME=") {
+			env[index] = "HOME=" + filepath.Dir(home)
+		}
+		if value, ok := strings.CutPrefix(entry, "XDG_CONFIG_HOME="); ok {
+			config = value
+		}
+	}
+	path := filepath.Join(config, "systemd/user/albedo.service")
+	if err := os.WriteFile(filepath.Join(home, "daemon-unit-name"), []byte("albedo.service"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "daemon.service")
+	data, err := os.ReadFile(filepath.Join(suite.root, "cli/internal/loginservice/testdata/home-manager/daemon.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The CLI is the fixture's actual bin/albedo; the renderer sample stays independent.
+	quote := func(value string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(value) }
+	data = []byte(strings.NewReplacer("@HOME@", quote(home), "@EXECUTABLE@", quote(suite.cli), "@PATH@", quote(os.Getenv("PATH"))).Replace(string(data)))
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(target, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, "daemon-unit-loaded"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, name := range []string{"daemon-properties.json", "show-hook.json", "reset-failed-replace-link", "start-replace-link"} {
+			_ = os.Remove(filepath.Join(home, name))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if snapshot, readErr := readDaemonSnapshot(home); readErr == nil {
+			connection, attachErr := daemon.Attach(ctx, snapshot, nil)
+			if attachErr == nil {
+				stopErr := daemon.StopDaemon(ctx, connection, true)
+				connection.HTTPClient().CloseIdleConnections()
+				if stopErr != nil {
+					t.Errorf("declared cleanup shutdown: %v", stopErr)
+				}
+				if waitErr := daemon.WaitForExit(ctx, snapshot.Pid); waitErr != nil {
+					t.Errorf("declared cleanup wait: %v", waitErr)
+				}
+			} else if !awaitExit(snapshot.Pid, time.Second) {
+				t.Errorf("declared cleanup attach: %v", attachErr)
+			}
+		}
+		// Exact private stub state, never a manager operation against a user service.
+		for _, name := range []string{path, filepath.Join(home, "daemon-unit-loaded"), filepath.Join(home, "daemon-service-stub.json")} {
+			_ = os.Remove(name)
+		}
+	})
+	return home, path, target, run
+}
+
+func TestDaemonServiceDeclaredLifecycleAndReadOnlyRefusal(t *testing.T) {
+	home, path, target, run := declaredDaemonFixture(t)
+	must := func(args ...string) string {
+		t.Helper()
+		output, err := run(args...)
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, output)
+		}
+		return output
+	}
+	must("daemon")
+	var first localdaemon.ServiceStatus
+	if err := json.Unmarshal([]byte(must("daemon", "status", "--json")), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Class != localdaemon.ManagedService || first.Pid == 0 || first.Pid != first.MainPID || !strings.Contains(first.Note, "externally managed") {
+		t.Fatalf("declared identity: %+v", first)
+	}
+	// Two registrations are ambiguous even when they name the same home.
+	digest := sha256.Sum256([]byte(home))
+	legacyPath := filepath.Join(filepath.Dir(path), fmt.Sprintf("systems.albedo.daemon-%x.service", digest[:8]))
+	declaration, conflictErr := os.ReadFile(target)
+	if conflictErr != nil {
+		t.Fatal(conflictErr)
+	}
+	if conflictErr = os.WriteFile(legacyPath, declaration, 0600); conflictErr != nil {
+		t.Fatal(conflictErr)
+	}
+	t.Cleanup(func() { _ = os.Remove(legacyPath) })
+	var conflict localdaemon.ServiceStatus
+	if conflictErr = json.Unmarshal([]byte(must("daemon", "status", "--json")), &conflict); conflictErr != nil || conflict.Class != localdaemon.UnsafeService || !strings.Contains(conflict.Problem, "both") {
+		t.Fatalf("competing registrations: %+v %v", conflict, conflictErr)
+	}
+	must("daemon") // Authenticated attachment remains available.
+	if output, stopErr := run("daemon", "--stop", "--kernels"); stopErr == nil {
+		t.Fatalf("conflicting registrations permitted shutdown: %s", output)
+	}
+	found, discoveryErr := localdaemon.Discover(t.Context(), home)
+	if discoveryErr != nil || found.Kind != localdaemon.Running || found.Snapshot.Pid != first.Pid {
+		t.Fatalf("refused shutdown changed the authenticated daemon: %+v %v", found, discoveryErr)
+	}
+	if conflictErr = os.Remove(legacyPath); conflictErr != nil {
+		t.Fatal(conflictErr)
+	}
+	linkInfo, _ := os.Lstat(path)
+	targetInfo, _ := os.Stat(target)
+	before, _ := os.ReadFile(target)
+	// Both commands must refuse before taking launcher.lock or talking to the manager,
+	// including when the service is transitioning.
+	for _, transition := range []bool{false, true} {
+		if transition {
+			if err := os.WriteFile(filepath.Join(home, "daemon-properties.json"), []byte(`{"ActiveState":"activating","Job":"1 job"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(filepath.Join(home, "launcher.lock")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "service-stub.log"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, verb := range []string{"install", "uninstall"} {
+			if output, err := run("daemon", verb); err == nil {
+				t.Fatalf("%s accepted external ownership: %s", verb, output)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(home, "launcher.lock")); !os.IsNotExist(err) {
+			t.Fatal("refusal created launcher lock")
+		}
+		log, _ := os.ReadFile(filepath.Join(home, "service-stub.log"))
+		if len(log) != 0 {
+			t.Fatalf("refusal contacted manager: %s", log)
+		}
+		afterLink, _ := os.Lstat(path)
+		afterTarget, _ := os.Stat(target)
+		after, _ := os.ReadFile(target)
+		if !os.SameFile(linkInfo, afterLink) || !os.SameFile(targetInfo, afterTarget) || !bytes.Equal(before, after) {
+			t.Fatal("refusal changed declaration")
+		}
+		// Recreate only fixture lock so each refusal iteration starts without it.
+		if err := os.WriteFile(filepath.Join(home, "launcher.lock"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Remove(filepath.Join(home, "daemon-properties.json"))
+	must("daemon", "--stop", "--kernels")
+	must("daemon")
+	var second localdaemon.ServiceStatus
+	if err := json.Unmarshal([]byte(must("daemon", "status", "--json")), &second); err != nil || second.Class != localdaemon.ManagedService || second.Pid == first.Pid {
+		t.Fatalf("declared restart: %+v %v", second, err)
+	}
+	must("daemon", "--stop", "--kernels")
+	if unlinkErr := os.Remove(path); unlinkErr != nil {
+		t.Fatal(unlinkErr)
+	}
+	t.Cleanup(func() {
+		if _, readErr := os.Lstat(path); os.IsNotExist(readErr) {
+			_ = os.Symlink(target, path)
+		}
+	})
+	mutationsBefore := daemonServiceMutations(t, home)
+	if output, startErr := run("daemon"); startErr == nil {
+		t.Fatalf("loaded declaration without its file allowed direct launch: %s", output)
+	}
+	if !slices.Equal(mutationsBefore, daemonServiceMutations(t, home)) {
+		t.Fatal("missing source refusal mutated the manager")
+	}
+	found, discoveryErr = localdaemon.Discover(t.Context(), home)
+	if discoveryErr != nil || (found.Kind != localdaemon.Absent && found.Kind != localdaemon.Stale) {
+		t.Fatalf("missing source refusal started a daemon: %+v %v", found, discoveryErr)
+	}
+	if linkErr := os.Symlink(target, path); linkErr != nil {
+		t.Fatal(linkErr)
+	}
+
+}
+
+func TestDaemonServiceDeclaredReplacementBoundaries(t *testing.T) {
+	for boundary, refusal := range map[string]string{
+		"failed manager reply":     "service declaration changed while checking daemon identity",
+		"after reset":              "service declaration changed before start",
+		"readiness":                "service declaration changed during startup",
+		"transition manager reply": "service declaration changed while checking daemon identity",
+	} {
+		t.Run(boundary, func(t *testing.T) {
+			home, path, target, run := declaredDaemonFixture(t)
+			write := func(name, contents string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(home, name), []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"daemon"}
+			switch boundary {
+			case "failed manager reply":
+				write("daemon-properties.json", `{"ActiveState":"failed"}`)
+				// Replace an intermediate directory link with the same target and bytes.
+				middle := filepath.Join(t.TempDir(), "middle")
+				if err := os.Symlink(filepath.Dir(target), middle); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(middle, filepath.Base(target)), path); err != nil {
+					t.Fatal(err)
+				}
+				hook, _ := json.Marshal(map[string]any{"state": "failed", "replace_path": middle, "replace_link": filepath.Dir(target)})
+				write("show-hook.json", string(hook))
+			case "after reset":
+				write("daemon-properties.json", `{"ActiveState":"failed"}`)
+				write("reset-failed-replace-link", target)
+			case "readiness":
+				write("start-replace-link", target)
+			case "transition manager reply":
+				write("daemon-properties.json", `{"ActiveState":"activating","Job":"1 job"}`)
+				hook, _ := json.Marshal(map[string]any{"state": "activating", "replace_link": target})
+				write("show-hook.json", string(hook))
+				args = []string{"daemon", "--stop"}
+			}
+			output, err := run(args...)
+			if err == nil || !strings.Contains(output, refusal) {
+				t.Fatalf("replacement at %s accepted: %v %s", boundary, err, output)
+			}
+			log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if boundary != "readiness" && strings.Contains(string(log), `["start",`) {
+				t.Fatalf("replacement permitted start: %s", log)
+			}
+			if boundary == "failed manager reply" && strings.Contains(string(log), `["reset-failed",`) {
+				t.Fatalf("replacement permitted reset: %s", log)
+			}
+			if boundary == "after reset" && strings.Count(string(log), `["reset-failed",`) != 1 {
+				t.Fatalf("replacement did not follow exactly one reset: %s", log)
+			}
+		})
+	}
+}
+
+func TestDaemonServiceDeclaredLoadedDriftCannotStart(t *testing.T) {
+	home, _, target, run := declaredDaemonFixture(t)
+	original, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(original, []byte("[Service]"), []byte("[Service]\nEnvironment=\"ALBEDO_ROOT=/another/root\""), 1)
+	if err = os.WriteFile(target, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Even an apparently fresh manager cannot authorize a different source contract.
+	if err = os.WriteFile(filepath.Join(home, "daemon-properties.json"), []byte(`{"NeedDaemonReload":"no"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := run("daemon", "status", "--json")
+	if err != nil {
+		t.Fatalf("status: %v %s", err, output)
+	}
+	var status localdaemon.ServiceStatus
+	if err = json.Unmarshal([]byte(output), &status); err != nil || status.Class != localdaemon.UnsafeService {
+		t.Fatalf("drift classification: %+v %v", status, err)
+	}
+	if output, err = run("daemon"); err == nil {
+		t.Fatalf("drift allowed start: %s", output)
+	}
+	log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), `["start",`) || strings.Contains(string(log), `["daemon-reload"`) {
+		t.Fatal("drift triggered service mutation")
+	}
+	if _, err = os.Stat(filepath.Join(home, "daemon.json")); !os.IsNotExist(err) {
+		t.Fatal("drift fell through to direct launch")
 	}
 }

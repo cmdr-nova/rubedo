@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,11 +29,12 @@ type launchdHome struct {
 	t                      *testing.T
 	home, path, loadedPath string
 	env                    []string
+	declared               bool
 }
 
 func launchdFixture(t *testing.T) *launchdHome {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "home % $ &")
+	home := filepath.Join(t.TempDir(), "home % $ &", ".albedo")
 	userHome := t.TempDir()
 	if err := os.MkdirAll(home, 0700); err != nil {
 		t.Fatal(err)
@@ -55,7 +57,16 @@ func launchdFixture(t *testing.T) *launchdHome {
 				t.Errorf("cleanup stop: %v %s", err, output)
 			}
 		}
-		if _, err := os.Lstat(fixture.path); err == nil {
+		if fixture.declared {
+			// These are this fixture's private stub files, never native registrations.
+			if snapshot.Pid <= 0 || awaitExit(snapshot.Pid, 5*time.Second) {
+				for _, path := range []string{fixture.path, fixture.loadedPath} {
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						t.Errorf("cleanup private declaration: %v", err)
+					}
+				}
+			}
+		} else if _, err := os.Lstat(fixture.path); err == nil {
 			if output, err := fixture.run("daemon", "uninstall"); err != nil {
 				t.Errorf("cleanup uninstall: %v %s", err, output)
 			}
@@ -532,5 +543,96 @@ func TestDaemonServiceDarwinUnsafeObservationAllowsOnlyAttachment(t *testing.T) 
 	fixture.must("daemon")
 	if !fixture.exists(fixture.loadedPath) || fixture.verbs("bootout") != 0 {
 		t.Fatal("unsafe observation removed registration")
+	}
+}
+
+// Direct form deliberately avoids wait4path and any dependency on a Nix store.
+func TestDaemonServiceDarwinDeclaredLifecycle(t *testing.T) {
+	fixture := launchdFixture(t)
+	fixture.must("daemon", "install")
+	fixture.must("daemon", "--stop")
+	original := fixture.read(fixture.path)
+	var document struct {
+		Arguments []string `xml:"dict>array>string"`
+	}
+	if err := xml.Unmarshal(original, &document); err != nil || len(document.Arguments) != 3 {
+		t.Fatalf("installed arguments: %+v %v", document, err)
+	}
+	executable := filepath.Join(t.TempDir(), "bin", "albedo")
+	if err := os.MkdirAll(filepath.Dir(executable), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(suite.cli, executable); err != nil {
+		t.Fatal(err)
+	}
+	var before, after bytes.Buffer
+	if err := xml.EscapeText(&before, []byte(document.Arguments[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.EscapeText(&after, []byte(executable)); err != nil {
+		t.Fatal(err)
+	}
+	declaration := bytes.Replace(original, []byte("<!-- albedo daemon service v1 -->\n"), nil, 1)
+	declaration = bytes.Replace(declaration, before.Bytes(), after.Bytes(), 1)
+	oldLabel := strings.TrimSuffix(filepath.Base(fixture.path), ".plist")
+	declaration = bytes.ReplaceAll(declaration, []byte(oldLabel), []byte("systems.albedo.daemon"))
+	if err := os.Remove(fixture.path); err != nil {
+		t.Fatal(err)
+	}
+	userHome := filepath.Dir(fixture.home)
+	for index, entry := range fixture.env {
+		if strings.HasPrefix(entry, "HOME=") {
+			fixture.env[index] = "HOME=" + userHome
+		}
+	}
+	fixture.path = filepath.Join(userHome, "Library/LaunchAgents/systems.albedo.daemon.plist")
+	if err := os.MkdirAll(filepath.Dir(fixture.path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeFile(fixture.path, declaration)
+	fixture.writeFile(fixture.loadedPath, declaration)
+	fixture.declared = true
+	beforeInfo, err := os.Stat(fixture.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstraps, bootouts := fixture.verbs("bootstrap"), fixture.verbs("bootout")
+	fixture.must("daemon")
+	first := fixture.status()
+	if first.Class != localdaemon.ManagedService || !strings.Contains(first.Note, "externally managed") {
+		t.Fatalf("declared daemon: %+v", first)
+	}
+	fixture.refuses("daemon", "install")
+	fixture.refuses("daemon", "uninstall")
+	if current := fixture.status(); current.Pid != first.Pid || current.Class != localdaemon.ManagedService {
+		t.Fatalf("refusal changed daemon: %+v", current)
+	}
+	drifted := bytes.Replace(declaration, after.Bytes(), []byte(filepath.Join(t.TempDir(), "bin", "albedo")), 1)
+	fixture.writeFile(fixture.path, drifted)
+	fixture.writeFile(filepath.Join(fixture.home, "launchd-disabled"), nil)
+	fixture.must("daemon", "--stop")
+	fixture.refuses("daemon")
+	if err = os.Remove(filepath.Join(fixture.home, "launchd-disabled")); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeFile(fixture.path, declaration)
+	fixture.must("daemon")
+	if current := fixture.status(); current.Class != localdaemon.ManagedService || current.Pid == first.Pid {
+		t.Fatalf("declared restart: %+v", current)
+	}
+	fixture.must("daemon", "--stop")
+	afterInfo, err := os.Stat(fixture.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeInfo, afterInfo) || !bytes.Equal(fixture.read(fixture.path), declaration) || !bytes.Equal(fixture.read(fixture.loadedPath), declaration) || fixture.verbs("bootstrap") != bootstraps || fixture.verbs("bootout") != bootouts {
+		t.Fatal("external lifecycle mutated declaration or registration")
+	}
+	if err := os.Remove(fixture.loadedPath); err != nil {
+		t.Fatal(err)
+	}
+	fixture.refuses("daemon")
+	if fixture.verbs("bootstrap") != bootstraps {
+		t.Fatal("unloaded declaration was bootstrapped")
 	}
 }
