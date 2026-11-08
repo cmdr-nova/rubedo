@@ -14,6 +14,7 @@ from typing import cast
 import albedo_resources
 from albedo_api import Host, PythonApi, Record, nested_record
 from albedo_plugins import hook, run
+from albedo_plugins.worktrees import Worktree, _worktree
 
 host: Host
 _models_seen = False
@@ -50,6 +51,8 @@ class Agent:
     from get(), children(), siblings(), and sessions(); None on handles that
     were not looked up. `cwd`, `model`, `last_active` (unix seconds of its
     last answer), and `matches` are set only on snapshots from sessions().
+    `worktree` is the Worktree the agent runs in, or None; closing the agent
+    never removes it.
     `running=False` does not rule out a task waiting for kernel preparation."""
 
     id: str
@@ -64,6 +67,7 @@ class Agent:
     model: str | None = None
     last_active: int | None = None
     matches: list[dict] | None = field(default=None, compare=False)
+    worktree: Worktree | None = None
 
     async def spawn(
         self,
@@ -76,8 +80,11 @@ class Agent:
         falsifier: str | None = None,
         verifier: str | None = None,
         cyber_access: str | None = None,
+        worktree: Worktree | bool = False,
     ) -> "Agent":
-        """Start a child with `task`. Returns at once; its answer comes as mail."""
+        """Start a child with `task`. Returns at once; its answer comes as mail.
+        `worktree=True` runs it in a fresh worktree of your repository, a
+        Worktree runs it in that one; see child.worktree."""
         if self.id != agents.self.id:
             raise PermissionError(
                 "only agents.self.spawn(...) starts children: you spawn your own"
@@ -110,6 +117,8 @@ class Agent:
             if cyber_access != "daybreak_blue":
                 raise ValueError("cyber_access must be daybreak_blue or None")
             payload["cyber_access"] = cyber_access
+        if (wanted := _worktree_arg(worktree)) is not None:
+            payload["worktree"] = wanted
         return _agent(cast(dict, await _act("agents.spawn", payload)))
 
     async def children(self) -> list["Agent"]:
@@ -163,8 +172,16 @@ class Agent:
         return bool(await _act("agents.set_verifier", payload))
 
     async def close(self) -> bool:
-        """Done with this child: stop it, keep its messages and files, free its kernel."""
-        return bool(await _act("agents.close", {"id": self.id}))
+        """Done with this child: stop it, keep its messages and files, free its kernel.
+        Its worktree, if any, is kept: remove it with worktrees.remove()."""
+        wt = self.worktree
+        closed = bool(await _act("agents.close", {"id": self.id}))
+        if wt is not None:
+            print(
+                f"worktree {wt.id} ({wt.path}) will not be deleted automatically; "
+                f"call await worktrees.remove({wt.id!r}) to delete it."
+            )
+        return closed
 
     async def messages(
         self,
@@ -243,6 +260,22 @@ def _agent(raw: dict) -> Agent:
         model=raw.get("model"),
         last_active=raw.get("last_active"),
         matches=raw.get("matches"),
+        worktree=_worktree(wt) if isinstance(wt := raw.get("worktree"), dict) else None,
+    )
+
+
+def _worktree_arg(worktree: object) -> str | bool | None:
+    """What the host is sent for `worktree=`: None for no worktree, True for a
+    fresh one, or a Worktree's id."""
+    if worktree is False or worktree is None:
+        return None
+    if worktree is True:
+        return True
+    if isinstance(worktree, Worktree):
+        return worktree.id
+    raise TypeError(
+        "worktree must be a Worktree or bool; use await worktrees.create(...), "
+        "await worktrees.get(...), or worktree=True"
     )
 
 
@@ -332,26 +365,25 @@ class Agents:
         *,
         cwd: str | None = None,
         role: str | None = None,
+        worktree: Worktree | bool = False,
     ) -> "Agent":
-        """Start a root peer owned by this session; its first letter is a request."""
+        """Start a root peer owned by this session; its first letter is a request.
+        `worktree=True` runs it in a fresh worktree of the repository at `cwd`
+        (default yours), a Worktree runs it in that one."""
         if not all(
             isinstance(value, str) and value.strip() for value in (task, name, model)
         ):
             raise TypeError("task, name, and model must be non-empty strings")
-        raw = cast(
-            dict,
-            await _act(
-                "agents.start",
-                {
-                    "task": task,
-                    "name": name,
-                    "model": model,
-                    "cwd": _directory(cwd),
-                    "role": role or "",
-                },
-            ),
-        )
-        return _agent(raw)
+        payload: dict[str, object] = {
+            "task": task,
+            "name": name,
+            "model": model,
+            "cwd": _directory(cwd),
+            "role": role or "",
+        }
+        if (wanted := _worktree_arg(worktree)) is not None:
+            payload["worktree"] = wanted
+        return _agent(cast(dict, await _act("agents.start", payload)))
 
     async def cancel_all(self, *, tree: bool = True) -> list[str]:
         """Stop the running turn of every one of your children, and with

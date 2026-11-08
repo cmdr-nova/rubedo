@@ -42,12 +42,23 @@ IGNORED_TOKENS = {
 
 
 def changed():
-    commands = [
-        ["git", "diff", "--name-only", "origin/main...HEAD"],
-        ["git", "diff", "--name-only"],
-        ["git", "diff", "--cached", "--name-only"],
-        ["git", "ls-files", "--others", "--exclude-standard"],
-    ]
+    if (ROOT / ".jj").is_dir() and not (ROOT / ".git").exists():
+        jj = [
+            "jj",
+            "--ignore-working-copy",
+            "--no-pager",
+            "--color=never",
+            "diff",
+            "--name-only",
+        ]
+        commands = [[*jj, "--from", "trunk()"], [*jj, "-r", "@"]]
+    else:
+        commands = [
+            ["git", "diff", "--name-only", "origin/main...HEAD"],
+            ["git", "diff", "--name-only"],
+            ["git", "diff", "--cached", "--name-only"],
+            ["git", "ls-files", "--others", "--exclude-standard"],
+        ]
     paths = set()
     for command in commands:
         result = subprocess.run(

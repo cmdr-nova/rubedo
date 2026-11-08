@@ -16,6 +16,8 @@ pub type Op {
     name: String,
     task: String,
     model: String,
+    cwd: String,
+    verifier: String,
     cyber_access: option.Option(String),
   )
   /// Start a root peer owned by the caller.

@@ -745,7 +745,7 @@ pub fn start(
                 agents.RestartedKernel(session.kernel_restart_json(report))
               })
             }
-            agents.Spawn(parent, _, _, model, intent) -> {
+            agents.Spawn(parent, _, _, model, _, _, intent) -> {
               let choice = resolve(parent, model)
               let checked = case choice, intent {
                 Ok(#(provider, selected)), Some("daybreak_blue") ->
@@ -1103,19 +1103,23 @@ fn create_child(
   parent: String,
   name: String,
   task: String,
+  cwd: String,
+  verifier: String,
   choice: child_models.Choice,
   cyber_access: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
-  use #(cached, _) <- result.try(
+  use _ <- result.try(
     dict.get(state.sessions, parent)
     |> result.replace_error("session not found"),
   )
-  // A parent that followed its own parent after a turn moved only its row.
-  let above = case conversation.get(db, parent) {
-    Ok(row) -> conversation.Info(..cached, cwd: row.cwd)
-    Error(_) -> cached
-  }
+  use resolved_cwd <- result.try(case string.trim(cwd) {
+    "" -> Ok("")
+    given ->
+      location.workspace(given)
+      |> result.map(location.to_string)
+      |> result.map_error(fn(failure) { failure.detail })
+  })
   use _ <- result.try(family.valid_name(name))
   use #(provider, selected_model) <- result.try(choice)
   let efforts =
@@ -1127,9 +1131,9 @@ fn create_child(
     )
   let info =
     conversation.Info(
-      ..above,
       id: new_id(),
       title: name,
+      cwd: resolved_cwd,
       stage: conversation.Idle,
       last_assistant_at: None,
       provider: provider.name,
@@ -1141,7 +1145,7 @@ fn create_child(
     )
   Ok(CreateAgent(
     commit: fn() {
-      conversation.create_child(db, info, parent, name)
+      conversation.create_child(db, info, parent, name, verifier)
       |> result.map(fn(created) { #(created.0, Some(created.1)) })
     },
     // The letter is durable, so a failed hand-off is the dispatcher's.
@@ -1226,9 +1230,9 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _, intent) -> #(
+    agents.Spawn(parent, name, task, _, cwd, verifier, intent) -> #(
       state,
-      create_child(state, parent, name, task, choice, intent),
+      create_child(state, parent, name, task, cwd, verifier, choice, intent),
     )
     agents.Start(caller, task, name, _, cwd, role) -> #(
       state,

@@ -68,7 +68,7 @@ pub fn extension() -> extension.Extension {
         Ok(
           extension.Managed(
             ..extension.empty(),
-            context: context(links.group(storage, workspace)),
+            context: context(links.explicit_group(storage, workspace)),
           ),
         )
       }),

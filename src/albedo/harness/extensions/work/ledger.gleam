@@ -1,4 +1,5 @@
 import albedo/daemon/store as storage
+import albedo/harness/links
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -62,6 +63,24 @@ const columns =
   "id,title,notes,status,parent,session,run,revision,cwd,created_at,updated_at"
 
 const legacy_cwd = "__albedo_legacy__"
+
+pub fn reattribute_workspace(
+  db: sqlight.Connection,
+  from_workspace: String,
+  from_path: String,
+  to_origin: String,
+) -> Result(Nil, String) {
+  case
+    storage.run(db, "UPDATE work SET cwd=? WHERE cwd=? OR cwd=?", [
+      sqlight.text(to_origin),
+      sqlight.text(from_workspace),
+      sqlight.text(from_path),
+    ])
+  {
+    Error("no such table: work" <> _) -> Ok(Nil)
+    other -> other
+  }
+}
 
 fn valid_cwd(cwd: String) -> Result(Nil, Error) {
   case cwd == legacy_cwd || cwd == "" {
@@ -139,31 +158,13 @@ fn rows(
   storage.rows(db, sql, args, decoder()) |> result.map_error(Storage)
 }
 
-/// The linked scope stays inside SQLite instead of returning the whole group.
-/// Embedded work stores without the optional links table remain local.
 fn scope(
   db: sqlight.Connection,
   cwd: String,
 ) -> Result(#(String, List(sqlight.Value)), Error) {
-  use tables <- result.try(
-    storage.rows(
-      db,
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_links' LIMIT 1",
-      [],
-      decode.field(0, decode.int, decode.success),
-    )
-    |> result.map_error(Storage),
-  )
-  case tables {
-    [] -> Ok(#("cwd=?", [sqlight.text(cwd)]))
-    _ ->
-      Ok(
-        #(
-          "(cwd=? OR cwd IN (SELECT workspace FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?)))",
-          [sqlight.text(cwd), sqlight.text(cwd)],
-        ),
-      )
-  }
+  let group = links.members(db, cwd)
+  let marks = list.map(group, fn(_) { "?" }) |> string.join(",")
+  Ok(#("cwd IN (" <> marks <> ")", list.map(group, sqlight.text)))
 }
 
 fn find(

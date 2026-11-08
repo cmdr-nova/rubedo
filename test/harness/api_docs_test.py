@@ -61,6 +61,7 @@ def namespace() -> dict[str, object]:
     for name in [
         "run",
         "agents",
+        "worktrees",
         "work",
         "paperclips",
         "files",

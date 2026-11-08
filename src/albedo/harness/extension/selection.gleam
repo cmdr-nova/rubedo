@@ -577,6 +577,7 @@ pub fn summaries(
             extension.MigrationPlugin(_) -> "migration"
             extension.CleanPlugin(_) -> "clean"
             extension.SearchPlugin(_) -> "search"
+            extension.WorktreePlugin(_) -> "worktree"
             extension.SettingsPlugin(_) -> "settings"
             extension.TransferPlugin(_) -> "transfer"
           }

@@ -7,6 +7,7 @@
 
 import albedo/daemon/store
 import gleam/dynamic/decode
+import gleam/list
 import gleam/result
 import sqlight
 
@@ -20,18 +21,58 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
-/// The workspace and every workspace linked with it, the workspace first and
-/// the rest in the order they joined. Alone, or with no links table (an
-/// embedded runtime), it is just itself.
 pub fn members(db: sqlight.Connection, workspace: String) -> List(String) {
+  let base = explicit_members(db, workspace)
+  let worktrees = worktree_members(db, base)
+  list.unique(list.flatten([base, [workspace], worktrees]))
+}
+
+pub fn explicit_group(storage: store.Store, workspace: String) -> List(String) {
+  store.query(storage, explicit_members(_, workspace))
+}
+
+fn explicit_members(db: sqlight.Connection, workspace: String) -> List(String) {
+  let root = origin_of(db, workspace)
   let linked =
     store.rows(
       db,
       "SELECT workspace FROM workspace_links WHERE workspace<>?1 AND grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY linked_at, workspace",
-      [sqlight.text(workspace)],
+      [sqlight.text(root)],
       decode.field(0, decode.string, decode.success),
     )
-  [workspace, ..result.unwrap(linked, [])]
+    |> result.unwrap([])
+  [root, ..linked]
+}
+
+pub fn origin(storage: store.Store, workspace: String) -> String {
+  store.query(storage, origin_of(_, workspace))
+}
+
+fn origin_of(db: sqlight.Connection, workspace: String) -> String {
+  store.rows(
+    db,
+    "SELECT origin FROM worktrees WHERE workspace=?1 OR path=?1 OR instr(?1, path || '/') = 1 LIMIT 1",
+    [sqlight.text(workspace)],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.unwrap([])
+  |> list.first
+  |> result.unwrap(workspace)
+}
+
+fn worktree_members(
+  db: sqlight.Connection,
+  origins: List(String),
+) -> List(String) {
+  list.flat_map(origins, fn(origin) {
+    store.rows(
+      db,
+      "SELECT workspace FROM worktrees WHERE origin=?1 ORDER BY created_at, id",
+      [sqlight.text(origin)],
+      decode.field(0, decode.string, decode.success),
+    )
+    |> result.unwrap([])
+  })
 }
 
 pub fn group(storage: store.Store, workspace: String) -> List(String) {

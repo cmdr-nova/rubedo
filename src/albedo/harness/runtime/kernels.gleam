@@ -60,6 +60,7 @@ pub fn kernel_routes(
       owner,
       id,
       extension.searches(composition.extensions(composed)),
+      extension.worktrees(composition.extensions(composed)),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

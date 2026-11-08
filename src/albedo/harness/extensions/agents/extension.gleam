@@ -20,7 +20,9 @@ import albedo/harness/extensions/agents/sessions
 import albedo/harness/hook
 import albedo/harness/host
 import albedo/harness/rpc
+import albedo/harness/worktree
 import albedo/text_scalars
+import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -32,7 +34,7 @@ import gleam/string
 import sqlight
 
 const instructions =
-  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before spawning; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Call await agents.models(cyber_access=\"daybreak_blue\") for only models that the currently resolved Codex account of each profile advertises as Blue; unknown account/catalog state raises an error, and the provider can still refuse at request time. Blue children require agents.self.spawn(..., model=\"provider/model\", cyber_access=\"daybreak_blue\"); children without that opt-in are standard. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, deliverable=None, evidence_bar=None, falsifier=None, verifier=None, cyber_access=None): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish; await child.set_verifier(command) replaces it and set_verifier(None) clears it, so drop one that can no longer pass). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0) lists every session, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. When something is slow, a job looks stuck, or you want to see what you, a child, or another session still have running on this machine, check with await resources.query(query=\"\", process=None, cwd=None, session=None) (e.g. await resources.query() for every session's live processes, await resources.query(\"cargo\"), or await resources.query(session=\"self\")): it returns a record with .processes, .sessions, .cpu_percent, and .memory_bytes, listing each matching live process (each session's kernel, its run jobs, and what they started) with the session id and job_id it belongs to (query matches the process name, command, or session name; process matches the process name or command; cwd filters by directory; session takes \"self\", \"parent\", a session name or id, or an agent handle). await agents.start(task, name, model, cwd=None, role=None) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads."
+  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before spawning; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Call await agents.models(cyber_access=\"daybreak_blue\") for only models that the currently resolved Codex account of each profile advertises as Blue; unknown account/catalog state raises an error, and the provider can still refuse at request time. Blue children require agents.self.spawn(..., model=\"provider/model\", cyber_access=\"daybreak_blue\"); children without that opt-in are standard. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, deliverable=None, evidence_bar=None, falsifier=None, verifier=None, cyber_access=None, worktree=False): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish; await child.set_verifier(command) replaces it and set_verifier(None) clears it, so drop one that can no longer pass). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0) lists every session, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. When something is slow, a job looks stuck, or you want to see what you, a child, or another session still have running on this machine, check with await resources.query(query=\"\", process=None, cwd=None, session=None) (e.g. await resources.query() for every session's live processes, await resources.query(\"cargo\"), or await resources.query(session=\"self\")): it returns a record with .processes, .sessions, .cpu_percent, and .memory_bytes, listing each matching live process (each session's kernel, its run jobs, and what they started) with the session id and job_id it belongs to (query matches the process name, command, or session name; process matches the process name or command; cwd filters by directory; session takes \"self\", \"parent\", a session name or id, or an agent handle). await agents.start(task, name, model, cwd=None, role=None, worktree=False) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads, or pass worktree=True (or a Worktree from worktrees.create() / worktrees.get()) to spawn(...) or start(...) to run the agent's kernel in its own isolated worktree. Every handle's .worktree holds that Worktree, or None. child.close() does not delete a worktree automatically: remove it explicitly with await worktrees.remove(child.worktree.id) once its work is merged."
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -46,16 +48,23 @@ pub fn extension() -> extension.Extension {
       )),
       extension.ToolPlugin(instructions, [], ["agents"], [
         #("agents", fn(context: host.Context, method, args) {
-          handle(context.store, context.session, method, args)
+          handle(
+            context.store,
+            context.worktrees,
+            context.session,
+            method,
+            args,
+          )
         }),
       ]),
       // The hook is cheap for roots with no requests and keeps prompt context stable.
-      extension.ManagedPlugin(fn(db, session, _) {
+      extension.ManagedPlugin(fn(db, session, workspace) {
         let context = case family.get(db, session) {
-          Ok(Some(member)) -> doctrine(db, member)
+          Ok(Some(member)) -> doctrine(db, member, workspace)
           _ ->
             case family.started_by(db, session) {
-              Ok(Some(starter)) -> peer_doctrine(db, session, starter)
+              Ok(Some(starter)) ->
+                peer_doctrine(db, session, starter, workspace)
               _ -> ""
             }
         }
@@ -73,7 +82,55 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-fn doctrine(db: store.Store, member: family.Member) -> String {
+fn worktree_note(
+  db: store.Store,
+  session: String,
+  workspace: String,
+) -> String {
+  case worktree.for_session(db, session, workspace) {
+    Some(wt) ->
+      " You are running in isolated "
+      <> wt.kind
+      <> " worktree \""
+      <> wt.name
+      <> "\" at "
+      <> wt.workspace
+      <> " (main repository: "
+      <> wt.repo
+      <> ")."
+    None -> ""
+  }
+}
+
+fn session_cwd(db: store.Store, session: String) -> String {
+  store.read(
+    db,
+    "SELECT COALESCE(desired_workspace, cwd) FROM sessions WHERE id=?",
+    [sqlight.text(session)],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.unwrap([])
+  |> list.first
+  |> result.unwrap("")
+}
+
+fn session_at(db: store.Store, cwd: String) -> Bool {
+  store.read(
+    db,
+    "SELECT 1 FROM sessions WHERE cwd=? OR desired_workspace=? LIMIT 1",
+    [sqlight.text(cwd), sqlight.text(cwd)],
+    decode.field(0, decode.int, decode.success),
+  )
+  |> result.unwrap([])
+  |> list.is_empty
+  |> bool.negate
+}
+
+fn doctrine(
+  db: store.Store,
+  member: family.Member,
+  workspace: String,
+) -> String {
   "You are child agent \""
   <> member.name
   <> "\" of \""
@@ -81,9 +138,15 @@ fn doctrine(db: store.Store, member: family.Member) -> String {
   <> "\", depth "
   <> string.inspect(member.depth)
   <> ". Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). If your turn ends before you send a reply, you will get one reminder, and if the next turn also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
+  <> worktree_note(db, member.session, workspace)
 }
 
-fn peer_doctrine(db: store.Store, session: String, starter: String) -> String {
+fn peer_doctrine(
+  db: store.Store,
+  session: String,
+  starter: String,
+  workspace: String,
+) -> String {
   "You are peer agent \""
   <> family.name_of(db, session)
   <> "\", started by \""
@@ -93,6 +156,7 @@ fn peer_doctrine(db: store.Store, session: String, starter: String) -> String {
   <> "). Its tasks arrive as <mail kind=\"request\">. When one is done, answer with await mail.submit(\""
   <> starter
   <> "\", result) — a short summary, with paths to anything large. If your turn ends before you answer, you will get one reminder, and if the next turn also ends without an answer, your last message is forwarded to it marked unreviewed. Mail from other agents is from peers rather than the user."
+  <> worktree_note(db, session, workspace)
 }
 
 /// Keeps a child's turn going when it owes a reply or its parent's verifier
@@ -191,6 +255,7 @@ fn run_verifier(cwd: String, command: String) -> Result(String, String)
 
 fn handle(
   db: store.Store,
+  worktrees: List(worktree.Provider),
   session: String,
   method: String,
   args: dynamic.Dynamic,
@@ -198,7 +263,7 @@ fn handle(
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, session, method, args) },
+    fn(method, args) { dispatch(db, worktrees, session, method, args) },
     fn(message) { #("invalid", message) },
   )
 }
@@ -220,8 +285,112 @@ fn cyber_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
   }
 }
 
+type WorktreeRequest {
+  NoWorktree
+  AutoWorktree
+  ExistingWorktree(String)
+}
+
+fn worktree_arg(args: dynamic.Dynamic) -> Result(WorktreeRequest, String) {
+  let decoder =
+    decode.one_of(
+      decode.bool
+        |> decode.map(fn(on) {
+          case on {
+            True -> AutoWorktree
+            False -> NoWorktree
+          }
+        }),
+      [
+        decode.string
+        |> decode.then(fn(id) {
+          case id {
+            "" -> decode.failure(NoWorktree, "Worktree")
+            _ -> decode.success(ExistingWorktree(id))
+          }
+        }),
+      ],
+    )
+  rpc.args(
+    args,
+    decode.optional_field(
+      "worktree",
+      NoWorktree,
+      decode.optional(decoder) |> decode.map(option.unwrap(_, NoWorktree)),
+      decode.success,
+    ),
+    "worktree must be a Worktree or bool",
+  )
+}
+
+fn with_worktree(
+  db: store.Store,
+  worktrees: List(worktree.Provider),
+  args: dynamic.Dynamic,
+  name: String,
+  caller: String,
+  start: fn(String) -> Result(#(a, String), String),
+) -> Result(a, String) {
+  use request <- result.try(worktree_arg(args))
+  let cwd =
+    decode.run(
+      args,
+      decode.optional_field("cwd", "", decode.string, decode.success),
+    )
+    |> result.unwrap("")
+  let base = case cwd {
+    "" -> session_cwd(db, caller)
+    _ -> cwd
+  }
+  use wt <- result.try(case request {
+    NoWorktree -> Ok(None)
+    AutoWorktree ->
+      worktree.create_for_agent(db, worktrees, base, name, caller)
+      |> result.map(Some)
+    ExistingWorktree(id) ->
+      worktree.get(db, worktrees, base, id)
+      |> result.try(fn(wt) {
+        case worktree.running_occupant(db, wt) {
+          Some(occupant) ->
+            Error(
+              "worktree "
+              <> wt.id
+              <> " already has a running session ("
+              <> occupant
+              <> ")",
+            )
+          None -> Ok(Some(wt))
+        }
+      })
+  })
+  case start(option.map(wt, fn(w) { w.workspace }) |> option.unwrap(cwd)) {
+    Ok(#(value, session)) -> {
+      use _ <- result.try(case wt {
+        Some(w) -> worktree.attach_session(db, w.id, session)
+        None -> Ok(Nil)
+      })
+      Ok(value)
+    }
+    Error(error) -> {
+      case request, wt {
+        AutoWorktree, Some(w) ->
+          case session_at(db, w.workspace) {
+            True -> Nil
+            False -> {
+              let _ = worktree.remove(db, worktrees, base, w.id, True)
+              Nil
+            }
+          }
+        _, _ -> Nil
+      }
+      Error(error)
+    }
+  }
+}
+
 fn dispatch(
   db: store.Store,
+  worktrees: List(worktree.Provider),
   session: String,
   method: String,
   args: dynamic.Dynamic,
@@ -260,12 +429,6 @@ fn dispatch(
       use task <- result.try(service.text(args, "task"))
       use name <- result.try(service.text(args, "name"))
       use model <- result.try(service.text(args, "model"))
-      let cwd =
-        decode.run(
-          args,
-          decode.optional_field("cwd", "", decode.string, decode.success),
-        )
-        |> result.unwrap("")
       let role =
         decode.run(
           args,
@@ -273,12 +436,17 @@ fn dispatch(
         )
         |> result.unwrap("")
       use started <- result.try(
-        agents.call(agents.Start(session, task, name, model, cwd, role)),
+        with_worktree(db, worktrees, args, name, session, fn(dir) {
+          case
+            agents.call(agents.Start(session, task, name, model, dir, role))
+          {
+            Ok(agents.Started(info)) -> Ok(#(info, info.id))
+            Ok(_) -> Error("start answered unexpectedly")
+            Error(error) -> Error(error)
+          }
+        }),
       )
-      case started {
-        agents.Started(info) -> Ok(handle_json(db, info.id, None))
-        _ -> Error("start answered unexpectedly")
-      }
+      Ok(handle_json(db, started.id, None))
     }
     "agents.spawn" -> {
       use task <- result.try(service.text(args, "task"))
@@ -305,19 +473,27 @@ fn dispatch(
         },
       )
       use cyber_access <- result.try(cyber_arg(args))
-      use spawned <- result.try(
-        agents.call(agents.Spawn(session, name, task, model, cyber_access)),
+      use _ <- result.try(family.valid_name(name))
+      use member <- result.try(
+        with_worktree(db, worktrees, args, name, session, fn(dir) {
+          case
+            agents.call(agents.Spawn(
+              session,
+              name,
+              task,
+              model,
+              dir,
+              verifier,
+              cyber_access,
+            ))
+          {
+            Ok(agents.Spawned(member)) -> Ok(#(member, member.session))
+            Ok(_) -> Error("spawn answered unexpectedly")
+            Error(error) -> Error(error)
+          }
+        }),
       )
-      case spawned {
-        agents.Spawned(member) -> {
-          use _ <- result.try(case verifier {
-            "" -> Ok(Nil)
-            _ -> family.set_verifier(db, member.session, verifier)
-          })
-          Ok(handle_json(db, member.session, Some(member)))
-        }
-        _ -> Error("spawn answered unexpectedly")
-      }
+      Ok(handle_json(db, member.session, Some(member)))
     }
     "agents.get" -> {
       use to <- result.try(service.text(args, "to"))
@@ -600,11 +776,26 @@ fn handle_fields(
     Some(member) -> #(member.name, member.depth, Some(member.parent))
     None -> #(family.name_of(db, session), 0, None)
   }
+  let cwd = session_cwd(db, session)
   [
     #("id", json.string(session)),
     #("name", json.string(name)),
     #("depth", json.int(depth)),
     #("parent", json.nullable(parent, parent_json(db, _, depth))),
+    #(
+      "cwd",
+      json.nullable(
+        case cwd {
+          "" -> None
+          _ -> Some(cwd)
+        },
+        json.string,
+      ),
+    ),
+    #(
+      "worktree",
+      json.nullable(worktree.for_session(db, session, cwd), worktree.to_json),
+    ),
   ]
 }
 
@@ -642,7 +833,6 @@ fn found_json(db: store.Store, found: sessions.Found) -> json.Json {
     status_fields(db, info.id, member),
     list.append(
       [
-        #("cwd", json.string(info.cwd)),
         #("role", json.string(family.role(db, info.id) |> result.unwrap(""))),
         #(
           "started_by",

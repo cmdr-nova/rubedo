@@ -1,0 +1,200 @@
+import albedo/harness/extension
+import albedo/harness/location
+import albedo/harness/worktree
+import albedo/text_scalars
+import gleam/bool
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+const git_suffix = "/.git"
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    "git",
+    "Git worktrees for isolated parallel work.",
+    [],
+    [extension.WorktreePlugin(provider())],
+    extension.no_initialise,
+  )
+}
+
+pub fn provider() -> worktree.Provider {
+  worktree.Provider(
+    kind: "git",
+    detect: detect,
+    create: create,
+    list: list_worktrees,
+    remove: remove,
+  )
+}
+
+fn detect(dir: String) -> Option(worktree.Repo) {
+  let start = location.normalise_absolute_path(dir)
+  use checkout <- option.map(
+    worktree.find_checkout(start, fn(dir) {
+      let dot_git = worktree.join_path(dir, ".git")
+      worktree.is_dir(dot_git) || worktree.is_file(dot_git)
+    }),
+  )
+  worktree.Repo(
+    kind: "git",
+    root: main_root(checkout),
+    checkout: checkout,
+    subdir: worktree.relative_subdir(checkout, start),
+  )
+}
+
+fn main_root(checkout: String) -> String {
+  git(["rev-parse", "--path-format=absolute", "--git-common-dir"], checkout)
+  |> result.map(string.trim)
+  |> result.try(fn(common) {
+    worktree.strip_suffix(common, git_suffix) |> option.to_result("")
+  })
+  |> result.unwrap(checkout)
+}
+
+fn git(args: List(String), cwd: String) -> Result(String, String) {
+  worktree.exec("git", ["--no-optional-locks", ..args], cwd, 10_000)
+}
+
+fn create(
+  repo: worktree.Repo,
+  spec: worktree.CreateSpec,
+) -> Result(#(Option(String), Option(String)), String) {
+  let branch = worktree.present(spec.branch)
+  let revision = case worktree.present(spec.revision) {
+    Some(rev) -> [rev]
+    None -> []
+  }
+  let args = case branch, revision {
+    Some(name), [] ->
+      case
+        git(
+          ["show-ref", "--verify", "--quiet", "refs/heads/" <> name],
+          repo.checkout,
+        )
+      {
+        Ok(_) -> ["worktree", "add", spec.path, name]
+        Error(_) -> ["worktree", "add", "-b", name, spec.path]
+      }
+    Some(name), _ -> ["worktree", "add", "-b", name, spec.path, ..revision]
+    None, _ -> ["worktree", "add", "--detach", spec.path, ..revision]
+  }
+  use _ <- result.try(worktree.exec("git", args, repo.checkout, 30_000))
+  let head =
+    git(["rev-parse", "--short", "HEAD"], spec.path) |> option.from_result
+  Ok(#(worktree.present(head), branch))
+}
+
+fn list_worktrees(
+  repo: worktree.Repo,
+) -> Result(List(worktree.VcsEntry), String) {
+  git(["worktree", "list", "--porcelain", "-z"], repo.root)
+  |> result.map(fn(output) {
+    string.split(output, "\u{0}")
+    |> split_blocks([], [])
+    |> list.index_map(fn(block, index) { entry(repo, block, index) })
+    |> option.values
+  })
+}
+
+fn split_blocks(
+  fields: List(String),
+  current: List(String),
+  blocks: List(List(String)),
+) -> List(List(String)) {
+  case fields {
+    [] ->
+      case current {
+        [] -> list.reverse(blocks)
+        _ -> list.reverse([list.reverse(current), ..blocks])
+      }
+    ["", ..rest] -> split_blocks(rest, current, blocks)
+    [field, ..rest] ->
+      case string.starts_with(field, "worktree "), current {
+        True, [_, ..] ->
+          split_blocks(rest, [field], [list.reverse(current), ..blocks])
+        _, _ -> split_blocks(rest, [field, ..current], blocks)
+      }
+  }
+}
+
+fn field(block: List(String), key: String) -> Option(String) {
+  list.find_map(block, fn(line) {
+    case string.split_once(line, " ") {
+      Ok(#(name, value)) if name == key -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
+/// git lists the main worktree first.
+fn entry(
+  repo: worktree.Repo,
+  block: List(String),
+  index: Int,
+) -> Option(worktree.VcsEntry) {
+  use path <- option.map(field(block, "worktree"))
+  let name = case index == 0 || path == repo.root {
+    True -> "default"
+    False -> string.split(path, "/") |> list.last |> result.unwrap(path)
+  }
+  worktree.VcsEntry(
+    name: name,
+    path: Some(path),
+    revision: field(block, "HEAD") |> option.map(text_scalars.take(_, 8)),
+    branch: field(block, "branch")
+      |> option.map(string.replace(_, "refs/heads/", "")),
+  )
+}
+
+fn remove(
+  repo: worktree.Repo,
+  _name: String,
+  path: String,
+  force: Bool,
+) -> Result(Nil, String) {
+  use <- bool.guard(
+    !worktree.is_dir(path),
+    git(["worktree", "prune"], repo.root) |> result.replace(Nil),
+  )
+  use _ <- result.try(case force {
+    True -> Ok(Nil)
+    False -> guard_detached_commits(path)
+  })
+  let args = case force {
+    True -> ["worktree", "remove", "--force", path]
+    False -> ["worktree", "remove", path]
+  }
+  worktree.exec("git", args, repo.root, 15_000) |> result.replace(Nil)
+}
+
+/// git worktree remove silently drops commits that only a detached HEAD points at.
+fn guard_detached_commits(path: String) -> Result(Nil, String) {
+  let contained =
+    git(
+      [
+        "for-each-ref",
+        "--contains",
+        "HEAD",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/tags",
+      ],
+      path,
+    )
+  case contained {
+    Ok(refs) ->
+      case string.trim(refs) {
+        "" ->
+          Error(
+            "worktree has unmerged detached commits at HEAD; create a branch or merge them, or pass force=True",
+          )
+        _ -> Ok(Nil)
+      }
+    Error(_) -> Ok(Nil)
+  }
+}

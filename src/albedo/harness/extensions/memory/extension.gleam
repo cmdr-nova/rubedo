@@ -33,7 +33,7 @@ pub fn extension() -> extension.Extension {
           <> "lines across memory and journal; memory.search(query, limit=20) does full-text "
           <> "search (SQLite FTS5) over their paragraphs. In a workspace linked with others "
           <> "(/link), the snapshot, grep and search also cover their memory, each match "
-          <> "naming its workspace, while every write stays in this workspace's own. "
+          <> "naming its workspace, while every write stays in this workspace's own (a worktree's own is its origin's). "
           <> "These calls are synchronous and may also be awaited. Save durable "
           <> "decisions and preferences, journal transient progress; verify facts "
           <> "likely to drift. Do not store secrets. Memory is recall, not binding "
@@ -43,12 +43,13 @@ pub fn extension() -> extension.Extension {
         [],
       ),
       extension.ManagedPlugin(fn(store, _, workspace) {
-        use context <- result.try(load(links.group(store, workspace)))
+        let own = links.origin(store, workspace)
+        use context <- result.try(load(links.group(store, own)))
         Ok(
           extension.Managed(..extension.empty(), context: context, routes: [
             #("memory", fn(context: host.Context, method, args) {
               let store = context.store
-              handle(workspace, links.group(store, workspace), method, args)
+              handle(own, links.group(store, own), method, args)
             }),
           ]),
         )

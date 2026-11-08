@@ -1312,15 +1312,28 @@ pub fn create_child(
   info: Info,
   parent: String,
   name: String,
+  verifier: String,
 ) -> Result(#(Info, family.Member), String) {
   use limits <- result.try(family.limits())
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use above <- result.try(session_configuration.read_in(db, parent))
       use _ <- result.try(family.available_in(db, parent))
-      let info = Info(..info, cwd: above.workspace)
+      let child_cwd = case string.trim(info.cwd) {
+        "" -> above.workspace
+        given -> given
+      }
+      let info = Info(..info, cwd: child_cwd)
       use _ <- result.try(create_in(db, info))
       use member <- result.try(family.link_in(db, info.id, parent, name, limits))
+      use _ <- result.try(case string.trim(verifier) {
+        "" -> Ok(Nil)
+        command ->
+          store.run(db, "UPDATE session_family SET verifier=? WHERE session=?", [
+            sqlight.text(command),
+            sqlight.text(info.id),
+          ])
+      })
       Ok(#(info, member))
     })
   })

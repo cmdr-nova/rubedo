@@ -19,6 +19,7 @@ import albedo/harness/protect
 import albedo/harness/settings
 import albedo/harness/settings/declared as declared_settings
 import albedo/harness/web_search
+import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/startup
 import albedo/transfer
@@ -427,6 +428,7 @@ pub type Plugin {
   TransferPlugin(adapter: transfer.Adapter)
   /// A web search this extension answers with its own sign-in.
   SearchPlugin(provider: web_search.Provider)
+  WorktreePlugin(provider: worktree.Provider)
   /// The settings this extension reads from its own section of
   /// extensions.json, which the daemon lists and saves for it.
   SettingsPlugin(declaration: settings.Declaration)
@@ -1219,6 +1221,15 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       SearchPlugin(provider) -> Ok(provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+pub fn worktrees(installed: List(Extension)) -> List(worktree.Provider) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      WorktreePlugin(provider) -> Ok(provider)
       _ -> Error(Nil)
     }
   })

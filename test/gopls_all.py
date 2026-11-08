@@ -23,13 +23,27 @@ MODULE = ROOT / "cli"
 def changed_files() -> list[str]:
     """Go files under cli/ changed against origin/main, staged or not, plus new ones."""
     names: set[str] = set()
-    for args in (
-        ["diff", "--name-only", "origin/main...HEAD"],
-        ["diff", "--name-only", "HEAD"],
-        ["ls-files", "--others", "--exclude-standard"],
-    ):
+    if (ROOT / ".jj").is_dir() and not (ROOT / ".git").exists():
+        jj = [
+            "jj",
+            "-R",
+            str(ROOT),
+            "--ignore-working-copy",
+            "--no-pager",
+            "--color=never",
+            "diff",
+            "--name-only",
+        ]
+        commands = [[*jj, "--from", "trunk()"], [*jj, "-r", "@"]]
+    else:
+        commands = [
+            ["git", "-C", str(ROOT), "diff", "--name-only", "origin/main...HEAD"],
+            ["git", "-C", str(ROOT), "diff", "--name-only", "HEAD"],
+            ["git", "-C", str(ROOT), "ls-files", "--others", "--exclude-standard"],
+        ]
+    for command in commands:
         listed = subprocess.run(
-            ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True
+            command, capture_output=True, text=True, check=True
         ).stdout
         names.update(listed.split())
     return sorted(

@@ -89,11 +89,18 @@ settle() {
 
 # Whether the change touches a path under $1, against main, staged or not, or new.
 changed() {
-  {
-    git diff --name-only origin/main...HEAD
-    git diff --name-only HEAD
-    git ls-files --others --exclude-standard
-  } | grep "^$1" >/dev/null
+  if [[ -d .jj && ! -e .git ]]; then
+    {
+      jj --ignore-working-copy --no-pager --color=never diff --name-only --from "trunk()"
+      jj --ignore-working-copy --no-pager --color=never diff --name-only -r @
+    } | grep "^$1" >/dev/null
+  else
+    {
+      git diff --name-only origin/main...HEAD
+      git diff --name-only HEAD
+      git ls-files --others --exclude-standard
+    } | grep "^$1" >/dev/null
+  fi
 }
 
 suite "gleam test" gleam test
