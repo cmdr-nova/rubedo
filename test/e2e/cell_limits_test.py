@@ -122,9 +122,11 @@ finally:
 
 # A binding whose size probe raises (an h5py dataset after its file closes) beside
 # a value past the cap: the text still moves and the kernel lives on.
+# Record its pid before allocating, since the guard can interrupt the allocation.
 ODD_SIZE = (
     """
 import os
+print("pid", os.getpid())
 class Closed:
     @property
     def nbytes(self):
@@ -132,7 +134,6 @@ class Closed:
 closed = Closed()
 """
     + BIG_TEXT
-    + 'print("pid", os.getpid())\n'
 )
 
 ODD_AFTER = (
