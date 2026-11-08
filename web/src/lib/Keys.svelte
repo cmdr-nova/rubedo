@@ -1,6 +1,6 @@
 <script lang="ts">
   import Gesture, { drawn } from './Gesture.svelte';
-  import { canvasKeys, command, commandsKey, option, redo, shortcut } from './keys';
+  import { boardJumpKey, canvasKeys, command, commandsKey, option, redo, shortcut } from './keys';
 
   // Every key the board answers, grouped, for `?`: the palette lists the
   // commands with their keys too, the canvas's view bar its gestures. Keep
@@ -43,7 +43,7 @@
       name: 'boards',
       keys: [
         [['{', '}'], 'previous, next board'],
-        [[option('1'), '…', '9'], 'jump to that board'],
+        [[boardJumpKey('1'), '…', '9'], 'jump to that board'],
         [['F2'], 'rename it'],
         [['⇧W'], 'close its tab'],
         [[shortcut('Z'), redo], 'undo, redo a layout change'],

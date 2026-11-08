@@ -8,7 +8,7 @@
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
   import { frameOf, paneTrail } from './lib/tiles/tree';
   import { ago, place, rank, sessionPlace } from './lib/format';
-  import { command, option, redo, shortcut, typing } from './lib/keys';
+  import { altSwitchesTabs, boardJumpKey, command, option, redo, shortcut, typing } from './lib/keys';
   import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
@@ -245,7 +245,7 @@
         detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
-    const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? option(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
+    const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? boardJumpKey(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
     const reopen = boards.closed.map((entry) => ({ key: `board:${entry.id}`, category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
     const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
     const actions = rank([...offered, ...jump, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
@@ -480,9 +480,10 @@
     return true;
   }
 
-  // Alt+1–9 shows that board, even from a text field, where it would type a digit or a US Mac's
-  // ¡™£¢∞§¶•ª. A field keeps other layouts' characters (⌥8 is { and ⌥2 is “ on a German Mac),
-  // and a terminal keeps every alt key for its shell.
+  // Alt+1–9 (Ctrl+1–9 on Firefox for Linux, which keeps Alt for its own tabs) shows that board,
+  // even from a text field, where Alt would type a digit or a US Mac's ¡™£¢∞§¶•ª. A field keeps
+  // other layouts' Alt characters (⌥8 is { and ⌥2 is “ on a German Mac); Ctrl types none, so it
+  // always jumps. A terminal keeps the keys for its shell.
   function boardKey(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey) {
       const k = event.key.toLowerCase();
@@ -515,9 +516,10 @@
         return;
       }
     }
-    if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
+    const held = altSwitchesTabs ? event.ctrlKey && !event.altKey : event.altKey && !event.ctrlKey;
+    if (!held || event.metaKey || event.shiftKey || !/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
     if ((event.target as Element | null)?.closest('.pty-view')) return;
-    if (typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key)) return;
+    if (event.altKey && typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const tab = boards.tabs[Number(event.code.at(-1)) - 1];

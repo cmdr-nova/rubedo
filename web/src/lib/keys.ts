@@ -1,5 +1,12 @@
 export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
+/**
+ * Whether the browser keeps Alt 1–9 for its own tabs, as Firefox does on Linux
+ * and the BSDs (`X11` names those too). Android's agent says Linux as well, and
+ * ChromeOS's says X11.
+ */
+export const altSwitchesTabs = /Firefox\//.test(navigator.userAgent) && /X11|Linux/.test(navigator.userAgent) && !/Android|CrOS/.test(navigator.userAgent);
+
 /** How the platform's command key reads next to a letter: ⌘K or Ctrl K. */
 export function shortcut(key: string): string {
   return mac ? `⌘${key}` : `Ctrl ${key}`;
@@ -11,6 +18,11 @@ export const command = mac ? '⌘' : 'Ctrl';
 /** How the platform's option key reads, alone or beside a key: ⌥G or Alt G. */
 export function option(key = ''): string {
   return mac ? `⌥${key}` : `Alt${key && ` ${key}`}`;
+}
+
+/** How the key that jumps to a board reads: Alt 1 or Ctrl 1. */
+export function boardJumpKey(key: string): string {
+  return altSwitchesTabs ? shortcut(key) : option(key);
 }
 
 /** The palette opened for commands only, as VS Code's. */
