@@ -20,10 +20,11 @@ import (
 
 func TestServicePolicyDoesNotTurnUncertaintyIntoDirectLaunch(t *testing.T) {
 	for _, test := range []struct {
-		name                                  string
-		file, load, active, sub, pid, problem string
-		want                                  ServiceClass
-		found                                 Discovery
+		name                            string
+		file                            loginservice.ServiceFileKind
+		load, active, sub, pid, problem string
+		want                            ServiceClass
+		found                           Discovery
 	}{
 		{name: "no registration", file: "absent", load: "not-found", want: NoService},
 		{name: "registered elsewhere", file: "absent", load: "loaded", want: UnsafeService},

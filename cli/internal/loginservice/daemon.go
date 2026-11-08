@@ -28,9 +28,26 @@ func ForDaemon(home string) (DaemonUnit, error) {
 	return DaemonUnit{path: service.path, name: service.name, home: home}, nil
 }
 
+type ServiceFileKind string
+
+const (
+	AbsentFile   ServiceFileKind = "absent"
+	OwnedFile    ServiceFileKind = "owned"
+	ForeignFile  ServiceFileKind = "foreign"
+	DeclaredFile ServiceFileKind = "declared"
+)
+
+type CommandShape string
+
+const (
+	DirectCommand      CommandShape = ""
+	WaitForPathCommand CommandShape = "wait4path"
+)
+
 type Definition struct {
-	Environment map[string]string
-	Executable  string
+	CommandShape CommandShape
+	Environment  map[string]string
+	Executable   string
 }
 
 type Observation struct {
@@ -40,7 +57,7 @@ type Observation struct {
 	Info       os.FileInfo
 	// Definition is parsed from the service file on disk.
 	Definition Definition
-	File       string
+	File       ServiceFileKind
 	Problem    string
 	Data       []byte
 	Available  bool
