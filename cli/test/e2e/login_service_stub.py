@@ -11,6 +11,13 @@ import subprocess
 import sys
 import time
 
+
+def replace_symlink(path: Path, target: str) -> None:
+    replacement = path.with_suffix(".replacement")
+    replacement.symlink_to(target)
+    replacement.replace(path)
+
+
 root = Path(os.environ["ALBEDO_HOME"])
 args = [arg for arg in sys.argv[1:] if arg != "--user"]
 command = args[0]
@@ -19,12 +26,15 @@ service_name = next(
         Path(arg).name.removesuffix(".plist")
         for arg in args
         if Path(arg).name.startswith("systems.albedo.")
+        or Path(arg).name == "albedo.service"
     ),
     args[-1],
 )
 role = (
     Path(service_name).name.split(".")[2].split("-")[0]
     if service_name.startswith("systems.albedo.")
+    else "daemon"
+    if service_name == "albedo.service"
     else "proxy"
 )
 if command == "print-disabled":
@@ -45,6 +55,10 @@ DARWIN_PRINT = (
     Path(__file__).resolve().parents[2]
     / "internal/loginservice/testdata/launchd/idle.txt"
 ).read_text()
+# Substitute the loaded argument list rather than assuming a direct command.
+argument_prefix, _, argument_tail = DARWIN_PRINT.partition("\targuments = {\n")
+_, _, argument_suffix = argument_tail.partition("\n\t}\n")
+DARWIN_PRINT = argument_prefix + "\targuments = {\n@ARGUMENTS@\n\t}\n" + argument_suffix
 prefix, _, environment = DARWIN_PRINT.partition("\tenvironment = {\n")
 _, _, suffix = environment.partition("\n\t}\n")
 DARWIN_PRINT = (
@@ -67,6 +81,8 @@ def darwin_daemon() -> None:
         except ProcessLookupError:
             pid = 0
     if command == "print-disabled":
+        if loaded.exists():
+            label = plistlib.loads(loaded.read_bytes())["Label"]
         disabled = (root / "launchd-disabled").exists()
         print("disabled services = {")
         if disabled:
@@ -91,7 +107,7 @@ def darwin_daemon() -> None:
             print(reply.get("stdout", ""), end="")
             print(reply.get("stderr", ""), end="", file=sys.stderr)
             sys.exit(reply.get("status", 0))
-        if not loaded.exists():
+        if not loaded.exists() or plistlib.loads(loaded.read_bytes())["Label"] != label:
             print(
                 f'Could not find service "{label}" in domain for user gui: {os.getuid()}',
                 file=sys.stderr,
@@ -108,6 +124,7 @@ def darwin_daemon() -> None:
             "@PATH@": str(path),
             "@LOG@": str(root / "daemon.log"),
             "@PROGRAM@": data["ProgramArguments"][0],
+            "@ARGUMENTS@": "\n".join("\t\t" + arg for arg in data["ProgramArguments"]),
             "@ENV@": "\n".join(
                 f"\t\t{key} => {value}" for key, value in environment.items()
             ),
@@ -182,10 +199,15 @@ if role == "daemon" and command in {
 if role == "daemon" or command == "daemon-reload":
     import hashlib
 
-    name = (
+    default_name = (
         "systems.albedo.daemon-"
         + hashlib.sha256(str(root).encode()).hexdigest()[:16]
         + ".service"
+    )
+    name = default_name if command == "daemon-reload" else service_name
+    registration_name = root / "daemon-unit-name"
+    registered_name = (
+        registration_name.read_text() if registration_name.exists() else default_name
     )
     path = (
         Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
@@ -223,13 +245,26 @@ if role == "daemon" or command == "daemon-reload":
             if options.get("external_edit"):
                 with path.open("a") as edited:
                     edited.write("# external edit\n")
+            if options.get("companion"):
+                path.with_name("albedo.service").write_text(
+                    "[Unit]\nDescription=another registration\n"
+                )
             if options.get("manager_unavailable"):
                 (root / "service-stub-fail").touch()
             sys.exit("reload reply failed")
         sys.exit(0)
     if command == "show":
-        data = loaded.read_text() if loaded.exists() else ""
-        pid = record.get("pid", 0) if live(record.get("pid")) else 0
+        count_file = root / "show-count"
+        count = int(count_file.read_text()) + 1 if count_file.exists() else 1
+        count_file.write_text(str(count))
+        hook_file = root / "show-hook.json"
+        hook = json.loads(hook_file.read_text()) if hook_file.exists() else {}
+        data = loaded.read_text() if loaded.exists() and name == registered_name else ""
+        pid = (
+            record.get("pid", 0)
+            if name == registered_name and live(record.get("pid"))
+            else 0
+        )
         values = {
             "LoadState": "loaded" if data else "not-found",
             "ActiveState": "active" if pid else "inactive",
@@ -268,6 +303,7 @@ if role == "daemon" or command == "daemon-reload":
                     "RemainAfterExit": "no",
                     "DropInPaths": "",
                     "TriggeredBy": "",
+                    "ExecCondition": "",
                     "ExecStartPre": "",
                     "ExecStartPost": "",
                     "ExecStop": "",
@@ -297,14 +333,25 @@ if role == "daemon" or command == "daemon-reload":
                 }
             )
         override = root / "daemon-properties.json"
-        if override.exists():
+        if override.exists() and name == registered_name:
             values.update(json.loads(override.read_text()))
         if not pid and record and (root / "replacement-on-exit").exists():
             values["InvocationID"] = "replacement-invocation"
         for key, value in values.items():
             print(key + "=" + value)
+        sys.stdout.flush()
+        if hook.get("state") == values["ActiveState"] and hook.get("replace_link"):
+            replace_symlink(
+                Path(hook.get("replace_path", str(path))), hook["replace_link"]
+            )
+            hook_file.unlink()
         sys.exit(0)
     if command in {"enable", "disable", "reset-failed"}:
+        if command == "reset-failed":
+            (root / "daemon-properties.json").unlink(missing_ok=True)
+            replacement_hook = root / "reset-failed-replace-link"
+            if replacement_hook.exists():
+                replace_symlink(path, replacement_hook.read_text())
         if command == "enable":
             enabled.touch()
         elif command == "disable":
@@ -338,6 +385,9 @@ if role == "daemon" or command == "daemon-reload":
                     {"pid": child.pid, "invocation": str(child.pid), "path": str(path)}
                 )
             )
+        replacement_hook = root / "start-replace-link"
+        if replacement_hook.exists():
+            replace_symlink(path, replacement_hook.read_text())
         gate = root / "start-reply-gate"
         if gate.exists():
             (root / "start-submitted").touch()

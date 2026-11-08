@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -114,5 +115,36 @@ func TestDeclarationTreatsLogPathsAsRawValues(t *testing.T) {
 	definition, err := unit.parseDeclaration(sample)
 	if err != nil || definition.Environment["ALBEDO_HOME"] != unit.home {
 		t.Fatalf("literal home was split or expanded: %+v %v", definition, err)
+	}
+}
+
+func TestDeclarativeRegistrationOnlyAppliesToDefaultHome(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native user services require Linux or macOS")
+	}
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	owned, err := ForDaemon(filepath.Join(userHome, ".albedo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared, ok := owned.companion()
+	want := "albedo.service"
+	if runtime.GOOS == "darwin" {
+		want = "systems.albedo.daemon"
+	}
+	if !ok || declared.Name() != want || !declared.declarative {
+		t.Fatalf("default registration: %+v", declared)
+	}
+	reverse, ok := declared.companion()
+	if !ok || reverse.Name() != owned.Name() || reverse.Path() != owned.Path() {
+		t.Fatal("companion did not preserve CLI registration")
+	}
+	custom, err := ForDaemon(filepath.Join(userHome, "another-home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok = custom.companion(); ok {
+		t.Fatal("default declaration claimed a custom home")
 	}
 }

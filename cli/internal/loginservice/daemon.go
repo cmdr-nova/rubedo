@@ -19,6 +19,7 @@ const daemonMarker = "# albedo daemon service v1\n"
 
 type DaemonUnit struct {
 	path, name, home string
+	declarative      bool
 }
 
 func ForDaemon(home string) (DaemonUnit, error) {
@@ -105,7 +106,7 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 
 const properties = "LoadState,ActiveState,SubState,MainPID,InvocationID,Job,FragmentPath,DropInPaths,TriggeredBy,ExecStart,ExecCondition,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Environment,EnvironmentFiles,KillMode,Restart,RestartUSec,RestartPreventExitStatus,RestartForceExitStatus,NeedDaemonReload,Type,ExitType,RemainAfterExit,KillSignal,SendSIGHUP,SendSIGKILL,FinalKillSignal,TimeoutStopUSec,TimeoutStopFailureMode,StartLimitIntervalUSec,StartLimitBurst,StandardOutput,StandardError,UnitFileState,Result,NRestarts,ExecMainStatus"
 
-func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
+func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	if runtime.GOOS == "darwin" {
 		return s.observeLaunchd(ctx)
 	}
@@ -123,10 +124,10 @@ func (s DaemonUnit) Observe(ctx context.Context) (Observation, error) {
 		} else {
 			data := snapshot.data
 			observation.Data = bytes.Clone(data)
-			if info.Mode().IsRegular() && bytes.HasPrefix(data, []byte(daemonMarker)) {
+			if !s.declarative && info.Mode().IsRegular() && bytes.HasPrefix(data, []byte(daemonMarker)) {
 				observation.File = OwnedFile
 				observation.Definition, err = s.parseDefinition(data)
-			} else if info.Mode()&os.ModeSymlink != 0 || len(snapshot.links) > 0 {
+			} else if s.declarative || info.Mode()&os.ModeSymlink != 0 || len(snapshot.links) > 0 {
 				observation.Definition, err = s.parseDeclaration(data)
 				if err == nil {
 					observation.File = DeclaredFile

@@ -534,7 +534,7 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 			data := snapshot.data
 			observation.Data = bytes.Clone(data)
 			definition, parseErr := s.parseLaunchdDefinition(data)
-			if info.Mode().IsRegular() && parseErr == nil {
+			if !s.declarative && info.Mode().IsRegular() && parseErr == nil {
 				observation.File = OwnedFile
 				observation.Definition = definition
 			} else if definition, parseErr = s.parseLaunchdDeclaration(data); parseErr == nil {

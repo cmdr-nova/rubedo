@@ -302,8 +302,16 @@ func (observation Observation) FileOwnershipError() error {
 // CheckFileOwnership is read-only and runs before launcher.lock can be created.
 // Only absent files and this CLI's exact regular generated files permit installation.
 func (s DaemonUnit) CheckFileOwnership() error {
+	if other, exists := s.companion(); exists {
+		if _, err := os.Lstat(other.path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: another daemon service file exists at %s; inspect with albedo daemon status", ErrServiceFileNotOwned, other.path)
+		}
+	}
 	info, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		if s.declarative {
+			return (Observation{File: DeclaredFile}).FileOwnershipError()
+		}
 		return nil
 	}
 	if err != nil {
@@ -319,13 +327,13 @@ func (s DaemonUnit) CheckFileOwnership() error {
 	} else {
 		_, parseErr = s.parseDefinition(snapshot.data)
 	}
-	if info.Mode().IsRegular() && parseErr == nil {
+	if !s.declarative && info.Mode().IsRegular() && parseErr == nil {
 		return nil
 	}
 	var declarationErr error
 	if strings.HasSuffix(s.path, ".plist") {
 		_, declarationErr = s.parseLaunchdDeclaration(snapshot.data)
-	} else if len(snapshot.links) > 0 {
+	} else if s.declarative || len(snapshot.links) > 0 {
 		_, declarationErr = s.parseDeclaration(snapshot.data)
 	} else {
 		declarationErr = parseErr

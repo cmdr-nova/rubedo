@@ -5,7 +5,9 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +25,7 @@ import (
 
 func daemonServiceFixture(t *testing.T) (string, []string, func(...string) (string, error)) {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "home with % and $")
+	home := filepath.Join(t.TempDir(), "home with % and $", ".albedo")
 	if err := os.MkdirAll(home, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +58,28 @@ func daemonServiceFixture(t *testing.T) (string, []string, func(...string) (stri
 		}
 	})
 	return home, env, run
+}
+
+func daemonServiceMutations(t *testing.T, home string) []string {
+	t.Helper()
+	log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mutations []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(log)), "\n") {
+		if line == "" {
+			continue
+		}
+		var arguments []string
+		if err = json.Unmarshal([]byte(line), &arguments); err != nil || len(arguments) == 0 {
+			t.Fatalf("invalid manager call: %s", line)
+		}
+		if arguments[0] != "show" {
+			mutations = append(mutations, line)
+		}
+	}
+	return mutations
 }
 
 func TestDaemonServiceLifecycle(t *testing.T) {
@@ -323,14 +347,30 @@ func TestDaemonServicePreStartCleanupPreservesOtherChanges(t *testing.T) {
 		{"reload failure", `{}`, false},
 		{"external edit", `{"external_edit":true}`, true},
 		{"failed observation", `{"manager_unavailable":true}`, true},
+		{"companion registration", `{"companion":true}`, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			home, _, run := daemonServiceFixture(t)
+			home, env, run := daemonServiceFixture(t)
+			var companionPath, publishedPath string
+			if test.name == "companion registration" {
+				for index, entry := range env {
+					if strings.HasPrefix(entry, "HOME=") {
+						env[index] = "HOME=" + filepath.Dir(home)
+					}
+					if config, ok := strings.CutPrefix(entry, "XDG_CONFIG_HOME="); ok {
+						companionPath = filepath.Join(config, "systemd/user/albedo.service")
+						digest := sha256.Sum256([]byte(home))
+						publishedPath = filepath.Join(config, "systemd/user", fmt.Sprintf("systems.albedo.daemon-%x.service", digest[:8]))
+					}
+				}
+				t.Cleanup(func() { _ = os.Remove(companionPath) })
+			}
 			if err := os.WriteFile(filepath.Join(home, "reload-fault.json"), []byte(test.fault), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if output, err := run("daemon", "install"); err == nil {
-				t.Fatalf("faulted install succeeded: %s", output)
+			installOutput, installErr := run("daemon", "install")
+			if installErr == nil {
+				t.Fatalf("faulted install succeeded: %s", installOutput)
 			}
 			data, err := os.ReadFile(filepath.Join(home, "daemon-unit-loaded"))
 			if test.preserve {
@@ -340,10 +380,29 @@ func TestDaemonServicePreStartCleanupPreservesOtherChanges(t *testing.T) {
 			} else if !os.IsNotExist(err) {
 				t.Fatalf("new file was not removed before cleanup reload: %v", err)
 			}
+			if test.name == "companion registration" {
+				published, readErr := os.ReadFile(publishedPath)
+				if readErr != nil || !bytes.Equal(published, data) {
+					t.Fatal("cleanup changed the published unit after observing a companion")
+				}
+				if _, statErr := os.Stat(companionPath); statErr != nil {
+					t.Fatal("cleanup removed the companion")
+				}
+				if calls := daemonServiceMutations(t, home); !slices.Equal(calls, []string{`["daemon-reload"]`}) {
+					t.Fatalf("cleanup submitted mutations after observing a conflict: %v", calls)
+				}
+				if !strings.Contains(installOutput, "competing daemon registration") {
+					t.Fatalf("observed conflict was not reported: %s", installOutput)
+				}
+			}
 			if test.name == "external edit" {
 				output, statusErr := run("daemon", "status", "--json")
 				if statusErr != nil || !strings.Contains(output, "edits outside") {
 					t.Fatalf("external file edit was overwritten: %v %s", statusErr, output)
+				}
+				output, retryErr := run("daemon", "install")
+				if retryErr == nil || !strings.Contains(output, "edits outside") || strings.Contains(output, "Home Manager") {
+					t.Fatalf("edited CLI file lost its diagnostic: %v %s", retryErr, output)
 				}
 			}
 			log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))

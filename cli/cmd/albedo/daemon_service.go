@@ -230,12 +230,15 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		details := "configuration left in place; inspect with albedo daemon status"
 		if observeErr == nil {
 			details = fmt.Sprintf("configuration left in place: state=%s main_pid=%s enablement=%s; inspect with albedo daemon status", after.Properties["ActiveState"], after.Properties["MainPID"], after.Properties["UnitFileState"])
+			if after.Problem != "" {
+				details += "; " + after.Problem
+			}
 		}
 		unchangedProcess := after.Properties["MainPID"] == "0" && observation.Properties["MainPID"] == "0"
 		if observation.Properties["MainPID"] != "0" && observation.Properties["InvocationID"] != "" {
 			unchangedProcess = after.Properties["MainPID"] == observation.Properties["MainPID"] && after.Properties["InvocationID"] == observation.Properties["InvocationID"]
 		}
-		if !attemptedStartOrEnable && observeErr == nil && unchangedProcess && after.Properties["Job"] == "" && view.Unit.Unchanged(info, data) && changed {
+		if !attemptedStartOrEnable && observeErr == nil && after.Problem == "" && unchangedProcess && after.Properties["Job"] == "" && view.Unit.Unchanged(info, data) && changed {
 			var restoreErr error
 			if observation.Info == nil {
 				restoreErr = os.Remove(view.Unit.Path())
