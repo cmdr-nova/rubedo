@@ -50,6 +50,10 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
+To install the client and declare a login user service with Home Manager, import
+`albedo.homeModules.default`. See [Manage albedo with Home Manager](docs/home-manager.md)
+for the four options and migration steps.
+
 optional: `view`, which lets the model see its changes and code as highlighted
 images for a final review pass. needs cargo.
 

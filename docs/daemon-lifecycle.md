@@ -58,7 +58,8 @@ Albedo validates its source, loaded configuration, and file identity before
 control. A supported loaded idle declaration can start through its manager;
 an authenticated matching daemon can stop through HTTP. Albedo never installs,
 rewrites, reloads, enables, disables, bootstraps, or uninstalls an external
-declaration. Reconcile or remove it through its owner.
+declaration. Reconcile or remove it through its owner. See
+[Manage albedo with Home Manager](home-manager.md) for configuration and migration.
 
 Declaration checks retain symlink-chain and target identity across waits.
 They detect observed replacement but cannot lock another same-user writer or
