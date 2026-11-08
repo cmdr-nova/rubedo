@@ -179,6 +179,18 @@ class DiscordGatewayTest(unittest.TestCase):
         caught_up = bot.ask("catch_up", channels=[{"channel_id": "300", "after": "0"}])
         self.assertEqual(caught_up["result"], {"messages": 0})
 
+    def test_catch_up_pages_past_a_burst_of_system_messages(self):
+        old = self.fake.post("300", "old", author=ALICE, guild_id="200")
+        for _ in range(60):
+            self.fake.post("300", "", author=ALICE, type=7)
+        wanted = [self.fake.post("300", f"real{i}", author=ALICE) for i in range(2)]
+        bot = self.start()
+        bot.online()
+        reply = bot.ask("catch_up", channels=[{"channel_id": "300", "after": old}])
+        self.assertEqual(reply["result"], {"messages": 2})
+        got = [bot.message(backfill=True) for _ in range(2)]
+        self.assertEqual([m["id"] for m in got], wanted)
+
     def test_dm_arrives_as_a_dm(self):
         bot = self.start()
         bot.online()

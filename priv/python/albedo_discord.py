@@ -31,6 +31,8 @@ LISTED_TYPES = (0, 2, 4, 5, 15)
 # Everything else is a system notice (pins, joins, boosts, thread created or
 # started) and never reaches the session.
 CONVERSATIONAL_MESSAGE_TYPES = (0, 19, 20, 23)
+CATCH_UP_LIMIT = 50
+CATCH_UP_MAX_PAGES = 20
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 FATAL_CLOSES = {
     4004: "authentication failed: Discord rejected the bot token",
@@ -574,14 +576,43 @@ class Bot:
         else:
             self.dm_channels.add(channel_id)
 
-    async def fetch_messages(
+    async def fetch_raw(
         self, channel_id: str, query: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """One page of messages, oldest first, system messages included."""
         await self.know_channel(channel_id)
         qs = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
         raw = await self.rest.call("GET", f"/channels/{channel_id}/messages?{qs}")
         raw.sort(key=lambda m: int(m["id"]))
+        return raw
+
+    async def fetch_messages(
+        self, channel_id: str, query: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        raw = await self.fetch_raw(channel_id, query)
         return [self.normalize(m) for m in raw if is_conversational(m)]
+
+    async def fetch_after(self, channel_id: str, cursor: str) -> list[dict[str, Any]]:
+        """Up to CATCH_UP_LIMIT conversational messages newer than `cursor`.
+
+        System messages do not move the daemon's cursor, so a page made only of
+        them (a burst of joins) is skipped by paging on from its last raw id.
+        At CATCH_UP_MAX_PAGES the scan stops; what lies beyond is left for a
+        later catch_up, which restarts from the same cursor and so only gets
+        past the burst once a conversational message has moved it.
+        """
+        found: list[dict[str, Any]] = []
+        for _ in range(CATCH_UP_MAX_PAGES):
+            raw = await self.fetch_raw(
+                channel_id, {"after": cursor, "limit": CATCH_UP_LIMIT}
+            )
+            if not raw:
+                break
+            found += [self.normalize(m) for m in raw if is_conversational(m)]
+            cursor = str(raw[-1]["id"])
+            if len(found) >= CATCH_UP_LIMIT:
+                break
+        return found[:CATCH_UP_LIMIT]
 
     # -- operations -----------------------------------------------------
 
@@ -651,9 +682,8 @@ class Bot:
         count = 0
         for entry in req.get("channels") or []:
             try:
-                messages = await self.fetch_messages(
-                    str(entry["channel_id"]),
-                    {"after": str(entry["after"]), "limit": 50},
+                messages = await self.fetch_after(
+                    str(entry["channel_id"]), str(entry["after"])
                 )
             except RestError as error:
                 log(f"catch_up {entry.get('channel_id')}: {error}")
