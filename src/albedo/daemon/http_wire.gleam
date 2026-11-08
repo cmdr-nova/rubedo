@@ -144,6 +144,7 @@ pub fn summary(
           list.first(durable.pending_inputs) |> option.from_result,
           fn(input) { input.blocking_reason },
         ),
+        None,
       )
   }
   let activity_value = case live {

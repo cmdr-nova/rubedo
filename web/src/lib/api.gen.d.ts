@@ -2845,12 +2845,24 @@ export interface components {
             files: components["schemas"]["StorageFilePage"];
             measured_at: components["schemas"]["Timestamp"];
         };
+        /** @description Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction. */
+        CompactionProgress: {
+            strategy: string;
+            /** @enum {string} */
+            stage: "preparing" | "summarizing" | "merging" | "notes";
+            completed: number;
+            total: number | null;
+            /** Format: date-time */
+            started_at: string;
+        };
         SessionStatus: {
             /** @enum {string} */
             phase: "idle" | "preparing" | "generating" | "running" | "interrupting" | "compacting";
             run_id: components["schemas"]["ID"] | null;
             interrupt_requested: boolean;
             blocking_reason: components["schemas"]["SafeReason"] | null;
+            /** @description Present while this run is preparing compacted history; absent or null otherwise. */
+            compaction?: components["schemas"]["CompactionProgress"] | null;
         };
         Preview: {
             text: string;

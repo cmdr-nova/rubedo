@@ -12,6 +12,39 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+/// Live-only progress updates; the session actor owns counts and elapsed time.
+pub type ProgressStage {
+  Preparing
+  Summarizing
+  Merging
+  RewritingNotes
+}
+
+pub type ProgressUpdate {
+  CompactionStarted(strategy: String)
+  StageStarted(stage: ProgressStage, total: Option(Int))
+  StepCompleted
+}
+
+pub type Progress {
+  Progress(
+    strategy: String,
+    stage: ProgressStage,
+    completed: Int,
+    total: Option(Int),
+    started_at: Int,
+  )
+}
+
+pub fn progress_stage(stage: ProgressStage) -> String {
+  case stage {
+    Preparing -> "preparing"
+    Summarizing -> "summarizing"
+    Merging -> "merging"
+    RewritingNotes -> "notes"
+  }
+}
+
 pub type SummaryRequest {
   SummaryRequest(
     model: String,
@@ -115,9 +148,8 @@ pub type Context {
     /// The input and output tokens the provider reported for this run's
     /// previous request, which the next request carries forward.
     reported: Option(Int),
-    /// Called once a compaction is about to start, so whoever waits on the
-    /// request can say why it takes longer.
-    compacting: fn() -> Nil,
+    /// Live stage and completion updates for whoever waits on the request.
+    compacting: fn(ProgressUpdate) -> Nil,
     /// How this request's provider reads durable rows; see `Project`.
     project: Project,
     /// Whether the provider still caches the session's last request, asked
@@ -689,7 +721,7 @@ fn compact(
   context: Context,
   history: List(types.Input),
 ) -> Result(Prepared, String) {
-  context.compacting()
+  context.compacting(CompactionStarted(strategy.name))
   use changed <- result.try(strategy.compact(context, history))
   // The provider has not seen the compacted request yet.
   let viewing = Context(..context, force: False, reported: None, current: None)

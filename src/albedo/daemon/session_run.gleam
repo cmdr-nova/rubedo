@@ -76,7 +76,7 @@ pub type Messages(message) {
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
-    compacting: fn(String, Subject(Nil)) -> message,
+    compacting: fn(String, compaction.ProgressUpdate, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
     acquire: fn(
@@ -592,7 +592,7 @@ pub fn start(
       run_id,
       // Saved usage may describe a request a compaction since replaced.
       None,
-      fn() { report(owner, messages.compacting(run_id, _)) },
+      fn(update) { report(owner, messages.compacting(run_id, update, _)) },
       False,
       0,
       salvage_fn(owner, ledger, run_id, messages, waiting: 10_000),

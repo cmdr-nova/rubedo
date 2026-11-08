@@ -1451,7 +1451,7 @@ pub fn prepare_history_with(
     False,
     types.any_images,
     None,
-    fn() { Nil },
+    fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
   )
@@ -1874,7 +1874,7 @@ pub fn compact_history_scoped(
     True,
     types.any_images,
     None,
-    fn() { Nil },
+    fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
   )
@@ -1894,7 +1894,7 @@ pub fn prepare_view_scoped(
   force: Bool,
   images: types.ImageLimits,
   reported: Option(Int),
-  compacting: fn() -> Nil,
+  compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
 ) -> Result(compaction.Prepared, String) {
@@ -1942,7 +1942,7 @@ pub fn project_view_scoped(
     False,
     images,
     None,
-    fn() { Nil },
+    fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
     compaction.project,
@@ -1961,7 +1961,7 @@ fn view_scoped(
   force: Bool,
   images: types.ImageLimits,
   reported: Option(Int),
-  compacting: fn() -> Nil,
+  compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
   view: fn(

@@ -10,6 +10,24 @@ A strategy has two halves. `project` returns the request its saved state makes o
 
 `harness/compaction` owns shared window validation, window selection, and unit chunking. Rolling, LCM, and notes use these helpers without importing another strategy. Chunking preserves input order and keeps an oversized unit whole. Snapcompact still delegates to rolling for models without image input.
 
+## live progress
+
+Compaction is a live run phase, including the first compaction after a strategy
+switch. `Session.status.compaction` reports the strategy, current stage
+(`preparing`, `summarizing`, `merging`, or `notes`), completed units, an optional
+stage total, and the compaction's start time. Counts describe the current batch,
+not a percentage or an estimate of total remaining work. Clients derive elapsed
+time from `started_at`; the daemon publishes only stage and completion changes.
+Progress never adds transcript rows or changes the provider's prompt prefix.
+
+The session actor owns this bounded value on its active run. Shared compaction
+announces its start before strategy work; strategies and notes report batches
+and completed chunks. Summarizer requests use liveness checkpoints, not the
+assistant-request start event, so they cannot overwrite the compaction phase.
+Recording the prepared request clears progress; stopping, failure, or completion
+ends it with the run. Updates from cancelled or replaced runs are ignored.
+Completed partial summaries are not checkpointed for resuming after cancellation.
+
 ## source references
 
 `conversation.load_sources` reads transcript rows with `SourceRef(session, seq)`. `conversation.source` resolves one reference. The sequence is SQLite's append-only transcript identity; a row's contents may move to another of its session's seqs when a tool result is settled beside its call (see `migrations.md`). A fork copies rows into a new session with new references. LCM copies saved nodes whose entire source range precedes the fork checkpoint and remaps their row and node IDs without a model call. LCM omits a node that crosses the checkpoint, but can reuse its complete child nodes. The branch may summarize the remaining rows if it later reaches the compaction trigger.

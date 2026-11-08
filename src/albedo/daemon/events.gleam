@@ -419,6 +419,18 @@ pub fn status(value: session_activity.Status) -> json.Json {
       "blocking_reason",
       json.nullable(value.blocking_reason, http_api.reason("inputs_blocked", _)),
     ),
+    #(
+      "compaction",
+      json.nullable(value.compaction, fn(progress) {
+        json.object([
+          #("strategy", json.string(progress.strategy)),
+          #("stage", json.string(compaction.progress_stage(progress.stage))),
+          #("completed", json.int(progress.completed)),
+          #("total", json.nullable(progress.total, json.int)),
+          #("started_at", timestamp(progress.started_at)),
+        ])
+      }),
+    ),
   ])
 }
 

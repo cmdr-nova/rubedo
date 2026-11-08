@@ -681,6 +681,15 @@ type CompactionObservation struct {
 	Summary        string   `json:"summary"`
 }
 
+// CompactionProgress Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction.
+type CompactionProgress struct {
+	Completed int64  `json:"completed"`
+	Stage     string `json:"stage"`
+	StartedAt string `json:"started_at"`
+	Strategy  string `json:"strategy"`
+	Total     *int64 `json:"total" nullable:"true"`
+}
+
 // CompactionRequest defines model for CompactionRequest.
 type CompactionRequest struct {
 	// Strategy Opaque identity. Never infer a resource type or route from its contents.
@@ -3367,10 +3376,13 @@ type SessionShellCommandEvent struct {
 
 // SessionStatus defines model for SessionStatus.
 type SessionStatus struct {
-	BlockingReason     *SafeReason `json:"blocking_reason" nullable:"true"`
-	InterruptRequested bool        `json:"interrupt_requested"`
-	Phase              string      `json:"phase"`
-	RunID              *ID         `json:"run_id" nullable:"true"`
+	BlockingReason *SafeReason `json:"blocking_reason" nullable:"true"`
+
+	// Compaction Present while this run is preparing compacted history; absent or null otherwise.
+	Compaction         *CompactionProgress `json:"compaction,omitempty" nullable:"true"`
+	InterruptRequested bool                `json:"interrupt_requested"`
+	Phase              string              `json:"phase"`
+	RunID              *ID                 `json:"run_id" nullable:"true"`
 }
 
 // SessionStatusEvent defines model for SessionStatusEvent.

@@ -300,17 +300,24 @@ fn compact(
     newly_evicted != [],
     "cannot compact further without splitting the newest conversation/tool unit",
   ))
-  use summary <- result.try(summarize_chunks(
-    summarize,
-    model,
-    previous_summary,
+  let chunks =
     compaction.chunk_units(
       list.map(newly_evicted, fn(item) {
         #([item], compaction.estimate_input(item))
       }),
       int.max(1000, capacity / 2),
-    ),
+    )
+  context.compacting(compaction.StageStarted(
+    compaction.Summarizing,
+    Some(list.length(chunks)),
+  ))
+  use summary <- result.try(summarize_chunks(
+    summarize,
+    model,
+    previous_summary,
+    chunks,
     int.min(2048, int.max(128, capacity / 10)),
+    context.compacting,
   ))
   let evicted = list.append(evicted, newly_evicted)
   let next = view_of(summary, tail, evicted)
@@ -387,6 +394,7 @@ fn summarize_chunks(
   previous: Option(String),
   chunks: List(List(types.Input)),
   max_output_tokens: Int,
+  progress: fn(compaction.ProgressUpdate) -> Nil,
 ) -> Result(String, String) {
   use summary <- result.try(
     list.try_fold(chunks, previous, fn(previous, chunk) {
@@ -401,6 +409,7 @@ fn summarize_chunks(
       |> result.map(string.trim)
       |> result.try(fn(value) {
         use _ <- result.try(compaction.require(value != "", empty_summary))
+        progress(compaction.StepCompleted)
         Ok(Some(value))
       })
     }),

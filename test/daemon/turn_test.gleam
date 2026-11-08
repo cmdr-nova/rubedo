@@ -2,6 +2,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/session_activity
 import albedo/daemon/turn
+import albedo/harness/compaction
 import gleam/erlang/process
 import gleam/option.{None, Some}
 import gleeunit/should
@@ -12,7 +13,7 @@ fn run(id: String, work: turn.Work) -> turn.Run {
 }
 
 fn running(id: String) -> turn.Activity {
-  turn.Running(run(id, turn.Turn(None, False)))
+  turn.Running(run(id, turn.Turn(None)))
 }
 
 pub fn late_messages_from_an_old_run_are_not_owned_test() -> Nil {
@@ -41,10 +42,16 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   }
   let activity = turn.committed(running("a"), "a", conversation.Tool)
   phase(activity) |> should.equal("running")
-  let compacting = turn.compacting(activity, "a", True)
+  let compacting =
+    turn.progress(activity, "a", compaction.CompactionStarted("coding-lcm"), 1)
   phase(compacting) |> should.equal("compacting")
-  turn.compacting(compacting, "old", False) |> should.equal(compacting)
-  phase(turn.compacting(compacting, "a", False)) |> should.equal("running")
+  turn.clear_compaction(compacting, "old") |> should.equal(compacting)
+  turn.progress(compacting, "old", compaction.StepCompleted, 2)
+  |> should.equal(compacting)
+  let cancelled = turn.cancel(compacting, [])
+  turn.progress(cancelled, "a", compaction.StepCompleted, 2)
+  |> should.equal(cancelled)
+  phase(turn.clear_compaction(compacting, "a")) |> should.equal("running")
   phase(turn.committed(compacting, "a", conversation.Model))
   |> should.equal("generating")
 }

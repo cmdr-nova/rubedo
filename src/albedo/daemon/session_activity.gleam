@@ -5,6 +5,7 @@ import albedo/text_scalars
 import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/daemon/turn
+import albedo/harness/compaction
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -16,6 +17,7 @@ pub type Status {
     run_id: Option(String),
     interrupt_requested: Bool,
     blocking_reason: Option(String),
+    compaction: Option(compaction.Progress),
   )
 }
 
@@ -64,24 +66,26 @@ pub fn status(
         None,
         False,
         blocking_reason,
+        None,
       )
     Some(run) ->
       Status(
-        case run.cancelled, run.work {
-          True, _ -> "interrupting"
-          _, turn.Compaction(..) -> "compacting"
-          _, turn.Background(_) | _, turn.Summary(..) -> "generating"
-          _, turn.Turn(_, True) -> "compacting"
-          _, turn.Turn(Some(stage), _) ->
+        case run.cancelled, run.compaction, run.work {
+          True, _, _ -> "interrupting"
+          _, Some(_), _ -> "compacting"
+          _, _, turn.Compaction(..) -> "compacting"
+          _, _, turn.Background(_) | _, _, turn.Summary(..) -> "generating"
+          _, _, turn.Turn(Some(stage)) ->
             case stage {
               conversation.Tool -> "running"
               _ -> "generating"
             }
-          _, turn.Turn(None, _) -> "preparing"
+          _, _, turn.Turn(None) -> "preparing"
         },
         Some(run.id),
         run.cancelled,
         blocking_reason,
+        run.compaction,
       )
   }
 }

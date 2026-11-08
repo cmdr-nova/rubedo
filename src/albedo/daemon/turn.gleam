@@ -12,6 +12,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -85,9 +86,8 @@ pub type Work {
     last: Int,
     reply: process.Subject(Result(#(String, Int), String)),
   )
-  /// `stage` is None until the turn's first commit; `compacting` holds while
-  /// the worker compacts history ahead of a request.
-  Turn(stage: Option(conversation.Stage), compacting: Bool)
+  /// `stage` is None until the turn's first commit.
+  Turn(stage: Option(conversation.Stage))
 }
 
 pub type Run {
@@ -105,6 +105,7 @@ pub type Run {
     cut_off: List(String),
     /// Whether the session opened it (`open`): its inputs are committed.
     opened: Bool,
+    compaction: Option(compaction.Progress),
   )
 }
 
@@ -115,7 +116,7 @@ pub fn new_run(
   stop: Latch,
   work: Work,
 ) -> Run {
-  Run(id, pid, monitor, False, stop, work, None, [], False)
+  Run(id, pid, monitor, False, stop, work, None, [], False, None)
 }
 
 /// A flag the session raises once and a worker reads without asking. A call
@@ -386,21 +387,46 @@ pub fn committed(
 ) -> Activity {
   case owner(activity, id) {
     Some(Run(work: Turn(..), ..) as run) ->
-      Running(Run(..run, work: Turn(Some(stage), False)))
+      Running(Run(..run, work: Turn(Some(stage)), compaction: None))
     _ -> activity
   }
 }
 
-/// Record whether a run's worker is compacting history before its request.
-pub fn compacting(
+/// Apply live progress only to the worker that still owns this run.
+pub fn progress(
   activity: Activity,
   id: String,
-  compacting: Bool,
+  update: compaction.ProgressUpdate,
+  now: Int,
 ) -> Activity {
   case owner(activity, id) {
-    Some(Run(work: Turn(stage, _), ..) as run) ->
-      Running(Run(..run, work: Turn(stage, compacting)))
+    Some(run) if !run.cancelled -> {
+      let progress = case update, run.compaction {
+        compaction.CompactionStarted(strategy), _ ->
+          Some(compaction.Progress(strategy, compaction.Preparing, 0, None, now))
+        compaction.StageStarted(stage, total), Some(progress) ->
+          Some(compaction.Progress(..progress, stage:, completed: 0, total:))
+        compaction.StepCompleted, Some(progress) -> {
+          let completed = progress.completed + 1
+          Some(
+            compaction.Progress(..progress, completed: case progress.total {
+              Some(total) -> int.min(total, completed)
+              None -> completed
+            }),
+          )
+        }
+        _, None -> None
+      }
+      Running(Run(..run, compaction: progress))
+    }
     _ -> activity
+  }
+}
+
+pub fn clear_compaction(activity: Activity, id: String) -> Activity {
+  case owner(activity, id) {
+    Some(run) -> Running(Run(..run, compaction: None))
+    None -> activity
   }
 }
 

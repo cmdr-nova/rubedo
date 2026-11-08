@@ -656,13 +656,14 @@ fn consolidating(
             <> node.summary,
           )
         })
-      use merged <- result.try(lcm.summary_with(
+      use merged <- result.try(lcm.summary_with_stage(
         context,
         None,
         inputs,
         merge_instructions,
         merge_instructions,
         lcm.node_text,
+        compaction.Merging,
       ))
       let replaced =
         list.fold(batch, 0, fn(total, node) {
@@ -745,10 +746,23 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
       |> result.map(fn(rows) { #(entry.0, entry.1, list.reverse(rows)) })
     }),
   )
-  // Old rows are no longer in the request, so each goes out alone.
+  case chosen {
+    [] -> Nil
+    _ ->
+      context.compacting(compaction.StageStarted(
+        compaction.Summarizing,
+        Some(list.length(chosen)),
+      ))
+  }
+  // Each rewrite is one unit of this batch, even when it chunks its source.
+  let worker = compaction.Context(..context, compacting: fn(_) { Nil })
   let memories =
     concurrent.map(chosen, lcm.summaries_at_once, fn(entry) {
-      remember(context, list.take(frontier, entry.1), entry.2, Error(Nil))
+      remember(worker, list.take(frontier, entry.1), entry.2, Error(Nil))
+      |> result.map(fn(memory) {
+        context.compacting(compaction.StepCompleted)
+        memory
+      })
     })
   use failures <- result.try(
     list.zip(chosen, memories)

@@ -49,7 +49,7 @@ fn messages() -> session_run.Messages(Owner) {
     pin: fn(_, _, _) { Unused },
     sent: fn(_, _, _) { Unused },
     shell_delivery: fn(_, _, _) { Unused },
-    compacting: fn(_, _) { Unused },
+    compacting: fn(_, _, _) { Unused },
     finished: fn(_, _) { Unused },
     collect: Unused,
     acquire: fn(_, _) { Unused },
@@ -105,7 +105,7 @@ pub fn publish_fails_closed_on_a_stall_once_cancelled_test() -> Nil {
       pid,
       process.monitor(pid),
       turn.latch(),
-      turn.Turn(None, False),
+      turn.Turn(None),
     ))
     |> turn.cancel([])
   server(fn(_) { actor.continue(Nil) })
@@ -209,13 +209,7 @@ fn cancel_worker(stop: turn.Latch, pid: process.Pid) -> Nil {
   let monitor = process.monitor(pid)
   let _ =
     turn.cancel(
-      turn.Running(turn.new_run(
-        "run",
-        pid,
-        monitor,
-        stop,
-        turn.Turn(None, False),
-      )),
+      turn.Running(turn.new_run("run", pid, monitor, stop, turn.Turn(None))),
       [],
     )
   process.demonitor_process(monitor)

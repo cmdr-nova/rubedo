@@ -197,7 +197,11 @@ fn write_notes(
   kept_from: Result(types.Input, Nil),
 ) -> Result(String, String) {
   let replayed = case context.current, kept_from {
-    Some(current), Ok(boundary) ->
+    Some(current), Ok(boundary) -> {
+      context.compacting(compaction.StageStarted(
+        compaction.RewritingNotes,
+        Some(1),
+      ))
       context.summarize(compaction.SummaryRequest(
         context.model,
         None,
@@ -207,6 +211,11 @@ fn write_notes(
         Some(current),
       ))
       |> result.try(written)
+      |> result.map(fn(text) {
+        context.compacting(compaction.StepCompleted)
+        text
+      })
+    }
     _, _ -> Error("no cached request to replay")
   }
   case replayed {
@@ -230,6 +239,10 @@ fn write_separately(
       list.map(fresh, fn(item) { #([item], compaction.estimate_input(item)) }),
       int.max(1000, window / 2),
     )
+  context.compacting(compaction.StageStarted(
+    compaction.RewritingNotes,
+    Some(list.length(chunks)),
+  ))
   use notes <- result.try(
     list.try_fold(chunks, previous, fn(previous, chunk) {
       context.summarize(compaction.SummaryRequest(
@@ -241,7 +254,10 @@ fn write_separately(
         None,
       ))
       |> result.try(written)
-      |> result.map(Some)
+      |> result.map(fn(value) {
+        context.compacting(compaction.StepCompleted)
+        Some(value)
+      })
     }),
   )
   option.to_result(notes, "no history to write notes from")

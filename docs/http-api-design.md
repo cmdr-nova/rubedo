@@ -564,6 +564,13 @@ bounded activity once, before subscriber fan-out. Full content stays in history.
 - `cursor`, the generation and sequence captured with the live state.
 - `glances`, bounded extension-provided summaries and links to their resources.
 
+`status.compaction` is optional and nullable. While compacting it carries the
+strategy, stage (`preparing`, `summarizing`, `merging`, or `notes`), completed
+units, nullable total for that stage/batch, and an RFC3339 `started_at` for the
+whole compaction. It is bounded live state, not transcript content; clients show
+elapsed time without inferring an overall percentage. Main-request preparation
+and terminal run outcomes clear it. Older daemons may omit it.
+
 `input_order` is zero before the first admission.
 
 Pending summaries include input ID, kind, display preview, admission time,

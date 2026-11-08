@@ -562,12 +562,14 @@ fn relieve(
     [] -> Ok(frontier)
     batch -> {
       let inputs = list.map(batch, node_input)
-      use merged <- result.try(summary(
+      use merged <- result.try(summary_with_stage(
         context,
         None,
         inputs,
         merge_instructions,
+        parts_instructions,
         node_text,
+        compaction.Merging,
       ))
       let replaced =
         list.fold(batch, 0, fn(total, node) {
@@ -955,6 +957,7 @@ pub fn attempt_replay(
   current: List(types.Input),
   instructions: String,
 ) -> Result(String, String) {
+  context.compacting(compaction.StageStarted(compaction.Summarizing, Some(1)))
   use text <- result.try(
     context.summarize(compaction.SummaryRequest(
       context.model,
@@ -967,6 +970,7 @@ pub fn attempt_replay(
   )
   let text = string.trim(text)
   use _ <- result.try(compaction.require(text != "", compaction.empty_summary))
+  context.compacting(compaction.StepCompleted)
   Ok(text)
 }
 
@@ -1031,13 +1035,48 @@ pub fn summary_with(
   combine: String,
   render: fn(types.Input) -> Result(String, Nil),
 ) -> Result(String, String) {
+  summary_with_stage(
+    context,
+    previous,
+    inputs,
+    instructions,
+    combine,
+    render,
+    compaction.Summarizing,
+  )
+}
+
+pub fn summary_with_stage(
+  context: compaction.Context,
+  previous: Option(String),
+  inputs: List(types.Input),
+  instructions: String,
+  combine: String,
+  render: fn(types.Input) -> Result(String, Nil),
+  stage: compaction.ProgressStage,
+) -> Result(String, String) {
   let parts =
     compaction.split_steps(inputs, fn(input) { input })
     |> list.map(fn(step) { #(step, summary_cost(step)) })
     |> compaction.chunk_units(summary_input_tokens)
   case parts {
-    [] | [_] -> whole_summary(context, previous, inputs, instructions, render)
+    [] | [_] -> {
+      context.compacting(compaction.StageStarted(stage, Some(1)))
+      use text <- result.try(whole_summary(
+        context,
+        previous,
+        inputs,
+        instructions,
+        render,
+      ))
+      context.compacting(compaction.StepCompleted)
+      Ok(text)
+    }
     parts -> {
+      context.compacting(compaction.StageStarted(
+        stage,
+        Some(list.length(parts)),
+      ))
       let total = int.to_string(list.length(parts))
       // Each part reads only what came before the whole source, so they are
       // summarized side by side.
@@ -1055,7 +1094,10 @@ pub fn summary_with(
               <> " of the history, oldest first; summarize only this part.",
             render,
           )
-          |> result.map(fn(text) { types.User("[" <> label <> "]\n" <> text) })
+          |> result.map(fn(text) {
+            context.compacting(compaction.StepCompleted)
+            types.User("[" <> label <> "]\n" <> text)
+          })
         })
         |> result.all,
       )
@@ -1063,7 +1105,15 @@ pub fn summary_with(
         summary_cost(partials) >= summary_cost(inputs),
         Error("the summaries of its parts did not reduce the source"),
       )
-      summary_with(context, None, partials, combine, combine, node_text)
+      summary_with_stage(
+        context,
+        None,
+        partials,
+        combine,
+        combine,
+        node_text,
+        compaction.Merging,
+      )
     }
   }
 }

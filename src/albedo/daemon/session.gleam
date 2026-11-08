@@ -369,9 +369,8 @@ pub type Message {
   /// Fire-and-forget, like the pin report.
   ReportSent(String, extension.SentCall, Subject(Nil))
   ReportShellDelivery(String, List(String), Subject(Nil))
-  /// The worker started compacting ahead of a request; fire-and-forget. The
-  /// request's recorded context ends it.
-  ReportCompacting(String, Subject(Nil))
+  /// Live compaction progress; the prepared request clears it.
+  ReportCompacting(String, compaction.ProgressUpdate, Subject(Nil))
   /// An extension asks for a background call; see `extension.Session`.
   CallInBackground(
     types.Request,
@@ -2677,12 +2676,12 @@ fn handle(
       }
       actor.continue(state)
     }
-    ReportCompacting(id, reply) -> {
+    ReportCompacting(id, update, reply) -> {
       process.send(reply, Nil)
       actor.continue(
         session_state.State(
           ..state,
-          activity: turn.compacting(state.activity, id, True),
+          activity: turn.progress(state.activity, id, update, usage.now()),
         )
         |> session_state.announce,
       )
@@ -2705,7 +2704,7 @@ fn handle(
         case turn.live(state.activity, id) {
           True -> {
             let was = turn.running(state.activity)
-            let activity = turn.compacting(state.activity, id, False)
+            let activity = turn.clear_compaction(state.activity, id)
             let state =
               session_state.State(..state, context: snapshot, activity:)
             let state = case was == turn.running(activity) {
@@ -4659,7 +4658,7 @@ fn start_turn(state: State, opening: Opening) -> State {
     kernel,
     client,
     session_run.ThroughOpening,
-    turn.Turn(None, False),
+    turn.Turn(None),
     run_id,
   )
   |> session_state.write_then(commit, fn(state, committed) {

@@ -99,9 +99,8 @@ pub type Loop {
     /// The input and output tokens the provider reported for this run's
     /// previous request; `None` before its first.
     reported: Option(Int),
-    /// Tells the session a compaction started ahead of a request; the
-    /// request's recorded context ends it.
-    report_compacting: fn() -> Nil,
+    /// Updates compaction progress until the prepared request clears it.
+    report_compacting: fn(compaction.ProgressUpdate) -> Nil,
     /// Whether this run already told the session its window is too small
     /// for compaction to make room.
     warned_small: Bool,
@@ -1059,7 +1058,11 @@ fn call(
     )
   retry_stream(
     fn(attempt) {
-      use _ <- result.try(case publish(view.ProviderStarted) {
+      let started_event = case kind {
+        requests.Summarizer -> view.Checkpoint
+        _ -> view.ProviderStarted
+      }
+      use _ <- result.try(case publish(started_event) {
         True -> Ok(Nil)
         False -> Error(types.Cancelled)
       })

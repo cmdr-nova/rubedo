@@ -8591,6 +8591,28 @@ components:
             recent_backup_bytes: 0
             recent_backup_count: 0
         measured_at: '2026-10-02T14:00:00Z'
+    CompactionProgress:
+      description: Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction.
+      type: object
+      properties:
+        strategy:
+          type: string
+        stage:
+          type: string
+          enum: [preparing, summarizing, merging, notes]
+        completed:
+          type: integer
+          minimum: 0
+        total:
+          anyOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+        started_at:
+          type: string
+          format: date-time
+      required: [strategy, stage, completed, total, started_at]
+      additionalProperties: false
     SessionStatus:
       type: object
       properties:
@@ -8606,6 +8628,11 @@ components:
         blocking_reason:
           anyOf:
           - $ref: '#/components/schemas/SafeReason'
+          - type: 'null'
+        compaction:
+          description: Present while this run is preparing compacted history; absent or null otherwise.
+          anyOf:
+          - $ref: '#/components/schemas/CompactionProgress'
           - type: 'null'
       required: [phase, run_id, interrupt_requested, blocking_reason]
       additionalProperties: false
