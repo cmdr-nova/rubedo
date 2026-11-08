@@ -506,10 +506,28 @@ export class Board {
     return { x: x / scale, y: y / scale, zoom: zoom / scale };
   }
 
-  /** The zoom a window is drawn at on screen: its canvas's, with every canvas round that, or 1 in a tile. */
+  /**
+   * Whether `window` is in what fills the board: a window, a section or a
+   * canvas, drawn at the board's size rather than at its canvas's zoom
+   * (TileView's `.expanded`).
+   */
+  #fillingBoard(window: string): boolean {
+    if (!this.expanded) return false;
+    if (this.expanded === window) return true;
+    const tile = find(this.root, this.expanded);
+    return !!tile && windowsIn(tile).includes(window);
+  }
+
+  /**
+   * The zoom a window is drawn at on screen: the zoom of the canvas it sits on,
+   * times its own. A window in a tile, or in what fills the board, counts its
+   * canvas as 1.
+   */
   zoomOf(window: string): number {
-    const canvas = canvasOf(this.root, window);
-    return canvas ? this.shownOf(canvas.id).zoom : 1;
+    // A page in a frame draws itself at this zoom, so a smaller one leaves it rendered small and
+    // stretched by the compositor to the size the window shows it at (views/ArtifactView.svelte).
+    const canvas = this.#fillingBoard(window) ? null : canvasOf(this.root, window);
+    return (canvas ? this.shownOf(canvas.id).zoom : 1) * this.windowZoom(window);
   }
 
   /** The flow moved a canvas's view itself (a drag on empty canvas, the minimap); `viewport` is as the flow has it. */
