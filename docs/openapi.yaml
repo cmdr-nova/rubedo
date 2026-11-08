@@ -7307,6 +7307,12 @@ components:
       properties:
         instance_id:
           $ref: '#/components/schemas/ID'
+        pid:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: OS process id of the daemon VM. Clients check it against daemon.json when present.
+            Absent from daemons that predate this field.
         protocol:
           const: 3
         state:

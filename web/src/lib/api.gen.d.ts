@@ -2311,6 +2311,8 @@ export interface components {
          */
         Server: {
             instance_id: components["schemas"]["ID"];
+            /** @description OS process id of the daemon VM. Clients check it against daemon.json when present. Absent from daemons that predate this field. */
+            pid?: number;
             /** @constant */
             protocol: 3;
             /** @enum {string} */

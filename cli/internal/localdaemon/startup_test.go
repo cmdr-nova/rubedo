@@ -34,8 +34,8 @@ func TestStartupHelperProcess(t *testing.T) {
 		fmt.Println("controlled startup failure")
 		os.Exit(42)
 	}
-	if mode == "reused-port" {
-		serveOnRecordedPort(home)
+	if mode == "reused-port" || mode == "reused-port-same-token" {
+		serveOnRecordedPort(home, mode == "reused-port-same-token")
 	}
 	if mode == "progress" {
 		for range 62 {
@@ -67,8 +67,8 @@ func TestStartupHelperProcess(t *testing.T) {
 }
 
 // serveOnRecordedPort is a daemon that binds the port a dead daemon's
-// daemon.json names before it publishes its own record under a new token.
-func serveOnRecordedPort(home string) {
+// daemon.json names before it publishes its own record.
+func serveOnRecordedPort(home string, sameToken bool) {
 	data, err := os.ReadFile(filepath.Join(home, "daemon.json"))
 	if err != nil {
 		panic(err)
@@ -81,16 +81,29 @@ func serveOnRecordedPort(home string) {
 	if err != nil {
 		panic(err)
 	}
+	probed := make(chan struct{}, 1)
+	body := readyServer
+	if sameToken {
+		body = fmt.Sprintf(`{"pid":%d,`, os.Getpid()) + readyServer[1:]
+	}
 	go func() {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_, _ = fmt.Fprint(w, readyServer)
+			_, _ = fmt.Fprint(w, body)
+			select {
+			case probed <- struct{}{}:
+			default:
+			}
 		}))
 	}()
-	time.Sleep(startupDelay(time.Second))
+	if sameToken {
+		<-probed
+	} else {
+		time.Sleep(startupDelay(time.Second))
+	}
 	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
 	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
 		panic(err)
@@ -167,27 +180,47 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 
 // A SIGKILLed daemon leaves its daemon.json behind, and its replacement may
 // bind the same port before it publishes a record of its own. The old record
-// then reaches a live daemon that refuses its token.
+// then reaches a replacement with either a different token or a different pid.
 func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
-	scaleStartup(t)
-	home := startupHelper(t, "reused-port")
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
-	stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"old","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-old"}`, port, os.Getpid()+1<<20)
-	if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0600); err != nil {
-		t.Fatal(err)
-	}
-	connection, err := Launch(t.Context(), LocalOptions{HomeDir: home})
-	if err != nil {
-		t.Fatalf("the dead daemon's record was mistaken for the replacement's: %v", err)
-	}
-	connection.HTTPClient().CloseIdleConnections()
-	if got := connection.Snapshot().Token; got != "token" {
-		t.Fatalf("attached with token %q", got)
+	for _, mode := range []string{"reused-port", "reused-port-same-token"} {
+		t.Run(mode, func(t *testing.T) {
+			scaleStartup(t)
+			home := startupHelper(t, mode)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := listener.Addr().(*net.TCPAddr).Port
+			listener.Close()
+			token := "old"
+			if mode == "reused-port-same-token" {
+				token = "token"
+			}
+			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":3,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
+			if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0600); err != nil {
+				t.Fatal(err)
+			}
+			connection, err := Launch(t.Context(), LocalOptions{HomeDir: home})
+			if err != nil {
+				t.Fatalf("the dead daemon's record was mistaken for the replacement's: %v", err)
+			}
+			connection.HTTPClient().CloseIdleConnections()
+			if got := connection.Snapshot().Token; got != "token" {
+				t.Fatalf("attached with token %q", got)
+			}
+
+			helperPid, err := os.ReadFile(filepath.Join(home, "helper.pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := strconv.Atoi(string(helperPid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := connection.Snapshot().Pid; got != want {
+				t.Fatalf("attached with stale pid %d instead of replacement %d", got, want)
+			}
+		})
 	}
 }
 

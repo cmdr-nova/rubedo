@@ -175,7 +175,9 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(
                 app.connection["token"], "operator-chosen-authentication-token"
             )
-            self.assertEqual(app.api("/server").status, 200)
+            with app.api("/server") as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.load(response)["pid"], app.connection["pid"])
 
     def test_cancelling_cli_startup_wait_leaves_the_started_daemon_owned(self):
         captured = {}

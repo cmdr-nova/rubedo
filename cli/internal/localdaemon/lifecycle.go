@@ -76,8 +76,8 @@ func (e *LocalError) Unwrap() error { return e.Cause }
 
 // Discover distinguishes missing and proven stale records from unsafe failures.
 // A valid live endpoint is returned even when its API contract needs upgrading.
-// A refused token comes with the record that was tried, so a caller can tell
-// whether a newer one has replaced it.
+// A refused token or mismatched PID includes the attempted record so callers
+// can recognize a dead daemon's record during startup.
 func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if err := ctx.Err(); err != nil {
 		return Discovery{}, err
@@ -139,6 +139,10 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if server.Protocol != snapshot.Version || (server.Build != "" && server.Build != snapshot.Build) ||
 		(server.Digest != "" && snapshot.Digest != "" && server.Digest != snapshot.Digest) {
 		return fail(InvalidDiscovery, errors.New("server identity does not match daemon.json"))
+	}
+	if server.Pid != 0 && server.Pid != snapshot.Pid {
+		return Discovery{Snapshot: snapshot}, &LocalError{Kind: InvalidDiscovery, HomeDir: homeDir,
+			Cause: fmt.Errorf("daemon.json names pid %d but the daemon answering its port is pid %d", snapshot.Pid, server.Pid)}
 	}
 	if snapshot.InstanceID != "" && snapshot.InstanceID != server.InstanceID {
 		return fail(InvalidDiscovery, errors.New("server identity does not match daemon.json"))
@@ -491,7 +495,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 			var api *daemon.APIError
 			unreachable := errors.As(err, &local) && local.Kind == UnreachableDaemon
 			// The replacement may already hold the dead daemon's port.
-			unreachable = unreachable || local != nil && local.Kind == AuthenticationFailed && discovery.Snapshot == dead
+			unreachable = unreachable || local != nil && (local.Kind == AuthenticationFailed || local.Kind == InvalidDiscovery) && dead.Pid != 0 && discovery.Snapshot == dead
 			starting := errors.As(err, &api) && api.DaemonRestarting()
 			if !unreachable && !starting {
 				return nil, err

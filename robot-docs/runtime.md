@@ -101,6 +101,8 @@ The Go launcher also divides these startup budgets and its log-check cadence by
 to match. Polling and HTTP probe budgets remain unchanged.
 `daemon.json` is stale when its port refuses connections. A draining daemon also requires replacement. Before launching, the CLI waits up to 30 seconds for the recorded pid to release `daemon.lock`, rechecking discovery in case the listener recovers. It asks the OS who holds SQLite's lock bytes (`F_GETLK`), since a recorded pid can be reused by any process after a crash or reboot. An approved shutdown likewise waits for the old pid to release that lock.
 
+Discovery rejects a recorded pid that differs from the authenticated `/server` response. Older daemons omit that field and keep the legacy behavior.
+
 `albedo daemon --stop` sends the authenticated shutdown request, then waits up to 35 seconds for the recorded daemon process to exit. This includes the daemon's maximum 30-second kernel-saving drain. A caller's earlier deadline still wins. A timeout reports the pid and log to check; the CLI does not kill the process or remove its manifest.
 A stalled startup reports the log path and leaves the detached process running;
 check that log before retrying. A child exit reports its startup log immediately.

@@ -2978,6 +2978,9 @@ type Server struct {
 		Kind    string `json:"kind"`
 		Message string `json:"message"`
 	} `json:"notices"`
+
+	// Pid OS process id of the daemon VM. Clients check it against daemon.json when present. Absent from daemons that predate this field.
+	Pid          *int64             `json:"pid,omitempty"`
 	Protocol     int64              `json:"protocol"`
 	Quota        []QuotaObservation `json:"quota" nullable:"true"`
 	QuotaHistory *QuotaPage         `json:"quota_history,omitempty"`

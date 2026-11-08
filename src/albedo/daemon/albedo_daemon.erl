@@ -1,6 +1,6 @@
 -module(albedo_daemon).
 -include_lib("kernel/include/file.hrl").
--export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,default_home/0,refuse_home/1,env/1,free_port/0,bind_failure/1,recorded_webhook_port/1,forget_webhook_port/1,ready/4,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
+-export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,default_home/0,refuse_home/1,env/1,free_port/0,bind_failure/1,recorded_webhook_port/1,forget_webhook_port/1,ready/4,os_pid/0,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
 env(Name) -> case os:getenv(binary_to_list(Name)) of false -> <<>>; Value -> unicode:characters_to_binary(Value) end.
 %% Home and authentication belong to the daemon, including direct starts.
 defaults() ->
@@ -168,8 +168,10 @@ hash_build_files([{Rel, Path} | Rest], Ctx) ->
         {error, _} -> <<>>
     end.
 
+os_pid() -> list_to_integer(os:getpid()).
+
 ready(Home,Port,WebhookPort,Token) ->
-    Record=#{pid=>list_to_integer(os:getpid()),port=>Port,webhook_port=>WebhookPort,token=>Token,version=>3},
+    Record=#{pid=>os_pid(),port=>Port,webhook_port=>WebhookPort,token=>Token,version=>3},
     Labelled=case os:getenv("ALBEDO_BUILD") of
         false -> Record;
         Build -> Record#{build=>unicode:characters_to_binary(Build)}

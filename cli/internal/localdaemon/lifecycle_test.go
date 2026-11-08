@@ -97,6 +97,46 @@ func TestDiscoveryPreservesUnsafeRecordAndLiveHealthFailures(t *testing.T) {
 	}
 }
 
+func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
+	for _, reported := range []int{os.Getpid(), os.Getpid() + 1} {
+		t.Run(fmt.Sprintf("reported pid %d", reported), func(t *testing.T) {
+			body := fmt.Sprintf(`{"pid":%d,`, reported) + readyServer[1:]
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer token" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			home := t.TempDir()
+			snapshot := daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port,
+				Pid: os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest"}
+			writeDiscovery(t, home, snapshot)
+			path := filepath.Join(home, "daemon.json")
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, err := Discover(t.Context(), home)
+			if reported == snapshot.Pid {
+				if err != nil || found.Kind != Running || found.Server.Pid != reported {
+					t.Fatalf("matching daemon pid was not accepted: %+v, %v", found, err)
+				}
+			} else {
+				failure, ok := errors.AsType[*LocalError](err)
+				if !ok || failure.Kind != InvalidDiscovery || found.Kind == Running || found.Snapshot != snapshot {
+					t.Fatalf("mismatched daemon pid was not refused with its record: %+v, %v", found, err)
+				}
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("discovery changed the record: %q, %v", after, err)
+			}
+		})
+	}
+}
+
 func TestDiscoveryRejectsChangedBuildDigest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, readyServer)

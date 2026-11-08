@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"syscall"
@@ -18,14 +19,15 @@ import (
 const ProtocolVersion = 3
 
 type ServerInfo struct {
-	State        string
-	Protocol     int
-	InstanceID   string
 	Capabilities map[string]int64
+	State        string
+	InstanceID   string
 	Build        string
 	Digest       string
 	APIDigest    string
 	Notices      []ServerNotice
+	Pid          int
+	Protocol     int
 }
 type ServerNotice struct{ ID, Kind, Message string }
 
@@ -38,7 +40,14 @@ func decodeServer(body []byte) (ServerInfo, error) {
 	if server.InstanceID == "" || server.Protocol <= 0 || server.Capabilities == nil || (server.State != "ready" && server.State != "draining") {
 		return ServerInfo{}, &ProtocolError{Code: "invalid_server", Operation: "read server", Cause: errors.New("missing daemon identity, protocol, state, or capabilities")}
 	}
-	return ServerInfo{State: server.State, Protocol: int(server.Protocol), InstanceID: server.InstanceID, Capabilities: server.Capabilities, Build: value(server.Build), Digest: value(server.Digest), APIDigest: value(server.APIDigest), Notices: noticeValues(server.Notices)}, nil
+	var pid int
+	if server.Pid != nil {
+		if *server.Pid <= 0 || *server.Pid > math.MaxInt32 {
+			return ServerInfo{}, &ProtocolError{Code: "invalid_server", Operation: "read server", Cause: errors.New("invalid daemon process id")}
+		}
+		pid = int(*server.Pid)
+	}
+	return ServerInfo{Pid: pid, State: server.State, Protocol: int(server.Protocol), InstanceID: server.InstanceID, Capabilities: server.Capabilities, Build: value(server.Build), Digest: value(server.Digest), APIDigest: value(server.APIDigest), Notices: noticeValues(server.Notices)}, nil
 
 }
 

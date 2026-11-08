@@ -27,6 +27,11 @@ func TestAttachValidatesServerIdentityAndRequiredCapabilities(t *testing.T) {
 		compatibility bool
 	}{
 		{"missing identity", "instance_id", nil, false},
+		{"zero pid", "pid", 0, false},
+		{"negative pid", "pid", -1, false},
+		{"oversized pid", "pid", int64(2147483648), false},
+		{"non-integer pid", "pid", "1", false},
+		{"null pid", "pid", nil, false},
 		{"fractional protocol", "protocol", 3.5, false},
 		{"unsupported protocol", "protocol", 2, true},
 		{"missing capabilities", "capabilities", nil, false},

@@ -978,6 +978,9 @@ fn hold(connection: sqlight.Connection) -> Nil
 @external(erlang, "albedo_daemon", "build_digest")
 fn build_digest() -> String
 
+@external(erlang, "albedo_daemon", "os_pid")
+fn os_pid() -> Int
+
 @external(erlang, "albedo_daemon", "ready")
 fn ready(
   home: String,
@@ -1160,6 +1163,7 @@ fn protocol_server(
     let quota = json.array(list.take(readings, 200), http_wire.quota)
     let fields = [
       #("instance_id", json.string(instance_id)),
+      #("pid", json.int(os_pid())),
       #("protocol", json.int(3)),
       #("api_digest", json.string(api_digest.digest)),
       #("state", json.string("ready")),

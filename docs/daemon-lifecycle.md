@@ -58,7 +58,8 @@ an `ALBEDO_BUILD` label plus a content digest of the code tree the daemon runs
 application's `ebin/` and `priv/` trees, symlinks followed; the CLI hashes its
 candidate build with the same recipe, pinned across both implementations by the
 fixture in `test/fixtures/build-digest`). It is a local discovery file, not an
-API compatibility contract.
+API compatibility contract. Discovery checks the recorded PID against the
+authenticated `/server` response when the daemon reports one.
 
 The shared `priv/bin/albedo-daemon` bootstrap installs VM defaults before Erlang
 starts. Source, test snapshots, and packaged startup use that bootstrap. Deliberate
