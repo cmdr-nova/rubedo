@@ -165,6 +165,20 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(message["channel_name"], "a-thread")
         self.assertFalse(message["mentions_me"])
 
+    def test_thread_system_messages_are_dropped_but_replies_arrive(self):
+        bot = self.start()
+        bot.online()
+        bot.ask("guilds")
+        started = self.fake.post("310", "", author=ALICE, type=21, reply_to="1")
+        self.fake.post("300", "a-thread", author=ALICE, type=18)
+        reply = self.fake.post("310", "real", author=ALICE, type=19, reply_to=started)
+        message = bot.message()
+        self.assertEqual((message["id"], message["content"]), (reply, "real"))
+        history = bot.ask("history", channel_id="310")["result"]
+        self.assertEqual([m["id"] for m in history], [reply])
+        caught_up = bot.ask("catch_up", channels=[{"channel_id": "300", "after": "0"}])
+        self.assertEqual(caught_up["result"], {"messages": 0})
+
     def test_dm_arrives_as_a_dm(self):
         bot = self.start()
         bot.online()

@@ -27,6 +27,10 @@ INTENTS = (1 << 0) | (1 << 9) | (1 << 10) | (1 << 12) | (1 << 13) | (1 << 15)
 MAX_CONTENT = 2000
 THREAD_TYPES = (10, 11, 12)
 LISTED_TYPES = (0, 2, 4, 5, 15)
+# Message types people write: DEFAULT, REPLY, and slash/context-menu replies.
+# Everything else is a system notice (pins, joins, boosts, thread created or
+# started) and never reaches the session.
+CONVERSATIONAL_MESSAGE_TYPES = (0, 19, 20, 23)
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 FATAL_CLOSES = {
     4004: "authentication failed: Discord rejected the bot token",
@@ -78,6 +82,10 @@ def split_content(text: str, limit: int = MAX_CONTENT) -> list[str]:
     if current:
         parts.append(current)
     return parts
+
+
+def is_conversational(raw: dict[str, Any]) -> bool:
+    return raw.get("type", 0) in CONVERSATIONAL_MESSAGE_TYPES
 
 
 def user_view(user: dict[str, Any]) -> dict[str, Any]:
@@ -441,9 +449,14 @@ class Bot:
             for thread in data.get("threads") or []:
                 cache.put_channel(str(data["guild_id"]), thread)
         elif name == "MESSAGE_CREATE":
-            emit(
-                {"type": "message", "backfill": False, "message": self.normalize(data)}
-            )
+            if is_conversational(data):
+                emit(
+                    {
+                        "type": "message",
+                        "backfill": False,
+                        "message": self.normalize(data),
+                    }
+                )
         elif name == "MESSAGE_REACTION_ADD":
             await self.reaction(data)
         return False
@@ -568,7 +581,7 @@ class Bot:
         qs = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
         raw = await self.rest.call("GET", f"/channels/{channel_id}/messages?{qs}")
         raw.sort(key=lambda m: int(m["id"]))
-        return [self.normalize(m) for m in raw]
+        return [self.normalize(m) for m in raw if is_conversational(m)]
 
     # -- operations -----------------------------------------------------
 

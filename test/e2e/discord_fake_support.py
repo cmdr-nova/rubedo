@@ -319,8 +319,12 @@ class FakeDiscord:
         reply_to: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
         nick: str | None = None,
+        type: int | None = None,
     ) -> str:
-        """Store a message in the channel's history and push MESSAGE_CREATE; returns its id."""
+        """Store a message in the channel's history and push MESSAGE_CREATE; returns its id.
+
+        `type` sets Discord's message type (18 and 21 are thread system messages).
+        """
         author = author or {"id": "100000000000000001", "username": "alice"}
 
         def create() -> str:
@@ -340,6 +344,7 @@ class FakeDiscord:
                 reply_to,
                 attachments,
                 nick,
+                {} if type is None else {"type": type},
             )
 
         return self._call(create)
