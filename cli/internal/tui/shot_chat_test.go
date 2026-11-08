@@ -3,8 +3,10 @@ package tui
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 )
 
 func init() {
@@ -55,6 +57,22 @@ func init() {
 		shotState{name: "settled-cjk-title", view: func(w, h int) string {
 			return renderSettledChatShot("東京e\u0301界のファイルを検索する", "# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
 		}},
+		shotState{name: "compaction-preparing", view: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "preparing"}, w, h)
+		}},
+		shotState{name: "compaction-summarizing-start", view: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "summarizing", Total: new(int64(5))}, w, h)
+		}},
+		shotState{name: "compaction-summarizing-partial", view: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "summarizing", Completed: 2, Total: new(int64(5))}, w, h)
+		}},
+		shotState{name: "compaction-merging-partial", view: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "merging", Completed: 1, Total: new(int64(3))}, w, h)
+		}},
+		shotState{name: "compaction-notes-partial", view: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "notes", Completed: 1, Total: new(int64(2))}, w, h)
+		}},
+		shotState{name: "compaction-legacy", view: func(w, h int) string { return renderCompactionChatShot(nil, w, h) }},
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
@@ -134,6 +152,20 @@ func renderSettledChatShot(title, code string, width, height int) string {
 	})
 	m.SetSize(width, height)
 	m.refreshViewportContent()
+	return m.View()
+}
+
+func renderCompactionChatShot(progress *protocol.CompactionProgress, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/work", Model: "claude-opus-5-5"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	phase := daemon.PhaseCompacting
+	m.Status.Running, m.Status.Phase = true, &phase
+	if progress != nil {
+		progress.StartedAt = time.Now().Add(-67 * time.Second).Format(time.RFC3339)
+	}
+	m.Status.Compaction = progress
+	m.SetSize(width, height)
 	return m.View()
 }
 

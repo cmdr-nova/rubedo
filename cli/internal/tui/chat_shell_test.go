@@ -4,12 +4,43 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"github.com/charmbracelet/x/ansi"
 )
+
+func TestCompactionStatusShowsStageCountAndElapsed(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
+	phase := daemon.PhaseCompacting
+	m.Status.Running, m.Status.Phase = true, &phase
+	total := int64(5)
+	m.Status.Compaction = &protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "summarizing", Completed: 2, Total: &total, StartedAt: time.Now().Add(-4 * time.Second).Format(time.RFC3339)}
+	got := m.statusLine()
+	if !strings.HasPrefix(got, "compacting · coding-lcm · summarizing chunks 2/5 · ") || !strings.HasSuffix(got, "s") {
+		t.Fatalf("status = %q", got)
+	}
+	m.Status.Compaction.Stage, m.Status.Compaction.Completed = "preparing", 0
+	m.Status.Compaction.Total = nil
+	if got := m.statusLine(); strings.Contains(got, "0 completed") || !strings.Contains(got, "preparing history") {
+		t.Fatalf("preparing status = %q", got)
+	}
+	m.Status.Compaction.Stage, m.Status.Compaction.Completed, m.Status.Compaction.Total = "merging", 1, &total
+	if got := m.statusLine(); !strings.Contains(got, "combining summaries 1/5") {
+		t.Fatalf("merging status = %q", got)
+	}
+	m.Status.Compaction.Stage, m.Status.Compaction.Completed = "notes", 2
+	if got := m.statusLine(); !strings.Contains(got, "rewriting notes 2/5") {
+		t.Fatalf("notes status = %q", got)
+	}
+	m.Status.Compaction = nil
+	if got := m.statusLine(); got != "compacting context" {
+		t.Fatalf("legacy status = %q", got)
+	}
+}
 
 func TestParseShellInputIsLiteralHumanPrefix(t *testing.T) {
 	for _, tc := range []struct {

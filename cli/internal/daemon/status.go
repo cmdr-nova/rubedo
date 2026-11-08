@@ -22,6 +22,7 @@ const (
 )
 
 type AgentStatus struct {
+	Compaction                    *protocol.CompactionProgress
 	Phase                         *AgentPhase
 	RunID                         *string
 	KernelJobs                    *int64
@@ -53,7 +54,7 @@ func statusValue(status protocol.SessionStatus, kernel protocol.Kernel) AgentSta
 	case "compacting":
 		phase = PhaseCompacting
 	}
-	result := AgentStatus{Phase: &phase, Running: status.Phase != "idle", Idle: status.Phase == "idle", RunID: status.RunID}
+	result := AgentStatus{Phase: &phase, Running: status.Phase != "idle", Idle: status.Phase == "idle", RunID: status.RunID, Compaction: status.Compaction}
 	result.ApplyKernel(kernel)
 	return result
 }
