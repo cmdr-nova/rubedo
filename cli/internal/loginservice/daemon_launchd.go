@@ -3,7 +3,6 @@ package loginservice
 import (
 	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -145,60 +144,15 @@ func (s DaemonUnit) renderLaunchd(definition Definition) ([]byte, error) {
 
 // Exact re-rendering makes all edits, including duplicate keys, unowned.
 func (s DaemonUnit) parseLaunchdDefinition(data []byte) (Definition, error) {
-	definition := Definition{Environment: map[string]string{}}
-	decoder := xml.NewDecoder(bytes.NewReader(data))
-	var previous string
-	environment := false
-	arguments := false
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return definition, err
-		}
-		switch token := token.(type) {
-		case xml.StartElement:
-			switch token.Name.Local {
-			case "key":
-				if err := decoder.DecodeElement(&previous, &token); err != nil {
-					return definition, err
-				}
-			case "dict":
-				if previous == "EnvironmentVariables" {
-					environment = true
-				}
-			case "array":
-				arguments = previous == "ProgramArguments"
-			case "string":
-				var value string
-				if err := decoder.DecodeElement(&value, &token); err != nil {
-					return definition, err
-				}
-				if environment {
-					definition.Environment[previous] = value
-				} else if arguments && definition.Executable == "" {
-					definition.Executable = value
-				}
-			}
-		case xml.EndElement:
-			if token.Name.Local == "dict" {
-				environment = false
-			}
-			if token.Name.Local == "array" {
-				arguments = false
-			}
-		}
-	}
-	expected, err := s.renderLaunchd(definition)
+	definition, err := s.decodeLaunchdPlist(data)
 	if err != nil {
 		return definition, err
 	}
-	if !bytes.Equal(expected, data) {
-		return definition, errors.New("plist contains edits outside generated format")
+	expected, err := s.renderLaunchd(definition)
+	if err == nil && !bytes.Equal(expected, data) {
+		err = errors.New("plist contains edits outside generated format")
 	}
-	return definition, nil
+	return definition, err
 }
 
 func parseDisabled(output, label string) (bool, error) {
@@ -259,6 +213,22 @@ func parseLaunchdFields(output, target string) (launchdFields, error) {
 				return fields, fmt.Errorf("invalid launchd field %s", key)
 			}
 			fields.scalars[key] = value
+			continue
+		}
+		if key == "LWCR" {
+			var entries []string
+			closed := false
+			for i++; i < len(lines)-1; i++ {
+				if lines[i] == "\t}" {
+					closed = true
+					break
+				}
+				entries = append(entries, lines[i])
+			}
+			if !closed || !validLaunchdLWCR(entries) {
+				return fields, errors.New("unsupported LWCR metadata")
+			}
+			fields.blocks[key] = entries
 			continue
 		}
 		var entries []string
@@ -356,6 +326,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		"domain",
 		"asid",
 		"properties",
+		"job state",
 	} {
 		allowed[key] = true
 	}
@@ -364,10 +335,20 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 			return invalid(key)
 		}
 	}
-	properties := strings.Split(scalars["properties"], " | ")
-	slices.Sort(properties)
-	if !slices.Equal(properties, []string{"abandon process group", "inferred program", "runatload"}) {
-		return invalid("properties")
+	if value, exists := scalars["job state"]; exists && value != "running" && value != "exited" {
+		return invalid("job state")
+	}
+	properties := map[string]bool{}
+	for property := range strings.SplitSeq(scalars["properties"], " | ") {
+		if properties[property] || !slices.Contains([]string{"abandon process group", "inferred program", "runatload", "managed LWCR", "has LWCR"}, property) {
+			return invalid("properties")
+		}
+		properties[property] = true
+	}
+	for _, required := range []string{"abandon process group", "inferred program", "runatload"} {
+		if !properties[required] {
+			return invalid("properties")
+		}
 	}
 	asid, e := decimal(scalars["asid"], 64)
 	if e != nil || asid == 0 || scalars["domain"] != "gui/"+strconv.Itoa(os.Getuid())+" ["+scalars["asid"]+"]" {
@@ -469,8 +450,9 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	}
 	for key, lines := range fields.blocks {
 		switch key {
+		case "LWCR":
 		case "arguments":
-			if !slices.Equal(lines, []string{scalars["program"], "daemon", "--serve"}) {
+			if len(lines) != 3 || lines[0] != scalars["program"] {
 				return invalid(key)
 			}
 		case "environment", "default environment", "inherited environment", "semaphores":
@@ -490,10 +472,7 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 						return invalid("environment " + name)
 					}
 				}
-				job.Definition = Definition{Executable: scalars["program"], Environment: values}
-				if e := s.validateLaunchdDefinition(job.Definition); e != nil {
-					return invalid(key)
-				}
+				job.Definition.Environment = values
 			case "default environment":
 				if len(values) != 1 || values["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin" {
 					return invalid(key)
@@ -530,6 +509,15 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		if _, ok := fields.blocks[key]; !ok {
 			return invalid(key)
 		}
+	}
+	executable, shape, err := decodeLaunchdArguments(fields.blocks["arguments"])
+	if err != nil {
+		return invalid("arguments")
+	}
+	job.Definition.Executable = executable
+	job.Definition.CommandShape = shape
+	if err = s.validateLaunchdDefinition(job.Definition); err != nil {
+		return invalid("environment")
 	}
 	return job, nil
 }

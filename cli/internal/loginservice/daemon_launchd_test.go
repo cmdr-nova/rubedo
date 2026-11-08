@@ -271,3 +271,103 @@ func TestLaunchdFileOwnership(t *testing.T) {
 		t.Fatalf("symlinked plist claimed: %+v %v", observation, observeErr)
 	}
 }
+
+func TestLaunchdDeclarationRejectsHiddenXMLConfiguration(t *testing.T) {
+	definition := Definition{Executable: "/opt/albedo/bin/albedo", Environment: map[string]string{"ALBEDO_HOME": fixtureUnit.home, "PATH": "/bin"}}
+	generated, err := fixtureUnit.renderLaunchd(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Replace(string(generated), "<!-- albedo daemon service v1 -->\n", "", 1)
+	if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(base)); err != nil {
+		t.Fatal(err)
+	}
+	normalDeclaration := strings.Replace(base, `<?xml version="1.0" encoding="UTF-8"?>`, "<?xml version='1.0'?>", 1)
+	if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(normalDeclaration)); err != nil {
+		t.Fatalf("normal XML declaration: %v", err)
+	}
+	for name, input := range map[string]string{
+		"duplicate nested key":  strings.Replace(base, "<key>SuccessfulExit</key>", "<key>SuccessfulExit</key><false/><key>SuccessfulExit</key>", 1),
+		"extra trigger":         strings.Replace(base, "<key>RunAtLoad</key>", "<key>StartInterval</key><integer>1</integer><key>RunAtLoad</key>", 1),
+		"wrong boolean type":    strings.Replace(base, "<true/>", "<string>true</string>", 1),
+		"wrong timeout type":    strings.Replace(base, "<integer>45</integer>", "<string>45</string>", 1),
+		"namespaced root":       strings.Replace(base, `<plist version="1.0">`, `<plist xmlns="urn:other" version="1.0">`, 1),
+		"element attribute":     strings.Replace(base, "<array>", `<array extra="yes">`, 1),
+		"nested scalar element": strings.Replace(base, "<string>daemon</string>", "<string><string>daemon</string></string>", 1),
+		"second document":       base + base,
+		"trailing content":      base + "extra",
+		"custom DTD":            strings.Replace(base, `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`, `<!DOCTYPE plist [<!ENTITY custom "value">]>`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(input)); err == nil {
+				t.Fatal("unsupported plist accepted")
+			}
+		})
+	}
+}
+
+func TestLaunchdLiteralWrapperAndLoadedShape(t *testing.T) {
+	command := `/bin/wait4path /nix/store && exec '/opt/a b/it'\''s/bin/albedo' daemon --serve`
+	executable, shape, err := decodeLaunchdArguments([]string{"/bin/sh", "-c", command})
+	if err != nil || executable != "/opt/a b/it's/bin/albedo" || shape != "wait4path" {
+		t.Fatalf("literal wrapper: %q %q %v", executable, shape, err)
+	}
+	for _, invalid := range []string{
+		`/bin/wait4path /nix/store && exec "/opt/$PACKAGE/bin/albedo" daemon --serve`,
+		`/bin/wait4path /nix/store && exec /opt/*/bin/albedo daemon --serve`,
+		`/bin/wait4path /nix/store && exec /opt/albedo/bin/albedo daemon --serve; touch /tmp/injected`,
+		`/bin/wait4path /nix/store && exec '/opt/albedo/bin/albedo' daemon --serve`,
+		`/bin/wait4path /nix/store && exec $(which albedo) daemon --serve`,
+	} {
+		if _, _, decodeErr := decodeLaunchdArguments([]string{"/bin/sh", "-c", invalid}); decodeErr == nil {
+			t.Fatalf("nonliteral or noncanonical wrapper accepted: %s", invalid)
+		}
+	}
+	base := nativeCapture(t, "idle")
+	wrapped := strings.Replace(base, "program = /opt/albedo/bin/albedo", "program = /bin/sh", 1)
+	wrapped = strings.Replace(wrapped, "\t\t/opt/albedo/bin/albedo\n\t\tdaemon\n\t\t--serve", "\t\t/bin/sh\n\t\t-c\n\t\t"+command, 1)
+	job, err := fixtureUnit.parseLaunchd(wrapped)
+	if err != nil || job.Definition.Executable != executable || job.Definition.CommandShape != shape {
+		t.Fatalf("loaded wrapper: %+v %v", job, err)
+	}
+}
+
+func TestLaunchdObservedShellDiagnostics(t *testing.T) {
+	base := nativeCapture(t, "idle")
+	// Narrow insertion from fallarbor-existing-agents.txt, preserving canonical lifecycle data.
+	lwcr := `	LWCR = {
+		"reqs" => {
+			"signing-identifier" => "com.apple.sh"
+			"validation-category" => 1
+		}
+		"vers" => 1
+		"comp" => 1
+		"ccat" => 0
+	}
+`
+	insert := func(text string) string {
+		return strings.Replace(base, "\tminimum runtime = 10", text+"\tminimum runtime = 10", 1)
+	}
+	for _, test := range []struct {
+		name     string
+		input    string
+		accepted bool
+	}{
+		{"exited job", insert("\tjob state = exited\n"), true},
+		{"shell requirement", insert(lwcr), true},
+		{"requirement properties", strings.Replace(base, "properties = runatload", "properties = managed LWCR | has LWCR | runatload", 1), true},
+		{"running shell", insert(lwcr + "\tjob state = running\n"), true},
+		{"unknown job state", insert("\tjob state = unknown\n"), false},
+		{"unknown requirement category", insert(strings.Replace(lwcr, `"ccat" => 0`, `"ccat" => 1`, 1)), false},
+		{"duplicate requirement version", insert(strings.Replace(lwcr, `"vers" => 1`, `"vers" => 1`+"\n\t\t\"vers\" => 1", 1)), false},
+		{"unknown signing identity", insert(strings.Replace(lwcr, `"signing-identifier" => "com.apple.sh"`, `"signing-identifier" => "other"`, 1)), false},
+		{"duplicate requirement property", strings.Replace(base, "properties = runatload", "properties = has LWCR | has LWCR | runatload", 1), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := fixtureUnit.parseLaunchd(test.input)
+			if (err == nil) != test.accepted {
+				t.Fatalf("accepted=%t: %v", test.accepted, err)
+			}
+		})
+	}
+}
