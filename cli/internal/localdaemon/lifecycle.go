@@ -76,6 +76,8 @@ func (e *LocalError) Unwrap() error { return e.Cause }
 
 // Discover distinguishes missing and proven stale records from unsafe failures.
 // A valid live endpoint is returned even when its API contract needs upgrading.
+// A refused token comes with the record that was tried, so a caller can tell
+// whether a newer one has replaced it.
 func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if err := ctx.Err(); err != nil {
 		return Discovery{}, err
@@ -122,7 +124,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 				return Discovery{Kind: Stopping, Snapshot: snapshot}, nil
 			}
 			if api.StatusCode == http.StatusUnauthorized || api.StatusCode == http.StatusForbidden {
-				return fail(AuthenticationFailed, err)
+				return Discovery{Snapshot: snapshot}, &LocalError{Kind: AuthenticationFailed, HomeDir: homeDir, Cause: err}
 			}
 			if api.StatusCode == http.StatusNotFound && snapshot.Version != daemon.ProtocolVersion {
 				return fail(IncompatibleDaemon, &daemon.CompatibilityError{Version: snapshot.Version})
@@ -386,6 +388,7 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 	ctx, cancel := context.WithTimeout(parent, startupDelay(startupTimeout))
 	defer cancel()
 	discovery, discoveryErr := Discover(ctx, home)
+	var dead daemon.ConnectionSnapshot
 	if approved == nil {
 		for {
 			if discoveryErr != nil {
@@ -397,6 +400,7 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 					return connection, err
 				}
 			} else if discovery.Kind == Absent || discovery.Kind == Stale && !ownsHome(home, discovery.Snapshot.Pid) {
+				dead = discovery.Snapshot
 				break
 			}
 			if err := waitForPoll(ctx); err != nil {
@@ -438,10 +442,13 @@ func launchHome(parent context.Context, options LocalOptions, approved *daemon.C
 			return nil, &LocalError{Kind: TargetChanged, HomeDir: home, Cause: errors.New("another daemon started during shutdown")}
 		}
 	}
-	return startLocal(parent, cmd, options)
+	return startLocal(parent, cmd, options, dead)
 }
 
-func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*daemon.Connection, error) {
+// startLocal waits for the daemon it started to publish a record. dead is the
+// record a previous daemon left, which stays in daemon.json until the new one
+// replaces it.
+func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dead daemon.ConnectionSnapshot) (*daemon.Connection, error) {
 	ctx, cancel := context.WithTimeout(parent, startupDelay(startupLimit))
 	defer cancel()
 	logPath := filepath.Join(options.HomeDir, "daemon.log")
@@ -483,6 +490,8 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions) (*d
 			var local *LocalError
 			var api *daemon.APIError
 			unreachable := errors.As(err, &local) && local.Kind == UnreachableDaemon
+			// The replacement may already hold the dead daemon's port.
+			unreachable = unreachable || local != nil && local.Kind == AuthenticationFailed && discovery.Snapshot == dead
 			starting := errors.As(err, &api) && api.DaemonRestarting()
 			if !unreachable && !starting {
 				return nil, err

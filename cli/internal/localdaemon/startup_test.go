@@ -4,6 +4,7 @@ package localdaemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -33,6 +34,9 @@ func TestStartupHelperProcess(t *testing.T) {
 		fmt.Println("controlled startup failure")
 		os.Exit(42)
 	}
+	if mode == "reused-port" {
+		serveOnRecordedPort(home)
+	}
 	if mode == "progress" {
 		for range 62 {
 			fmt.Println("startup: controlled progress")
@@ -56,6 +60,43 @@ func TestStartupHelperProcess(t *testing.T) {
 			}
 			_, _ = fmt.Fprint(w, readyServer)
 		}))
+	}
+	for {
+		time.Sleep(time.Second)
+	}
+}
+
+// serveOnRecordedPort is a daemon that binds the port a dead daemon's
+// daemon.json names before it publishes its own record under a new token.
+func serveOnRecordedPort(home string) {
+	data, err := os.ReadFile(filepath.Join(home, "daemon.json"))
+	if err != nil {
+		panic(err)
+	}
+	var old struct{ Port int }
+	if err = json.Unmarshal(data, &old); err != nil {
+		panic(err)
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", old.Port))
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = fmt.Fprint(w, readyServer)
+		}))
+	}()
+	time.Sleep(startupDelay(time.Second))
+	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
+	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
+		panic(err)
+	}
+	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
+		panic(err)
 	}
 	for {
 		time.Sleep(time.Second)
@@ -121,6 +162,32 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 	}
 	if time.Since(started) < startupDelay(startupIdleTimeout) {
 		t.Fatal("startup did not outlast the idle budget")
+	}
+}
+
+// A SIGKILLed daemon leaves its daemon.json behind, and its replacement may
+// bind the same port before it publishes a record of its own. The old record
+// then reaches a live daemon that refuses its token.
+func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
+	scaleStartup(t)
+	home := startupHelper(t, "reused-port")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"old","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-old"}`, port, os.Getpid()+1<<20)
+	if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0600); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := Launch(t.Context(), LocalOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("the dead daemon's record was mistaken for the replacement's: %v", err)
+	}
+	connection.HTTPClient().CloseIdleConnections()
+	if got := connection.Snapshot().Token; got != "token" {
+		t.Fatalf("attached with token %q", got)
 	}
 }
 
