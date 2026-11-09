@@ -33,6 +33,30 @@
         {config = settings;}
       ];
     };
+  settings = {
+    capabilities.global.skills.example = false;
+    config = {
+      active = "local";
+      providers.local.model = "declared";
+      models = ["declared"];
+    };
+    extensions.subagents.maxOpenChildren = 8;
+    picker.thinking = true;
+  };
+  settingsCase = declarations:
+    evaluate {
+      services.albedo = {
+        enable = true;
+        package = samplePackage;
+        settings = declarations;
+      };
+    };
+  triggers = evaluated:
+    map toString (
+      if isLinux
+      then evaluated.config.systemd.user.services.albedo.Unit.X-Restart-Triggers or []
+      else evaluated.config.launchd.agents.albedo-daemon.restartTriggers or []
+    );
   cases = {
     disabled = evaluate {};
     client = evaluate {programs.albedo.enable = true;};
@@ -40,6 +64,13 @@
       services.albedo.enable = true;
       services.albedo.package = samplePackage;
     };
+    settings = settingsCase settings;
+    emptySettings = settingsCase {
+      config = {};
+      picker = {};
+    };
+    filteredSettings = settingsCase (settings // {picker = {};});
+    disabledSettings = evaluate {services.albedo.settings = settings;};
     both = evaluate {
       home.homeDirectory = lib.mkForce specialHomeDirectory;
       programs.albedo.enable = true;
@@ -72,6 +103,11 @@
       if isLinux
       then configuration.systemd.user.services != {}
       else configuration.launchd.agents.albedo-daemon.enable or false;
+    documents = lib.filterAttrs (_: value: value != {}) configuration.services.albedo.settings;
+    managesSettings = serviceEnabled && documents != {};
+    expectedTriggers = lib.optionals managesSettings (lib.mapAttrsToList
+      (name: value: toString ((pkgs.formats.json {}).generate "albedo-${name}.json" value))
+      documents);
     activationOrder = map (entry: entry.name) (inputs.home-manager.lib.hm.dag.topoSort configuration.home.activation).result;
     position = name:
       lib.lists.findFirstIndex (entry: entry == name)
@@ -82,6 +118,12 @@
       if isLinux
       then "reloadSystemd"
       else "setupLaunchAgents";
+    settingsOrdered =
+      !(configuration.home.activation ? albedoSettings)
+      || (runsBefore "checkAlbedoSettings" "writeBoundary"
+        && runsBefore "albedoHome" "albedoSettings"
+        && runsBefore "linkGeneration" "albedoSettings"
+        && runsBefore "albedoSettings" nativeActivation);
     activationOrdered =
       !serviceEnabled
       || (
@@ -94,6 +136,11 @@
     assert lib.assertMsg (lib.elem configuration.programs.albedo.package configuration.home.packages == clientEnabled) "Client enable does not match package installation";
     assert lib.assertMsg (serviceDeclared == serviceEnabled) "Service enable does not match its declaration";
     assert lib.assertMsg (clientEnabled || !serviceEnabled || !(lib.elem configuration.services.albedo.package configuration.home.packages)) "Service-only enable installed a client";
+    assert lib.assertMsg ((configuration.home.activation ? albedoSettings)
+      == managesSettings
+      && (configuration.home.activation ? checkAlbedoSettings) == managesSettings) "Settings activation enable mismatch";
+    assert lib.assertMsg (triggers evaluated == expectedTriggers) "Settings restart triggers mismatch";
+    assert lib.assertMsg settingsOrdered "Settings activation order changed";
     assert lib.assertMsg activationOrdered "Albedo activation order changed";
       evaluated.activationPackage.drvPath;
   rejectsHome = home: let
@@ -104,6 +151,8 @@
     result = builtins.tryEval (builtins.deepSeq evaluated.activationPackage.drvPath true);
   in
     !result.success;
+  rejectsSettings = declarations:
+    !(builtins.tryEval (builtins.deepSeq (settingsCase declarations).activationPackage.drvPath true)).success;
   invalidHomes = ["/tmp/invalid\nhome"] ++ lib.optional (!isLinux) "/tmp/invalid{home}";
   pathOverrideWorks =
     if isLinux
@@ -111,6 +160,9 @@
     else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
 in
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
+  assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";
+  assert triggers cases.settings == triggers (settingsCase settings);
+  assert triggers cases.settings != triggers (settingsCase (settings // {picker.thinking = false;}));
   assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
   assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH";
   assert cases.service.config.programs.albedo.package == self.packages.${system}.albedo;

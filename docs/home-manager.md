@@ -31,6 +31,73 @@ does not change this module's `${home.homeDirectory}/.albedo` declaration.
 The module creates a missing daemon directory with mode 0700, preserves an
 existing directory, and keeps data when you disable the service.
 
+## Declare global settings
+
+Set `services.albedo.settings` to native JSON objects for your global settings:
+
+```nix
+{
+	services.albedo = {
+		enable = true;
+		settings = {
+			config.active = "local";
+			config.providers.local = {
+				extension = "openai";
+				baseUrl = "http://127.0.0.1:8000/v1";
+				protocol = "chat_completions";
+				model = "your-served-model";
+			};
+			extensions.enabled.mcp = true;
+			extensions.subagents.maxOpenChildren = 8;
+			capabilities.global.skills."example-skill" = false;
+			picker.thinking = true;
+		};
+	};
+}
+```
+
+| Key | File under `${home.homeDirectory}/.albedo` | Native fields |
+| --- | --- | --- |
+| `config` | `config.json` | `active`, `providers.<name>.baseUrl`, `model`, `protocol` |
+| `extensions` | `extensions.json` | `enabled`, `subagents`, `mcp.servers`, extension sections |
+| `capabilities` | `capabilities.json` | `global.skills`, `global.instructions`, `global.mcp` |
+| `picker` | `picker.json` | `thinking`, `tools`, global UI preferences |
+
+These native keys differ from the HTTP API. Session preferences stay in SQLite.
+The option checks JSON types, not Albedo's schema, so Albedo can still reject a
+valid JSON value when it reads the file. All declared values enter the
+world-readable Nix store. Keep credentials in Albedo's credential store.
+
+Declared nested values win, undeclared keys survive, and arrays replace existing
+arrays. Removing a declared key keeps its last stored value. An empty document or
+a disabled service stops managing the file and leaves it in place. New files use
+mode 0600. Existing files keep their modes, even permissive ones.
+
+### Activate with the daemon stopped
+
+Activation merges into files the daemon also writes, and it does not stop the
+daemon itself. A running daemon can overwrite the merge, including by replaying
+its settings journal. To apply settings reliably:
+
+1. Stop the daemon with `albedo daemon --stop`, and stop every other Albedo
+   process that uses this home.
+2. Activate your home-manager configuration.
+3. If the daemon is not running afterwards, start it with `albedo daemon`.
+
+If `${home.homeDirectory}/.albedo/.settings-recovery` exists, activation refuses
+before it changes anything. Start Albedo so it finishes recovery, stop it, then
+activate again. Activation merges one file at a time in alphabetical order. If a
+later file fails, for example because it holds malformed JSON, the earlier files
+stay merged and activation stops. Fix the file and activate again.
+
+When declarations change, home-manager normally restarts a running service.
+Reapplying unchanged declarations over interactive edits does not request a
+restart, so a running daemon can keep cached settings.
+Restart it with `albedo daemon --stop` and `albedo daemon`. With
+`systemd.user.startServices = "suggest"` or `false`, run the suggested commands
+yourself. See [Daemon service](daemon-lifecycle.md#daemon-service) for lifecycle
+limits.
+
 ## Tools available to the daemon
 
 The service PATH includes `home.profileDirectory` and `nix.package` when set.

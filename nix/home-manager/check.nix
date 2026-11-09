@@ -41,6 +41,8 @@
   specialSource = specialConfiguration.xdg.configFile."systemd/user/albedo.service".source;
   directoryEntry = pkgs.writeText "albedo-home-entry" configuration.home.activation.albedoHome.data;
   preflightEntry = pkgs.writeText "albedo-home-preflight" configuration.home.activation.checkAlbedoHome.data;
+  settingsEntry = pkgs.writeText "albedo-settings-entry" native.cases.settings.config.home.activation.albedoSettings.data;
+  settingsPreflight = pkgs.writeText "albedo-settings-preflight" native.cases.settings.config.home.activation.checkAlbedoSettings.data;
   executable = lib.getExe' configuration.services.albedo.package "albedo";
   specialExecutable = lib.getExe' specialConfiguration.services.albedo.package "albedo";
   specialHome = "${native.specialHomeDirectory}/.albedo";
@@ -48,6 +50,7 @@
 in
   assert native.passed && lib.all (platform: platform.passed) otherPlatforms;
     pkgs.runCommand "albedo-home-manager-check" {
+      nativeBuildInputs = [pkgs.jq];
       homeManagerHelper = "${inputs.home-manager}/lib/bash/home-manager.sh";
     } ''
       substitute ${source} normalized \
@@ -61,6 +64,8 @@ in
 
       substitute ${directoryEntry} entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       substitute ${preflightEntry} preflight --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
+      substitute ${settingsEntry} settings-entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
+      substitute ${settingsPreflight} settings-preflight --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       source ${./check-home.sh}
 
       mkdir "$out"
