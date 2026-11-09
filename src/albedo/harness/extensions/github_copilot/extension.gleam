@@ -66,14 +66,18 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session)
   use client <- result.map(pool.current())
-  rotation.client_upstream(
-    pool,
-    client,
-    fn(client, error) {
-      explain_key(context.home, context.profile, client, error)
-    },
-    fn(client) { native_label(context.home, context.profile, client.api_key) },
-  )
+  let upstream =
+    rotation.client_upstream(
+      pool,
+      client,
+      fn(client, error) {
+        explain_key(context.home, context.profile, client, error)
+      },
+      fn(client) { native_label(context.home, context.profile, client.api_key) },
+    )
+  // Claude models are served on the Messages route, which caches only the
+  // prefixes a request marks; Copilot's other routes cache on their own.
+  extension.Upstream(..upstream, cache_marks: wire.cache_marks)
 }
 
 /// The profile's pinned account, explicit rotation, or single plain credential.

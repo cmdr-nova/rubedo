@@ -314,7 +314,10 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(request["authorization"], f"Bearer {COPILOT_TOKEN}")
         headers = request["headers"]
         self.assertEqual(headers["anthropic-version"], "2023-06-01")
-        self.assertEqual(headers["anthropic-beta"], "interleaved-thinking-2025-05-14")
+        self.assertEqual(
+            headers["anthropic-beta"],
+            "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11",
+        )
         self.assertNotIn("x-api-key", headers)
         self.assertEqual(request["request"]["model"], MESSAGES_MODEL)
         # The catalogue's ceiling, not the wire's 8192 default: a long answer
@@ -329,6 +332,38 @@ class GithubCopilotTests(unittest.TestCase):
         ]
         self.assertEqual(
             answers[-1]["content"], [{"kind": "text", "text": "from messages"}]
+        )
+
+    def test_claude_requests_mark_the_prefix_they_repeat(self):
+        """The Messages route caches only what a request marks.
+
+        A Claude turn repeats a large prefix every call, so without a
+        breakpoint it pays the write price again each time: the last tool comes
+        last so it can carry one, and the final input does too.
+        """
+        app, provider = self.start(
+            MESSAGES_MODEL,
+            [Reply("text", events=anthropic_events("marked"))],
+            token="github-fixture-marks",
+        )
+        session = app.session()
+        self.ask(app, session, "hello")
+        [request] = provider.requests
+        body = request["request"]
+        marked = [
+            block
+            for block in body["messages"][-1]["content"]
+            if "cache_control" in block
+        ]
+        self.assertTrue(marked, body["messages"][-1])
+        self.assertEqual(
+            marked[-1]["cache_control"], {"type": "ephemeral", "ttl": "1h"}
+        )
+        last_tool = body["tools"][-1]
+        self.assertEqual(last_tool["cache_control"], {"type": "ephemeral", "ttl": "1h"})
+        self.assertTrue(
+            all("cache_control" not in tool for tool in body["tools"][:-1]),
+            body["tools"],
         )
 
     def test_the_picker_lists_only_the_models_the_account_may_pick(self):

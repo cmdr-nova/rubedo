@@ -74,13 +74,27 @@ pub fn encode_responses(
   )
 }
 
+/// The lease OpenCode Go keeps on a marked prefix: its `/messages` route
+/// answered 200 to the hour-long beta on 2026-11-09 but still wrote
+/// five-minute entries, so that is what a request asks for.
+pub const cache_ttl_seconds = 300
+
+/// What `encode_messages` marks, as the request ledger records it.
+pub fn cache_marks(request: Request) -> List(types.CacheMark) {
+  bedrock_wire.cache_marks(request, cache_ttl_seconds)
+}
+
 /// Encodes a ChatCompletions-projected request into an Anthropic `/messages`
-/// exchange via `bedrock_wire.encode_body`.
+/// exchange via `bedrock_wire.encode_body`, marking the prefixes the gateway
+/// can serve from its cache.
 pub fn encode_messages(
   client: Client,
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use body <- result.map(bedrock_wire.encode_body(request))
+  use body <- result.map(bedrock_wire.encode_body_cached(
+    request,
+    cache_ttl_seconds,
+  ))
   let headers = [
     #("anthropic-version", "2023-06-01"),
     #("x-api-key", client.api_key),

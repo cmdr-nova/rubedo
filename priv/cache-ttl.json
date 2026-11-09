@@ -226,6 +226,29 @@
       "checked": "2026-09-28"
     },
     {
+      "id": "github-copilot",
+      "match": {
+        "extension": "github-copilot"
+      },
+      "policy": "refresh",
+      "clock": "request",
+      "tiers": [
+        {
+          "seconds": 300,
+          "write": 1.25
+        },
+        {
+          "seconds": 3600,
+          "write": 2.0
+        }
+      ],
+      "read": 0.1,
+      "evidence": "measured",
+      "source": "probe of POST https://api.githubcopilot.com/v1/messages on 2026-11-09",
+      "note": "Claude models: the Messages route caches only the prefixes a request marks with cache_control, and honours the 1h lease (a marked request wrote ephemeral_1h entries and the next identical one read them back). Gemini, and the models on the chat and responses routes, cache implicitly (the chat route reported 21.2M cached of 21.6M prompt tokens). Copilot bills a subscription's premium requests, not tokens.",
+      "checked": "2026-11-09"
+    },
+    {
       "id": "opencode-go",
       "match": {
         "extension": "opencode-go",
@@ -239,8 +262,8 @@
       "read": 0.1,
       "evidence": "documented",
       "source": "https://opencode.ai/docs/go/",
-      "note": "OpenCode Go routes conversations by x-opencode-session to keep prefixes on the same upstream cache; individual model families (Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax) apply their own implicit or explicit caching rules.",
-      "checked": "2026-10-18"
+      "note": "OpenCode Go routes conversations by x-opencode-session to keep prefixes on the same upstream cache; individual model families (Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax) apply their own implicit or explicit caching rules. Claude models on its /messages route cache only marked prefixes, and keep five-minute entries whatever lease is asked for: a marked probe on 2026-11-09 wrote ephemeral_5m entries even with the hour-long beta.",
+      "checked": "2026-11-09"
     },
     {
       "id": "opencode-zen",

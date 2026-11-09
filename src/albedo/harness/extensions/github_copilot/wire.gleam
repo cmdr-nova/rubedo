@@ -113,17 +113,34 @@ pub fn encode_responses(
   )
 }
 
+/// The lease Copilot's Anthropic route honours on a cache write, measured
+/// there on 2026-11-09: a marked request wrote hour-long entries, and the next
+/// identical one read them back.
+pub const cache_ttl_seconds = 3600
+
+/// What `encode_messages` marks, as the request ledger records it.
+pub fn cache_marks(request: Request) -> List(types.CacheMark) {
+  bedrock_wire.cache_marks(request, cache_ttl_seconds)
+}
+
 /// A ChatCompletions-projected request as a Copilot `/v1/messages` exchange.
 /// Copilot authorizes its Anthropic route with the bearer token, not
-/// `x-api-key`, and takes Claude Code's interleaved-thinking beta.
+/// `x-api-key`, and takes Claude Code's interleaved-thinking beta. Marked
+/// prefixes need the extended-TTL beta as well, which Copilot accepts.
 pub fn encode_messages(
   client: Client,
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use body <- result.map(bedrock_wire.encode_body(request))
+  use body <- result.map(bedrock_wire.encode_body_cached(
+    request,
+    cache_ttl_seconds,
+  ))
   let headers = [
     #("anthropic-version", "2023-06-01"),
-    #("anthropic-beta", "interleaved-thinking-2025-05-14"),
+    #("anthropic-beta", case request.options.cache {
+      True -> "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11"
+      False -> "interleaved-thinking-2025-05-14"
+    }),
     ..openai_api.request_headers(client, request)
   ]
   openai_api.Exchange(
