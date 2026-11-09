@@ -109,6 +109,8 @@ func (m *AppModel) content() string {
 		return m.Login.View()
 	case AppStateQuota:
 		return m.Quota.View()
+	case AppStateUsage:
+		return m.Usage.View()
 	default:
 		return ""
 	}

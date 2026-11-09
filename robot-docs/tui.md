@@ -15,6 +15,57 @@ unchanged and reports the existing error/uncertainty state. The header and
 current-selection display show saved Blue independently from the current
 catalog. Login's default picker and agent creation are unchanged.
 
+## Usage reporting
+
+`/usage` reads the last seven days from `GET /usage` with the local UTC offset,
+then today alone, on the shared list/detail frame. The week is asked first and
+the day after it, so the day is never behind the week; today's total, today's
+models and today's name all come from that one answer, and the days before it
+come from the week's, which is what the week is for. A call that lands between
+the two requests therefore cannot raise today's total above today's lines, and a
+midnight between them leaves six closed days plus a today the later answer names
+(`usage_test.go` pins both). Day names are read against the answers' own clock
+(`generated_at`, and each day's `start`) rather than the clock when the requests
+left, so a slow answer cannot misdate a row.
+
+The list is today's models under `today`, then the days under `by day`, newest
+first. Every bar in both sections is scaled to the week's busiest day, so a bar
+means the same thing wherever it is, and the header's right end is what the days
+listed come to (in and out). The pane leads with the counts and puts who made
+the calls under them, because a short terminal cuts the pane from the bottom and
+the numbers are what a row is for. Who is the profile and, when that says
+something, the account: an id or hash a provider mints is left off when it is its
+profile's only account and cut to six characters when several accounts have to
+be told apart, an account named after its own profile is dropped, and the row of
+a profile recorded with no account says `no account` beside it (`usageWho` in
+`usage_view.go`, and the web client names the same rows the same way).
+
+A provider is shown by the service behind its endpoint: the recorded provider is
+usually `<protocol>:<base URL>` (`responses:https://chatgpt.com/backend-api`), so
+a known host becomes the service's name ("ChatGPT", "Anthropic", "Vertex AI")
+and any other becomes the host, with its port when it has one. A service
+recorded both with and without a region in front of its host is named either
+way: `aiplatform.googleapis.com` and `us-central1-aiplatform.googleapis.com` are
+both Vertex AI. A string that is not a protocol and a URL is already a name and
+is shown as it is. The table is `usageProviderNames` in `usage_view.go`;
+`web/src/lib/usage.ts` keeps the same one for the web client, and
+`TestUsageProviderNameParityBridge` holds the two to one list of providers, so
+change both.
+
+Filter models and days, select a row for its breakdown, `ctrl+r` refreshes, and
+Escape returns to chat. A failed refresh keeps the rows it last drew and says
+why in the footer in words rather than in the transport's: a daemon it could not
+reach reads `daemon connection unavailable`, the phrase every screen gives a
+connection that is not there (`usageUnreachable`), as its own failed load does.
+The header's period then ends with how old they are (`as of 12:03`), which
+leaves the footer its row for the keys, and the keys are the retry every list
+screen offers. Counts are in the terminal's own lowercase units, one decimal
+past a million, from this screen's own ladder: `999_600_000` reads `1.0b` and a
+running total can reach `t`; the web client writes the same `k`, `m` and `b`. A
+row's `in` and `out` cells are wide enough that a count never pushes its label
+out. Cached input is part of input, not added to it. `/quota` remains
+account-wide limit observations.
+
 ## what the screens share
 
 every list screen is built from the same four parts. a new list screen composes them and writes no layout of its own.
@@ -30,7 +81,7 @@ search keeps exact/prefix matches ahead of identifier initials, substrings, and 
 
 `pageStatus` (`page.go`) is the small state every screen embeds beside those: width and height, the load or save in flight, the last error and notice, and the generation that makes a stale reply harmless (`settle`). every command carries the generation it started under.
 
-on the shared look: `/model`, `/sessions`, `/folders`, `/extensions`, `/skills`, `/instructions`, `/mcp`, `/webhooks`, `/discord`, `/config` (`/settings`), `/tree`, `/quota`, `/context`, `/login`, and the daemon-driven pages (`/work`, `/paperclips`, `/schedule`, `/links`, run jobs, web-search order).
+on the shared look: `/model`, `/sessions`, `/folders`, `/extensions`, `/skills`, `/instructions`, `/mcp`, `/webhooks`, `/discord`, `/config` (`/settings`), `/tree`, `/quota`, `/usage`, `/context`, `/login`, and the daemon-driven pages (`/work`, `/paperclips`, `/schedule`, `/links`, run jobs, web-search order).
 
 not on it, on purpose: the chat (a transcript is not a list) and the agents canvas (a graph). the agents delete question still uses `confirm`. the canvas orders and folds agents by the rule it shares with the web client ([the order of agents](agents.md#the-order-of-agents)); typing there writes to the agent, so its search opens on `ctrl+f` instead of being always live ([the orchestrator view](agents.md#the-orchestrator-view)).
 
@@ -47,7 +98,7 @@ the client can name its terminal window after the active session (`window_title.
 ## layout
 
 - the title is `brand("albedo") + " " + Muted("/command")`. the frame draws the rule and the right-hand summary.
-- at width >= 96 and height >= 14 the detail pane sits beside the list. below that it stacks under the list when the body has at least 12 rows (the pane gets two fifths of the body), and is dropped otherwise. a screen supplies `pane` and gets all three behaviours; it never decides.
+- at width >= 96 and height >= 14 the detail pane sits beside the list. below that it stacks under the list when the body has at least 12 rows (the pane gets two fifths of the body), and is dropped otherwise; a screen that sets `summary` then keeps one line of it above the keys, at height 16 and up. a screen supplies `pane` and `summary` and gets all four behaviours; it never decides.
 - the frame clips to the terminal once. screens do not truncate, pad or count rows, and there are no `Height-N` constants.
 - the filter line is hidden only while a form is open over the list.
 - `footerLine(width, hints, status, urgent)` builds the footer: keys on the left, a status on the right. an urgent status (error, notice, work in flight) takes rows of its own above the keys (wrapped, two at most) when it does not fit beside them; any other status (a count, an age) shows only when every hint fits beside it.

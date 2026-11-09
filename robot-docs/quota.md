@@ -60,3 +60,4 @@ The terminal client's `/quota` (`cli/internal/tui/quota.go`, `quota_view.go`) sh
 - A reading is stale when it is older than 30 minutes or past its own reset; its bar goes faint and the countdown becomes `seen 3h`. A trail stops where polling stopped.
 - `ctrl+r` reloads the readings and forgets every trail, so the highlighted limit asks again.
 - `/ttl` and `/requests` are still the generic inspector pages; `/quota` no longer is.
+- A limit here is one account's whole allowance. What the calls themselves used, today and by day, is `/usage` ([tui](tui.md#usage-reporting)).

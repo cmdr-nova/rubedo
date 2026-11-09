@@ -432,6 +432,8 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 			return m.openTreePicker(true), true
 		case "/quota":
 			return m.openQuota(), true
+		case "/usage":
+			return m.openUsage(), true
 		case "/cd":
 			if m.ActiveSession != nil && m.ActiveSession.MovePending != nil {
 				return m.reopenChecklist(m.ActiveSession.ID), true

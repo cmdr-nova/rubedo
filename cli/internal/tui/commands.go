@@ -27,6 +27,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/link", Description: "inspect and confirm linked workspace groups"},
 	{Name: "/ttl", Description: "inspect provider cache policy"},
 	{Name: "/quota", Description: "inspect observed provider quota"},
+	{Name: "/usage", Description: "inspect what the provider calls used, today and by day"},
 	{Name: "/requests", Description: "inspect provider request diagnostics"},
 	{Name: "/raise-cap", Description: "raise or restore the model context cap"},
 	{Name: "/effort", Description: "choose reasoning effort"},

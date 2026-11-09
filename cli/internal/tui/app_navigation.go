@@ -91,6 +91,12 @@ func (m *AppModel) openQuota() tea.Cmd {
 	return m.openScreen(AppStateQuota, &m.Quota)
 }
 
+// openUsage opens the usage screen, which is not scoped to a session.
+func (m *AppModel) openUsage() tea.Cmd {
+	m.Usage = NewUsageModel(m.Conn)
+	return m.openScreen(AppStateUsage, &m.Usage)
+}
+
 func (m *AppModel) openContextInspector() tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil

@@ -350,7 +350,7 @@ func (m *ChatModel) isRecognizedCommand(input string) bool {
 	token, typed := fields[0], len(fields) > 1
 	switch token {
 	case "/a", "/agents", "/sessions", "/q", "/quit", "/exit", "/new", "/model", "/extensions",
-		"/plugins", "/tree", "/fork", "/quota", "/context", "/t", "/thinking", "/v", "/verbose",
+		"/plugins", "/tree", "/fork", "/quota", "/usage", "/context", "/t", "/thinking", "/v", "/verbose",
 		"/status", "/login", "/mouse", "/skills", "/instructions", "/mcp", "/cd", "/effort", "/compact", "/kernel", "/reload",
 		"/work", "/paperclips", "/webhooks", "/discord", "/config", "/settings":
 		return true
@@ -471,6 +471,8 @@ func (m *ChatModel) handleSubmittedCommand(input string, cmds *[]tea.Cmd) {
 		emit(ChatOpenForkPickerMsg{})
 	case "/quota":
 		emit(ChatOpenQuotaMsg{})
+	case "/usage":
+		emit(ChatOpenUsageMsg{})
 	case "/context":
 		emit(ChatOpenContextInspectorMsg{})
 	case "/ttl", "/requests":
