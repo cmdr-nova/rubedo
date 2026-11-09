@@ -108,3 +108,30 @@ class ChatStreamTest(unittest.TestCase):
                 if message["role"] == "assistant"
             ]
             self.assertEqual(echoed, ["weigh it", ""])
+
+    def test_a_provider_that_streams_reasoning_text_completes_the_turn(self):
+        # Copilot's Gemini route streams its thinking as reasoning_text, in the
+        # same delta as content. Refusing that field failed the whole turn with
+        # "unsupported nonempty field reasoning_text".
+        self.provider.script = lambda _: Reply(
+            "text",
+            events=[
+                chunk(
+                    {"content": None, "role": "assistant", "reasoning_text": "weigh it"}
+                ),
+                chunk(
+                    {"content": "answer", "role": "assistant", "reasoning_text": None}
+                ),
+                chunk({}, "stop"),
+            ],
+        )
+        with Albedo(self.provider, protocol="chat_completions") as app:
+            session = app.session()
+            app.prompt(session, "think").close()
+            app.idle(session)
+            answers = [
+                entry["content"]
+                for entry in app.history(session)["items"]
+                if entry["kind"] == "assistant"
+            ]
+            self.assertEqual(answers, [[{"kind": "text", "text": "answer"}]])

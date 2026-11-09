@@ -55,9 +55,14 @@ pub fn decoder() -> decode.Decoder(Delta) {
 /// directly; Error(Nil) when a text field is neither a string nor null.
 pub fn read_text(object: Dynamic) -> Result(Delta, Nil) {
   use reasoning <- result.try(fields.optional_string(object, "reasoning"))
-  use content <- result.map(fields.optional_string(object, "reasoning_content"))
+  use content <- result.try(fields.optional_string(object, "reasoning_content"))
+  use text <- result.map(fields.optional_string(object, "reasoning_text"))
   let text =
-    [#("reasoning", reasoning), #("reasoning_content", content)]
+    [
+      #("reasoning", reasoning),
+      #("reasoning_content", content),
+      #("reasoning_text", text),
+    ]
     |> list.fold(dict.new(), fn(text, field) {
       case field {
         #(key, Some(value)) -> dict.insert(text, key, value)
@@ -183,10 +188,15 @@ pub fn stream_text(delta: Delta) -> String {
 }
 
 fn canonical(text: Dict(String, String)) -> String {
-  case dict.get(text, "reasoning_content"), dict.get(text, "reasoning") {
-    Ok(value), _ if value != "" -> value
-    _, Ok(value) if value != "" -> value
-    _, _ -> ""
+  case
+    dict.get(text, "reasoning_content"),
+    dict.get(text, "reasoning"),
+    dict.get(text, "reasoning_text")
+  {
+    Ok(value), _, _ if value != "" -> value
+    _, Ok(value), _ if value != "" -> value
+    _, _, Ok(value) if value != "" -> value
+    _, _, _ -> ""
   }
 }
 

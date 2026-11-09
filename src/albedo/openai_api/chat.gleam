@@ -141,6 +141,7 @@ const delta_fields = [
   "refusal",
   "reasoning",
   "reasoning_content",
+  "reasoning_text",
   "tool_calls",
   ..opaque_delta_fields
 ]

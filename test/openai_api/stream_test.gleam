@@ -606,3 +606,16 @@ pub fn chat_accepts_a_providers_opaque_reasoning_field_test() -> Result(
     send(stream.new(types.ChatCompletions), "", data)
   Ok(#(stream.new(types.ChatCompletions), [], None))
 }
+
+/// Copilot's Gemini route streams its thinking as `reasoning_text`, next to
+/// `content` and `role` in the same delta. Reading it as thinking, rather than
+/// refusing the chunk, keeps the turn from failing with "unsupported nonempty
+/// field reasoning_text".
+pub fn chat_reads_a_delta_that_streams_reasoning_text_test() -> Nil {
+  let data =
+    "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\",\"role\":\"assistant\",\"reasoning_text\":\"weighing\"}}]}"
+  let assert Ok(#(_, events, None)) =
+    send(stream.new(types.ChatCompletions), "", data)
+  assert events
+    == [types.ThinkingDelta("weighing"), types.TextDelta(0, 0, "ok")]
+}
