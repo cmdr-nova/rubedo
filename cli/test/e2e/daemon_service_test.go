@@ -462,7 +462,7 @@ func TestDaemonServicePreStartCleanupPreservesOtherChanges(t *testing.T) {
 					t.Fatalf("external file edit was overwritten: %v %s", statusErr, output)
 				}
 				output, retryErr := run("daemon", "install")
-				if retryErr == nil || !strings.Contains(output, "edits outside") || strings.Contains(output, "Home Manager") {
+				if retryErr == nil || !strings.Contains(output, "edits outside") || strings.Contains(output, "home-manager") {
 					t.Fatalf("edited CLI file lost its diagnostic: %v %s", retryErr, output)
 				}
 			}
@@ -706,9 +706,7 @@ func declaredDaemonFixture(t *testing.T) (string, string, string, func(...string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, name := range []string{"daemon-properties.json", "show-hook.json", "reset-failed-replace-link", "start-replace-link"} {
-			_ = os.Remove(filepath.Join(home, name))
-		}
+		_ = os.Remove(filepath.Join(home, "daemon-properties.json"))
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if snapshot, readErr := readDaemonSnapshot(home); readErr == nil {
@@ -851,103 +849,36 @@ func TestDaemonServiceDeclaredLifecycleAndReadOnlyRefusal(t *testing.T) {
 
 }
 
-func TestDaemonServiceDeclaredReplacementBoundaries(t *testing.T) {
-	for boundary, refusal := range map[string]string{
-		"failed manager reply":     "service declaration changed while checking daemon identity",
-		"after reset":              "service declaration changed before start",
-		"readiness":                "service declaration changed during startup",
-		"transition manager reply": "service declaration changed while checking daemon identity",
+func TestDaemonServiceDeclaredUnsupportedLoadedStateCannotStart(t *testing.T) {
+	home, _, _, run := declaredDaemonFixture(t)
+	for _, test := range []struct{ name, properties string }{
+		// A changed referenced unit shows NeedDaemonReload=yes until its owner reloads.
+		{"reload pending", `{"NeedDaemonReload":"yes"}`},
+		// The loaded command must serve this home; the file's content is never consulted.
+		{"other home", `{"Environment":"ALBEDO_HOME=/elsewhere PATH=/bin"}`},
 	} {
-		t.Run(boundary, func(t *testing.T) {
-			home, path, target, run := declaredDaemonFixture(t)
-			write := func(name, contents string) {
-				t.Helper()
-				if err := os.WriteFile(filepath.Join(home, name), []byte(contents), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			args := []string{"daemon"}
-			switch boundary {
-			case "failed manager reply":
-				write("daemon-properties.json", `{"ActiveState":"failed"}`)
-				// Replace an intermediate directory link with the same target and bytes.
-				middle := filepath.Join(t.TempDir(), "middle")
-				if err := os.Symlink(filepath.Dir(target), middle); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(filepath.Join(middle, filepath.Base(target)), path); err != nil {
-					t.Fatal(err)
-				}
-				hook, _ := json.Marshal(map[string]any{"state": "failed", "replace_path": middle, "replace_link": filepath.Dir(target)})
-				write("show-hook.json", string(hook))
-			case "after reset":
-				write("daemon-properties.json", `{"ActiveState":"failed"}`)
-				write("reset-failed-replace-link", target)
-			case "readiness":
-				write("start-replace-link", target)
-			case "transition manager reply":
-				write("daemon-properties.json", `{"ActiveState":"activating","Job":"1 job"}`)
-				hook, _ := json.Marshal(map[string]any{"state": "activating", "replace_link": target})
-				write("show-hook.json", string(hook))
-				args = []string{"daemon", "--stop"}
-			}
-			output, err := run(args...)
-			if err == nil || !strings.Contains(output, refusal) {
-				t.Fatalf("replacement at %s accepted: %v %s", boundary, err, output)
-			}
-			log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
-			if err != nil {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(home, "daemon-properties.json"), []byte(test.properties), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if boundary != "readiness" && strings.Contains(string(log), `["start",`) {
-				t.Fatalf("replacement permitted start: %s", log)
+			output, err := run("daemon", "status", "--json")
+			if err != nil {
+				t.Fatalf("status: %v %s", err, output)
 			}
-			if boundary == "failed manager reply" && strings.Contains(string(log), `["reset-failed",`) {
-				t.Fatalf("replacement permitted reset: %s", log)
+			var status localdaemon.ServiceStatus
+			if err = json.Unmarshal([]byte(output), &status); err != nil || status.Class != localdaemon.UnsafeService {
+				t.Fatalf("classification: %+v %v", status, err)
 			}
-			if boundary == "after reset" && strings.Count(string(log), `["reset-failed",`) != 1 {
-				t.Fatalf("replacement did not follow exactly one reset: %s", log)
+			mutationsBefore := daemonServiceMutations(t, home)
+			if output, err = run("daemon"); err == nil {
+				t.Fatalf("unsupported loaded state allowed start: %s", output)
+			}
+			if !slices.Equal(mutationsBefore, daemonServiceMutations(t, home)) {
+				t.Fatal("unsupported loaded state triggered service mutation")
+			}
+			if _, err = os.Stat(filepath.Join(home, "daemon.json")); !os.IsNotExist(err) {
+				t.Fatal("unsupported loaded state fell through to direct launch")
 			}
 		})
-	}
-}
-
-func TestDaemonServiceDeclaredLoadedDriftCannotStart(t *testing.T) {
-	home, _, target, run := declaredDaemonFixture(t)
-	original, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changed := bytes.Replace(original, []byte("[Service]"), []byte("[Service]\nEnvironment=\"ALBEDO_ROOT=/another/root\""), 1)
-	if err = os.WriteFile(target, changed, 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Even an apparently fresh manager cannot authorize a different source contract.
-	if err = os.WriteFile(filepath.Join(home, "daemon-properties.json"), []byte(`{"NeedDaemonReload":"no"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	output, err := run("daemon", "status", "--json")
-	if err != nil {
-		t.Fatalf("status: %v %s", err, output)
-	}
-	var status localdaemon.ServiceStatus
-	if err = json.Unmarshal([]byte(output), &status); err != nil || status.Class != localdaemon.UnsafeService {
-		t.Fatalf("drift classification: %+v %v", status, err)
-	}
-	if output, err = run("daemon"); err == nil {
-		t.Fatalf("drift allowed start: %s", output)
-	}
-	log, err := os.ReadFile(filepath.Join(home, "service-stub.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(log), `["start",`) || strings.Contains(string(log), `["daemon-reload"`) {
-		t.Fatal("drift triggered service mutation")
-	}
-	if _, err = os.Stat(filepath.Join(home, "daemon.json")); !os.IsNotExist(err) {
-		t.Fatal("drift fell through to direct launch")
 	}
 }

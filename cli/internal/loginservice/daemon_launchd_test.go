@@ -2,6 +2,7 @@ package loginservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -272,63 +273,22 @@ func TestLaunchdFileOwnership(t *testing.T) {
 	}
 }
 
-func TestLaunchdDeclarationRejectsHiddenXMLConfiguration(t *testing.T) {
-	definition := Definition{Executable: "/opt/albedo/bin/albedo", Environment: map[string]string{"ALBEDO_HOME": fixtureUnit.home, "PATH": "/bin"}}
-	generated, err := fixtureUnit.renderLaunchd(definition)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := strings.Replace(string(generated), "<!-- albedo daemon service v1 -->\n", "", 1)
-	if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(base)); err != nil {
-		t.Fatal(err)
-	}
-	normalDeclaration := strings.Replace(base, `<?xml version="1.0" encoding="UTF-8"?>`, "<?xml version='1.0'?>", 1)
-	if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(normalDeclaration)); err != nil {
-		t.Fatalf("normal XML declaration: %v", err)
-	}
-	for name, input := range map[string]string{
-		"duplicate nested key":  strings.Replace(base, "<key>SuccessfulExit</key>", "<key>SuccessfulExit</key><false/><key>SuccessfulExit</key>", 1),
-		"extra trigger":         strings.Replace(base, "<key>RunAtLoad</key>", "<key>StartInterval</key><integer>1</integer><key>RunAtLoad</key>", 1),
-		"wrong boolean type":    strings.Replace(base, "<true/>", "<string>true</string>", 1),
-		"wrong timeout type":    strings.Replace(base, "<integer>45</integer>", "<string>45</string>", 1),
-		"namespaced root":       strings.Replace(base, `<plist version="1.0">`, `<plist xmlns="urn:other" version="1.0">`, 1),
-		"element attribute":     strings.Replace(base, "<array>", `<array extra="yes">`, 1),
-		"nested scalar element": strings.Replace(base, "<string>daemon</string>", "<string><string>daemon</string></string>", 1),
-		"second document":       base + base,
-		"trailing content":      base + "extra",
-		"custom DTD":            strings.Replace(base, `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`, `<!DOCTYPE plist [<!ENTITY custom "value">]>`, 1),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := fixtureUnit.parseLaunchdDeclaration([]byte(input)); err == nil {
-				t.Fatal("unsupported plist accepted")
-			}
-		})
-	}
-}
-
-func TestLaunchdLiteralWrapperAndLoadedShape(t *testing.T) {
-	command := `/bin/wait4path /nix/store && exec '/opt/a b/it'\''s/bin/albedo' daemon --serve`
-	executable, shape, err := decodeLaunchdArguments([]string{"/bin/sh", "-c", command})
-	if err != nil || executable != "/opt/a b/it's/bin/albedo" || shape != "wait4path" {
-		t.Fatalf("literal wrapper: %q %q %v", executable, shape, err)
-	}
-	for _, invalid := range []string{
-		`/bin/wait4path /nix/store && exec "/opt/$PACKAGE/bin/albedo" daemon --serve`,
-		`/bin/wait4path /nix/store && exec /opt/*/bin/albedo daemon --serve`,
-		`/bin/wait4path /nix/store && exec /opt/albedo/bin/albedo daemon --serve; touch /tmp/injected`,
-		`/bin/wait4path /nix/store && exec '/opt/albedo/bin/albedo' daemon --serve`,
-		`/bin/wait4path /nix/store && exec $(which albedo) daemon --serve`,
-	} {
-		if _, _, decodeErr := decodeLaunchdArguments([]string{"/bin/sh", "-c", invalid}); decodeErr == nil {
-			t.Fatalf("nonliteral or noncanonical wrapper accepted: %s", invalid)
-		}
-	}
+func TestLaunchdLoadedWrapperArguments(t *testing.T) {
 	base := nativeCapture(t, "idle")
-	wrapped := strings.Replace(base, "program = /opt/albedo/bin/albedo", "program = /bin/sh", 1)
-	wrapped = strings.Replace(wrapped, "\t\t/opt/albedo/bin/albedo\n\t\tdaemon\n\t\t--serve", "\t\t/bin/sh\n\t\t-c\n\t\t"+command, 1)
-	job, err := fixtureUnit.parseLaunchd(wrapped)
-	if err != nil || job.Definition.Executable != executable || job.Definition.CommandShape != shape {
-		t.Fatalf("loaded wrapper: %+v %v", job, err)
+	wrap := func(command string) string {
+		wrapped := strings.Replace(base, "program = /opt/albedo/bin/albedo", "program = /bin/sh", 1)
+		return strings.Replace(wrapped, "\t\t/opt/albedo/bin/albedo\n\t\tdaemon\n\t\t--serve", "\t\t/bin/sh\n\t\t-c\n\t\t"+command, 1)
+	}
+	if _, err := fixtureUnit.parseLaunchd(wrap("/bin/wait4path /nix/store && exec /opt/albedo/bin/albedo daemon --serve")); err != nil {
+		t.Fatalf("loaded wrapper: %v", err)
+	}
+	for _, command := range []string{
+		"exec /opt/albedo/bin/albedo daemon --serve",
+		"/bin/wait4path /nix/store && exec /opt/albedo/bin/albedo daemon",
+	} {
+		if _, err := fixtureUnit.parseLaunchd(wrap(command)); err == nil {
+			t.Fatalf("command that is not the wait4path serve wrapper accepted: %s", command)
+		}
 	}
 }
 
@@ -380,37 +340,34 @@ func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 	unit := fixtureUnit
 	unit.path = filepath.Join(t.TempDir(), "agent.plist")
 	source := strings.NewReplacer("@HOME@", xmlText(unit.home), "@LABEL@", unit.name, "@PATH@", "/usr/bin:/bin", "@EXECUTABLE@", "/opt/albedo/bin/albedo").Replace(string(data))
-	definition, err := unit.parseLaunchdDeclaration([]byte(source))
-	if err != nil || definition.CommandShape != WaitForPathCommand || definition.Executable != "/opt/albedo/bin/albedo" {
-		t.Fatalf("actual HM rendering: %+v %v", definition, err)
-	}
 	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
 		t.Fatal("HM plist acquired file ownership")
 	}
 	if err = os.WriteFile(unit.path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Loading is the declaration owner's job; observation alone does not bootstrap.
 	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))
 	observation, err := unit.observeLaunchd(context.Background())
-	if err != nil || observation.File != DeclaredFile || observation.Snapshot == nil || !unit.DeclarationUnchanged(observation.Snapshot) {
-		t.Fatalf("external observation: %+v %v", observation, err)
+	if err != nil || observation.File != ForeignFile || observation.Problem == "" {
+		t.Fatalf("HM plist under the hashed name: %+v %v", observation, err)
 	}
-	replacement := unit.path + ".replacement"
-	if err = os.WriteFile(replacement, []byte(source), 0600); err != nil {
+}
+
+func TestLaunchdDeclarativeFileIsNotRead(t *testing.T) {
+	unit := fixtureUnit
+	unit.declarative = true
+	unit.path = filepath.Join(t.TempDir(), "systems.albedo.daemon.plist")
+	// A dangling symlink exists for Lstat but fails every read, so classification
+	// as declared proves the content was never consulted.
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing.plist"), unit.path); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Rename(replacement, unit.path); err != nil {
-		t.Fatal(err)
+	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))
+	observation, err := unit.observeLaunchd(context.Background())
+	if err != nil || observation.File != DeclaredFile || observation.Problem != "" || observation.Data != nil {
+		t.Fatalf("declarative observation: %+v %v", observation, err)
 	}
-	if unit.DeclarationUnchanged(observation.Snapshot) {
-		t.Fatal("same-content external replacement escaped snapshot check")
-	}
-	loaded := strings.ReplaceAll(nativeCapture(t, "idle"), fixtureUnit.path, unit.path)
-	loaded = strings.ReplaceAll(loaded, "/opt/albedo/bin/albedo", "/opt/other-command")
-	fakeLaunchctl(t, 0, loaded, "")
-	observation, err = unit.observeLaunchd(context.Background())
-	if err != nil || observation.Problem != "unsupported loaded declaration executable" {
-		t.Fatalf("loaded external executable escaped declaration contract: %+v %v", observation, err)
+	if err := unit.CheckFileOwnership(); !errors.Is(err, ErrServiceFileNotOwned) {
+		t.Fatalf("declarative unit offered for install: %v", err)
 	}
 }

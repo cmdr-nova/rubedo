@@ -1,4 +1,4 @@
-# Exercise only Albedo's generated entries, not a live Home Manager activation.
+# Exercise only Albedo's generated entries, not a live home-manager activation.
 source "$homeManagerHelper"
 source ./preflight
 (

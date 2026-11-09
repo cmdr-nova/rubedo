@@ -607,15 +607,12 @@ func TestDaemonServiceDarwinDeclaredLifecycle(t *testing.T) {
 	if current := fixture.status(); current.Pid != first.Pid || current.Class != localdaemon.ManagedService {
 		t.Fatalf("refusal changed daemon: %+v", current)
 	}
-	drifted := bytes.Replace(declaration, after.Bytes(), []byte(filepath.Join(t.TempDir(), "bin", "albedo")), 1)
-	fixture.writeFile(fixture.path, drifted)
 	fixture.writeFile(filepath.Join(fixture.home, "launchd-disabled"), nil)
 	fixture.must("daemon", "--stop")
 	fixture.refuses("daemon")
 	if err = os.Remove(filepath.Join(fixture.home, "launchd-disabled")); err != nil {
 		t.Fatal(err)
 	}
-	fixture.writeFile(fixture.path, declaration)
 	fixture.must("daemon")
 	if current := fixture.status(); current.Class != localdaemon.ManagedService || current.Pid == first.Pid {
 		t.Fatalf("declared restart: %+v", current)

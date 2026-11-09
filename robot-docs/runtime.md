@@ -110,7 +110,10 @@ check that log before retrying. A child exit reports its startup log immediately
 The CLI connector sequences Linux and Darwin daemon service operations; `localdaemon`
 classifies daemon and manager observations, and `loginservice` writes and queries
 systemd units and launchd agents. On Darwin `loginservice` checks the loaded
-configuration without a macOS version gate. There is no daemon-reload step. Direct launch and upgrade recheck registration under `launcher.lock`.
+configuration without a macOS version gate. On both platforms `loginservice`
+controls the declarative registrations (`albedo.service`, `systems.albedo.daemon`)
+from loaded state only and never reads their file content. There is no
+daemon-reload step. Direct launch and upgrade recheck registration under `launcher.lock`.
 `daemon --serve` execs the selected launcher without that lock and removes
 `ALBEDO_PARENT_PID` and `ALBEDO_STANDBY*`. `LocalCommand` removes provider overrides.
 See [daemon services](../docs/daemon-lifecycle.md#daemon-service).

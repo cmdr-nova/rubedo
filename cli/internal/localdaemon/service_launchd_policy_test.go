@@ -33,15 +33,10 @@ func TestLaunchdHolderAndRetryPrecedence(t *testing.T) {
 
 func TestLaunchdDeclarationControlPreservesHolderAndStop(t *testing.T) {
 	found := Discovery{Kind: Running, Server: daemon.ServerInfo{Pid: 22, InstanceID: "current"}, Snapshot: daemon.ConnectionSnapshot{Pid: 22, InstanceID: "current"}}
-	source := loginservice.Definition{Executable: "/opt/albedo/bin/albedo", Environment: map[string]string{"PATH": "/bin"}}
-	loaded := source
-	loaded.CommandShape = loginservice.WaitForPathCommand
-	observation := loginservice.Observation{File: loginservice.DeclaredFile, Definition: source, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: "running", PID: 22, Definition: loaded, Disabled: true}}
+	loaded := loginservice.Definition{Executable: "/opt/albedo/bin/albedo", Environment: map[string]string{"PATH": "/bin"}}
+	observation := loginservice.Observation{File: loginservice.DeclaredFile, Definition: loaded, Launchd: &loginservice.LaunchdObservation{Loaded: true, State: "running", PID: 22, Definition: loaded, Disabled: true}}
 	if got := ClassifyService(observation, found); got != ManagedService {
-		t.Fatalf("disabled drifted authenticated daemon: %s", got)
-	}
-	if !LaunchdDrift(observation) {
-		t.Fatal("wrapper change was not drift")
+		t.Fatalf("disabled authenticated daemon: %s", got)
 	}
 	view := ServiceView{Class: ManagedService, Observation: observation}
 	if view.LaunchdStartError() == nil {

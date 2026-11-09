@@ -1,4 +1,4 @@
-# Compare actual Home Manager rendering with the samples consumed by Go tests.
+# Compare actual home-manager rendering with the samples consumed by Go tests.
 {
   inputs,
   self,
@@ -27,7 +27,7 @@
     if isLinux
     then escapeSystemdWord (escapeSystemdSpecifiers (expectedPath config))
     else expectedPath config;
-  # Home Manager exposes its rendered agent directory in this builder command.
+  # home-manager exposes its rendered agent directory in this builder command.
   # Retain its context so comparing the plist builds the upstream renderer.
   agentDirectory = let
     command = configuration.home.extraBuilderCommands;

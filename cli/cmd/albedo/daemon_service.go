@@ -67,15 +67,13 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 	if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ServiceTransition {
 		return nil, view.MutationError()
 	}
-	initial := view
 	if view.Class == localdaemon.ServiceIdle {
+		// The manager may start the service on its own between observations;
+		// re-observe before each mutation so a redundant start is not submitted.
 		refresh := func() error {
 			current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 			if observeErr != nil {
 				return observeErr
-			}
-			if !localdaemon.RevalidateDeclaration(initial.Unit, initial.Observation, current.Observation) {
-				return errors.New("service declaration changed before start; replacement left untouched")
 			}
 			view = current
 			if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ManagedService && view.Class != localdaemon.ServiceTransition {
@@ -100,7 +98,7 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 			}
 		}
 	}
-	return localdaemon.AwaitManagedService(ctx, connector.options.HomeDir, initial)
+	return localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot)
 }
 
 func (connector *connector) Stop(parent context.Context, kernels bool) error {
@@ -115,7 +113,6 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 	if err != nil {
 		return err
 	}
-	initial := view
 	for view.Class == localdaemon.ServiceTransition {
 		select {
 		case <-ctx.Done():
@@ -125,9 +122,6 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 		view, err = localdaemon.ObserveService(ctx, connector.options.HomeDir)
 		if err != nil {
 			return err
-		}
-		if !localdaemon.RevalidateDeclaration(initial.Unit, initial.Observation, view.Observation) {
-			return errors.New("service declaration changed while waiting to stop; replacement left untouched")
 		}
 	}
 	return connector.stopObserved(ctx, view, kernels)
@@ -145,15 +139,6 @@ func (connector *connector) stopObserved(ctx context.Context, view localdaemon.S
 	}
 	if view.Discovery.Kind == localdaemon.Stopping {
 		return daemon.WaitForExit(ctx, view.Discovery.Snapshot.Pid)
-	}
-	if view.Observation.File == loginservice.DeclaredFile {
-		current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
-		if observeErr != nil {
-			return observeErr
-		}
-		if !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, current.Observation) || current.Class != view.Class || current.Discovery.Snapshot != view.Discovery.Snapshot || current.Observation.Properties["InvocationID"] != view.Observation.Properties["InvocationID"] {
-			return errors.New("service changed before shutdown; replacement left untouched")
-		}
 	}
 	connection, err := daemon.Attach(ctx, view.Discovery.Snapshot, nil)
 	if err != nil {
@@ -181,7 +166,7 @@ func (connector *connector) awaitInactive(parent context.Context, view localdaem
 			return err
 		}
 		p := observation.Properties
-		if (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) || observation.Problem != "" || p["NeedDaemonReload"] != "no" || !localdaemon.RevalidateDeclaration(view.Unit, view.Observation, observation) {
+		if (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) || observation.Problem != "" || p["NeedDaemonReload"] != "no" {
 			return errors.New("service contract changed during shutdown; inspect with albedo daemon status")
 		}
 		if id := p["InvocationID"]; id != "" && id != view.Observation.Properties["InvocationID"] {

@@ -12,12 +12,6 @@ import sys
 import time
 
 
-def replace_symlink(path: Path, target: str) -> None:
-    replacement = path.with_suffix(".replacement")
-    replacement.symlink_to(target)
-    replacement.replace(path)
-
-
 root = Path(os.environ["ALBEDO_HOME"])
 args = [arg for arg in sys.argv[1:] if arg != "--user"]
 command = args[0]
@@ -257,8 +251,6 @@ if role == "daemon" or command == "daemon-reload":
         count_file = root / "show-count"
         count = int(count_file.read_text()) + 1 if count_file.exists() else 1
         count_file.write_text(str(count))
-        hook_file = root / "show-hook.json"
-        hook = json.loads(hook_file.read_text()) if hook_file.exists() else {}
         data = loaded.read_text() if loaded.exists() and name == registered_name else ""
         pid = (
             record.get("pid", 0)
@@ -340,18 +332,10 @@ if role == "daemon" or command == "daemon-reload":
         for key, value in values.items():
             print(key + "=" + value)
         sys.stdout.flush()
-        if hook.get("state") == values["ActiveState"] and hook.get("replace_link"):
-            replace_symlink(
-                Path(hook.get("replace_path", str(path))), hook["replace_link"]
-            )
-            hook_file.unlink()
         sys.exit(0)
     if command in {"enable", "disable", "reset-failed"}:
         if command == "reset-failed":
             (root / "daemon-properties.json").unlink(missing_ok=True)
-            replacement_hook = root / "reset-failed-replace-link"
-            if replacement_hook.exists():
-                replace_symlink(path, replacement_hook.read_text())
         if command == "enable":
             enabled.touch()
         elif command == "disable":
@@ -385,9 +369,6 @@ if role == "daemon" or command == "daemon-reload":
                     {"pid": child.pid, "invocation": str(child.pid), "path": str(path)}
                 )
             )
-        replacement_hook = root / "start-replace-link"
-        if replacement_hook.exists():
-            replace_symlink(path, replacement_hook.read_text())
         gate = root / "start-reply-gate"
         if gate.exists():
             (root / "start-submitted").touch()

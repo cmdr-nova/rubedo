@@ -1,6 +1,6 @@
-# Manage albedo with Home Manager
+# Manage albedo with home-manager
 
-Add albedo to your flake inputs, then import its Home Manager module:
+Add albedo to your flake inputs, then import its home-manager module:
 
 ```nix
 {
@@ -24,7 +24,7 @@ is required. Ambient `ALBEDO_DAEMON` overrides can still affect packaged startup
 The service uses `${home.homeDirectory}/.albedo`. Set `home.homeDirectory` to
 exactly the value of `$HOME`, without a trailing slash. Equivalent symlinked
 paths still fail the daemon-home identity check. On Linux, the CLI's
-`XDG_CONFIG_HOME` must match Home Manager's `xdg.configHome`. If unset, the CLI
+`XDG_CONFIG_HOME` must match home-manager's `xdg.configHome`. If unset, the CLI
 uses `$HOME/.config`. Setting
 `ALBEDO_HOME` for the CLI selects a different daemon home and service name. It
 does not change this module's `${home.homeDirectory}/.albedo` declaration.
@@ -43,36 +43,41 @@ For additional tools, extend the native service environment. On Linux, set
 need. On macOS, override
 `launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH` with `lib.mkForce`.
 Include your system or Homebrew directories there if needed. These replace the
-service PATH; keep the Home Manager profile so the daemon can find its tools.
+service PATH; keep the home-manager profile so the daemon can find its tools.
 
 ## Migrate an installed service
 
 Before enabling the declaration, run `albedo daemon uninstall` with the client
-that owns your existing service. Then activate your Home Manager configuration.
-CLI-installed and Home Manager services have different names. Leaving both
+that owns your existing service. Then activate your home-manager configuration.
+CLI-installed and home-manager services have different names. Leaving both
 registered makes service control ambiguous, so Albedo refuses service mutations.
-If both are already registered, disable the Home Manager service and activate,
-uninstall the CLI service, then enable and activate the Home Manager service.
+If both are already registered, disable the home-manager service and activate,
+uninstall the CLI service, then enable and activate the home-manager service.
 
-Once Home Manager owns the declaration, use Home Manager to update or remove it.
+Once home-manager owns the declaration, use home-manager to update or remove it.
 Albedo refuses `daemon install` and `daemon uninstall` for external declarations.
 It can start a supported, already loaded idle service and stop its authenticated
-daemon. It never reloads or bootstraps an external declaration.
+daemon. It never reloads or bootstraps an external declaration. It reads the
+loaded registration, not the service file, which must still exist.
 
 ## Apply service changes
 
-Home Manager owns registration and activation. Linux uses its normal
+home-manager owns registration and activation. Linux uses its normal
 `systemd.user.startServices` behavior, which defaults to `sd-switch`.
 Changed active services normally restart, wanted inactive services can start,
 and removed active services stop. With `suggest`, run the suggested commands
-yourself. Home Manager can skip reload if the user manager is unavailable.
+yourself. home-manager can skip reload if the user manager is unavailable.
+Until the reload, systemd reports `NeedDaemonReload=yes` for a changed unit
+and Albedo refuses to start it.
 
-On macOS, Home Manager uses the GUI domain and waits for the Nix store before
+On macOS, home-manager uses the GUI domain and waits for the Nix store before
 exec. Its activation handles agent replacement. A disabled launchd override
 blocks start until its owner or operator resolves the override. Albedo does not
-change it, and Home Manager activation does not guarantee that it is cleared.
+change it, and home-manager activation does not guarantee that it is cleared.
 
-A failed activation can leave the old loaded definition. Inspect
-`albedo daemon status` after a change. Package selection alone does not prove
+On macOS, file edits do not change the loaded registration until you activate
+again. A failed activation can leave the old loaded definition, and Albedo
+starts what the manager holds. Inspect `albedo daemon status` after a change.
+Package selection alone does not prove
 which daemon is running. See [Daemon service](daemon-lifecycle.md#daemon-service)
 for shutdown and kernel survival limits.

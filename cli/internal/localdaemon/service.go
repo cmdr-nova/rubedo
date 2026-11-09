@@ -114,22 +114,14 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	if before.Problem == "" && before.Properties["NeedDaemonReload"] == "yes" {
 		view.Problem = "unit needs daemon-reload; " + ServiceAdvice(before)
 	}
-	if before.File == loginservice.DeclaredFile || view.Class == ManagedService {
+	if view.Class == ManagedService {
 		after, err := unit.Observe(ctx)
 		if err != nil {
 			view.Class = UnknownService
 			view.Problem = err.Error()
-		} else if !RevalidateDeclaration(unit, before, after) {
-			view.Class = UnsafeService
-			view.Problem = "service declaration changed while checking daemon identity"
-		} else if view.Class == ManagedService && (after.Properties["MainPID"] != before.Properties["MainPID"] || after.Properties["InvocationID"] != before.Properties["InvocationID"] || ClassifyService(after, found) != ManagedService) {
+		} else if after.Properties["MainPID"] != before.Properties["MainPID"] || after.Properties["InvocationID"] != before.Properties["InvocationID"] || ClassifyService(after, found) != ManagedService {
 			view.Class = ServiceTransition
 			view.Problem = "service changed while checking daemon identity"
-		} else if before.File == loginservice.DeclaredFile {
-			// The manager may have started an idle declaration during discovery.
-			// Use its latest eligibility instead of submitting a redundant start.
-			view.Class = ClassifyService(after, found)
-			view.Observation = after
 		}
 	}
 	return view, nil
@@ -165,14 +157,6 @@ func LockLauncher(ctx context.Context, home string) (*os.File, error) {
 }
 
 func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot) (*daemon.Connection, error) {
-	return awaitManaged(ctx, home, dead, nil)
-}
-
-func AwaitManagedService(ctx context.Context, home string, initial ServiceView) (*daemon.Connection, error) {
-	return awaitManaged(ctx, home, initial.Discovery.Snapshot, &initial)
-}
-
-func awaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot, initial *ServiceView) (*daemon.Connection, error) {
 	progress := watchStartup(home)
 	for {
 		view, err := ObserveService(ctx, home)
@@ -182,9 +166,6 @@ func awaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapsh
 				return nil, err
 			}
 			view.Class = ServiceTransition
-		}
-		if initial != nil && !RevalidateDeclaration(initial.Unit, initial.Observation, view.Observation) {
-			return nil, errors.New("service declaration changed during startup; replacement left untouched")
 		}
 		if view.Class == ManagedService {
 			return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
@@ -223,33 +204,16 @@ type ServiceStatus struct {
 	MainPID int          `json:"main_pid"`
 }
 
-// RevalidateDeclaration compares an external operation's original source and loaded
-// contract with a later observation, then rereads the filesystem to catch replacements
-// during the manager reply. Nondeclared originals only reject becoming declared;
-// owned services retain their separate ownership checks.
-func RevalidateDeclaration(unit loginservice.DaemonUnit, before, after loginservice.Observation) bool {
-	if before.File != loginservice.DeclaredFile {
-		return after.File != loginservice.DeclaredFile
-	}
-	if before.Problem != "" || after.Problem != "" || after.File != loginservice.DeclaredFile || !before.Snapshot.Same(after.Snapshot) || !unit.DeclarationUnchanged(before.Snapshot) || !SameServiceDefinition(before.Definition, after.Definition) {
-		return false
-	}
-	if before.Launchd != nil {
-		return after.Launchd != nil && before.Launchd.Loaded == after.Launchd.Loaded && SameServiceDefinition(before.Launchd.Definition, after.Launchd.Definition)
-	}
-	return SameServiceDefinition(before.LoadedDefinition, after.LoadedDefinition)
-}
-
 func ServiceAdvice(observation loginservice.Observation) string {
 	if observation.File == loginservice.DeclaredFile {
-		return "reconcile or remove through the declaration owner, such as Home Manager"
+		return "reconcile or remove through the declaration owner, such as home-manager"
 	}
 	return "reconcile with albedo daemon install, or remove with albedo daemon uninstall"
 }
 
 func ServiceOwnershipNote(observation loginservice.Observation) string {
 	if observation.File == loginservice.DeclaredFile {
-		return "externally managed by its declaration owner, such as Home Manager"
+		return "externally managed by its declaration owner, such as home-manager"
 	}
 	return ""
 }

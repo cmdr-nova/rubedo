@@ -3,8 +3,10 @@ package loginservice
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,17 +143,62 @@ func (s DaemonUnit) renderLaunchd(definition Definition) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// Exact re-rendering keeps declaration support separate from file ownership.
+// Exact re-rendering makes all edits, including duplicate keys, unowned.
 func (s DaemonUnit) parseLaunchdDefinition(data []byte) (Definition, error) {
-	definition, err := s.decodeLaunchdPlist(data)
+	definition := Definition{Environment: map[string]string{}}
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	var previous string
+	environment := false
+	arguments := false
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return definition, err
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			switch token.Name.Local {
+			case "key":
+				if err := decoder.DecodeElement(&previous, &token); err != nil {
+					return definition, err
+				}
+			case "dict":
+				if previous == "EnvironmentVariables" {
+					environment = true
+				}
+			case "array":
+				arguments = previous == "ProgramArguments"
+			case "string":
+				var value string
+				if err := decoder.DecodeElement(&value, &token); err != nil {
+					return definition, err
+				}
+				if environment {
+					definition.Environment[previous] = value
+				} else if arguments && definition.Executable == "" {
+					definition.Executable = value
+				}
+			}
+		case xml.EndElement:
+			if token.Name.Local == "dict" {
+				environment = false
+			}
+			if token.Name.Local == "array" {
+				arguments = false
+			}
+		}
+	}
+	expected, err := s.renderLaunchd(definition)
 	if err != nil {
 		return definition, err
 	}
-	expected, err := s.renderLaunchd(definition)
-	if err == nil && !bytes.Equal(expected, data) {
-		err = errors.New("plist contains edits outside generated format")
+	if !bytes.Equal(expected, data) {
+		return definition, errors.New("plist contains edits outside generated format")
 	}
-	return definition, err
+	return definition, nil
 }
 
 func parseDisabled(output, label string) (bool, error) {
@@ -451,9 +498,10 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		switch key {
 		case "LWCR":
 		case "arguments":
-			if len(lines) != 3 || lines[0] != scalars["program"] {
+			if len(lines) != 3 || lines[0] != scalars["program"] || !launchdServeArguments(lines) {
 				return invalid(key)
 			}
+			job.Definition.Executable = lines[0]
 		case "environment", "default environment", "inherited environment", "semaphores":
 			values, e := blockAssignments(lines, " => ")
 			if e != nil {
@@ -509,16 +557,63 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 			return invalid(key)
 		}
 	}
-	executable, shape, err := decodeLaunchdArguments(fields.blocks["arguments"])
-	if err != nil {
-		return invalid("arguments")
-	}
-	job.Definition.Executable = executable
-	job.Definition.CommandShape = shape
 	if err = s.validateLaunchdDefinition(job.Definition); err != nil {
 		return invalid("environment")
 	}
 	return job, nil
+}
+
+// Recognize direct arguments or the home-manager wrapper layout. The service
+// owner is responsible for the shell command; this is not shell validation.
+func launchdServeArguments(arguments []string) bool {
+	program := arguments[0]
+	if program == "/bin/sh" {
+		command := arguments[2]
+		return arguments[1] == "-c" && strings.HasPrefix(command, "/bin/wait4path /nix/store && exec ") && strings.HasSuffix(command, " daemon --serve")
+	}
+	return filepath.IsAbs(program) && slices.Equal(arguments[1:], []string{"daemon", "--serve"})
+}
+
+// launchctl's observed shell requirement metadata has one fixed nested block.
+func validLaunchdLWCR(lines []string) bool {
+	fields := map[string]string{}
+	requirements := map[string]string{}
+	inRequirements, closedRequirements := false, false
+	for _, line := range lines {
+		if line == "\t\t\"reqs\" => {" {
+			if inRequirements || closedRequirements {
+				return false
+			}
+			inRequirements = true
+			continue
+		}
+		if line == "\t\t}" {
+			if !inRequirements {
+				return false
+			}
+			inRequirements = false
+			closedRequirements = true
+			continue
+		}
+		prefix := "\t\t"
+		target := fields
+		if inRequirements {
+			prefix = "\t\t\t"
+			target = requirements
+		}
+		if !strings.HasPrefix(line, prefix) || strings.HasPrefix(line, prefix+"\t") {
+			return false
+		}
+		key, value, ok := strings.Cut(strings.TrimPrefix(line, prefix), " => ")
+		if !ok {
+			return false
+		}
+		if _, exists := target[key]; exists {
+			return false
+		}
+		target[key] = value
+	}
+	return !inRequirements && closedRequirements && len(fields) == 3 && fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" && len(requirements) == 2 && requirements[`"signing-identifier"`] == `"com.apple.sh"` && requirements[`"validation-category"`] == "1"
 }
 
 func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
@@ -526,24 +621,24 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 	info, err := os.Lstat(s.path)
 	if err == nil {
 		observation.Info = info
-		observation.File = ForeignFile
-		snapshot, readErr := readDeclarationSnapshot(s.path)
-		if readErr != nil {
-			observation.Problem = readErr.Error()
-		} else {
-			data := snapshot.data
-			observation.Data = bytes.Clone(data)
-			definition, parseErr := s.parseLaunchdDefinition(data)
-			if !s.declarative && info.Mode().IsRegular() && parseErr == nil {
+		switch {
+		case s.declarative:
+			observation.File = DeclaredFile
+		case !info.Mode().IsRegular():
+			observation.File = ForeignFile
+			observation.Problem = "service file is not a regular file"
+		default:
+			observation.Data, err = readServiceFile(s.path)
+			if err != nil {
+				return observation, err
+			}
+			definition, parseErr := s.parseLaunchdDefinition(observation.Data)
+			if parseErr != nil {
+				observation.File = ForeignFile
+				observation.Problem = parseErr.Error()
+			} else {
 				observation.File = OwnedFile
 				observation.Definition = definition
-			} else if definition, parseErr = s.parseLaunchdDeclaration(data); parseErr == nil {
-				observation.File = DeclaredFile
-				observation.Definition = definition
-				observation.Snapshot = snapshot
-				observation.Info = snapshot.info
-			} else {
-				observation.Problem = parseErr.Error()
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -574,8 +669,8 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 			return observation, e
 		}
 		observation.Launchd = loaded
-		if observation.File == DeclaredFile && !declarationExecutable(loaded.Definition.Executable) {
-			observation.Problem = "unsupported loaded declaration executable"
+		if s.declarative {
+			observation.Definition = loaded.Definition
 		}
 	}
 	observation.Available = true

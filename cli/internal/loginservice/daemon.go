@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,23 +34,17 @@ func ForDaemon(home string) (DaemonUnit, error) {
 type ServiceFileKind string
 
 const (
-	AbsentFile   ServiceFileKind = "absent"
-	OwnedFile    ServiceFileKind = "owned"
-	ForeignFile  ServiceFileKind = "foreign"
+	AbsentFile  ServiceFileKind = "absent"
+	OwnedFile   ServiceFileKind = "owned"
+	ForeignFile ServiceFileKind = "foreign"
+	// DeclaredFile means a file exists under the stable declarative name. Its
+	// content is never read: the loaded registration is what the CLI controls.
 	DeclaredFile ServiceFileKind = "declared"
 )
 
-type CommandShape string
-
-const (
-	DirectCommand      CommandShape = ""
-	WaitForPathCommand CommandShape = "wait4path"
-)
-
 type Definition struct {
-	CommandShape CommandShape
-	Environment  map[string]string
-	Executable   string
+	Environment map[string]string
+	Executable  string
 }
 
 type Observation struct {
@@ -57,10 +52,10 @@ type Observation struct {
 	Launchd    *LaunchdObservation
 	Properties map[string]string
 	Info       os.FileInfo
-	// Definition is parsed from the service file on disk.
+	// Definition is parsed from an owned service file; for a declarative unit
+	// it is the loaded definition, so file-versus-loaded drift never applies.
 	Definition       Definition
 	LoadedDefinition Definition
-	Snapshot         *DeclarationSnapshot
 	File             ServiceFileKind
 	Problem          string
 	Data             []byte
@@ -117,27 +112,23 @@ func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	info, err := os.Lstat(s.path)
 	if err == nil {
 		observation.Info = info
-		observation.File = ForeignFile
-		snapshot, readErr := readDeclarationSnapshot(s.path)
-		if readErr != nil {
-			observation.Problem = readErr.Error()
-		} else {
-			data := snapshot.data
-			observation.Data = bytes.Clone(data)
-			if !s.declarative && info.Mode().IsRegular() && bytes.HasPrefix(data, []byte(daemonMarker)) {
+		switch {
+		case s.declarative:
+			observation.File = DeclaredFile
+		case info.Mode().IsRegular():
+			observation.File = ForeignFile
+			observation.Data, err = readServiceFile(s.path)
+			if err != nil {
+				return observation, err
+			}
+			if bytes.HasPrefix(observation.Data, []byte(daemonMarker)) {
 				observation.File = OwnedFile
-				observation.Definition, err = s.parseDefinition(data)
-			} else if s.declarative || info.Mode()&os.ModeSymlink != 0 || len(snapshot.links) > 0 {
-				observation.Definition, err = s.parseDeclaration(data)
-				if err == nil {
-					observation.File = DeclaredFile
-					observation.Info = snapshot.info
-					observation.Snapshot = snapshot
+				if observation.Definition, err = s.parseDefinition(observation.Data); err != nil {
+					observation.Problem = err.Error()
 				}
 			}
-			if err != nil {
-				observation.Problem = err.Error()
-			}
+		default:
+			observation.File = ForeignFile
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation, err
@@ -170,8 +161,29 @@ func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	}
 	if (observation.File == OwnedFile || observation.File == DeclaredFile) && observation.Problem == "" && observation.Properties["LoadState"] == "loaded" {
 		observation.LoadedDefinition, observation.Problem = s.loadedContract(observation)
+		if s.declarative && observation.Problem == "" {
+			observation.Definition = observation.LoadedDefinition
+		}
 	}
 	return observation, nil
+}
+
+const serviceFileLimit = 64 * 1024
+
+func readServiceFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, serviceFileLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > serviceFileLimit {
+		return nil, fmt.Errorf("service file exceeds 64 KiB: %s", path)
+	}
+	return data, nil
 }
 
 func (s DaemonUnit) Render(definition Definition) ([]byte, error) {
@@ -333,10 +345,56 @@ func (s DaemonUnit) loadedContract(observation Observation) (Definition, string)
 	if _, err = s.Render(loaded); err != nil {
 		return Definition{}, "unsupported loaded Environment or executable"
 	}
-	if observation.File == DeclaredFile && !declarationExecutable(loaded.Executable) {
-		return Definition{}, "unsupported loaded declaration executable"
-	}
 	return loaded, ""
+}
+
+var ErrServiceFileNotOwned = errors.New("service file is not owned by albedo")
+
+func (observation Observation) FileOwnershipError() error {
+	if observation.File == DeclaredFile {
+		return fmt.Errorf("%w; manage it through its declaration owner, such as home-manager", ErrServiceFileNotOwned)
+	}
+	if observation.Problem != "" {
+		return fmt.Errorf("%w: %s", ErrServiceFileNotOwned, observation.Problem)
+	}
+	return ErrServiceFileNotOwned
+}
+
+// CheckFileOwnership is read-only and runs before launcher.lock can be created.
+// Only absent files and this CLI's exact regular generated files permit installation.
+func (s DaemonUnit) CheckFileOwnership() error {
+	if other, exists := s.companion(); exists {
+		if _, err := os.Lstat(other.path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: another daemon service file exists at %s; inspect with albedo daemon status", ErrServiceFileNotOwned, other.path)
+		}
+	}
+	if s.declarative {
+		return Observation{File: DeclaredFile}.FileOwnershipError()
+	}
+	info, err := os.Lstat(s.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrServiceFileNotOwned, err)
+	case info.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("%w: generated service file is a symlink", ErrServiceFileNotOwned)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%w: service file is not a regular file", ErrServiceFileNotOwned)
+	}
+	data, err := readServiceFile(s.path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrServiceFileNotOwned, err)
+	}
+	if strings.HasSuffix(s.path, ".plist") {
+		_, err = s.parseLaunchdDefinition(data)
+	} else {
+		_, err = s.parseDefinition(data)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrServiceFileNotOwned, err)
+	}
+	return nil
 }
 
 func allowedDaemonDropIns(value string) bool {

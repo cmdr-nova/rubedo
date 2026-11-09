@@ -104,12 +104,7 @@
     result = builtins.tryEval (builtins.deepSeq evaluated.activationPackage.drvPath true);
   in
     !result.success;
-  invalidHomes =
-    [
-      "/tmp/invalid\nhome"
-      "/tmp/invalid${builtins.fromJSON ''"\u0080"''}home"
-    ]
-    ++ lib.optional (!isLinux) "/tmp/invalid{home}";
+  invalidHomes = ["/tmp/invalid\nhome"] ++ lib.optional (!isLinux) "/tmp/invalid{home}";
   pathOverrideWorks =
     if isLinux
     then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment

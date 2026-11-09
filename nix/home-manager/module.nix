@@ -18,12 +18,8 @@
     ALBEDO_HOME = albedoHome;
     PATH = servicePath;
   };
-  # Nix's control-character regex covers ASCII; Go also rejects Unicode U+0080 through U+009F.
-  c1ControlCharacters = map (code: builtins.fromJSON ''"\u00${lib.toLower (lib.toHexString code)}"'') (lib.range 128 159);
-  homeHasControlCharacters =
-    builtins.match ".*[[:cntrl:]].*" albedoHome
-    != null
-    || lib.any (character: lib.hasInfix character albedoHome) c1ControlCharacters;
+  # systemd and the CLI's unit renderer reject newlines and NUL in service values.
+  homeHasControlCharacters = builtins.match ".*[[:cntrl:]].*" albedoHome != null;
   logPath = "${albedoHome}/daemon.log";
   executable = lib.getExe' service.package "albedo";
   escapeSystemdSpecifiers = lib.replaceStrings ["%"] ["%%"];
