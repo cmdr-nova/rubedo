@@ -6,7 +6,8 @@
 
   // The client on a narrow screen: the session list, or one session's chat
   // filling the screen. A review opens inside the chat.
-  let { onsettings, onnew }: { onsettings: () => void; onnew: () => void } = $props();
+  // `usageOpen` says the sheet this button opens is up, which is what a screen reader hears.
+  let { onsettings, onusage, onnew, usageOpen = false }: { onsettings: () => void; onusage: () => void; onnew: () => void; usageOpen?: boolean } = $props();
   const session = $derived(layout.session ? sessions.byId.get(layout.session) : undefined);
 
   // The way out of a chat is a drawer, not a gesture taken from the browser,
@@ -267,6 +268,9 @@
   <header>
       <span class="brand"><span class="spark" aria-hidden="true">✦</span> albedo</span>
       <span class="spacer"></span>
+      <button class="icon" data-usage-toggle aria-label="usage and limits" aria-haspopup="dialog" aria-expanded={usageOpen} onclick={onusage}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+      </button>
       <button class="icon" data-settings-toggle aria-label="settings" onclick={onsettings}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
       </button>

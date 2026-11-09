@@ -303,3 +303,20 @@ input:focus-visible,
 .canvas-tile.picked {
   box-shadow: 0 0 0 2px var(--accent);
 }
+
+/* A pane hanging under a top-bar button (About.svelte, UsageMenu.svelte), on the side the
+   sessions leave free. Each pane sets its own width, padding and inner layout. */
+.side-pane {
+  position: fixed;
+  top: 50px;
+  right: 10px;
+  z-index: var(--z-pane);
+  max-height: calc(100dvh - 64px);
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+}
+[data-sidebar='right'] .side-pane {
+  right: auto;
+  left: 10px;
+}

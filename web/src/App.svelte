@@ -22,6 +22,8 @@
   import { sessions } from './lib/sessions.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
+  import UsageMenu from './lib/UsageMenu.svelte';
+  import UsageSheet from './lib/UsageSheet.svelte';
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
   import { artifacts } from './lib/artifacts.svelte';
   import * as popouts from './lib/popouts.svelte';
@@ -35,6 +37,18 @@
   function openSettings() {
     if (layout.phone) settingsOpen = true;
     else boards.openSettings();
+  }
+  /** The top bar's usage menu, open while its pane is; the phone has no top bar, so it has the sheet. */
+  let usageOpen = $state(false);
+  let usageSheetOpen = $state(false);
+  /**
+   * Usage details: the whole picture in a window of its own, which tiles, docks
+   * and pops out like any other, or the sheet filling the bottom of a phone.
+   */
+  function openUsage() {
+    usageOpen = false;
+    if (layout.phone) usageSheetOpen = true;
+    else boards.board?.openUsage();
   }
   /** The pane under the (?): the about card, or the keys. */
   let help = $state<'about' | 'keys' | null>(null);
@@ -191,6 +205,7 @@
     { category: 'session', label: 'extensions', run: openExtensions },
     { category: 'session', label: 'refresh', hint: 'R', run: () => sessions.refresh() },
     { category: 'settings', label: 'open', hint: shortcut(','), run: openSettings },
+    { category: 'usage', label: 'open', detail: 'what the provider calls used, and what is left of each limit', run: openUsage },
     { category: 'theme', label: 'follow the system', run: () => (prefs.theme = 'system') },
     { category: 'theme', label: 'light', run: () => (prefs.theme = 'light') },
     { category: 'theme', label: 'dark', run: () => (prefs.theme = 'dark') },
@@ -571,7 +586,7 @@
 <svelte:window onkeydowncapture={boardKey} onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
 
 {#if layout.phone}
-  <Phone onsettings={openSettings} onnew={() => (newOpen = true)} />
+  <Phone onsettings={openSettings} onusage={() => (usageSheetOpen = true)} onnew={() => (newOpen = true)} usageOpen={usageSheetOpen} />
 {:else}
 <div class="shell" class:rail-closed={!railOpen} class:right={prefs.sidebarRight}>
   <header class="topbar">
@@ -587,6 +602,9 @@
       <span class="link" role="status">{linkLabel[sessions.link]}</span>
     {/if}
     <div class="end">
+      <button class="icon" data-usage-toggle aria-label="usage and limits" aria-expanded={usageOpen} aria-haspopup="dialog" title="Usage and limits" onclick={() => (usageOpen = !usageOpen)}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+      </button>
       <button class="command" onclick={() => (paletteOpen = true)}>
         <span>search</span>
         <kbd>{shortcut('K')}</kbd>
@@ -619,6 +637,9 @@
       {/key}
     {/if}
   </main>
+  {#if usageOpen}
+    <UsageMenu onclose={() => (usageOpen = false)} onwindow={openUsage} />
+  {/if}
 </div>
 
 {/if}
@@ -629,6 +650,10 @@
 
 {#if settingsOpen}
   <SettingsDialog onclose={() => (settingsOpen = false)} />
+{/if}
+
+{#if usageSheetOpen}
+  <UsageSheet onclose={() => (usageSheetOpen = false)} />
 {/if}
 
 {#if newOpen}

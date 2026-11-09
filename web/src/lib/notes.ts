@@ -46,6 +46,7 @@ export function windowName(board: Board, window: string): string {
   const node = board.windows[window];
   if (!node || node.type === 'note') return 'a closed window';
   if (node.type === 'settings') return 'the settings window';
+  if (node.type === 'usage') return 'the usage window';
   const sid = node.data.sessionId;
   const name = (sid ? sessions.byId.get(sid)?.name : undefined) || '';
   if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;

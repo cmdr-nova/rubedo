@@ -82,6 +82,8 @@ export type PtyWindow = Of<'pty', { terminalId: string; sessionId?: string; cwd?
 export type TraceWindow = Of<'trace', { sessionId: string; from: number; earlier?: number; parent?: string; zoom?: number }>;
 /** The installed extensions and this session's saved choices. */
 export type ExtensionsWindow = Of<'extensions', { sessionId: string; parent?: string; zoom?: number }>;
+/** What the provider calls used and what is left of each limit: no session, so it is opened from the top bar's menu. */
+export type UsageWindow = Of<'usage', { sessionId?: undefined; parent?: string; zoom?: number }>;
 /** The agents of the family whose root is `sessionId`, as a tree. */
 export type AgentsWindow = Of<'agents', { sessionId: string; parent?: string; fit?: { width: number; height: number }; zoom?: number }>;
 /**
@@ -113,7 +115,7 @@ export type Target =
  * its own button.
  */
 export type NoteWindow = Of<'note', { text: string; target?: Target; sent?: boolean; alone?: boolean; zoom?: number }>;
-export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ExtensionsWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow | SettingsWindow;
+export type Window = SessionWindow | ReviewWindow | TerminalWindow | ShellCommandWindow | TraceWindow | AgentsWindow | ExtensionsWindow | UsageWindow | ArtifactWindow | ChipWindow | NoteWindow | PtyWindow | SettingsWindow;
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
 export type Place = 'canvas' | 'float' | 'tab' | 'group' | 'tile';
@@ -138,6 +140,7 @@ export const CHIP = { width: 296, minWidth: 240, minHeight: 84, height: 132 };
 const ARTIFACT = { width: 720 };
 const TRACE = { width: 940 };
 const AGENTS = { width: 760 };
+const USAGE = { width: 900 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
 const READABLE = 0.6;
 
@@ -641,6 +644,11 @@ export class Board {
     this.#open({ id: `extensions:${sessionId}`, type: 'extensions', data: { sessionId, parent } }, 820);
   }
 
+  /** One usage window per board, from the top bar's menu or the palette. */
+  openUsage() {
+    this.#open({ id: 'usage', type: 'usage', data: {} }, USAGE.width);
+  }
+
   /** One settings window per board; the board collection reuses one on another board too. */
   openSettings() {
     if (this.expanded && this.expanded !== 'settings') this.collapse();
@@ -1142,7 +1150,7 @@ export class Board {
 
   /** Opens a window asked for from a popped-out window's page, as the board would open it. */
   adopt(window: Exclude<Window, NoteWindow>) {
-    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, review: 640, terminal: 640, command: 640, pty: 640, settings: 940 };
+    const widths: Partial<Record<WindowType, number>> = { artifact: ARTIFACT.width, trace: TRACE.width, agents: AGENTS.width, usage: USAGE.width, review: 640, terminal: 640, command: 640, pty: 640, settings: 940 };
     this.#open(window, widths[window.type] ?? sizeOf(window.type).width);
   }
 

@@ -28,13 +28,14 @@
     { name: 'marked', url: 'https://marked.js.org', license: 'MIT' },
     { name: 'Lucide', url: 'https://lucide.dev', license: 'ISC' },
     { name: 'madoromi', url: 'https://madoromi.moonwit.ch/', license: 'MPL-2.0' },
+    { name: 'Lobe icons', url: 'https://lobehub.com/icons', license: 'MIT' },
   ];
 
   $effect(() => dismissal((target) => !!pane?.contains(target) || !!target.closest('[data-about-toggle]'), onclose));
 </script>
 
 {#if view === 'keys'}
-<div class="pane keys" bind:this={pane} role="dialog" aria-label="keys">
+<div class="pane keys side-pane" bind:this={pane} role="dialog" aria-label="keys">
   <header class="row">
     <h2>keys</h2>
     <button class="link" onclick={() => (view = 'about')}>about albedo</button>
@@ -42,7 +43,7 @@
   <Keys />
 </div>
 {:else}
-<div class="pane" bind:this={pane} role="dialog" aria-label="about albedo">
+<div class="pane side-pane" bind:this={pane} role="dialog" aria-label="about albedo">
   <header>
     <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
     <p class="lead">
@@ -87,26 +88,14 @@
 {/if}
 
 <style>
-  /* Under its button, wherever the top bar puts that. */
-  :global([data-sidebar='right']) .pane {
-    right: auto;
-    left: 10px;
-  }
+  /* Where it hangs is `.side-pane` (app.css); this is how its own cards stack. */
   .pane {
-    position: fixed;
-    top: 50px;
-    right: 10px;
-    z-index: var(--z-pane);
     display: grid;
     gap: 20px;
     width: 320px;
-    max-height: calc(100vh - 64px);
     padding: 18px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
     scrollbar-width: thin;
   }
   .pane.keys {

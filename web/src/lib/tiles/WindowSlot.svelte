@@ -13,6 +13,7 @@
   import ShellCommandNode from '../nodes/ShellCommandNode.svelte';
   import TerminalNode from '../nodes/TerminalNode.svelte';
   import TraceNode from '../nodes/TraceNode.svelte';
+  import UsageNode from '../nodes/UsageNode.svelte';
   import { hosted } from './hosts';
 
   // Where a window shows: a tile, a tab, a spot on a canvas. The window is
@@ -30,6 +31,7 @@
     trace: TraceNode,
     agents: AgentsNode,
     extensions: ExtensionsNode,
+    usage: UsageNode,
     artifact: ArtifactNode,
     chip: ChipNode,
     note: NoteNode,

@@ -814,3 +814,41 @@ export async function patchSettingsGroup<T>(group: string, etag: string, patch: 
   const warnings = (change.application?.warnings ?? []).map((warning) => warning.detail || warning.code);
   return { etag: change.resource.etag, value: change.resource.value, warnings };
 }
+
+export type UsageDay = components['schemas']['UsageDay'];
+
+export type UsageLine = components['schemas']['UsageLine'];
+
+export type UsageScope = components['schemas']['UsageScope'];
+
+export type UsageSummary = components['schemas']['UsageSummary'];
+
+/**
+ * What the provider calls used over `days` days of the client's own clock:
+ * `offset` is the minutes the page's clock is ahead of UTC, which decides where
+ * its days begin, and a scope narrows `days` and `lines` to one provider and
+ * account. `account: ''` asks for the rows of a provider that has no account
+ * pool, which is a different read from leaving the account out (every account
+ * of that provider), so it is only sent beside the provider that names it.
+ */
+export function getUsage(days: number, offset: number, signal?: AbortSignal, scope: { provider?: string; account?: string } = {}): Promise<UsageSummary> {
+  const query = new URLSearchParams({ days: String(days), utc_offset_minutes: String(Math.round(offset)) });
+  if (scope.provider) {
+    query.set('provider', scope.provider);
+    if (scope.account !== undefined) query.set('account', scope.account);
+  }
+  return get(`/usage?${query}`, signal);
+}
+
+/** One limit as the daemon last read it: the provider's own reading, not one this page took. */
+export type Quota = components['schemas']['QuotaObservation'];
+
+/**
+ * The latest reading of each limit the daemon polls, which it reports on
+ * `/server` beside its state. They belong to the accounts themselves and are
+ * not narrowed by any usage filter, and a daemon polling none sends none.
+ */
+export async function getLimits(signal?: AbortSignal): Promise<Quota[]> {
+  const server = await get<components['schemas']['Server']>('/server', signal);
+  return server.quota ?? [];
+}

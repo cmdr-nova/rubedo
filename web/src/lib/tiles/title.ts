@@ -17,6 +17,8 @@ export function windowTitle(window: Shown): string {
   switch (window.type) {
     case 'settings':
       return 'settings';
+    case 'usage':
+      return 'usage & limits';
     case 'session':
       return name;
     case 'command':
