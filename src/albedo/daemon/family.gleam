@@ -778,6 +778,46 @@ pub fn claim_deletion(
   })
 }
 
+// An accepted input increments input_order before execution or transcript writes.
+const unused_acp =
+  "acp=1 AND input_order=0 AND NOT EXISTS(SELECT 1 FROM transcript WHERE session=sessions.id) AND deletion_id IS NULL AND created_at<=? AND NOT EXISTS(SELECT 1 FROM session_family WHERE parent=sessions.id)"
+
+pub fn unused_acp_sessions(
+  ledger: store.Store,
+  cutoff: Int,
+) -> Result(List(String), String) {
+  store.query(ledger, fn(db) {
+    store.rows(
+      db,
+      "SELECT id FROM sessions WHERE " <> unused_acp,
+      [sqlight.int(cutoff)],
+      decode.field(0, decode.string, decode.success),
+    )
+  })
+}
+
+pub fn claim_unused_acp(
+  ledger: store.Store,
+  session: String,
+  cutoff: Int,
+  token: String,
+) -> Result(Option(DeletionClaim), String) {
+  store.query(ledger, fn(db) {
+    use claimed <- result.try(store.rows(
+      db,
+      "UPDATE sessions SET deletion_id=? WHERE id=? AND "
+        <> unused_acp
+        <> " RETURNING id",
+      [sqlight.text(token), sqlight.text(session), sqlight.int(cutoff)],
+      decode.field(0, decode.string, decode.success),
+    ))
+    Ok(case claimed {
+      [_] -> Some(DeletionClaim(token, session, 1))
+      _ -> None
+    })
+  })
+}
+
 /// Keyset pages retain deepest-first order even as earlier rows disappear.
 pub fn deletion_members(
   ledger: store.Store,

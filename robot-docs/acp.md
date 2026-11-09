@@ -16,7 +16,7 @@ Stdout contains newline-delimited JSON-RPC only; diagnostics use stderr. Reading
 
 Each session has one writer attachment, authorized by `Albedo-Attachment-Token`, separate from daemon authentication. The daemon retains only its digest. Leases renew every five seconds and expire after twenty. Competing attachments are refused. Other clients may inspect, stop, rename, change preferences, and delete ACP sessions, but cannot submit input or change execution.
 
-Disconnect or lease expiry releases ownership without cancelling accepted work or removing MCP state. Sessions remain visible as attached or detached. Daemon restart clears attachments and MCP credentials. Interrupted ACP prompts are not re-executed.
+Disconnect or lease expiry releases ownership without cancelling accepted work or removing its MCP state. The maintenance sweep deletes detached ACP sessions that never accepted input, once they are at least one minute old. Attached sessions and sessions that accepted any input are kept. Daemon restart clears attachments and MCP credentials. Interrupted ACP prompts are not re-executed.
 
 A stream gap or incompatible durable replacement fails observation and requires resume. Observation failure never cancels execution. After updating albedo, reconnect the editor's agent process as well as restarting the daemon; an existing process continues running its old binary.
 

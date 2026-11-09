@@ -7,6 +7,7 @@ import albedo/daemon/images
 import albedo/daemon/pastes
 import albedo/daemon/reaper
 import albedo/daemon/session
+import albedo/daemon/session_deletion
 import albedo/daemon/session_namespace
 import albedo/daemon/state_expiry
 import albedo/daemon/store
@@ -21,6 +22,7 @@ import gleam/result
 pub type Sweep {
   Sweep(
     home: String,
+    on_deleted: fn(String) -> Nil,
     ledger: store.Store,
     host: runtime.Runtime,
     workers: List(#(String, session.Session)),
@@ -36,6 +38,17 @@ pub type Sweep {
 }
 
 pub fn run(sweep: Sweep) -> Nil {
+  case
+    session_deletion.discard_unused_acp(
+      sweep.host,
+      sweep.home,
+      sweep.on_deleted,
+    )
+  {
+    Ok(_) -> Nil
+    Error(error) ->
+      io.println_error("unused ACP session cleanup failed: " <> error)
+  }
   active_output.maintenance(sweep.home)
   let reports =
     list.filter_map(sweep.workers, fn(entry) {

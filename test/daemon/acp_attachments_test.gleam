@@ -1,18 +1,22 @@
 //// Cache lifetime and stale asynchronous saves are not visible over HTTP.
-//// Force replacements and callbacks in order through the real attachment actor.
+//// Force replacements, deletion claims and callbacks through the real actor.
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments as attachments
+import albedo/daemon/family
+import albedo/daemon/store
 import gleam/bit_array
 import gleam/dict
 import gleam/erlang/process
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleeunit/should
 
 pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
+  let ledger = session_store()
   let assert Ok(started) = attachments.start()
   let digest = acp.Digest(<<1, 2, 3>>)
-  let assert Ok(Ok(#(_, generation))) = attachments.attach("session", digest)
+  let assert Ok(Ok(#(_, generation))) =
+    attachments.attach(ledger, "session", digest)
   let server = acp.McpServer("server", "/server", [], [])
   let first = [#("server", "first", bit_array.from_string("first"))]
   let completed = process.new_subject()
@@ -57,6 +61,54 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   kept |> should.equal(Some(overlay))
   process.unlink(started.pid)
   process.kill(started.pid)
+  store.close(ledger)
+}
+
+pub fn cleanup_claim_excludes_later_attachments_test() -> Nil {
+  let ledger = session_store()
+  let assert Ok(started) = attachments.start()
+  let digest = acp.Digest(<<4, 5, 6>>)
+  let assert Ok(Ok(_)) = attachments.attach(ledger, "session", digest)
+  attachments.claim_unused("session", ledger, 1, "cleanup")
+  |> should.equal(Ok(None))
+  let assert Ok(_) = attachments.release("session", digest)
+  let assert Ok(Some(claim)) =
+    attachments.claim_unused("session", ledger, 1, "cleanup")
+  let assert Ok(Error(attachments.SessionUnavailable(_))) =
+    attachments.attach(ledger, "session", digest)
+  let assert Ok(_) = family.release_deletion(ledger, claim)
+  let assert Ok(Ok(_)) = attachments.attach(ledger, "session", digest)
+  process.unlink(started.pid)
+  process.kill(started.pid)
+  store.close(ledger)
+}
+
+pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
+  let ledger = session_store()
+  let assert Ok(started) = attachments.start()
+  // A committed claim can outlive its owner before the caller receives it.
+  let assert Ok(Some(_)) =
+    family.claim_unused_acp(ledger, "session", 1, "cleanup")
+  let monitor = process.monitor(started.pid)
+  process.unlink(started.pid)
+  process.kill(started.pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(5000)
+  attachments.claim_unused("session", ledger, 1, "cleanup") |> should.be_error
+  store.query(ledger, family.available_in(_, "session"))
+  |> should.equal(Ok(Nil))
+  store.close(ledger)
+}
+
+fn session_store() -> store.Store {
+  let assert Ok(ledger) =
+    store.start(
+      ":memory:",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions VALUES('session',NULL,1,0,0);",
+    )
+  ledger
 }
 
 @external(erlang, "albedo_actor_call_test_support", "suspend")

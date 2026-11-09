@@ -1142,6 +1142,52 @@ class AcpCancelTests(AcpSessionCase):
         self.app.idle(session)
 
 
+@exclusive
+class AcpUnusedSessionTests(AcpSessionCase):
+    """Editor configuration probes disappear without discarding accepted work."""
+
+    def setUp(self):
+        def prepare(app):
+            app.env["ALBEDO_TEST_TIME_SCALE"] = "10"
+
+        self.albedo_options = {"prepare": prepare}
+        super().setUp()
+
+    def test_unused_sessions_are_removed_after_disconnect_or_lease_expiry(self):
+        attached = self.connect()
+        self.initialize(attached)
+        attached_session = self.new_session(attached)
+        ordinary_session = self.app.session()
+
+        used = self.connect()
+        self.initialize(used)
+        used_session = self.new_session(used)
+        self.assertEqual(
+            self.stop_reason(self.prompt(used, used_session, text_block("keep me"))),
+            "end_turn",
+        )
+        used.close()
+
+        for disconnect in ("close", "kill"):
+            with self.subTest(disconnect=disconnect):
+                probe = self.connect()
+                self.initialize(probe)
+                session = self.new_session(probe)
+                self.assertIn(session, self.session_ids())
+                getattr(probe, disconnect)()
+                wait_until(
+                    lambda: session not in self.session_ids(),
+                    20,
+                    "unused ACP session removed",
+                )
+                self.assertTrue(
+                    {attached_session, ordinary_session, used_session}
+                    <= self.session_ids()
+                )
+        self.assertIn("keep me", self.history_json(used_session))
+        self.assertEqual(self.acp_state(attached_session)["attachment"], "attached")
+
+
 @exclusive_class
 class AcpAttachmentTests(AcpSessionCase):
     """Disconnects, the single attachment, resume from a second adapter, and other clients."""

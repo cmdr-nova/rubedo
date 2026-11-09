@@ -152,12 +152,13 @@ fn marked(ledger: store.Store, id: String) -> Result(String, http_api.Failure) {
 /// Install the attachment and overlay a creation request asked for, before
 /// the session first prepares. A recovered creation never reinstalls them.
 pub fn install_created(
+  ledger: store.Store,
   id: String,
   digest: acp.Digest,
   servers: List(acp.McpServer),
   catalogues: acp_attachments.Catalogues,
 ) -> Result(Nil, http_api.Failure) {
-  use #(_, generation) <- result.try(take_attachment(id, digest))
+  use #(_, generation) <- result.try(take_attachment(ledger, id, digest))
   case servers {
     [] -> Ok(Nil)
     _ ->
@@ -173,12 +174,15 @@ pub fn install_created(
 }
 
 fn take_attachment(
+  ledger: store.Store,
   id: String,
   digest: acp.Digest,
 ) -> Result(#(acp_attachments.Lease, Int), http_api.Failure) {
-  case acp_attachments.attach(id, digest) {
+  case acp_attachments.attach(ledger, id, digest) {
     Ok(Ok(attached)) -> Ok(attached)
-    Ok(Error(Nil)) -> Error(held())
+    Ok(Error(acp_attachments.AttachmentHeld)) -> Error(held())
+    Ok(Error(acp_attachments.SessionUnavailable(reason))) ->
+      Error(http_api.failure(reason))
     Error(reason) -> Error(http_api.Failure(503, "daemon_unavailable", reason))
   }
 }
@@ -292,7 +296,7 @@ pub fn attach(
         |> result.map_error(http_api.failure)
     })
     let created = !acp_attachments.holds(id, digest)
-    use #(lease, generation) <- result.try(take_attachment(id, digest))
+    use #(lease, generation) <- result.try(take_attachment(ledger, id, digest))
     use _ <- result.try(
       publish_overlay_and_reload(worker, #(digest, generation), candidate)
       |> abandon_on_error(id, digest, created),

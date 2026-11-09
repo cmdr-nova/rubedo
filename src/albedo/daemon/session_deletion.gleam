@@ -2,6 +2,7 @@
 
 import albedo/clock
 
+import albedo/daemon/acp_attachments
 import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/family
@@ -67,6 +68,16 @@ pub fn execute(
       Error(error)
     }
   })
+  finish(host, home, claim, on_deleted)
+}
+
+fn finish(
+  host: runtime.Runtime,
+  home: String,
+  claim: family.DeletionClaim,
+  on_deleted: fn(String) -> Nil,
+) -> Result(Report, String) {
+  let ledger = runtime.ledger(host)
   let deletion =
     Deletion(host, home, claim, clock.monotonic_ms() + 30_000, on_deleted)
   let outcome = walk(deletion, None, Progress([], dict.new()))
@@ -75,6 +86,33 @@ pub fn execute(
   use _ <- result.try(released)
   bus.invalidate(["/sessions"], report.deleted_ids, report.truncated)
   Ok(report)
+}
+
+pub fn discard_unused_acp(
+  host: runtime.Runtime,
+  home: String,
+  on_deleted: fn(String) -> Nil,
+) -> Result(Nil, String) {
+  let ledger = runtime.ledger(host)
+  // Leave time for session/new to acquire its first attachment.
+  let cutoff = clock.system_ms() - clock.delay_ms(60_000)
+  use candidates <- result.try(family.unused_acp_sessions(ledger, cutoff))
+  list.try_each(candidates, fn(id) {
+    use claim <- result.try(acp_attachments.claim_unused(
+      id,
+      ledger,
+      cutoff,
+      mail.new_id(),
+    ))
+    case claim {
+      None -> Ok(Nil)
+      Some(claim) -> {
+        use report <- result.try(finish(host, home, claim, on_deleted))
+        list.each(report.deleted_ids, acp_attachments.forget)
+        Ok(Nil)
+      }
+    }
+  })
 }
 
 fn walk(

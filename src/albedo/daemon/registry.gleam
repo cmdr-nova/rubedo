@@ -388,9 +388,11 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
               config.state_expiry_seconds,
               config.image_retention_seconds,
             ))
+          let registry = state.self
           let sweep =
             maintenance.Sweep(
               home: config.home,
+              on_deleted: fn(id) { process.send(registry, SessionDeleted(id)) },
               ledger: runtime.ledger(state.host),
               host: state.host,
               workers: dict.values(state.sessions)

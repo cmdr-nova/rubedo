@@ -8,6 +8,8 @@
 import albedo/actor_call
 import albedo/clock
 import albedo/daemon/acp
+import albedo/daemon/family
+import albedo/daemon/store
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
@@ -23,6 +25,11 @@ const heartbeat_ms = 5000
 
 pub type Lease {
   Lease(heartbeat_ms: Int, lease_ms: Int)
+}
+
+pub type AttachError {
+  AttachmentHeld
+  SessionUnavailable(String)
 }
 
 pub type Readiness {
@@ -71,9 +78,10 @@ type State {
 
 pub opaque type Message {
   Attach(
+    ledger: store.Store,
     session: String,
     digest: acp.Digest,
-    reply: Subject(Result(#(Lease, Int), Nil)),
+    reply: Subject(Result(#(Lease, Int), AttachError)),
   )
   Renew(session: String, digest: acp.Digest, reply: Subject(Result(Nil, Nil)))
   Release(session: String, digest: acp.Digest, reply: Subject(Nil))
@@ -88,6 +96,13 @@ pub opaque type Message {
     reply: Subject(Result(Overlay, Nil)),
   )
   Reloaded(session: String)
+  ClaimUnused(
+    session: String,
+    ledger: store.Store,
+    cutoff: Int,
+    token: String,
+    reply: Subject(Result(Option(family.DeletionClaim), String)),
+  )
   Forget(session: String)
   SaveCatalogue(
     session: String,
@@ -139,12 +154,13 @@ fn call(make: fn(Subject(reply)) -> Message) -> Result(reply, String) {
 }
 
 /// Attach `digest` as the session's writer: Ok with the lease and the
-/// attachment generation, or Error while another token holds a live lease.
+/// attachment generation, or Error if the session is unavailable or already held.
 pub fn attach(
+  ledger: store.Store,
   session: String,
   digest: acp.Digest,
-) -> Result(Result(#(Lease, Int), Nil), String) {
-  call(Attach(session, digest, _))
+) -> Result(Result(#(Lease, Int), AttachError), String) {
+  call(Attach(ledger, session, digest, _))
 }
 
 /// Extend the lease; Error when `digest` no longer holds the attachment.
@@ -159,6 +175,35 @@ pub fn renew(
 /// stay as they are.
 pub fn release(session: String, digest: acp.Digest) -> Result(Nil, String) {
   call(Release(session, digest, _))
+}
+
+/// Claim deletion while attachment acquisition and renewal are excluded.
+pub fn claim_unused(
+  session: String,
+  ledger: store.Store,
+  cutoff: Int,
+  token: String,
+) -> Result(Option(family.DeletionClaim), String) {
+  let claimed =
+    actor_call.await_reply(subject(), ClaimUnused(
+      session,
+      ledger,
+      cutoff,
+      token,
+      _,
+    ))
+    |> result.replace_error("ACP attachments are unavailable")
+    |> result.flatten
+  case claimed {
+    Ok(_) -> claimed
+    Error(error) -> {
+      use _ <- result.try(family.release_deletion(
+        ledger,
+        family.DeletionClaim(token, session, 0),
+      ))
+      Error(error)
+    }
+  }
 }
 
 /// Whether `digest` holds a live lease on the session.
@@ -223,14 +268,33 @@ pub fn save_catalogue(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let now = clock.monotonic_ms()
   case message {
-    Attach(session, digest, reply) -> {
-      let entry = entry(state, session)
-      case entry.attachment {
-        Some(held) if held.deadline > now ->
-          case acp.same(held.digest, digest) {
-            False -> reply_with(state, reply, Error(Nil))
-            True -> {
-              let attachment = extend(held, now)
+    Attach(ledger, session, digest, reply) -> {
+      case store.query(ledger, family.available_in(_, session)) {
+        Error(reason) ->
+          reply_with(state, reply, Error(SessionUnavailable(reason)))
+        Ok(_) -> {
+          let now = clock.monotonic_ms()
+          let entry = entry(state, session)
+          case entry.attachment {
+            Some(held) if held.deadline > now ->
+              case acp.same(held.digest, digest) {
+                False -> reply_with(state, reply, Error(AttachmentHeld))
+                True -> {
+                  let attachment = extend(held, now)
+                  reply_with(
+                    put(
+                      state,
+                      session,
+                      Entry(..entry, attachment: Some(attachment)),
+                    ),
+                    reply,
+                    Ok(#(lease(), held.generation)),
+                  )
+                }
+              }
+            _ -> {
+              let generation = unique_generation()
+              let attachment = extend(Attachment(digest, generation, 0), now)
               reply_with(
                 put(
                   state,
@@ -238,18 +302,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
                   Entry(..entry, attachment: Some(attachment)),
                 ),
                 reply,
-                Ok(#(lease(), held.generation)),
+                Ok(#(lease(), generation)),
               )
             }
           }
-        _ -> {
-          let generation = unique_generation()
-          let attachment = extend(Attachment(digest, generation, 0), now)
-          reply_with(
-            put(state, session, Entry(..entry, attachment: Some(attachment))),
-            reply,
-            Ok(#(lease(), generation)),
-          )
         }
       }
     }
@@ -282,6 +338,13 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           }
         None -> reply_with(state, reply, Nil)
       }
+    }
+    ClaimUnused(session, ledger, cutoff, token, reply) -> {
+      let claimed = case entry(state, session).attachment {
+        Some(held) if held.deadline > now -> Ok(None)
+        _ -> family.claim_unused_acp(ledger, session, cutoff, token)
+      }
+      reply_with(state, reply, claimed)
     }
     Holds(session, digest, reply) ->
       reply_with(state, reply, live(entry(state, session), digest, now) != None)
