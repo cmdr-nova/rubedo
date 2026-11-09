@@ -46,6 +46,7 @@ class HttpFixture(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
         def prepare(app):
+            app.env["ALBEDO_MCP_TOKEN"] = "configured-token"
             self.configure(app, call_timeout=15000)
             app.store_secrets(
                 "mcp", {"web": {"headers": {"x-fake-token": "stored-token"}}}
@@ -65,6 +66,10 @@ class HttpFixture(unittest.TestCase):
                 "web": {
                     "type": "http",
                     "url": self.server.url,
+                    "headers": {
+                        "x-fake-token": {"env": "ALBEDO_MCP_TOKEN"},
+                        "x-fake-literal": "configured-literal",
+                    },
                     "startupTimeoutMs": 10000,
                     "callTimeoutMs": call_timeout,
                 }
@@ -165,6 +170,7 @@ class McpHttpTests(HttpFixture):
         self.assertIsNone(posts[1]["session"])
         for entry in posts:
             self.assertEqual(entry["token"], "stored-token")
+            self.assertEqual(entry["literal"], "configured-literal")
         for entry in posts[2:]:
             self.assertEqual(entry["session"], SESSION)
             self.assertEqual(entry["version"], "2025-06-18")

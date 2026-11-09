@@ -99,6 +99,7 @@ class McpTests(unittest.TestCase):
                         "FAKE_SECRET": {"env": "ALBEDO_MCP_SECRET"},
                         "FAKE_MCP_CLOSED": {"env": "ALBEDO_MCP_CLOSED"},
                         "FAKE_MCP_CONTROL": {"env": "ALBEDO_MCP_CONTROL"},
+                        "FAKE_LITERAL": "configured-literal",
                     },
                     "startupTimeoutMs": startup,
                 }
@@ -265,7 +266,12 @@ class McpTests(unittest.TestCase):
         self.assertEqual(self.tools(requests), ["fake/echo"])
         self.assertEqual(
             json.loads(json.loads(self.output(requests))["content"][0]["text"]),
-            {"echoed": "ping from albedo", "secret": "stored-secret", "ambient": None},
+            {
+                "echoed": "ping from albedo",
+                "secret": "stored-secret",
+                "literal": "configured-literal",
+                "ambient": None,
+            },
         )
 
     def test_python_binding_calls_and_batches_mcp_operations(self):

@@ -57,7 +57,10 @@ Servers live in the `mcp` section of `$ALBEDO_HOME/extensions.json` (default `~/
         "command": "/usr/local/bin/docs-mcp",
         "args": ["--root", "/srv/docs"],
         "cwd": "/srv/docs",
-        "env": { "DOCS_TOKEN": { "env": "MY_DOCS_TOKEN" } }
+        "env": {
+          "DOCS_TOKEN": { "env": "MY_DOCS_TOKEN" },
+          "DOCS_LOG_LEVEL": "warn"
+        }
       },
       "search": {
         "type": "http",
@@ -71,7 +74,7 @@ Servers live in the `mcp` section of `$ALBEDO_HOME/extensions.json` (default `~/
 }
 ```
 
-Secrets are named, never inlined: every `env` value and HTTP header reads one process environment variable of the daemon, and a missing variable fails preparation instead of connecting without it. `enabled`, `enabledTools`, `disabledTools`, `startupTimeoutMs`, and `callTimeoutMs` are optional. A `tools` key left from when a server could be a model tool (`"native"`, `"disclosed"`, `"auto"`) is ignored.
+Each `env` value and HTTP header is either a literal string, sent as written, or `{ "env": "NAME" }`, which reads the daemon's environment variable `NAME` when the server connects. A missing variable keeps the server from connecting instead of connecting without it. To keep a secret out of `extensions.json`, name a variable or save the secret through `/mcp`, which stores it in `creds.json`. A saved `env` entry or header replaces the same-named one in the file. `enabled`, `enabledTools`, `disabledTools`, `startupTimeoutMs`, and `callTimeoutMs` are optional. A `tools` key left from when a server could be a model tool (`"native"`, `"disclosed"`, `"auto"`) is ignored.
 
 A stdio server is launched as an exact executable and argument vector through Albedo's own launcher, with no shell, a scoped working directory, discarded server stderr, and an environment reduced to `HOME`, `PATH`, `TMPDIR`, and the values you named. HTTP servers may use `https` or `http`, including trusted LAN and tailnet addresses. Plain HTTP provides no transport encryption by itself: use it only on a network you trust (a tailnet encrypts its own traffic). Credentials are sent to the configured endpoint, so verify its address before adding auth. URLs carrying userinfo or a fragment are rejected.
 

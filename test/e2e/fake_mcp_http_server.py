@@ -101,6 +101,7 @@ class Handler(BaseHTTPRequestHandler):
                 "session": self.headers.get("mcp-session-id"),
                 "version": self.headers.get("mcp-protocol-version"),
                 "token": self.headers.get("x-fake-token"),
+                "literal": self.headers.get("x-fake-literal"),
                 "method": self.headers.get("mcp-method"),
                 "name": self.headers.get("mcp-name"),
                 "param": self.headers.get("mcp-param-message"),
