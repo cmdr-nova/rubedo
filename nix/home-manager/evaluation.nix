@@ -78,6 +78,64 @@
       services.albedo.enable = true;
     };
   };
+  # programs.mcp.servers as a user would write them, covering each shape
+  # Albedo imports differently.
+  sharedMcpServers = {
+    everything = {
+      command = "npx";
+      args = ["-y" "@modelcontextprotocol/server-everything"];
+      env.LOG_LEVEL = "debug";
+      # Albedo-only fields pass through the shared schema.
+      callTimeoutMs = 30000;
+    };
+    # The secret file does not exist: evaluation must never read it.
+    codeberg = {
+      command = "/path/to/forgejo-mcp";
+      args = ["transport" "stdio"];
+      env.FORGEJO_ACCESS_TOKEN.file = "/run/secrets/missing-codeberg-token";
+    };
+    context7 = {
+      url = "https://mcp.context7.com/mcp";
+      headers = {
+        CONTEXT7_API_KEY = "{env:CONTEXT7_API_KEY}";
+        X-Client = "albedo";
+      };
+    };
+  };
+  mcpCase = {
+    servers ? sharedMcpServers,
+    sharedEnabled ? true,
+    # Pass integration = {}; to test the module's default.
+    integration ? {enableMcpIntegration = true;},
+    settings ? {},
+  }:
+    evaluate {
+      programs.mcp = {
+        enable = sharedEnabled;
+        inherit servers;
+      };
+      services.albedo =
+        integration
+        // {
+          enable = true;
+          package = samplePackage;
+          inherit settings;
+        };
+    };
+  mcpOverride = mcpCase {
+    settings.extensions = {
+      enabled.mcp = false;
+      mcp.servers.context7 = {
+        type = "stdio";
+        command = "replacement";
+        env.TOKEN.env = "REPLACEMENT_TOKEN";
+      };
+    };
+  };
+  pickerOnly = {picker.thinking = true;};
+  # Without an effective import the settings documents stay as declared.
+  importHasNoEffect = arguments: triggers (mcpCase (arguments // {settings = pickerOnly;})) == triggers (settingsCase pickerOnly);
+  rejectsMcpServers = servers: !(builtins.tryEval (builtins.deepSeq (mcpCase {inherit servers;}).activationPackage.drvPath true)).success;
   pathOverride = evaluate (lib.mkMerge [
     {services.albedo.enable = true;}
     (lib.mkIf isLinux {systemd.user.sessionVariables.PATH = customPath;})
@@ -164,6 +222,23 @@ in
   assert triggers cases.settings == triggers (settingsCase settings);
   assert triggers cases.settings != triggers (settingsCase (settings // {picker.thinking = false;}));
   assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
+  assert lib.assertMsg (lib.all importHasNoEffect [{integration = {};} {sharedEnabled = false;} {servers = {};}]) "An inactive MCP import changed settings";
+  assert lib.assertMsg (triggers (mcpCase {}) != triggers (mcpCase {servers = sharedMcpServers // {everything.command = "uvx";};})) "Changing an imported MCP server does not restart the daemon";
+  assert lib.assertMsg (lib.all rejectsMcpServers [
+    {"bad name".command = "server";}
+    {
+      events = {
+        url = "https://example.com/sse";
+        type = "sse";
+      };
+    }
+    {
+      partial = {
+        url = "https://example.com/mcp";
+        headers.Authorization = "Bearer {env:TOKEN}";
+      };
+    }
+  ]) "Unsupported MCP import accepted";
   assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH";
   assert cases.service.config.programs.albedo.package == self.packages.${system}.albedo;
   assert !(cases.service.config.services.albedo.package.meta ? mainProgram);
@@ -171,5 +246,7 @@ in
   assert cases.both.config.services.albedo.package == cases.both.config.programs.albedo.package;
     builtins.deepSeq (map checkConfiguration (builtins.attrValues cases)) {
       inherit cases homeDirectory specialHomeDirectory serviceName;
+      inherit mcpOverride;
+      mcpImport = mcpCase {};
       passed = true;
     }

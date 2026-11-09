@@ -98,6 +98,126 @@ Restart it with `albedo daemon --stop` and `albedo daemon`. With
 yourself. See [Daemon service](daemon-lifecycle.md#daemon-service) for lifecycle
 limits.
 
+## Share MCP servers with other clients
+
+home-manager's `programs.mcp.servers` declares MCP servers once for several
+clients. To add them to Albedo's `mcp.servers` in `extensions.json`, set
+`services.albedo.enableMcpIntegration`:
+
+```nix
+{
+	programs.mcp = {
+		enable = true;
+		servers = {
+			everything = {
+				command = "npx";
+				args = [ "-y" "@modelcontextprotocol/server-everything" ];
+			};
+			codeberg = {
+				command = "forgejo-mcp";
+				args = [ "transport" "stdio" "--url" "https://codeberg.org" ];
+				env.FORGEJO_ACCESS_TOKEN.file = "/run/secrets/codeberg_token";
+			};
+			context7 = {
+				url = "https://mcp.context7.com/mcp";
+				headers.CONTEXT7_API_KEY = "{env:CONTEXT7_API_KEY}";
+			};
+		};
+	};
+	services.albedo = {
+		enable = true;
+		enableMcpIntegration = true;
+	};
+}
+```
+
+The import does nothing unless `services.albedo.enable`,
+`services.albedo.enableMcpIntegration`, and `programs.mcp.enable` are all set.
+Albedo does not read `~/.config/mcp/mcp.json`, the file `programs.mcp` writes
+for other clients.
+
+A server with `url` becomes an `http` server. A server with `command` becomes
+a `stdio` server. Other fields, including Albedo's own such as `cwd`,
+`bearerTokenEnvVar`, `enabledTools`, and `callTimeoutMs`, are copied as
+written. If at least one server is imported, `enabled.mcp` is set to `true`, so
+the `mcp` extension is on by default. To keep it off, declare
+`services.albedo.settings.extensions.enabled.mcp = false`.
+
+### Server names and values Albedo accepts
+
+Evaluation fails with a message naming the server when an imported server
+cannot work in Albedo:
+
+- A name must start with a letter or digit, use only letters, digits, `_`, and
+  `-`, and have at most 64 characters.
+- `type` must be `stdio` or `http`. Albedo has no `sse` transport.
+- An `env` or `headers` value that contains `{env:` or `{file:` must be a whole
+  `"{env:NAME}"` placeholder with a valid variable name. Albedo does not fill
+  placeholders inside text such as `"Bearer {env:TOKEN}"`. For a bearer token,
+  declare the server in Albedo's settings with `bearerTokenEnvVar`, as in the
+  next section.
+
+Albedo sends a literal `env` or header value as written. A whole
+`"{env:NAME}"` value becomes Albedo's `{ "env": "NAME" }` reference, which
+reads `NAME` from the daemon's environment when the server connects. The
+daemon runs under systemd or launchd, not your shell, so variables from your
+shell profile are not set there. Give the service the variable, for example
+with `systemd.user.services.albedo.Service.EnvironmentFile` on Linux or
+`launchd.agents.albedo-daemon.config.EnvironmentVariables` on macOS, or save
+the secret through `/mcp` instead. If the variable is missing, that server does
+not connect.
+
+A stdio server gets only `HOME`, `PATH`, `TMPDIR`, `TEMP`, `TMP`, and the
+variables its `env` names, not the rest of the daemon's environment.
+
+An `env` entry with `file` runs the server through a script that home-manager
+generates. The script reads the file each time the server starts, so the
+secret never enters the Nix store, and `/mcp` shows the script as the server's
+command. The script runs `cat` from the service PATH. If your home-manager
+profile does not provide coreutils, add `pkgs.coreutils` to `home.packages`.
+Otherwise the server starts without the variable. A bare `command` such as
+`forgejo-mcp` is looked up on the same service PATH (see
+[Tools available to the daemon](#tools-available-to-the-daemon)).
+
+### Override an imported server
+
+For the generated declaration, a server under
+`services.albedo.settings.extensions.mcp.servers` replaces the shared server of
+the same name. Supply its full definition:
+
+```nix
+{
+	services.albedo.settings.extensions.mcp.servers.context7 = {
+		type = "http";
+		url = "https://mcp.context7.com/mcp";
+		bearerTokenEnvVar = "CONTEXT7_TOKEN";
+	};
+}
+```
+
+Values in Albedo's settings use Albedo's native form, such as
+`env.TOKEN.env = "VARIABLE"`, and are not translated.
+
+### What activation keeps
+
+Imported servers merge into `extensions.json` like other declared settings:
+
+- Secrets saved through `/mcp` stay in `creds.json` and override direct
+  `env` and header values. A file-backed environment wrapper sets its variables
+  afterwards, so the file values win over saved credentials. To use a saved
+  credential instead, remove the file reference from the declaration and
+  activate again. Activation never reads or changes
+  `creds.json`.
+- A server you switch off in `/mcp` stays off, unless the declaration sets
+  `enabled`.
+- Removing a server from `programs.mcp.servers`, or turning the integration
+  off, leaves the server and `enabled.mcp` in `extensions.json`. Delete the
+  server with `d` in `/mcp`.
+- Keys you remove from a server stay in the file. If you switch a server
+  between `command` and `url`, the old transport's keys stay. The server still
+  connects, but `/mcp` refuses to edit it. Delete it with `d` in `/mcp`, then
+  activate again to write it fresh.
+
 ## Tools available to the daemon
 
 The service PATH includes `home.profileDirectory` and `nix.package` when set.

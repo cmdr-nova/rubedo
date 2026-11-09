@@ -112,3 +112,51 @@ cmp malformed "$settings_home/extensions.json"
 jq -e '.global.skills.example == false' "$settings_home/capabilities.json"
 jq -e '.active == "local"' "$settings_home/config.json"
 test ! -e "$settings_home/picker.json"
+
+# Imported MCP servers merge like other declarations. A server saved through
+# Albedo and a server the user switched off keep their stored keys.
+rm "$settings_home/"*.json
+cat >"$settings_home/extensions.json" <<'JSON'
+{
+  "mcp": {
+    "servers": {
+      "saved": {"type": "http", "url": "https://saved.example/mcp"},
+      "context7": {"type": "http", "url": "https://old.example/mcp", "enabled": false}
+    }
+  }
+}
+JSON
+bash -e -c 'source "$homeManagerHelper"; source ./mcp-settings-entry'
+jq -e '
+  .enabled.mcp == true
+  and .mcp.servers.context7 == {
+    "type": "http",
+    "url": "https://mcp.context7.com/mcp",
+    "headers": {"CONTEXT7_API_KEY": {"env": "CONTEXT7_API_KEY"}, "X-Client": "albedo"},
+    "enabled": false
+  }
+  and .mcp.servers.saved == {"type": "http", "url": "https://saved.example/mcp"}
+  and .mcp.servers.everything == {
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-everything"],
+    "env": {"LOG_LEVEL": "debug"},
+    "callTimeoutMs": 30000
+  }
+  and .mcp.servers.codeberg.type == "stdio"
+  and (.mcp.servers.codeberg.command | startswith("/"))
+  and (.mcp.servers.codeberg | has("args") or has("env") | not)
+' "$settings_home/extensions.json"
+
+# Check replacement in the generated declaration without saved transport keys.
+rm "$settings_home/extensions.json"
+bash -e -c 'source "$homeManagerHelper"; source ./mcp-override-entry'
+jq -e '
+  .enabled.mcp == false
+  and .mcp.servers.context7 == {
+    "type": "stdio",
+    "command": "replacement",
+    "env": {"TOKEN": {"env": "REPLACEMENT_TOKEN"}}
+  }
+  and .mcp.servers.everything.command == "npx"
+' "$settings_home/extensions.json"

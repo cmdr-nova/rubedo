@@ -46,7 +46,7 @@ A server that needs a sign-in is left out of the session with a warning and a li
 
 ## Configure servers
 
-Servers live in the `mcp` section of `$ALBEDO_HOME/extensions.json` (default `~/.albedo/extensions.json`), never in `config.json` with provider credentials.
+Servers live in the `mcp` section of `$ALBEDO_HOME/extensions.json` (default `~/.albedo/extensions.json`), never in `config.json` with provider credentials. The home-manager module can add home-manager's shared `programs.mcp.servers` to this section ([Share MCP servers with other clients](../docs/home-manager.md#share-mcp-servers-with-other-clients)).
 
 ```json
 {

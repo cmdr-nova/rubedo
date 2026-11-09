@@ -42,6 +42,8 @@
   directoryEntry = pkgs.writeText "albedo-home-entry" configuration.home.activation.albedoHome.data;
   preflightEntry = pkgs.writeText "albedo-home-preflight" configuration.home.activation.checkAlbedoHome.data;
   settingsEntry = pkgs.writeText "albedo-settings-entry" native.cases.settings.config.home.activation.albedoSettings.data;
+  mcpOverrideEntry = pkgs.writeText "albedo-mcp-override-entry" native.mcpOverride.config.home.activation.albedoSettings.data;
+  mcpSettingsEntry = pkgs.writeText "albedo-mcp-settings-entry" native.mcpImport.config.home.activation.albedoSettings.data;
   settingsPreflight = pkgs.writeText "albedo-settings-preflight" native.cases.settings.config.home.activation.checkAlbedoSettings.data;
   executable = lib.getExe' configuration.services.albedo.package "albedo";
   specialExecutable = lib.getExe' specialConfiguration.services.albedo.package "albedo";
@@ -65,6 +67,8 @@ in
       substitute ${directoryEntry} entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       substitute ${preflightEntry} preflight --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       substitute ${settingsEntry} settings-entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
+      substitute ${mcpOverrideEntry} mcp-override-entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
+      substitute ${mcpSettingsEntry} mcp-settings-entry --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       substitute ${settingsPreflight} settings-preflight --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       source ${./check-home.sh}
 

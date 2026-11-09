@@ -9,7 +9,70 @@
   jsonFormat = pkgs.formats.json {};
   allowedDocuments = ["config" "extensions" "capabilities" "picker"];
   unsupportedDocuments = lib.filter (name: !(lib.elem name allowedDocuments)) (lib.attrNames service.settings);
-  documents = lib.filterAttrs (_: value: value != {}) service.settings;
+
+  # programs.mcp.servers in Albedo's native MCP server shape. home-manager's helpers set
+  # `type` and wrap file-backed env entries in a script that reads them when
+  # the server starts. Albedo has no templating, so only a whole "{env:VAR}"
+  # value becomes a native environment reference.
+  importsMcpServers = service.enable && service.enableMcpIntegration && config.programs.mcp.enable;
+  toNativeValue = value: let
+    placeholder =
+      if lib.isString value
+      then builtins.match "[{]env:([A-Za-z_][A-Za-z0-9_]*)[}]" value
+      else null;
+  in
+    if placeholder == null
+    then value
+    else {env = lib.head placeholder;};
+  importMcpServer = name: server: let
+    transformed = lib.hm.mcp.transformMcpServer {
+      inherit server;
+      extraTransforms = [
+        lib.hm.mcp.addType
+        (lib.hm.mcp.wrapEnvFilesCommand {inherit pkgs name;})
+      ];
+    };
+    valueMaps = lib.filterAttrs (field: _: field == "env" || field == "headers") transformed;
+  in
+    transformed // lib.mapAttrs (_: lib.mapAttrs (_: toNativeValue)) valueMaps;
+  importedMcpServers = lib.optionalAttrs importsMcpServers (lib.mapAttrs importMcpServer config.programs.mcp.servers);
+  declaredExtensions = service.settings.extensions or {};
+  declaredMcpServers = declaredExtensions.mcp.servers or {};
+  # A server declared in services.albedo.settings replaces the imported one
+  # of the same name as a whole, so checks only see imports that survive.
+  survivingMcpImports = removeAttrs importedMcpServers (lib.attrNames declaredMcpServers);
+  # Importing into an extension that is off would do nothing, so a non-empty
+  # import turns `mcp` on unless the declaration says otherwise.
+  extensionsWithMcpImports =
+    declaredExtensions
+    // {
+      enabled = {mcp = true;} // declaredExtensions.enabled or {};
+      mcp = declaredExtensions.mcp or {} // {servers = importedMcpServers // declaredMcpServers;};
+    };
+  effectiveSettings =
+    if importedMcpServers == {}
+    then service.settings
+    else service.settings // {extensions = extensionsWithMcpImports;};
+
+  # Albedo fails the whole `mcp` section for a bad name or type, and would send
+  # any other "{env:...}" or "{file:...}" text as a literal credential.
+  validMcpServerName = name: builtins.match "[A-Za-z0-9][A-Za-z0-9_-]{0,63}" name != null;
+  unresolvedPlaceholders = server:
+    lib.concatMap (field:
+      lib.mapAttrsToList (key: _: "${field}.${key}") (lib.filterAttrs (_: value:
+        lib.isString value && (lib.hasInfix "{env:" value || lib.hasInfix "{file:" value))
+      server.${field} or {}))
+    ["env" "headers"];
+  mcpImportProblems = lib.concatLists (lib.mapAttrsToList (name: server:
+    lib.optional (!validMcpServerName name)
+    "programs.mcp.servers.${name}: Albedo server names start with a letter or digit, use only letters, digits, '_' and '-', and have at most 64 characters."
+    ++ lib.optional (!lib.elem (server.type or null) ["stdio" "http"])
+    "programs.mcp.servers.${name}: Albedo supports only type \"stdio\" or \"http\", not ${builtins.toJSON (server.type or null)}."
+    ++ map (path: "programs.mcp.servers.${name}.${path}: Albedo would send this placeholder as text. Use a whole \"{env:NAME}\" value with a valid variable name.")
+    (unresolvedPlaceholders server))
+  survivingMcpImports);
+
+  documents = lib.filterAttrs (_: value: value != {}) effectiveSettings;
   staticSettings = lib.mapAttrs (name: value: jsonFormat.generate "albedo-${name}.json" value) documents;
   settingsMergeScript = lib.concatStrings (lib.mapAttrsToList (name: file:
     lib.hm.generators.mkImpureConfigMerger {
@@ -56,6 +119,18 @@ in {
   };
   options.services.albedo = {
     enable = lib.mkEnableOption "the albedo daemon as a login user service";
+    enableMcpIntegration = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether to add the servers in {option}`programs.mcp.servers` to
+        extensions.json `mcp.servers` when {option}`programs.mcp.enable` is
+        set. A server of the same name in
+        {option}`services.albedo.settings` replaces the imported one entirely.
+        A non-empty import also sets `enabled.mcp` unless the settings declare
+        it. See docs/home-manager.md for details.
+      '';
+    };
     settings = lib.mkOption {
       type = lib.types.attrsOf (lib.types.attrsOf jsonFormat.type);
       default = {};
@@ -105,6 +180,10 @@ in {
         {
           assertion = !pkgs.stdenv.hostPlatform.isDarwin || builtins.match ".*[{}].*" albedoHome == null;
           message = "The albedo service home must not contain braces on macOS.";
+        }
+        {
+          assertion = mcpImportProblems == [];
+          message = lib.concatStringsSep "\n" mcpImportProblems;
         }
       ];
       home.activation.checkAlbedoHome = lib.hm.dag.entryBefore ["writeBoundary"] ''
