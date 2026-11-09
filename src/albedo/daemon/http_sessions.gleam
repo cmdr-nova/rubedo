@@ -32,6 +32,7 @@ import albedo/daemon/session_workspace
 import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/daemon/turn
+import albedo/daemon/uploads
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
 import albedo/harness/command
@@ -744,7 +745,7 @@ pub fn input(
     use _ <- result.try(http_api.json_parameters(req, []))
     use input <- result.try(http_api.input(req))
     let #(kind, client) = case input {
-      http_api.MessageInput(_, _, _, client) -> #("message", client)
+      http_api.MessageInput(client_id: client, ..) -> #("message", client)
       http_api.ContinueInput(client) -> #("continue", client)
       http_api.SkillInput(_, _, _, client) -> #("skill", client)
       http_api.CommandInput(_, _, client) -> #("command", client)
@@ -848,14 +849,14 @@ fn prepare_input(
   input_id: String,
 ) -> Result(turn.Submission, String) {
   let client = case input {
-    http_api.MessageInput(_, _, _, client)
+    http_api.MessageInput(client_id: client, ..)
     | http_api.ContinueInput(client)
     | http_api.SkillInput(_, _, _, client)
     | http_api.CommandInput(_, _, client) -> option.unwrap(client, "")
     http_api.AcpPromptInput(_) -> ""
   }
   case input {
-    http_api.MessageInput(text, uploaded, pasted, _) -> {
+    http_api.MessageInput(text, uploaded, pasted, files, _) -> {
       use images <- result.try(
         list.try_map(uploaded, fn(uploaded) {
           use inspected <- result.try(
@@ -868,10 +869,12 @@ fn prepare_input(
           }
         }),
       )
-      use _ <- result.try(case string.trim(text) != "" || images != [] {
-        True -> Ok(Nil)
-        False -> Error("message is empty")
-      })
+      use _ <- result.try(
+        case string.trim(text) != "" || images != [] || files != [] {
+          True -> Ok(Nil)
+          False -> Error("message is empty")
+        },
+      )
       use expanded <- result.try(pastes.expand(
         text,
         pasted,
@@ -881,9 +884,24 @@ fn prepare_input(
       ))
       use expanded <- result.try(expand_skill_mentions(
         worker,
-        mentions.names(text),
+        mentions.names(uploads.prose(text, files)),
         expanded,
       ))
+      use expanded <- result.try(case files {
+        [] -> Ok(expanded)
+        _ -> {
+          use capture <- result.try(session.capture(worker))
+          use workspace <- result.try(location.parse(capture.info.cwd))
+          uploads.expand(
+            expanded,
+            files,
+            config.home,
+            session_id,
+            input_id,
+            workspace,
+          )
+        }
+      })
       Ok(turn.Submission(
         text,
         expanded,

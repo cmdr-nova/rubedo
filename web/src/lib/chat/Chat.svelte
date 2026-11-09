@@ -77,7 +77,11 @@
   import { sessions } from '../sessions.svelte';
   import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
-  import type { Attached } from './attachments';
+  import {
+    filenameParts,
+    type Attached,
+    type AttachedFile,
+  } from './attachments';
   import { fullStamp, stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
@@ -600,16 +604,18 @@
 
   /** Stops the turn; messages queued behind it were cancelled, so they come back to the composer. */
   async function stop() {
-    const cancelled = await interruptSession(sessionId);
+    const id = sessionId;
+    const cancelled = await interruptSession(id);
     const sends = transcript.take(cancelled);
-    if (sends.length) draftOf(sessionId).restore(sends);
+    if (sends.length) draftOf(id).restore(sends);
   }
 
-  function send(text: string, images: Attached[]) {
+  function send(text: string, images: Attached[], files: AttachedFile[]) {
     pinned = true;
     const board = boards.board;
-    if (!board || !going.length) return void transcript.send(text, images);
-    transcript.send(compose(board, going, text), images);
+    if (!board || !going.length)
+      return void transcript.send(text, images, files);
+    transcript.send(compose(board, going, text), images, files);
     finishNotes(board, going);
   }
 
@@ -908,6 +914,11 @@
   class:full
   style:--dock={inline ? `${dockHeight}px` : undefined}
 >
+  <div class="file-drop" aria-hidden="true">
+    <span>drop files here</span><small
+      >images and files join your next message</small
+    >
+  </div>
   {#if inline && !full}
     <header class="bar">
       {#if onback}
@@ -1043,6 +1054,36 @@
                   </a>
                 {/each}
               </div>
+            {/if}
+            {#if group.files.length}
+              <ul
+                class="attached-files"
+                class:unseen
+                aria-label="attached files"
+              >
+                {#each group.files as file, index (index)}
+                  {@const name = filenameParts(file.name)}
+                  <li title={file.name}>
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="14"
+                      height="14"
+                      aria-hidden="true"
+                      ><path
+                        d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2Zm0 0v4h4"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.2"
+                        stroke-linejoin="round"
+                      /></svg
+                    >
+                    <span class="attachment-name"
+                      ><span>{name.stem}</span><span>{name.extension}</span
+                      ></span
+                    >
+                  </li>
+                {/each}
+              </ul>
             {/if}
             {#if group.text.trim()}
               <div class="bubble" class:unseen>
@@ -1409,6 +1450,7 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <Composer
+      remote={!!session?.location.host}
       tools={full ? tools : chips}
       draft={draftOf(sessionId)}
       onsend={send}
@@ -1538,11 +1580,42 @@
   /* The chat reads a size up from the rest of the canvas; everything in it,
      text and the spacing around it, scales together. */
   .chat {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
     zoom: 1.15;
+  }
+  .file-drop {
+    position: absolute;
+    z-index: 30;
+    inset: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 6px;
+    padding: 18px;
+    color: var(--accent);
+    text-align: center;
+    background: color-mix(in oklab, var(--surface) 94%, transparent);
+    border: 2px dashed var(--accent);
+    border-radius: 16px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .file-drop span {
+    font-size: calc(17px * var(--canvas-scale));
+  }
+  .file-drop small {
+    color: var(--muted);
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  .chat:global(.file-dragging) .file-drop {
+    opacity: 1;
+    visibility: visible;
   }
   /* On a phone the chat is the whole screen: no scaling, the reading size
      set outright, and the room at the sides given back to the text. */
@@ -1985,8 +2058,47 @@
     white-space: pre;
   }
   .bubble.unseen,
-  .pictures.unseen {
+  .pictures.unseen,
+  .attached-files.unseen {
     opacity: 0.6;
+  }
+  .attached-files {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 85%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .attached-files li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 7px 10px;
+    background: var(--surface);
+    border: 1px solid color-mix(in oklab, var(--muted) 15%, transparent);
+    border-radius: 9px;
+  }
+  .attached-files svg {
+    flex: none;
+    color: var(--accent);
+  }
+  .attachment-name {
+    display: flex;
+    min-width: 0;
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  .attachment-name > :first-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .attachment-name > :last-child {
+    flex: none;
   }
   .pictures {
     display: flex;

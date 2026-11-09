@@ -1,5 +1,10 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { marker, withoutMarkers, type Attached } from './attachments';
+import {
+  remapMarkers,
+  withoutMarkers,
+  type Attached,
+  type AttachedFile,
+} from './attachments';
 
 // What was typed in a chat's composer and not yet sent. The composer is
 // destroyed with its window when another board is shown or the page goes, so
@@ -44,10 +49,15 @@ function flush() {
 
 export class Draft {
   readonly images = new SvelteMap<number, Attached>();
-  /** The last image marker handed out. */
+  readonly files = new SvelteMap<number, AttachedFile>();
+  /** The last draft attachment identity handed out. */
   next = 0;
   #text: string;
   #session: string;
+  #notice = '';
+  #reading = 0;
+  #additions = Promise.resolve();
+  #listeners = new Set<() => void>();
 
   constructor(session: string) {
     this.#session = session;
@@ -64,29 +74,71 @@ export class Draft {
     this.#text = value;
     unsaved.add(this);
     timer ??= setTimeout(flush, SAVE_AFTER_MS);
+    this.#notify();
   }
 
-  /** Shows the draft's text in a composer that is open; set by it while it is. */
+  get notice(): string {
+    return this.#notice;
+  }
+  set notice(value: string) {
+    if (value === this.#notice) return;
+    this.#notice = value;
+    this.#notify();
+  }
+
+  get reading(): number {
+    return this.#reading;
+  }
+
+  /** A replacement composer sees reads and edits completed by its predecessor. */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    listener();
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** Reads belong to the draft, so leaving a board cannot enable Send early. */
+  readAttachments(read: () => Promise<void>): Promise<void> {
+    this.#reading++;
+    this.#notify();
+    this.#additions = this.#additions.then(read, read).finally(() => {
+      this.#reading--;
+      this.#notify();
+    });
+    return this.#additions;
+  }
+
+  #notify() {
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Shows the draft in an upstream composer; subscribers also survive replacements. */
   show: ((text: string) => void) | null = null;
 
   /** Focuses the editor while its composer is mounted. */
   focus: (() => void) | null = null;
   focusRequested = false;
 
-  /** Appends cancelled messages after what is typed, each a paragraph, their images renumbered after the draft's. */
-  restore(sends: { text: string; images: Attached[] }[]) {
+  /** Restores cancelled prose, image tiles and file cards without colliding with newer attachments. */
+  restore(
+    sends: { text: string; images: Attached[]; files?: AttachedFile[] }[],
+  ) {
     const parts = this.#text.trim() ? [this.#text.trimEnd()] : [];
     for (const send of sends) {
-      const offset = this.next;
-      send.images.forEach((image, index) =>
-        this.images.set(offset + index + 1, image),
-      );
-      this.next += send.images.length;
-      parts.push(
-        send.text.replace(/\[Image #(\d+)\]/g, (_, n) =>
-          marker(Number(n) + offset),
-        ),
-      );
+      const imageNumbers = new Map<number, number>();
+      const fileNumbers = new Map<number, number>();
+      send.images.forEach((image, index) => {
+        imageNumbers.set(index + 1, ++this.next);
+        this.images.set(this.next, image);
+      });
+      (send.files ?? []).forEach((file, index) => {
+        fileNumbers.set(index + 1, ++this.next);
+        this.files.set(this.next, file);
+      });
+      const text = remapMarkers(send.text, imageNumbers, fileNumbers);
+      if (text.trim()) parts.push(text);
     }
     this.text = parts.join('\n\n');
     this.show?.(this.#text);

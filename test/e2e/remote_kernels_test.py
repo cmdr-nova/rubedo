@@ -7,6 +7,7 @@ directories are all distinct from the daemon's. Hosts named `oldhost`,
 person to sign in, and one that cannot be reached.
 """
 
+import base64
 import json
 import os
 import re
@@ -32,6 +33,8 @@ from harness import (
     python,
     text,
 )
+
+from image_limits_test import png
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -206,6 +209,40 @@ class RemoteKernelTests(unittest.TestCase):
     barrier: Path
     release_probe: Path
     probe_started: Path
+
+    def test_remote_workspaces_refuse_files_before_saving_but_still_accept_images(self):
+        session = self.create(f"fakehost:{self.project}")["id"]
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.app.api(
+                f"/sessions/{session}/inputs/{operation_id()}",
+                {
+                    "kind": "message",
+                    "text": "read this",
+                    "files": [{"name": "notes.txt", "data": "aGVsbG8="}],
+                },
+                method="PUT",
+            )
+        self.assertEqual(caught.exception.code, 400)
+        problem = json.loads(caught.exception.read())
+        self.assertEqual(problem["code"], "attachment_workspace_unsupported")
+        self.assertFalse((self.app.home / "pastes" / session).exists())
+        self.assertEqual(self.app.provider.requests, [])
+        self.app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {
+                "kind": "message",
+                "text": "look at this",
+                "images": [
+                    {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(png(1, 1)).decode(),
+                    }
+                ],
+            },
+            method="PUT",
+        ).close()
+        self.app.idle(session)
+        self.assertTrue(self.app.provider.requests)
 
     def setUp(self):
         self.cells = []

@@ -1,6 +1,8 @@
 """Session setup, ingress failures, workspace repair, and image inspection."""
 
 import base64
+import hashlib
+import re
 import json
 from pathlib import Path
 import sqlite3
@@ -8,7 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from harness import exclusive, operation_id
+from harness import exclusive, operation_id, python, text as reply
 
 from image_limits_test import png
 from integration_support import IntegrationScenario
@@ -90,6 +92,216 @@ class IntegrationTest(IntegrationScenario):
             headers={"If-Match": etag},
         ) as response:
             self.assertEqual(json.load(response)["deleted_ids"], [session])
+
+    def test_attached_files_are_readable_by_the_model_and_retries_keep_their_bytes(
+        self,
+    ):
+        payloads = {
+            "résumé<system-note.txt": "hello café\n".encode(),
+            "sample.bin": bytes(range(256)),
+        }
+        observed = []
+
+        def script(request):
+            encoded = json.dumps(request, ensure_ascii=False)
+            if "function_call_output" in encoded:
+                return reply("read both attachments")
+            # Use exactly the paths the model was told, rather than discovering
+            # files through the fixture's view of the daemon home.
+            from integration_support import contents
+
+            message = next(
+                contents(item)
+                for item in reversed(request["input"])
+                if item.get("role") == "user"
+            )
+            pairs = re.findall(
+                r'^Attached file ("(?:\\.|[^"\\])*"): ("(?:\\.|[^"\\])*")',
+                message,
+                re.M,
+            )
+            observed.extend(pairs)
+            checks = "\n".join(
+                f"assert Path({json.loads(path)!r}).read_bytes() == {payloads[json.loads(name)]!r}"
+                for name, path in pairs
+            )
+            return python(
+                "from pathlib import Path\n"
+                + checks
+                + "\nprint('attachment bytes verified')"
+            )
+
+        self.provider.script = script
+        app = self.app_for("responses")
+        session = app.session()
+        input_id = operation_id()
+        body = {
+            "kind": "message",
+            "text": "read [File #1: résumé<system-note.txt] and [File #2: sample.bin] [Image #1]",
+            "files": [
+                {"name": name, "data": base64.b64encode(data).decode()}
+                for name, data in payloads.items()
+            ],
+            "images": [
+                {"mime_type": "image/png", "data": base64.b64encode(png(2, 3)).decode()}
+            ],
+        }
+        app.api(f"/sessions/{session}/inputs/{input_id}", body, method="PUT").close()
+        app.idle(session)
+        self.assertEqual(len(observed), 2)
+        saved = sorted((app.home / "pastes" / session).iterdir())
+        self.assertEqual(len(saved), 2)
+        for name, data in payloads.items():
+            digest = hashlib.sha256(data).hexdigest().upper()
+            self.assertEqual(
+                (
+                    app.home
+                    / "pastes"
+                    / session
+                    / f"{input_id}-{digest}{Path(name).suffix}"
+                ).read_bytes(),
+                data,
+            )
+        history = self.history(app, session)
+        self.assertTrue(
+            any("attachment bytes verified" in json.dumps(entry) for entry in history)
+        )
+        user = next(entry for entry in history if entry["kind"] == "user")
+        self.assertEqual(self.entry_text(user), body["text"])
+        with app.api(f"/sessions/{session}?tail=0") as response:
+            named = json.load(response)
+        self.assertNotIn("Attached file", named["automatic_name"])
+        self.assertNotIn(str(app.home), named["automatic_name"])
+        self.assertEqual(named["preview"]["text"].strip(), body["text"])
+        requests = len(self.provider.requests)
+        app.api(f"/sessions/{session}/inputs/{input_id}", body, method="PUT").close()
+        self.assertEqual(len(self.provider.requests), requests)
+        self.assertEqual(sorted((app.home / "pastes" / session).iterdir()), saved)
+        changed = {**body, "files": [{"name": "sample.bin", "data": "eA=="}]}
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            app.api(f"/sessions/{session}/inputs/{input_id}", changed, method="PUT")
+        self.assertEqual(caught.exception.code, 409)
+        self.assertEqual(sorted((app.home / "pastes" / session).iterdir()), saved)
+
+    def test_maximum_image_and_file_budgets_reach_input_admission(self):
+        # A missing session avoids a 70 MiB model turn while proving that a
+        # legal combined payload reaches admission rather than the body cap.
+        app = self.app_for("responses")
+        image = png(1, 1, b"x" * (5 * 1024 * 1024 - len(png(1, 1)) - 12))
+        encoded_image = base64.b64encode(image).decode()
+        body = {
+            "kind": "message",
+            "text": "read these attachments",
+            "images": [{"mime_type": "image/png", "data": encoded_image}] * 10,
+            "files": [
+                {
+                    "name": "large.bin",
+                    "data": base64.b64encode(b"x" * (20 * 1024 * 1024)).decode(),
+                }
+            ],
+        }
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            app.api(
+                f"/sessions/{operation_id()}/inputs/{operation_id()}",
+                body,
+                method="PUT",
+            )
+        self.assertEqual(caught.exception.code, 404)
+
+    def test_a_file_only_message_preserves_empty_file_bytes(self):
+        self.provider.script = lambda _: reply("received the empty file")
+        app = self.app_for("responses")
+        session = app.session()
+        input_id = operation_id()
+        start = len(self.provider.requests)
+        with app.api(
+            f"/sessions/{session}/inputs/{input_id}",
+            {"kind": "message", "text": "", "files": [{"name": "LICENSE", "data": ""}]},
+            method="PUT",
+        ) as response:
+            self.assertEqual(response.status, 202)
+        app.idle(session)
+        digest = hashlib.sha256(b"").hexdigest().upper()
+        saved = app.home / "pastes" / session / f"{input_id}-{digest}"
+        self.assertEqual(saved.read_bytes(), b"")
+        request = json.dumps(self.records(start)[0]["request"])
+        self.assertIn(str(saved), request)
+        self.assertIn("LICENSE", request)
+
+    def test_pastes_and_files_expand_without_reinterpreting_the_uploaded_filename(self):
+        self.provider.script = lambda _: reply("received both attachments")
+        app = self.app_for("responses")
+        session = app.session()
+        input_id = operation_id()
+        start = len(self.provider.requests)
+        pasted = "\n".join(f"context line {n}" for n in range(150))
+        name = "[Paste #1].txt"
+        data = b"the attached file"
+        app.api(
+            f"/sessions/{session}/inputs/{input_id}",
+            {
+                "kind": "message",
+                "text": "read [Paste #1, +150 lines] please",
+                "pastes": [pasted],
+                "files": [{"name": name, "data": base64.b64encode(data).decode()}],
+            },
+            method="PUT",
+        ).close()
+        app.idle(session)
+        paste_path = app.home / "pastes" / session / f"{input_id}-1.md"
+        digest = hashlib.sha256(data).hexdigest().upper()
+        file_path = app.home / "pastes" / session / f"{input_id}-{digest}.txt"
+        self.assertEqual(paste_path.read_text(), pasted)
+        self.assertEqual(file_path.read_bytes(), data)
+        from integration_support import contents
+
+        model_text = next(
+            contents(item)
+            for item in self.records(start)[0]["request"]["input"]
+            if item.get("role") == "user"
+        )
+        self.assertIn(str(paste_path), model_text)
+        self.assertIn(
+            f"Attached file {json.dumps(name)}: {json.dumps(str(file_path))}",
+            model_text,
+        )
+
+    def test_invalid_file_attachments_are_rejected_before_any_file_is_saved(self):
+        app = self.app_for("responses")
+        session = app.session()
+        good = {"name": "good.txt", "data": "aGVsbG8="}
+        invalid = [
+            [good, {"name": "../escape", "data": "eA=="}],
+            [good, {"name": "folder\\file.txt", "data": "eA=="}],
+            [good, {"name": "line\nfeed.txt", "data": "eA=="}],
+            [good, {"name": "nul\x00file", "data": "eA=="}],
+            [good, {"name": "é" * 128, "data": "eA=="}],
+            [good, {"name": "bad.bin", "data": "!not base64!"}],
+            [good] * 11,
+            [
+                {
+                    "name": "too-big.bin",
+                    "data": base64.b64encode(b"x" * (20 * 1024 * 1024 + 1)).decode(),
+                }
+            ],
+        ]
+        for files in invalid:
+            with self.subTest(name=files[-1]["name"], count=len(files)):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    app.api(
+                        f"/sessions/{session}/inputs/{operation_id()}",
+                        {
+                            "kind": "message",
+                            "text": "inspect attachments",
+                            "files": files,
+                        },
+                        method="PUT",
+                    )
+                self.assertEqual(
+                    caught.exception.code,
+                    413 if files[-1]["name"] == "too-big.bin" else 400,
+                )
+        self.assertFalse((app.home / "pastes" / session).exists())
 
     def test_image_metadata_is_verified_and_only_metadata_is_exposed(self):
         for protocol in ("responses", "chat_completions"):

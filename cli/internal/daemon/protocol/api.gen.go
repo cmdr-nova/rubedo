@@ -1278,6 +1278,14 @@ type FileUnavailable struct {
 	Reason string `json:"reason"`
 }
 
+// FileUpload A file for a local workspace, saved under the daemon home and exposed to the model by path. At most 20 MiB of decoded files per input. Remote workspaces refuse file uploads.
+type FileUpload struct {
+	Data string `json:"data"`
+
+	// Name Plain filename, without path separators, NUL, CR or LF; not dot or dot-dot.
+	Name string `json:"name"`
+}
+
 // ForkSessionIntent defines model for ForkSessionIntent.
 type ForkSessionIntent struct {
 	// CheckpointID Opaque identity. Never infer a resource type or route from its contents.
@@ -2058,6 +2066,9 @@ type MailMetadata struct {
 // MessageInputRequest Examples: {"client_id":"draft-1","kind":"message","text":"Fix the parser."}
 type MessageInputRequest struct {
 	ClientID *string `json:"client_id,omitempty"`
+
+	// Files Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only; display text is unchanged. At most 20 MiB decoded in total.
+	Files []FileUpload `json:"files,omitempty"`
 
 	// Images Attached in order; the text's numbered image markers say where each was attached.
 	Images []ImageUpload `json:"images,omitempty"`

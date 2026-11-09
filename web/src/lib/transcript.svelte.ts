@@ -15,7 +15,11 @@ import {
   type ShellCommand,
 } from './api';
 import type { Trace } from './burst';
-import type { Attached } from './chat/attachments';
+import {
+  displayAttachments,
+  type Attached,
+  type AttachedFile,
+} from './chat/attachments';
 import type { Usage } from './context';
 import { follow, type Batch } from './stream';
 import { formatGap, outcome, type Mood } from './moods';
@@ -33,6 +37,7 @@ export type Block =
       key: string;
       text: string;
       images: Picture[];
+      files: { name: string }[];
       from: string | null;
       gap: string | null;
       at: number;
@@ -211,6 +216,7 @@ interface Pending {
   id: string;
   text: string;
   images: Attached[];
+  files?: AttachedFile[];
   at: number;
   continuation?: boolean;
   /** The daemon has it, waiting for the loop to take it into the conversation. */
@@ -235,6 +241,9 @@ const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
 
 const textOf = perEntry((content: ContentPart[]): string =>
   content.map((part) => (part.kind === 'text' ? part.text : '')).join(''),
+);
+const attachmentsOf = perEntry((entry: HistoryEntry) =>
+  displayAttachments(textOf(entry.content), picturesOf(entry).length),
 );
 
 /** The value of a JSON field of an entry, if the page carried it inline. */
@@ -880,12 +889,17 @@ export class Transcript {
     this.live = this.live.filter((item) => !committed.has(item.id));
   }
 
-  async send(text: string, images: Attached[] = []) {
-    const continuation = text.trim() === '.' && !images.length;
+  async send(
+    text: string,
+    images: Attached[] = [],
+    files: AttachedFile[] = [],
+  ) {
+    const continuation = text.trim() === '.' && !images.length && !files.length;
     const send: Pending = {
       id: uuidv7(),
       text: continuation ? '.' : text,
       images,
+      files,
       at: Date.now(),
       continuation,
     };
@@ -907,7 +921,9 @@ export class Transcript {
   }
 
   /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
-  take(ids: string[]): { text: string; images: Attached[] }[] {
+  take(
+    ids: string[],
+  ): { text: string; images: Attached[]; files?: AttachedFile[] }[] {
     const taken = this.pending.filter(
       (send) => ids.includes(send.id) && !send.continuation,
     );
@@ -975,6 +991,7 @@ export class Transcript {
           send.id,
           send.text,
           send.images.map(({ mime_type, data }) => ({ mime_type, data })),
+          send.files?.map(({ name, data }) => ({ name, data })),
         );
       this.pending = this.pending.map((candidate) =>
         candidate.id === send.id ? { ...candidate, accepted: true } : candidate,
@@ -1072,10 +1089,12 @@ export class Transcript {
               ? entry.turn_type
               : null);
           const skill = jsonField(entry, 'skill') as SkillLoad | undefined;
+          const message = attachmentsOf(entry);
           blocks.push({
             kind: 'user',
             key: entry.id,
-            text,
+            text: message.text,
+            files: message.files,
             images: picturesOf(entry),
             from,
             gap,
@@ -1236,10 +1255,12 @@ export class Transcript {
     for (const send of this.pending) {
       if (send.continuation && !send.error) continue;
       const images = send.images.map((image) => ({ src: image.preview }));
+      const message = displayAttachments(send.text, images.length);
       blocks.push({
         kind: 'user',
         key: `pending:${send.id}`,
-        text: send.text,
+        text: message.text,
+        files: message.files,
         images,
         from: null,
         gap: null,

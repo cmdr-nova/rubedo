@@ -1291,6 +1291,7 @@ export async function signOutOfMcp(server: string): Promise<void> {
 }
 
 export type ImageUpload = components['schemas']['ImageUpload'];
+export type FileUpload = components['schemas']['FileUpload'];
 
 /** Sends a slash command or skill as an input, with its arguments as a form. */
 export function sendCommand(
@@ -1309,10 +1310,14 @@ export function sendMessage(
   inputId: string,
   text: string,
   images: ImageUpload[] = [],
+  files: FileUpload[] = [],
 ): Promise<unknown> {
-  const body = images.length
-    ? { kind: 'message', text, images }
-    : { kind: 'message', text };
+  const body = {
+    kind: 'message',
+    text,
+    ...(images.length ? { images } : {}),
+    ...(files.length ? { files } : {}),
+  };
   return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body });
 }
 

@@ -11,7 +11,7 @@ info:
     duplicate JSON keys are errors. Unknown response fields may be ignored by
     clients. No operation starts or replaces a daemon. JSON and SSE frames are
     at most 1 MiB unless an extension explicitly overrides that limit. Ordinary
-    request bodies are at most 64 KiB, input bodies 72,200,000 bytes and proxy
+    request bodies are at most 64 KiB, input bodies 100,200,000 bytes and proxy
     bodies 32,000,000 bytes. UTF-8 and encoded-byte limits are described with
     x-max-utf8-bytes/x-max-encoded-bytes; standard schema validation alone does
     not assert them. Examples use synthetic secrets only. JSON and text
@@ -11565,6 +11565,26 @@ components:
         before admission.
       required: [mime_type, data]
       additionalProperties: false
+    FileUpload:
+      type: object
+      description:
+        A file for a local workspace, saved under the daemon home and exposed to
+        the model by path. At most 20 MiB of decoded files per input. Remote
+        workspaces refuse file uploads.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          x-max-utf8-bytes: 255
+          description:
+            Plain filename, without path separators, NUL, CR or LF; not dot or
+            dot-dot.
+        data:
+          type: string
+          contentEncoding: base64
+      required: [name, data]
+      additionalProperties: false
     MessageInputRequest:
       type: object
       properties:
@@ -11580,6 +11600,15 @@ components:
             was attached.
           items:
             $ref: '#/components/schemas/ImageUpload'
+          maxItems: 10
+        files:
+          type: array
+          description:
+            Local-workspace files, appended as quoted filename and saved-path
+            pairs to the model's text only; display text is unchanged. At most
+            20 MiB decoded in total.
+          items:
+            $ref: '#/components/schemas/FileUpload'
           maxItems: 10
         pastes:
           type: array
@@ -11601,6 +11630,10 @@ components:
         - required: [images]
           properties:
             images:
+              minItems: 1
+        - required: [files]
+          properties:
+            files:
               minItems: 1
       examples:
         - kind: message
@@ -11654,7 +11687,7 @@ components:
         - $ref: '#/components/schemas/SkillInputRequest'
         - $ref: '#/components/schemas/CommandInputRequest'
         - $ref: '#/components/schemas/ACPPromptInputRequest'
-      x-max-encoded-bytes: 72200000
+      x-max-encoded-bytes: 100200000
     Turn:
       type: object
       properties:

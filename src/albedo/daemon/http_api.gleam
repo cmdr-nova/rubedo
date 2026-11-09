@@ -4,6 +4,7 @@
 import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/session/creation
+import albedo/daemon/uploads
 import albedo/harness/context_limits
 import albedo/harness/location
 import albedo/harness/ssh
@@ -74,8 +75,8 @@ pub fn host(observation: ssh.Observation) -> json.Json {
 
 pub const ordinary_body_limit = 65_536
 
-/// Room for a message's text and its largest images, base64 encoded.
-pub const input_body_limit = 72_200_000
+/// Room for message text, ten 5 MiB images and 20 MiB of files, base64 encoded.
+pub const input_body_limit = 100_200_000
 
 /// The most images one message may attach.
 pub const max_message_images = 10
@@ -98,6 +99,7 @@ pub type Input {
     text: String,
     images: List(ImageUpload),
     pastes: List(String),
+    files: List(uploads.Upload),
     client_id: Option(String),
   )
   ContinueInput(client_id: Option(String))
@@ -922,7 +924,7 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
   use kind <- result.try(body(
     req,
     [
-      "kind", "text", "images", "pastes", "client_id", "candidate_id",
+      "kind", "text", "images", "pastes", "files", "client_id", "candidate_id",
       "catalog_revision", "arguments", "command_id", "blocks",
     ],
     decode.field("kind", decode.string, decode.success),
@@ -934,7 +936,7 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
         decode.success(AcpPromptInput(blocks))
       })
     "message" ->
-      body(req, ["kind", "text", "images", "pastes", "client_id"], {
+      body(req, ["kind", "text", "images", "pastes", "files", "client_id"], {
         use text <- decode.field("text", decode.string)
         use images <- decode.optional_field(
           "images",
@@ -956,18 +958,31 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
           decode.list(decode.string),
         )
         use client_id <- nullable_string("client_id")
-        decode.success(MessageInput(text, images, pastes, client_id))
+        use files <- decode.optional_field(
+          "files",
+          [],
+          decode.list(
+            object(["name", "data"], {
+              use name <- decode.field("name", bounded_string(255, True))
+              use data <- decode.field("data", decode.string)
+              decode.success(uploads.Upload(name, data))
+            }),
+          ),
+        )
+        decode.success(MessageInput(text, images, pastes, files, client_id))
       })
       |> result.try(fn(input) {
         case input {
-          MessageInput(images:, pastes:, ..) ->
+          MessageInput(images:, pastes:, files:, ..) ->
             case
               list.length(images) > max_message_images,
-              list.length(pastes) > max_message_pastes
+              list.length(pastes) > max_message_pastes,
+              list.length(files) > uploads.max_files
             {
-              True, _ -> Error(at_most(max_message_images, "images"))
-              _, True -> Error(at_most(max_message_pastes, "pastes"))
-              False, False -> Ok(input)
+              True, _, _ -> Error(at_most(max_message_images, "images"))
+              _, True, _ -> Error(at_most(max_message_pastes, "pastes"))
+              _, _, True -> Error(at_most(uploads.max_files, "files"))
+              False, False, False -> Ok(input)
             }
           _ -> Ok(input)
         }
@@ -1032,12 +1047,30 @@ pub fn interrupt(req: request.Request(BitArray)) -> Result(Interrupt, Failure) {
 
 pub fn input_intent(input: Input) -> json.Json {
   case input {
-    MessageInput(text, images, pastes, _) ->
-      operations.message_intent(
-        text,
-        pastes,
-        list.map(images, fn(image) { #(image.mime_type, image.data) }),
-      )
+    MessageInput(text, images, pastes, files, _) -> {
+      let message =
+        operations.message_intent(
+          text,
+          pastes,
+          list.map(images, fn(image) { #(image.mime_type, image.data) }),
+        )
+      case files {
+        [] -> message
+        _ ->
+          json.object([
+            #("message", message),
+            #(
+              "files",
+              json.array(files, fn(file) {
+                json.object([
+                  #("name", json.string(file.name)),
+                  #("data", json.string(file.data)),
+                ])
+              }),
+            ),
+          ])
+      }
+    }
     ContinueInput(_) -> json.object([#("kind", json.string("continue"))])
     SkillInput(candidate, revision, arguments, _) ->
       json.object([
@@ -1091,6 +1124,13 @@ pub fn failure(code: String) -> Failure {
     "creation_conflict" ->
       Failure(409, code, "an ACP session with this identity has another intent")
     "image_invalid" -> Failure(400, code, "image payload is invalid")
+    "attached file is not valid base64"
+    | "attached file must have a plain filename" ->
+      Failure(400, "attachment_invalid", code)
+    "attached files exceed 20 MiB" ->
+      Failure(413, "attachments_too_large", code)
+    "file attachments require a local workspace" ->
+      Failure(400, "attachment_workspace_unsupported", code)
     "message is empty" -> Failure(400, "message_empty", code)
     "configuration_changed" | "family_changed" ->
       Failure(412, code, "observed configuration or family changed")

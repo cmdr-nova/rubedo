@@ -1,19 +1,28 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onDestroy, onMount, type Snippet } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
   import { skillMentionAt } from '../skill-mentions';
   import {
-    attachable,
+    attachmentSize,
+    chooseAttachment,
+    collectAttachments,
+    filenameParts,
+    formatSize,
     marker,
-    MAX_IMAGES,
+    readFile,
     readImage,
     referenced,
+    REMOTE_FILES_NOTICE,
     resolve,
+    resolveFiles,
+    splitForNote,
     unmark,
     type Attached,
+    type AttachedFile,
   } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
+  import { fitted } from '../popover';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
   // sent, in `draft`, which outlives this composer. Images come by paste,
@@ -34,10 +43,11 @@
     attached = 0,
     tools,
     locked = '',
+    remote = false,
   }: {
     /** What was typed and not sent, kept by the chat so another board does not lose it. */
     draft: Draft;
-    onsend: (text: string, images: Attached[]) => void;
+    onsend: (text: string, images: Attached[], files: AttachedFile[]) => void;
     /** Runs a human-entered ! command; false keeps the draft on admission failure. */
     onshell?: (command: string) => Promise<boolean>;
     onpopout?: (text: string) => void;
@@ -57,38 +67,67 @@
     tools?: Snippet;
     /** Why nothing can be sent, shown in the field in place of the placeholder; the field takes no input while set. */
     locked?: string;
+    /** Generic file paths are usable only by a local kernel; images still work remotely. */
+    remote?: boolean;
   } = $props();
   let stopping = $state(false);
   let toolsWidth = $state(0);
 
   async function stop() {
-    if (!onstop || stopping) return;
+    const stopTurn = onstop;
+    const destination = draft;
+    if (!stopTurn || stopping) return;
     stopping = true;
     try {
-      await onstop();
+      await stopTurn();
     } catch (error) {
-      notice = `couldn't stop: ${(error as Error).message ?? error}`;
+      destination.notice = `couldn't stop: ${(error as Error).message ?? error}`;
     } finally {
-      stopping = false;
+      if (mounted) stopping = false;
     }
   }
   // svelte-ignore state_referenced_locally
   let text = $state(draft.text);
-  $effect(() => {
-    draft.text = text;
-  });
   let editor = $state<HTMLDivElement>();
   let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
-  let notice = $state('');
+  // svelte-ignore state_referenced_locally
+  let notice = $state(draft.notice);
+  // svelte-ignore state_referenced_locally
+  let reading = $state(draft.reading);
+  let mounted = true;
+  onDestroy(() => {
+    mounted = false;
+    clearTimeout(hoverTimer);
+  });
   let hovered = $state<{ n: number; left: number; bottom: number } | null>(
     null,
   );
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   // svelte-ignore state_referenced_locally
   const images = draft.images;
+  // svelte-ignore state_referenced_locally
+  const files = draft.files;
+  $effect(() => {
+    const source = draft;
+    return source.subscribe(() => {
+      if (!mounted) return;
+      if (text !== source.text) {
+        text = source.text;
+        renderToDom(text, false);
+      }
+      notice = source.notice;
+      reading = source.reading;
+    });
+  });
 
   const marked = $derived(referenced(text, images));
+  const markedFiles = $derived([...files.keys()]);
+  const attachmentCount = $derived(marked.length + markedFiles.length);
+  const attachmentBytes = $derived(
+    marked.reduce((sum, n) => sum + attachmentSize(images.get(n)!), 0) +
+      markedFiles.reduce((sum, n) => sum + files.get(n)!.size, 0),
+  );
   // While the name is being typed, the commands it could be.
   // svelte-ignore state_referenced_locally
   let caret = $state(draft.text.length);
@@ -126,7 +165,8 @@
   });
 
   const ready = $derived(
-    !locked && (text.trim().length > 0 || marked.length > 0 || attached > 0),
+    !locked &&
+      (text.trim().length > 0 || attachmentCount > 0 || attached > 0),
   );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
@@ -236,33 +276,38 @@
     // ::after onto a second line; clearing it keeps the empty beam 1 line tall.
     if (!next && editor.childNodes.length) editor.replaceChildren();
     text = next;
+    draft.text = next;
     updateCaret();
     if (hovered && !images.has(hovered.n)) hovered = null;
   }
 
   onMount(() => {
     renderToDom(text, false);
-    const show = (next: string) => setText(next, false);
-    draft.show = show;
+    const source = draft;
+    const show = (next: string) => setText(next, false, source);
+    source.show = show;
     const focus = () => editor?.focus();
-    draft.focus = focus;
-    if (draft.focusRequested) {
-      draft.focusRequested = false;
+    source.focus = focus;
+    if (source.focusRequested) {
+      source.focusRequested = false;
       focus();
     }
     document.addEventListener('selectionchange', updateCaret);
     return () => {
       document.removeEventListener('selectionchange', updateCaret);
       clearTimeout(hoverTimer);
-      if (draft.show === show) draft.show = null;
-      if (draft.focus === focus) draft.focus = null;
+      if (source.show === show) source.show = null;
+      if (source.focus === focus) source.focus = null;
     };
   });
 
-  function setText(next: string, focusEnd = false) {
-    text = next;
-    renderToDom(next, focusEnd);
-    if (focusEnd) caret = next.length;
+  function setText(next: string, focusEnd = false, destination: Draft = draft) {
+    if (mounted) {
+      text = next;
+      renderToDom(next, focusEnd);
+      if (focusEnd) caret = next.length;
+    }
+    destination.text = next;
   }
 
   function updateCaret() {
@@ -338,75 +383,119 @@
   }
 
   function send() {
-    if (!ready) return;
+    if (!ready || reading) return;
+    const destination = draft;
+    if (remote && markedFiles.length) {
+      destination.notice = REMOTE_FILES_NOTICE;
+      return;
+    }
+    const submitted = text;
+    const runShell = onshell;
     const shell =
-      onshell && !marked.length && text.startsWith('!')
+      runShell && !marked.length && !markedFiles.length && text.startsWith('!')
         ? text.slice(1).trim()
         : null;
-    if (shell !== null && onshell) {
+    if (shell !== null && runShell) {
       if (!shell) {
-        notice = 'type a command after !';
+        destination.notice = 'type a command after !';
         return;
       }
-      notice = '';
-      onshell(shell)
+      destination.notice = '';
+      runShell(shell)
         .then((accepted) => {
-          if (accepted) {
-            images.clear();
-            draft.next = 0;
-            setText('', true);
-          }
+          // A read, restore or edit made during admission belongs to the next send.
+          if (accepted && destination.text === submitted)
+            setText(
+              '',
+              mounted && document.activeElement === editor,
+              destination,
+            );
         })
-        .catch((error) => (notice = String((error as Error).message ?? error)));
+        .catch((error) => {
+          destination.notice = String((error as Error).message ?? error);
+        });
       return;
     }
     const parsed = oncommand ? parse(commands, text) : null;
-    if (parsed?.command.id === 'web:btw' && marked.length) {
-      notice =
-        'side questions use the existing conversation; remove attached images first';
+    if (parsed?.command.id === 'web:btw' && attachmentCount) {
+      destination.notice =
+        'side questions use the existing conversation; remove attached images and files first';
       return;
     }
-    const typed = !marked.length ? parsed : null;
+    const typed = !attachmentCount ? parsed : null;
     if (typed) {
       oncommand!(typed.command, typed.rest);
-      setText('', false);
-      notice = '';
+      setText('', false, destination);
+      destination.notice = '';
       hovered = null;
       return;
     }
     const message = resolve(text, images);
-    onsend(message.text, message.images);
+    const documents = resolveFiles(message.text, files);
+    onsend(documents.text, message.images, documents.files);
     images.clear();
-    draft.next = 0;
-    notice = '';
+    files.clear();
+    destination.next = 0;
+    destination.notice = '';
     hovered = null;
-    setText('', true);
+    setText('', true, destination);
   }
 
-  async function attach(files: Iterable<File>) {
-    const chosen = locked ? [] : [...files].filter(attachable);
-    if (!chosen.length) return;
-    const room = MAX_IMAGES - marked.length;
-    notice =
-      chosen.length > room
-        ? `a message carries at most ${MAX_IMAGES} images`
-        : '';
-    for (const file of chosen.slice(0, Math.max(0, room))) {
-      const image = await readImage(file);
-      const n = ++draft.next;
-      images.set(n, image);
-      insertTile(n, image);
+  function attach(chosen: Iterable<File>) {
+    const destination = draft;
+    const isRemote = remote;
+    const blocked = locked;
+    if (blocked) {
+      destination.notice = blocked;
+      return Promise.resolve();
     }
+    const batch = [...chosen]; // DataTransfer's files become protected after this event.
+    if (mounted) editor?.focus();
+    return destination.readAttachments(async () => {
+      const problems: string[] = [];
+      destination.notice = '';
+      for (const file of batch) {
+        const decision = chooseAttachment(
+          file,
+          collectAttachments(destination.text, images, files),
+          isRemote,
+        );
+        if ('problem' in decision) {
+          problems.push(decision.problem);
+          continue;
+        }
+        try {
+          const n = ++destination.next;
+          if (decision.kind === 'image') {
+            const image = await readImage(file);
+            images.set(n, image);
+            insertTile(n, image, destination);
+          } else {
+            files.set(n, await readFile(file));
+          }
+        } catch {
+          problems.push(`couldn't read ${file.name} — try choosing it again`);
+        }
+      }
+      destination.notice = [...new Set(problems)].join(' · ');
+    });
+  }
+
+  function appendAttachment(piece: string, destination: Draft) {
+    const current = destination.text;
+    setText(
+      current + (current && !/\s$/.test(current) ? ' ' : '') + piece + ' ',
+      false,
+      destination,
+    );
   }
 
   /** Inserts an inline tile at the caret (or at the end of the field), spaced from neighbours. */
-  function insertTile(n: number, image: Attached) {
-    if (!editor) {
-      const prefix = text && !/\s$/.test(text) ? ' ' : '';
-      text = `${text}${prefix}${marker(n)} `;
+  function insertTile(n: number, image: Attached, destination: Draft) {
+    if (!mounted || !editor || document.activeElement !== editor) {
+      appendAttachment(marker(n), destination);
       return;
     }
-    editor.focus();
     const sel = document.getSelection();
     const tile = makeTile(n, image);
     const after = document.createTextNode(' ');
@@ -442,6 +531,7 @@
       placeCaretAtEnd();
     }
     text = serialize(editor);
+    destination.text = text;
   }
 
   /** Inserts plain text at the current caret inside the contenteditable field. */
@@ -469,6 +559,7 @@
     sel.removeAllRanges();
     sel.addRange(range);
     text = serialize(editor);
+    draft.text = text;
   }
 
   function remove(n: number) {
@@ -524,10 +615,10 @@
   }
 
   function paste(event: ClipboardEvent) {
-    const files = [...(event.clipboardData?.files ?? [])].filter(attachable);
-    if (files.length) {
+    const pasted = [...(event.clipboardData?.files ?? [])];
+    if (pasted.length) {
       event.preventDefault();
-      attach(files);
+      attach(pasted);
       return;
     }
     const plain = event.clipboardData?.getData('text/plain');
@@ -537,11 +628,74 @@
     }
   }
 
-  function drop(event: DragEvent) {
-    dragging = false;
-    if (!event.dataTransfer?.files.length) return;
-    event.preventDefault();
-    attach(event.dataTransfer.files);
+  function removeFile(n: number) {
+    files.delete(n);
+    editor?.focus();
+  }
+
+  /** The whole chat routes files to its editor; main.ts owns the page-level guard. */
+  function fileDrops(form: HTMLFormElement) {
+    const target = form.closest<HTMLElement>('.chat') ?? form;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let depth = 0;
+    const hover = (active: boolean) => {
+      dragging = active && !locked;
+      target.classList.toggle('file-dragging', dragging);
+    };
+    const reset = () => {
+      depth = 0;
+      hover(false);
+    };
+    const isFiles = (event: DragEvent) =>
+      event.dataTransfer?.types.includes('Files');
+    target.addEventListener(
+      'dragenter',
+      (event) => {
+        if (!isFiles(event)) return;
+        event.preventDefault();
+        depth++;
+        hover(true);
+      },
+      options,
+    );
+    target.addEventListener(
+      'dragover',
+      (event) => {
+        if (!isFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer!.dropEffect = 'copy';
+        hover(true);
+      },
+      options,
+    );
+    target.addEventListener(
+      'dragleave',
+      (event) => {
+        if (isFiles(event) && --depth <= 0) reset();
+      },
+      options,
+    );
+    target.addEventListener(
+      'drop',
+      (event) => {
+        reset();
+        if (!isFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attach(event.dataTransfer!.files);
+      },
+      options,
+    );
+    window.addEventListener('drop', reset, options);
+    window.addEventListener('dragend', reset, options);
+    window.addEventListener('blur', reset, options);
+    return {
+      destroy() {
+        listeners.abort();
+        reset();
+      },
+    };
   }
 
   // Keep DOM in sync if draft.text is reset externally.
@@ -559,16 +713,15 @@
   class:stacked={!!tools}
   class:dragging
   onsubmit={(event) => (event.preventDefault(), send())}
-  ondragover={(event) => {
-    if (!event.dataTransfer?.types.includes('Files')) return;
-    event.preventDefault();
-    dragging = true;
-  }}
-  ondragleave={() => (dragging = false)}
-  ondrop={drop}
+  use:fileDrops
 >
   {#if menu.length}
-    <ul class="commands" role="listbox" aria-label="commands">
+    <ul
+      class="commands"
+      role="listbox"
+      aria-label="commands"
+      {@attach fitted(true)}
+    >
       {#each menu as command, index (command.slash_name)}
         <li role="option" aria-selected={index === highlighted}>
           <button
@@ -617,6 +770,55 @@
     </div>
   {/if}
 
+  {#if attachmentCount}
+    <div class="attachment-summary" aria-live="polite">
+      <span
+        >{attachmentCount}
+        {attachmentCount === 1 ? 'attachment' : 'attachments'}</span
+      >
+      <span>{formatSize(attachmentBytes)} / 20 MiB</span>
+    </div>
+  {/if}
+  {#if markedFiles.length}
+    <ul class="files" aria-label="attached files">
+      {#each markedFiles as n, index (n)}
+        {@const file = files.get(n)!}
+        {@const name = filenameParts(file.name)}
+        <li class="file-card">
+          <span class="file-number" aria-hidden="true">#{index + 1}</span>
+          <span class="file-info">
+            <span class="file-name" title={file.name}
+              ><span>{name.stem}</span><span>{name.extension}</span></span
+            >
+            <span class="file-size">{formatSize(file.size)}</span>
+          </span>
+          <button
+            type="button"
+            class="file-remove"
+            disabled={!!locked}
+            aria-label="remove {file.name}"
+            title="remove file"
+            onclick={() => removeFile(n)}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+              ><path
+                d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              /></svg
+            >
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  {#if reading || notice}<span
+      class="hint"
+      class:reading={reading > 0}
+      role="status">{reading ? 'picking up your files…' : notice}</span
+    >{/if}
+
   <div
     bind:this={editor}
     class="editor"
@@ -641,7 +843,7 @@
   <input
     bind:this={picker}
     type="file"
-    accept="image/png,image/jpeg,image/gif,image/webp"
+    accept={remote ? 'image/png,image/jpeg,image/gif,image/webp' : undefined}
     multiple
     hidden
     onchange={(event) => {
@@ -655,8 +857,10 @@
       type="button"
       class="tool"
       disabled={!!locked}
-      aria-label="attach images"
-      title="attach images (or paste, or drop)"
+      aria-label={remote ? 'attach images' : 'attach files'}
+      title={remote
+        ? 'attach images (or paste, or drop)'
+        : 'attach files (or paste, or drop into this chat)'}
       onclick={() => picker?.click()}
     >
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
@@ -687,10 +891,16 @@
         type="button"
         class="tool"
         aria-label="pop out into a note"
-        title="pop out into a note on the canvas"
+        disabled={!!locked || reading > 0}
+        title={attachmentCount
+          ? 'move text into a note; attachments stay in this chat'
+          : 'pop out into a note on the canvas'}
         onclick={() => {
-          onpopout(text);
-          setText('', false);
+          const destination = draft;
+          collectAttachments(destination.text, images, files);
+          const moved = splitForNote(destination.text, images, files);
+          onpopout(moved.note);
+          setText(moved.text, false, destination);
         }}
       >
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
@@ -730,7 +940,7 @@
       type="submit"
       class="send"
       class:notes={attached > 0}
-      disabled={!ready}
+      disabled={!ready || reading > 0}
       aria-label={attached ? `Send with ${notes}` : 'Send'}
       title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}
     >
@@ -760,10 +970,84 @@
     </button>
   </div>
 
-  {#if notice}<span class="hint">{notice}</span>{/if}
 </form>
 
 <style>
+  .attachment-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 2px 0 6px;
+    color: var(--muted);
+    font-size: calc(10.5px * var(--canvas-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .files {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+    gap: 5px;
+    max-height: 170px;
+    margin: 0 0 7px;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  .file-card {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 5px 4px 5px 8px;
+    background: var(--surface);
+    border: 1px solid color-mix(in oklab, var(--muted) 15%, transparent);
+    border-radius: 9px;
+  }
+  .file-number {
+    color: var(--accent);
+    font: calc(10px * var(--canvas-scale)) var(--mono);
+  }
+  .file-info {
+    flex: 1;
+    min-width: 0;
+  }
+  .file-name {
+    display: flex;
+    min-width: 0;
+    color: var(--text);
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  .file-name > :first-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .file-name > :last-child {
+    flex: none;
+  }
+  .file-size {
+    color: var(--muted);
+    font-size: calc(10px * var(--canvas-scale));
+  }
+  .file-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .file-remove:hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--hover);
+  }
+  .file-remove:focus-visible {
+    outline: 2px solid var(--focus-ring);
+  }
   .commands {
     position: absolute;
     right: 0;
@@ -1107,8 +1391,12 @@
   }
   .hint {
     display: block;
-    margin-top: 4px;
+    margin: 2px 0 7px;
     color: var(--danger);
     font-size: calc(11.5px * var(--canvas-scale));
+    overflow-wrap: anywhere;
+  }
+  .hint.reading {
+    color: var(--muted);
   }
 </style>

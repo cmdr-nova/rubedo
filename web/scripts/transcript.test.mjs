@@ -11,8 +11,9 @@ import { compileModule } from 'svelte/compiler';
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history;
-  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; }
+  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history, inputs = [], inputError = null;
+  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; inputs = []; inputError = null; }
+  export function failInput(error) { inputError = error; }
   export function answerHistory(read) { history = read; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
   export async function readHistory(session, at) { return history ? history(at) : page; }
@@ -29,7 +30,7 @@ const apiURL = moduleURL(`
   }
   export async function readRequests() { return { items: [], next: null }; }
   export async function sendContinue(session, id) { continues.push({ session, id }); }
-  export function sendMessage() { throw new Error('unexpected send'); }
+  export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
   export function uuidv7() { return 'input-' + (++nextId); }
 `);
 const api = await import(apiURL);
@@ -44,7 +45,18 @@ const moodsURL = moduleURL(
     await readFile(new URL('../src/lib/moods.ts', import.meta.url), 'utf8'),
   ),
 );
+const attachmentsURL = moduleURL(
+  stripTypeScriptTypes(
+    (
+      await readFile(
+        new URL('../src/lib/chat/attachments.ts', import.meta.url),
+        'utf8',
+      )
+    ).replace(/^import .*;$/gm, ''),
+  ),
+);
 const imports = new Map([
+  ['./chat/attachments', attachmentsURL],
   ['./api', apiURL],
   ['./stream', streamURL],
   ['./moods', moodsURL],
@@ -101,6 +113,77 @@ const conversation = () => [
   message('user', 1, 1, 'hello'),
   message('assistant', 2, 2, 'ready'),
 ];
+
+test('retry keeps file bytes and input identity; cancellation hands both attachment kinds back to the draft', async () => {
+  api.reset([]);
+  api.failInput(new Error('offline'));
+  const transcript = new Transcript('session');
+  const image = {
+    mime_type: 'image/png',
+    data: 'AA==',
+    preview: 'data:image/png;base64,AA==',
+  };
+  const file = { name: 'binary.dat', data: 'AP8=', size: 2 };
+  await transcript.send(
+    'inspect [Image #1] [File #1: binary.dat]',
+    [image],
+    [file],
+  );
+  assert.match(transcript.pending[0].error, /offline/);
+  const pending = transcript.blocks.find((block) => block.kind === 'user');
+  assert.equal(pending.text, 'inspect');
+  assert.deepEqual(pending.files, [{ name: 'binary.dat' }]);
+  assert.equal(pending.images.length, 1);
+  const id = transcript.pending[0].id;
+  api.failInput(null);
+  await transcript.retry(id);
+  assert.deepEqual(api.inputs[0], api.inputs[1]);
+  assert.deepEqual(api.inputs[1].files, [{ name: 'binary.dat', data: 'AP8=' }]);
+  assert.deepEqual(api.inputs[1].images, [
+    { mime_type: 'image/png', data: 'AA==' },
+  ]);
+  assert.deepEqual(
+    transcript
+      .take([id])
+      .map(({ text, images, files }) => ({ text, images, files })),
+    [
+      {
+        text: 'inspect [Image #1] [File #1: binary.dat]',
+        images: [image],
+        files: [file],
+      },
+    ],
+  );
+  assert.equal(transcript.pending.length, 0);
+});
+
+test('committed mixed attachments retain cards and images without marker text after history reload', async () => {
+  const item = entry('user', 1, 1, 'one', [
+    { kind: 'text', text: 'inspect [Image #1]\n\n[File #1: report.pdf]' },
+    { kind: 'image', image: { reference: { url: '/image-one' } } },
+  ]);
+  api.reset([item]);
+  const transcript = new Transcript('session');
+  await transcript.load();
+  const shown = transcript.blocks.find((block) => block.kind === 'user');
+  assert.equal(shown.text, 'inspect');
+  assert.deepEqual(shown.files, [{ name: 'report.pdf' }]);
+  assert.deepEqual(shown.images, [
+    { src: '/api/image-one', width: undefined, height: undefined },
+  ]);
+});
+
+test('a dot with generic files is a message, while a bare dot still continues', async () => {
+  api.reset([]);
+  const transcript = new Transcript('session');
+  const file = { name: 'LICENSE', data: '', size: 0 };
+  await transcript.send('.', [], [file]);
+  assert.equal(api.inputs.length, 1);
+  assert.deepEqual(api.inputs[0].files, [{ name: 'LICENSE', data: '' }]);
+  assert.equal(api.continues.length, 0);
+  await transcript.send('.');
+  assert.equal(api.continues.length, 1);
+});
 
 test('idle shell commands follow one model sign-off without extending its duration', () => {
   const transcript = new Transcript('session');

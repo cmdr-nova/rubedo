@@ -2,17 +2,14 @@
 -export([write/2, prune/2]).
 -include_lib("kernel/include/file.hrl").
 
+%% Publish complete bytes in one rename: an independently running kernel
+%% must never see a concurrent duplicate admission truncate an accepted file.
 write(Path, Text) ->
-    case filelib:ensure_dir(Path) of
+    case albedo_credentials:write(Path, Text, [{mode, 8#600}]) of
         ok ->
-            case file:write_file(Path, Text) of
-                ok ->
-                    {ok, nil};
-                {error, Reason} ->
-                    {error, <<"could not save a paste: ", (atom_to_binary(Reason))/binary>>}
-            end;
+            {ok, nil};
         {error, Reason} ->
-            {error, <<"could not save a paste: ", (atom_to_binary(Reason))/binary>>}
+            {error, <<"could not save an attachment: ", (atom_to_binary(Reason))/binary>>}
     end.
 
 %% Every file under home/pastes/<session>/ last written Retention seconds ago

@@ -400,6 +400,34 @@ class SkillLoadTests(unittest.TestCase):
             [("demo", 2), ("late", 1), ("second", 1)],
         )
 
+    def test_attachment_labels_do_not_activate_skills_but_prose_still_does(self):
+        label = "[File #1: report $demo.txt]"
+        for message, expected in [
+            (f"Read {label}.", []),
+            (f"Use $demo to read {label}.", [("demo", 1)]),
+        ]:
+            with self.subTest(message=message):
+                before = len(self.provider.requests)
+                self.app.api(
+                    f"/sessions/{self.session}/inputs/{operation_id()}",
+                    {
+                        "kind": "message",
+                        "text": message,
+                        "files": [
+                            {"name": "report $demo.txt", "data": "ZmlsZSBieXRlcw=="}
+                        ],
+                    },
+                    method="PUT",
+                ).close()
+                self.app.idle(self.session)
+                self.assertEqual(
+                    [(row["name"], row["count"]) for row in self.loads()], expected
+                )
+                forwarded = json.dumps(
+                    self.provider.requests[before]["request"]["input"]
+                )
+                self.assertEqual("DEMO_BODY" in forwarded, bool(expected))
+
     def test_inline_mentions_name_the_session_by_the_original_message(self):
         message = "Review with $demo."
         self.app.prompt(self.session, message).close()
