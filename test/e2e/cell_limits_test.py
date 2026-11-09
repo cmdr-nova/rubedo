@@ -142,6 +142,38 @@ ODD_AFTER = (
 
 PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 
+# Eight worker threads grow memory while the cell awaits them, as a cell that
+# fans HTTP calls out over a thread pool does, and retry whatever fails, so
+# they sit at the allocation limit. Cancelling the cell's await does not stop
+# them; they must be stopped too or the kernel starves and is lost.
+THREAD_HOG = """
+import asyncio, concurrent.futures, time
+held, grown = [], [0]
+def grow(_):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            held.append(bytearray(16 * 1024 * 1024))
+            held[-1][::4096] = bytes(len(held[-1][::4096]))
+            grown[0] += 1
+        except Exception:
+            pass
+        time.sleep(0.01)
+def fan_out():
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        list(pool.map(grow, range(8)))
+await asyncio.to_thread(fan_out)
+"""
+
+REMEMBER = 'import os\nkept = "still here"\nprint("pid", os.getpid())'
+# The workers are stopped: what they grew no longer changes.
+RECALL = """
+import os, time
+before = grown[0]
+time.sleep(0.5)
+print("pid", os.getpid(), kept, "stopped" if grown[0] == before else "growing")
+"""
+
 
 # exclusive: the memory cap is daemon environment
 @exclusive_class
@@ -198,6 +230,12 @@ class CellLimitsTests(unittest.TestCase):
                 return python(ODD_SIZE)
             if "oddafter" in user:
                 return python(ODD_AFTER)
+            if "fanout" in user:
+                return python(THREAD_HOG)
+            if "remember" in user:
+                return python(REMEMBER)
+            if "recall" in user:
+                return python(RECALL)
             if "pidnow" in user:
                 return python(PID)
             if "alive" in user:
@@ -269,6 +307,20 @@ class CellLimitsTests(unittest.TestCase):
         again = self.cell("hog")
         self.assertEqual(again["status"], "interrupted", again)
         self.assertIn("kernel memory passed its cap", again["output"])
+
+    def test_a_cell_whose_threads_pass_the_cap_is_interrupted_and_the_namespace_kept(
+        self,
+    ):
+        before, _ = self.pid("remember")
+        hog = self.cell("fanout")
+        self.assertEqual(hog["status"], "interrupted", hog)
+        self.assertIn("kernel memory passed its cap", hog["output"])
+        after, out = self.pid("recall")
+        self.assertIn("still here stopped", out)
+        # Darwin's allocator may keep the freed pages: the kernel is then
+        # recycled when its session rests, and the namespace comes back.
+        if "stays above the cap" not in hog["output"]:
+            self.assertEqual(before, after, out)
 
     def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(self):
         # A single allocation sails past the 100 ms sample; the limit stops it.

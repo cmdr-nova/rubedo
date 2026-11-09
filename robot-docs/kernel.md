@@ -397,6 +397,18 @@ behind), so `del big; gc.collect()` runs instead of being interrupted at once.
 A cell that catches `KeyboardInterrupt` is told once. Jobs are separate
 processes and are not counted.
 
+Cancelling a cell does not stop threads it started (a `ThreadPoolExecutor` it
+awaits through `asyncio.to_thread`), and the soft limit below is the whole
+process's: workers that retry on `MemoryError` sit at it, every allocation the
+kernel's own threads make fails, and the kernel stops answering. So the guard
+also raises `KeyboardInterrupt` in every thread other than the main one that is
+running cell code (a frame compiled from a cell, `albedo_memory.stop_cell_threads`),
+the interrupted cell waits up to `STOP_WAIT` (1 s) for them before it reports,
+and each later sample repeats it while the kernel is past the cap and such a
+thread is left, since a pool starts its next item when one is stopped. A thread
+blocked in a C call (a socket read) gets the interrupt when the call returns;
+one that catches `BaseException` is not stopped.
+
 One allocation can jump past a sample, so the kernel also sets a soft limit at
 start (`albedo_memory.enforce`): an allocation past it raises `MemoryError`
 inside the cell, and the kernel keeps answering (a cell that hit it gets 64 MiB
@@ -407,7 +419,9 @@ counted. macOS cannot set `RLIMIT_DATA`; there it is `RLIMIT_AS` relative to the
 virtual size `task_info` reports, plus the cap plus twice the cap. That counts
 file mappings, and the allocator keeps freed regions mapped, so after a spike
 later large allocations fail until the process is recycled: on the Mac it is a
-fuse, not a soft cap. Children inherit the soft limit, so `subprocess.Popen`,
+fuse, not a soft cap. Darwin also refuses a soft `RLIMIT_AS` below the address
+space in use, so when the headroom or a spawn's lift ends after the process grew
+into it, the limit stays where it is instead of raising. Children inherit the soft limit, so `subprocess.Popen`,
 `os.posix_spawn(p)` and `os.system` lift it for the duration of the call.
 
 After a cell ends with the kernel above its cap (`albedo_spill.relieve`), each

@@ -19,8 +19,10 @@ import subprocess
 import sys
 import threading
 from collections.abc import Generator, Iterator
-from types import TracebackType
+from types import FrameType, TracebackType
 from typing import IO, Any
+
+from albedo_shell import CELL_PREFIX
 
 LIMIT = int(os.environ.get("ALBEDO_KERNEL_MEMORY_BYTES", str(256 * 1024 * 1024)))
 INTERVAL = 0.1  # seconds between samples while a cell runs
@@ -35,6 +37,8 @@ PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 MARGIN = LIMIT // 2 if sys.platform == "linux" else LIMIT * 2
 # Extra room while a cell that hit the limit is reported.
 HEADROOM = 64 * 1024 * 1024
+# How long a cell the cap interrupted waits for the threads it started to stop.
+STOP_WAIT = 1.0
 # The most a read of a large file may take in one call.
 READ_CHUNK = max(1024 * 1024, LIMIT // 8)
 
@@ -123,8 +127,38 @@ def _set_soft(soft: int) -> None:
     import resource
 
     res = limit_resource()
-    if res is not None:
+    if res is None:
+        return
+    try:
         resource.setrlimit(res, (soft, resource.getrlimit(res)[1]))
+    except ValueError:
+        # Darwin refuses a soft RLIMIT_AS below the address space in use; the
+        # limit stays higher until a later call can lower it.
+        pass
+
+
+def runs_cell_code(frame: FrameType | None) -> bool:
+    while frame is not None:
+        if frame.f_code.co_filename.startswith(CELL_PREFIX):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def stop_cell_threads() -> int:
+    """Raises KeyboardInterrupt in every thread but the main one that is
+    running cell code (a worker a cell started, a pool it fans out over), so
+    an interrupted cell's threads stop growing the kernel too. A thread blocked
+    in a C call gets it when the call returns. Returns how many were hit."""
+    hit = 0
+    main = threading.main_thread().ident
+    for ident, frame in sys._current_frames().items():
+        if ident == main or not runs_cell_code(frame):
+            continue
+        hit += ctypes.pythonapi.PyThreadState_SetAsyncExc(
+            ctypes.c_ulong(ident), ctypes.py_object(KeyboardInterrupt)
+        )
+    return hit
 
 
 def enforce() -> int | None:

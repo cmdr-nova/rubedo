@@ -350,23 +350,36 @@ def watch() -> None:
 def guard_memory() -> None:
     """Interrupts every running cell once the kernel's footprint passes its
     threshold (albedo_memory), so a runaway cell ends instead of the kernel.
-    A thread, like the deadline timer: a synchronous cell holds the loop."""
+    A thread, like the deadline timer: a synchronous cell holds the loop.
+
+    Cancelling a cell does not stop the threads it started, so each sample
+    past the cap also stops every thread still running cell code, until none
+    is left or the kernel is back under its cap: a pool starts its next item
+    as soon as the last one is stopped."""
+    stopping = False
     while True:
         time.sleep(albedo_memory.INTERVAL)
-        if not CELL_STARTS:
+        if not CELL_STARTS and not stopping:
             continue
-        used = albedo_memory.footprint()
-        if used is None:
-            return
-        now = time.monotonic()
-        for id, (start, began) in list(CELL_STARTS.items()):
-            if now - began < albedo_memory.INTERVAL:
-                continue
-            capture = CELL_CAPTURES.get(id)
-            if capture is None or capture.interruption == "memory":
-                continue  # already told; it is unwinding
-            if used > albedo_memory.threshold(start):
-                receive({"type": "interrupt", "id": id, "reason": "memory"})
+        try:
+            used = albedo_memory.footprint()
+            if used is None:
+                return
+            now = time.monotonic()
+            for id, (start, began) in list(CELL_STARTS.items()):
+                if now - began < albedo_memory.INTERVAL:
+                    continue
+                capture = CELL_CAPTURES.get(id)
+                if capture is None or capture.interruption == "memory":
+                    continue  # already told; it is unwinding
+                if used > albedo_memory.threshold(start):
+                    receive({"type": "interrupt", "id": id, "reason": "memory"})
+                    stopping = True
+            if stopping:
+                over = used > albedo_memory.LIMIT
+                stopping = over and albedo_memory.stop_cell_threads() > 0
+        except Exception:
+            continue  # an allocation failed at the limit: sample again
 
 
 def hello() -> dict[str, object]:
@@ -2008,6 +2021,15 @@ async def announce_cells() -> None:
             BACKGROUND_RESULTS.pop(id, None)
 
 
+async def stop_threads() -> None:
+    """Stops the threads still running cell code before a cell the memory cap
+    interrupted reports, so the next cell does not start while they grow.
+    One blocked in a C call past STOP_WAIT is left to the guard."""
+    deadline = LOOP.time() + albedo_memory.STOP_WAIT
+    while albedo_memory.stop_cell_threads() and LOOP.time() < deadline:
+        await asyncio.sleep(albedo_memory.INTERVAL / 5)
+
+
 async def execute_cell(
     message: albedo_api.Execute,
     capture: Capture,
@@ -2031,6 +2053,7 @@ async def execute_cell(
         if capture.interruption == "deadline":
             capture.write("\n[cell deadline exceeded; execution interrupted]\n")
         elif capture.interruption == "memory":
+            await stop_threads()
             used = albedo_memory.footprint() or 0
             capture.write(
                 f"\n[kernel memory passed its cap: {albedo_memory.mebibytes(used)} held,"
