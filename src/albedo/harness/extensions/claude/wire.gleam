@@ -34,7 +34,10 @@ type History {
 
 pub const blocks_detail = "claude.blocks"
 
-const claude_code_version = "2.1.283"
+/// The Claude Code release requests claim to be. Anthropic refuses newer models
+/// to older clients (`claude_code_version_too_old`), so this tracks the newest
+/// published CLI.
+const claude_code_version = "2.1.319"
 
 /// How requests authenticate. A subscription token only serves requests that
 /// pass as Claude Code; a Console API key is billed per token, so it skips the
