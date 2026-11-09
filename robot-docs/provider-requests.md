@@ -76,6 +76,34 @@ These records and the server's quota observations use the same stored facts.
 See the [HTTP contract](../docs/http-api-design.md#prepared-context-and-request-records)
 for fields and bounds.
 
+## Usage totals
+
+`daemon/usage_hours` owns the `usage_hours` table, created with the core schema,
+and `GET /usage`. `migrations/usage_hours` backfills it once and installs the
+`provider_requests_usage` insert trigger in one transaction, so the totals are
+never half built; the trigger's presence is the marker, as with
+`session_profiles`. Every locally executed attempt, including failed,
+summarizer and background attempts, updates its UTC hour in the same transaction
+as its request row. Totals have no session foreign key and survive deletion.
+Newly imported history is skipped while its session has stage `importing`;
+future calls after activation count here. Hourly totals are daemon-local and
+excluded from transfer. Initial backfill includes all retained history;
+requests imported before this upgrade have no reliable execution provenance.
+The initial backfill scans the request ledger once and is atomic (about 2 s
+cold for 68k requests in a 1.9 GB home). It cannot recover history deleted
+before the first upgrade. Profiles are as recorded: renaming a profile starts
+a new line rather than moving its past use.
+
+Reads cover at most 90 days, ending with the client's today (an hour stamped
+later, after the clock was set back, is in no list until its day comes), and
+return one reader snapshot: daily totals, the busiest 100 model/profile/account
+lines and the first 200 distinct scopes, with truncation flags for the latter
+two. Provider/account filters never narrow the scope list, and match the
+identities recorded on each request, not current login handles or profile pins.
+The table preserves historical aggregates rather than retaining request bodies;
+cardinality grows by active hour/profile/provider/account/model/kind
+combinations. There is no new raw-request retention or periodic writer.
+
 ## Transport
 
 `openai_api` speaks HTTP/1.1 itself (`albedo_openai_transport.erl`) over a socket the process streaming the call owns: plain TCP for `http`, and for `https` TLS verified against `albedo_trust:cacerts()` with HTTPS hostname matching, SNI for named hosts, and ALPN offering only `http/1.1`. Each packet wakes only that process; no connection process sits between the socket and the reducer. The socket closes when its owner exits, and a host header the caller passes (Bedrock signs its own) replaces the one the transport would add.

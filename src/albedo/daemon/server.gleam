@@ -713,6 +713,7 @@ fn daemon_route(
     Get, ["settings"] -> http_auth.settings(config, registry, req)
     Patch, ["settings"] -> http_auth.settings(config, registry, req)
     Get, ["storage"] -> http_resources.storage(config, registry, req)
+    Get, ["usage"] -> http_resources.usage_summary(registry, req)
     Get, ["models"] -> http_resources.models(config, registry, req)
     Get, ["workspaces"] -> http_resources.workspaces(config, registry, req)
     Get, ["hosts"] -> http_resources.hosts(config, registry, req)
@@ -1019,6 +1020,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   let methods = case path {
     ["server"]
     | ["storage"]
+    | ["usage"]
     | ["models"]
     | ["workspaces"]
     | ["hosts"]
@@ -1179,6 +1181,7 @@ fn protocol_server(
               "collection_invalidation",
               "tool_progress",
               "storage_report",
+              "usage_summary",
               "context",
               "catalog",
               "settings",

@@ -178,6 +178,10 @@ pub fn adapter() -> transfer.Adapter {
           "account quota readings belong to the daemon, not a session",
         ),
         transfer.Excluded(
+          "usage_hours",
+          "usage belongs to the daemon that made the calls",
+        ),
+        transfer.Excluded(
           "session_preferences_import",
           "a one-time marker of this home's preference import",
         ),

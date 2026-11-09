@@ -82,6 +82,7 @@ own section. An omitted method is unsupported. `GET` defaults to JSON.
 | `/server/shutdown` | POST | Explicitly stop the identified daemon instance |
 | `/settings` | GET, PATCH | Shared defaults, provider profiles, MCP, secrets, UI preferences |
 | `/storage` | GET | Online storage accounting |
+| `/usage` | GET | Daily provider-call totals, model lines and account scopes |
 | `/sessions` | GET | Filtered session summaries, or collection invalidations over SSE |
 | `/sessions/{session_id}` | PUT, GET, PATCH, DELETE | Create, attach, configure, delete, or watch a session |
 | `/sessions/{session_id}/visits/{visit_id}` | PUT | Count one deliberate opening without counting retries |
@@ -307,7 +308,7 @@ The required version-1 features are `durable_inputs`,
 `collection_invalidation`, and `tool_progress`; `session_replay` requires
 version 2. Optional features include
 `context`, `catalog`, `workspace_browsing`, `file_reading`, `checkout_changes`, `host_probes`, `provider_auth`,
-`history_rewind`, and `storage_report`. Extension entries identify enabled services and their
+`history_rewind`, `usage_summary`, and `storage_report`. Extension entries identify enabled services and their
 contract versions. Builds cannot substitute for protocol compatibility.
 
 `quota` contains the latest recorded observations per account and limit. Each
@@ -472,6 +473,19 @@ observing loaded sessions a few at a time.
 Persisted defaults do not claim that every open
 session reloaded. Global services use the new desired state on subsequent
 requests. Sessions apply composition through their explicit reload operation.
+
+### Usage totals
+
+`GET /usage` (capability `usage_summary: 1`) answers what the provider calls
+used over the last 1–90 days (seven by default), ending with the client's
+today. `utc_offset_minutes` (-720 to 840, default zero) sets the client's
+midnight; that one offset applies to every day, so days before a daylight-saving
+change are an hour out, and an hour that straddles a fractional-offset midnight
+counts in the earlier day. Optional `provider` and `account` (which needs
+`provider`; empty selects rows without an account) narrow the days and model
+lines, never `scopes`. The read is one snapshot of hourly totals kept beside the
+request ledger; [provider requests](../robot-docs/provider-requests.md#usage-totals)
+owns how they are kept.
 
 ### Storage accounting
 

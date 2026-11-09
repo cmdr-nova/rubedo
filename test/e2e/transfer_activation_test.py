@@ -383,6 +383,37 @@ class ActivationTests(unittest.TestCase):
 
     # ---- tests -------------------------------------------------------------
 
+    def test_imported_request_history_does_not_count_as_target_usage(self):
+        # The source's fixture profile is unique on the shared daemon. The
+        # private target already made one local call in setUp.
+        def calls_on(daemon):
+            summary = answer(daemon, "GET", "/usage")
+            return sum(
+                line["calls"]
+                for line in summary["lines"]
+                if line["profile"] == self.app.profile
+            )
+
+        session = self.app.session()
+        self.app.prompt(session, "a call made on the source").close()
+        self.app.idle(session)
+        source_calls, target_calls = calls_on(self.app.daemon), calls_on(self.target)
+        self.assertEqual(source_calls, 1)
+        self.assertEqual(target_calls, 1)
+        transfer, _, _ = self.moved(session)
+        self.activate(transfer)
+        self.assertIsNone(self.until(transfer, {"active"})["error"])
+        # The imported request really exists, but the destination did not
+        # execute it. Retrying activation also cannot count it again.
+        self.assertEqual(self.target_rows("provider_requests", session), 1)
+        self.assertEqual(calls_on(self.target), target_calls)
+        self.activate(transfer)
+        self.assertEqual(calls_on(self.target), target_calls)
+        self.assertEqual(calls_on(self.app.daemon), source_calls)
+        self.say(self.target, session, "a new call made on the target")
+        self.assertEqual(calls_on(self.target), target_calls + 1)
+        self.assertEqual(calls_on(self.app.daemon), source_calls)
+
     def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self):
         session = self.folded_session()
         before = self.history(self.app.daemon, session)

@@ -17,6 +17,7 @@ import albedo/daemon/session_namespace
 import albedo/daemon/stream_trace
 import albedo/daemon/tool_progress
 import albedo/daemon/usage
+import albedo/daemon/usage_hours
 import albedo/harness/location
 import albedo/harness/vcs
 import albedo/openai_api/types
@@ -377,6 +378,46 @@ pub fn quota(sample: quota.Sample) -> json.Json {
     #("observed_at", timestamp(sample.observed_at)),
     #("source", json.string(sample.source)),
   ])
+}
+
+pub fn usage_day(day: usage_hours.Day) -> json.Json {
+  json.object([#("start", timestamp(day.start_ms)), ..usage_total(day.total)])
+}
+
+/// One provider and account a usage window saw: what a selector chooses from.
+pub fn usage_scope(scope: usage_hours.Scope) -> json.Json {
+  json.object([
+    #("provider", json.string(scope.provider)),
+    #("account", case scope.account {
+      "" -> json.null()
+      account -> json.string(account)
+    }),
+  ])
+}
+
+pub fn usage_line(line: usage_hours.Line) -> json.Json {
+  json.object([
+    #("profile", json.string(line.profile)),
+    #("provider", json.string(line.provider)),
+    #("account", case line.account {
+      "" -> json.null()
+      account -> json.string(account)
+    }),
+    #("model", json.string(line.model)),
+    ..usage_total(line.total)
+  ])
+}
+
+fn usage_total(total: usage_hours.Total) -> List(#(String, json.Json)) {
+  [
+    #("calls", json.int(total.calls)),
+    #("errors", json.int(total.errors)),
+    #("input_tokens", json.int(total.input_tokens)),
+    #("cached_input_tokens", json.int(total.cached_input_tokens)),
+    #("cache_creation_tokens", json.int(total.cache_creation_tokens)),
+    #("output_tokens", json.int(total.output_tokens)),
+    #("reasoning_tokens", json.int(total.reasoning_tokens)),
+  ]
 }
 
 fn section_preview(section: context_snapshot.Section) -> json.Json {

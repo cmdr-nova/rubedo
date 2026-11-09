@@ -1,5 +1,7 @@
-//// Daemon catalogs, workspace browsing, host observations, and storage reports.
+//// Daemon catalogs, workspace browsing, host observations, storage reports,
+//// and usage totals.
 
+import albedo/clock
 import albedo/daemon/changes
 import albedo/daemon/configuration
 import albedo/daemon/conversation
@@ -11,6 +13,7 @@ import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session_provider
 import albedo/daemon/storage_report
 import albedo/daemon/usage
+import albedo/daemon/usage_hours
 import albedo/harness/cache_ttl
 import albedo/harness/extension
 import albedo/harness/extension/selection
@@ -86,6 +89,106 @@ pub fn hosts(
     ))
   }
   http_api.answer(outcome)
+}
+
+/// `GET /usage`: what the provider calls used over the last `days` days (7 by
+/// default, at most 90), a day being the client's own: `utc_offset_minutes` is
+/// how far ahead of UTC its clock runs. `days` has one total for each, `lines`
+/// one for each profile, account and model over the whole window, and `scopes`
+/// every provider and account the window saw, which is what `provider` and
+/// `account` choose from. `provider` narrows the days and lines to one
+/// provider's rows, and `account` to one account of it; neither narrows
+/// `scopes`, so a client still learns what it could show. An empty `account` is
+/// a provider without an account pool, and an account needs the provider it
+/// belongs to.
+pub fn usage_summary(
+  registry: Subject(Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use parameters <- result.try(
+      http_api.json_parameters(req, [
+        "days",
+        "utc_offset_minutes",
+        "provider",
+        "account",
+      ]),
+    )
+    use days <- result.try(http_api.integer_parameter(parameters, "days", 7, 90))
+    use _ <- result.try(case days > 0 {
+      True -> Ok(Nil)
+      False ->
+        Error(http_api.invalid("query integer is outside its allowed range"))
+    })
+    use offset <- result.try(utc_offset(parameters))
+    use filter <- result.try(usage_filter(parameters))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
+    )
+    let now = clock.system_ms()
+    use summary <- result.try(
+      usage_hours.summary(
+        runtime.ledger(host),
+        now,
+        days,
+        offset * 60_000,
+        filter,
+      )
+      |> result.map_error(http_api.failure),
+    )
+    Ok(http_api.reply(
+      200,
+      json.object([
+        #("generated_at", json.string(http_api.timestamp(now))),
+        #("utc_offset_minutes", json.int(offset)),
+        #("days", json.array(summary.days, http_wire.usage_day)),
+        #("lines", json.array(summary.lines, http_wire.usage_line)),
+        #("scopes", json.array(summary.scopes, http_wire.usage_scope)),
+        #("lines_truncated", json.bool(summary.lines_truncated)),
+        #("scopes_truncated", json.bool(summary.scopes_truncated)),
+      ]),
+    ))
+  }
+  http_api.answer(outcome)
+}
+
+/// What `GET /usage` was asked to count: one provider's rows, and one account of
+/// them when `account` is given. An empty account is a provider without an
+/// account pool, and an account with no provider to belong to is a mistake,
+/// because two providers can label accounts the same way.
+fn usage_filter(
+  parameters: List(#(String, String)),
+) -> Result(usage_hours.Filter, http_api.Failure) {
+  case list.key_find(parameters, "provider") {
+    Ok("") -> Error(http_api.invalid("provider must not be empty"))
+    Ok(provider) ->
+      Ok(usage_hours.OfProvider(
+        provider,
+        list.key_find(parameters, "account") |> option.from_result,
+      ))
+    Error(_) ->
+      case list.key_find(parameters, "account") {
+        Ok(_) ->
+          Error(http_api.invalid("account needs the provider it belongs to"))
+        Error(_) -> Ok(usage_hours.AllScopes)
+      }
+  }
+}
+
+fn utc_offset(
+  parameters: List(#(String, String)),
+) -> Result(Int, http_api.Failure) {
+  case list.key_find(parameters, "utc_offset_minutes") {
+    Error(_) -> Ok(0)
+    Ok(value) ->
+      case int.parse(value) {
+        Ok(minutes) if minutes >= -720 && minutes <= 840 -> Ok(minutes)
+        _ ->
+          Error(http_api.invalid(
+            "utc_offset_minutes must be between -720 and 840",
+          ))
+      }
+  }
 }
 
 /// `target` is the raw path segment: a bracketed IPv6 host arrives

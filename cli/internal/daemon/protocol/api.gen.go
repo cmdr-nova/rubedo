@@ -4088,6 +4088,65 @@ type Usage struct {
 	TotalTokens         *Counter   `json:"total_tokens" nullable:"true"`
 }
 
+// UsageDay One day of the client's, with what the provider calls used in it.
+type UsageDay struct {
+	CacheCreationTokens Counter `json:"cache_creation_tokens"`
+	CachedInputTokens   Counter `json:"cached_input_tokens"`
+	Calls               Counter `json:"calls"`
+	Errors              Counter `json:"errors"`
+	InputTokens         Counter `json:"input_tokens"`
+	OutputTokens        Counter `json:"output_tokens"`
+	ReasoningTokens     Counter `json:"reasoning_tokens"`
+
+	// Start UTC RFC 3339.
+	Start Timestamp `json:"start"`
+}
+
+// UsageLine What one profile, account and model used over the whole window.
+type UsageLine struct {
+	// Account Null for a provider without an account pool.
+	Account             *string `json:"account" nullable:"true"`
+	CacheCreationTokens Counter `json:"cache_creation_tokens"`
+	CachedInputTokens   Counter `json:"cached_input_tokens"`
+	Calls               Counter `json:"calls"`
+	Errors              Counter `json:"errors"`
+	InputTokens         Counter `json:"input_tokens"`
+	Model               string  `json:"model"`
+	OutputTokens        Counter `json:"output_tokens"`
+	Profile             string  `json:"profile"`
+	Provider            string  `json:"provider"`
+	ReasoningTokens     Counter `json:"reasoning_tokens"`
+}
+
+// UsageScope One provider and account that used the window, named as `lines` names them.
+type UsageScope struct {
+	// Account Null for a provider without an account pool.
+	Account  *string `json:"account" nullable:"true"`
+	Provider string  `json:"provider"`
+}
+
+// UsageSummary defines model for UsageSummary.
+type UsageSummary struct {
+	// Days Oldest first, one for each day asked for, empty days included. A day counts only the rows the requested `provider` and `account` match.
+	Days []UsageDay `json:"days"`
+
+	// GeneratedAt UTC RFC 3339.
+	GeneratedAt Timestamp `json:"generated_at"`
+
+	// Lines Most used first, at most 100 of what the request matches; `lines_truncated` says more matched than are listed.
+	Lines []UsageLine `json:"lines"`
+
+	// LinesTruncated Whether more profile, account and model lines matched than `lines` lists.
+	LinesTruncated bool `json:"lines_truncated"`
+
+	// Scopes Every provider and account with use in the window, before `provider` and `account` narrow the totals, so a client can offer what it is not showing. At most 200, sorted by provider then account.
+	Scopes []UsageScope `json:"scopes"`
+
+	// ScopesTruncated Whether more provider and account scopes used the window than `scopes` lists.
+	ScopesTruncated  bool  `json:"scopes_truncated"`
+	UtcOffsetMinutes int64 `json:"utc_offset_minutes"`
+}
+
 // ValueSource For env, value is a daemon-host environment variable name.
 type ValueSource struct {
 	Source string `json:"source"`
@@ -4877,6 +4936,21 @@ type RecordTransferFamilyJSONBody struct {
 // PutTransferSegmentParams defines parameters for PutTransferSegment.
 type PutTransferSegmentParams struct {
 	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetUsageParams defines parameters for GetUsage.
+type GetUsageParams struct {
+	// Days How many days to cover, the current one included.
+	Days *int64 `form:"days,omitempty" json:"days,omitempty"`
+
+	// UtcOffsetMinutes How far ahead of UTC the client's clock runs, which decides where its days begin.
+	UtcOffsetMinutes *int64 `form:"utc_offset_minutes,omitempty" json:"utc_offset_minutes,omitempty"`
+
+	// Provider Count only this provider's rows, named as `lines` and `scopes` name it (`protocol:endpoint`). It narrows `days` and `lines`; `scopes` still lists every provider and account of the window. A value is matched exactly, percent-encoded in the query like any other (a `+` is a space and a literal plus is `%2B`).
+	Provider *string `form:"provider,omitempty" json:"provider,omitempty"`
+
+	// Account Count only this account's rows of `provider`, matched exactly. An empty value is a provider without an account pool. Without `provider` it is refused, because two providers can label accounts the same way.
+	Account *string `form:"account,omitempty" json:"account,omitempty"`
 }
 
 // GetWorkspacesParams defines parameters for GetWorkspaces.
@@ -6600,6 +6674,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /transfers/{transfer_id}/import/segments/{index} (the `PutTransferSegment` operationId).
 	PutTransferSegmentWithBody(ctx context.Context, transferID string, index int64, params *PutTransferSegmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetUsage Read what the provider calls used
+	//
+	// Totals come from hourly counts kept beside the request records, so they cost the same however long the history is and keep the use of sessions since deleted. Hours are UTC; in a zone that is not a whole number of hours from UTC the hour that straddles midnight counts in the earlier day. Counts are as the providers reported them, and providers differ on whether `input_tokens` includes `cached_input_tokens`. `provider` and `account` narrow the days and lines to one scope, while `scopes` always lists every scope the window saw. Requires capability `usage_summary: 1`.
+	//
+	// Corresponds with GET /usage (the `GetUsage` operationId).
+	GetUsage(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWorkspaces Browse recent locations or a directory
 	//
@@ -9908,6 +9989,23 @@ func (c *Client) ReadyTransfer(ctx context.Context, transferID string, reqEditor
 // Corresponds with PUT /transfers/{transfer_id}/import/segments/{index} (the `PutTransferSegment` operationId).
 func (c *Client) PutTransferSegmentWithBody(ctx context.Context, transferID string, index int64, params *PutTransferSegmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutTransferSegmentRequestWithBody(c.Server, transferID, index, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetUsage Read what the provider calls used
+//
+// Totals come from hourly counts kept beside the request records, so they cost the same however long the history is and keep the use of sessions since deleted. Hours are UTC; in a zone that is not a whole number of hours from UTC the hour that straddles midnight counts in the earlier day. Counts are as the providers reported them, and providers differ on whether `input_tokens` includes `cached_input_tokens`. `provider` and `account` narrow the days and lines to one scope, while `scopes` always lists every scope the window saw. Requires capability `usage_summary: 1`.
+//
+// Corresponds with GET /usage (the `GetUsage` operationId).
+func (c *Client) GetUsage(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetUsageRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -17350,6 +17448,96 @@ func NewPutTransferSegmentRequestWithBody(server string, transferID string, inde
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetUsageRequest constructs an http.Request for the GetUsage method
+func NewGetUsageRequest(server string, params *GetUsageParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Days != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "days", *params.Days, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.UtcOffsetMinutes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "utc_offset_minutes", *params.UtcOffsetMinutes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Provider != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider", *params.Provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Account != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account", *params.Account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }

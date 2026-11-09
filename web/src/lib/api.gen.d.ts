@@ -477,6 +477,26 @@ export interface paths {
         patch: operations["patchSettings"];
         trace?: never;
     };
+    "/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what the provider calls used
+         * @description Totals come from hourly counts kept beside the request records, so they cost the same however long the history is and keep the use of sessions since deleted. Hours are UTC; in a zone that is not a whole number of hours from UTC the hour that straddles midnight counts in the earlier day. Counts are as the providers reported them, and providers differ on whether `input_tokens` includes `cached_input_tokens`. `provider` and `account` narrow the days and lines to one scope, while `scopes` always lists every scope the window saw. Requires capability `usage_summary: 1`.
+         */
+        get: operations["getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/storage": {
         parameters: {
             query?: never;
@@ -2779,6 +2799,52 @@ export interface components {
             application: components["schemas"]["SettingsApplication"];
         };
         SettingsChange: components["schemas"]["ProviderSettingsChange"] | components["schemas"]["MCPSettingsChange"] | components["schemas"]["ExtensionSettingsChange"] | components["schemas"]["DeclaredSettingsChange"] | components["schemas"]["CapabilitySettingsChange"] | components["schemas"]["ModelSettingsChange"] | components["schemas"]["UISettingsChange"];
+        /** @description One day of the client's, with what the provider calls used in it. */
+        UsageDay: {
+            start: components["schemas"]["Timestamp"];
+            calls: components["schemas"]["Counter"];
+            errors: components["schemas"]["Counter"];
+            input_tokens: components["schemas"]["Counter"];
+            cached_input_tokens: components["schemas"]["Counter"];
+            cache_creation_tokens: components["schemas"]["Counter"];
+            output_tokens: components["schemas"]["Counter"];
+            reasoning_tokens: components["schemas"]["Counter"];
+        };
+        /** @description What one profile, account and model used over the whole window. */
+        UsageLine: {
+            profile: string;
+            provider: string;
+            /** @description Null for a provider without an account pool. */
+            account: string | null;
+            model: string;
+            calls: components["schemas"]["Counter"];
+            errors: components["schemas"]["Counter"];
+            input_tokens: components["schemas"]["Counter"];
+            cached_input_tokens: components["schemas"]["Counter"];
+            cache_creation_tokens: components["schemas"]["Counter"];
+            output_tokens: components["schemas"]["Counter"];
+            reasoning_tokens: components["schemas"]["Counter"];
+        };
+        /** @description One provider and account that used the window, named as `lines` names them. */
+        UsageScope: {
+            provider: string;
+            /** @description Null for a provider without an account pool. */
+            account: string | null;
+        };
+        UsageSummary: {
+            generated_at: components["schemas"]["Timestamp"];
+            utc_offset_minutes: number;
+            /** @description Oldest first, one for each day asked for, empty days included. A day counts only the rows the requested `provider` and `account` match. */
+            days: components["schemas"]["UsageDay"][];
+            /** @description Most used first, at most 100 of what the request matches; `lines_truncated` says more matched than are listed. */
+            lines: components["schemas"]["UsageLine"][];
+            /** @description Every provider and account with use in the window, before `provider` and `account` narrow the totals, so a client can offer what it is not showing. At most 200, sorted by provider then account. */
+            scopes: components["schemas"]["UsageScope"][];
+            /** @description Whether more profile, account and model lines matched than `lines` lists. */
+            lines_truncated: boolean;
+            /** @description Whether more provider and account scopes used the window than `scopes` lists. */
+            scopes_truncated: boolean;
+        };
         StorageSession: {
             id: components["schemas"]["ID"];
             title: string;
@@ -7102,6 +7168,41 @@ export interface operations {
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: {
+                /** @description How many days to cover, the current one included. */
+                days?: number;
+                /** @description How far ahead of UTC the client's clock runs, which decides where its days begin. */
+                utc_offset_minutes?: number;
+                /** @description Count only this provider's rows, named as `lines` and `scopes` name it (`protocol:endpoint`). It narrows `days` and `lines`; `scopes` still lists every provider and account of the window. A value is matched exactly, percent-encoded in the query like any other (a `+` is a space and a literal plus is `%2B`). */
+                provider?: string;
+                /** @description Count only this account's rows of `provider`, matched exactly. An empty value is a provider without an account pool. Without `provider` it is refused, because two providers can label accounts the same way. */
+                account?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
         };
     };

@@ -16,6 +16,7 @@ decision to stop supporting that upgrade path.
 | Legacy item-count compaction state | Rolling's lazy compatibility reader | [rolling tests](../test/harness/rolling_test.gleam) |
 | Older Python namespace snapshots | Kernel snapshot reader | [kernel state scenarios](../test/e2e/kernel_state_test.py) |
 | Flat provider configuration, relocated credentials, and implicit account rotation | Provider configuration and credential migration | [settings scenarios](../test/e2e/settings_test.py), [startup integration](../test/e2e/integration_test.py), [credential migration](../test/e2e/credentials_test.py), [account migration](../test/e2e/account_migration_test.py) |
+| Provider-call history before hourly usage totals | Core usage-hours backfill | [usage scenarios](../test/e2e/usage_test.py) |
 | Older layouts inspected offline | Daemon storage helper compatibility reader | [storage compatibility scenarios](../test/e2e/storage_test.py) |
 
 These are groups within feature suites, not a separate test lane. The normal
@@ -105,7 +106,12 @@ sessions; session selection and live reload never rerun migrations.
    sessions per transaction, clearing each copied row in the same commit, and
    finally drops those columns. It has no marker: the columns' presence is the
    pending state, so an interrupted start copies only what it had not cleared.
-   A legacy value replaces the table's, since only an older daemon writes it. `runtime.migrate(host, backup)` then collects installed
+   A legacy value replaces the table's, since only an older daemon writes it.
+   `usage_hours.run` then backfills the hourly call totals (their table comes
+   with the core schema) and installs their insert trigger in one transaction;
+   the trigger's presence is its marker, so later starts do nothing. The backfill skips sessions still
+   importing and leaves the original request rows.
+   `runtime.migrate(host, backup)` then collects installed
    extensions' `DataMigration` callbacks in registry/plugin order and applies
    them with the same backup path. python contributes `cell_images.run`, which
    requires the core image and marker tables. callbacks report named row counts;

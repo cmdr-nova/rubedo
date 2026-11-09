@@ -5,6 +5,7 @@ import albedo/daemon/migrations/session_profiles
 import albedo/daemon/migrations/session_prompts
 import albedo/daemon/migrations/session_titles
 import albedo/daemon/migrations/transcript_classes
+import albedo/daemon/migrations/usage_hours
 import albedo/daemon/store
 import gleam/result
 
@@ -18,5 +19,6 @@ pub fn run(ledger: store.Store, backup: String) -> Result(Int, String) {
   use _ <- result.try(session_profiles.run(ledger))
   use _ <- result.try(session_prompts.run(ledger))
   use _ <- result.try(session_titles.run(ledger))
+  use _ <- result.try(usage_hours.run(ledger))
   Ok(moved)
 }
