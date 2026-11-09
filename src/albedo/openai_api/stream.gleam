@@ -1,4 +1,5 @@
 import albedo/openai_api/chat
+import albedo/openai_api/cost
 import albedo/openai_api/responses
 import albedo/openai_api/sse
 import albedo/openai_api/types
@@ -22,7 +23,13 @@ pub type Reducer {
 
 /// The OpenAI protocols end only on an explicit terminal event.
 pub fn reducer(protocol: types.Protocol) -> Reducer {
-  wrap(new(protocol), step, fn(_) { Error(types.UnexpectedEnd) })
+  reducer_with(protocol, cost.none)
+}
+
+/// `reducer` for a route whose frames name a price. `reader` finds the price
+/// that the route keeps.
+pub fn reducer_with(protocol: types.Protocol, reader: cost.Reader) -> Reducer {
+  wrap(new_with(protocol, reader), step, fn(_) { Error(types.UnexpectedEnd) })
 }
 
 /// Build a reducer from one state value and its two transitions: `feed`
@@ -50,10 +57,15 @@ fn step(
   feed(state, sse.Event("", data))
 }
 
+/// A stream for a route that names no price.
 pub fn new(protocol: types.Protocol) -> State {
+  new_with(protocol, cost.none)
+}
+
+pub fn new_with(protocol: types.Protocol, reader: cost.Reader) -> State {
   case protocol {
-    types.Responses -> Responses(responses.new())
-    types.ChatCompletions -> ChatCompletions(chat.new())
+    types.Responses -> Responses(responses.new(reader))
+    types.ChatCompletions -> ChatCompletions(chat.new(reader))
   }
 }
 

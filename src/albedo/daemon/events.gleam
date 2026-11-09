@@ -16,6 +16,7 @@ import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/page
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int
@@ -63,7 +64,11 @@ pub type Event {
   )
   Note(entry_id: String, origin: String, text: String, mail: Option(json.Json))
   Retry(run_id: String, attempt: Int, reason: String, delay_ms: Int)
-  Usage(usage.Metadata)
+  /// The usage of the session: the measurement of the last call, and the total
+  /// cost of every call that it made. Each value can be absent alone: a reload
+  /// clears the measurement, and a provider that names no price leaves the
+  /// total empty.
+  Usage(usage: Option(usage.Metadata), spent: Option(types.Cost))
   Committed(
     high_water: Int,
     replaces_live_ids: List(String),
@@ -117,7 +122,8 @@ pub fn stream_event(
     | types.Started(_)
     | types.Responded(_)
     | types.Metered(..)
-    | types.Served(..) -> None
+    | types.Served(..)
+    | types.Billed(_) -> None
   }
 }
 
@@ -178,7 +184,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
         #("delay_ms", json.int(delay_ms)),
       ]),
     )
-    Usage(metadata) -> #("usage", usage(Some(metadata)))
+    Usage(metadata, spent) -> #("usage", usage(metadata, spent))
     Committed(high_water, replaces_live_ids, replaces_all_live) -> #(
       "committed",
       json.object([
@@ -585,7 +591,24 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
   ])
 }
 
-pub fn usage(metadata: Option(usage.Metadata)) -> json.Json {
+/// The amount that a client shows for the spend of a session, and the statement
+/// that the amount belongs to. The daemon derives both, so the usage of the
+/// session and the request log give the same answer, and no client selects one.
+pub fn cost(spent: Option(types.Cost)) -> json.Json {
+  case option.then(spent, cost.amount) {
+    Some(#(basis, usd)) ->
+      json.object([
+        #("usd", json.float(usd)),
+        #("basis", json.string(cost.basis_name(basis))),
+      ])
+    None -> json.null()
+  }
+}
+
+pub fn usage(
+  metadata: Option(usage.Metadata),
+  spent: Option(types.Cost),
+) -> json.Json {
   let tokens = option.then(metadata, fn(value) { value.tokens })
   let counter = fn(read) { json.nullable(option.map(tokens, read), json.int) }
   let #(missed, drifted) =
@@ -638,6 +661,7 @@ pub fn usage(metadata: Option(usage.Metadata)) -> json.Json {
     ),
     #("cache_miss_tokens", json.nullable(missed, json.int)),
     #("cache_drift_tokens", json.nullable(drifted, json.int)),
+    #("spent", cost(spent)),
     #("context_window_tokens", json.null()),
     #("cache_ttl_seconds", json.null()),
     #("cache_fade", case option.then(metadata, fn(value) { value.cache }) {

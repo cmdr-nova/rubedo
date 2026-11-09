@@ -11,11 +11,13 @@ import albedo/harness/extensions/bedrock/wire as bedrock_wire
 import albedo/harness/extensions/claude/stream as claude_stream
 import albedo/openai_api
 import albedo/openai_api/bridge
+import albedo/openai_api/cost
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
+import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -74,21 +76,40 @@ pub fn stream(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   case route(request.model) {
-    ChatRoute -> openai_api.stream(client, request, on_event)
+    ChatRoute -> openai_api.stream(client, request, on_event, cost)
     ResponsesRoute -> {
       use exchange <- result.try(encode_responses(client, request))
-      openai_api.exchange(exchange, bridge.responses_reducer(), on_event)
+      openai_api.exchange(exchange, bridge.responses_reducer(cost), on_event)
     }
     MessagesRoute -> {
       use exchange <- result.try(encode_messages(client, request))
       openai_api.exchange(
         exchange,
-        claude_stream.reducer(request.model, request.tools),
+        claude_stream.reducer_with(request.model, request.tools, cost),
         on_event,
       )
     }
   }
 }
+
+/// The cost that Copilot reports for a call, on any route:
+/// `copilot_usage.total_nano_aiu` is a number of billionths of an AI credit,
+/// and one credit costs one cent. A credit is part of the subscription, so the
+/// amount is counted against the plan and is not charged to a balance.
+pub fn cost(frame: Dynamic) -> Option(types.Cost) {
+  cost.price_at(frame, ["copilot_usage", "total_nano_aiu"])
+  |> option.map(fn(nanos) {
+    types.Cost(
+      charged_usd: None,
+      counted_usd: Some(nanos /. nanos_per_dollar),
+      listed_usd: None,
+    )
+  })
+}
+
+/// The nano AI units in one dollar: one billion in each AI credit, and one
+/// credit costs one cent.
+const nanos_per_dollar = 100_000_000_000.0
 
 /// A ChatCompletions-projected request as a Copilot `/responses` exchange.
 pub fn encode_responses(

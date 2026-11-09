@@ -1,6 +1,7 @@
 //// Anthropic Messages SSE into albedo events and chat-shaped portable replay.
 
 import albedo/harness/extensions/claude/wire
+import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/fields
 import albedo/openai_api/replay
@@ -29,13 +30,26 @@ type State {
     usage: Option(types.Usage),
     reason: Option(String),
     detail: Option(String),
+    /// How the frames of this route name a price, when they name one.
+    cost: cost.Reader,
   )
 }
 
+/// A stream for a route that names no price.
 pub fn reducer(model: String, tools: List(types.Tool)) -> Reducer {
-  stream.wrap(State(model, tools, None, [], None, None, None), step, fn(_) {
-    Error(types.UnexpectedEnd)
-  })
+  reducer_with(model, tools, cost.none)
+}
+
+pub fn reducer_with(
+  model: String,
+  tools: List(types.Tool),
+  reader: cost.Reader,
+) -> Reducer {
+  stream.wrap(
+    State(model, tools, None, [], None, None, None, reader),
+    step,
+    fn(_) { Error(types.UnexpectedEnd) },
+  )
 }
 
 fn step(
@@ -122,7 +136,7 @@ fn apply(
           reason: option.or(reason, state.reason),
           detail: option.or(detail, state.detail),
         ),
-        [],
+        cost.event(state.cost, value),
       )
     }
     "message_stop" -> {

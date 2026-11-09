@@ -136,6 +136,29 @@ export function shortCount(n: number): string {
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}m`;
 }
 
+/**
+ * An amount in the smallest form that keeps its meaning. From one dollar up it
+ * shows two decimals, from one cent up three decimals, and from a ten-thousandth
+ * of a dollar up four. A smaller amount shows as "<$0.0001". This is the rule of
+ * the daemon's `FormatCharge`.
+ */
+export function formatCharge(usd: number): string {
+  if (usd >= 1) return `$${usd.toFixed(2)}`;
+  if (usd >= 0.01) return `$${usd.toFixed(3)}`;
+  if (usd >= 0.0001) return `$${usd.toFixed(4)}`;
+  return usd > 0 ? '<$0.0001' : '$0';
+}
+
+/** The statement that a session's spend belongs to: money charged, a plan
+ * allowance drawn down, or the list price of calls that cost nothing. The daemon
+ * derives the amount and the basis. This map gives only the text that a client
+ * shows. */
+export const costBasis: Record<string, string> = {
+  charged: 'charged to this session',
+  counted: 'counted against your plan',
+  listed: 'list price of these calls',
+};
+
 /** Same 512px tile formula as `albedo/harness/compaction.image_tokens`. */
 export function estimateImageTokens(width: number, height: number): number {
   const wTiles = Math.max(1, Math.ceil(width / 512));

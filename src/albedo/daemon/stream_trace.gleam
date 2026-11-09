@@ -50,11 +50,13 @@ pub type Reported {
     trace_id: Option(String),
     usage: Option(types.Usage),
     total_tokens: Option(Int),
+    /// The cost that the provider reported for the call, when it names one.
+    cost: Option(types.Cost),
   )
 }
 
 /// A response that reported nothing about itself.
-pub const unreported = Reported(None, None, None, None, None, None)
+pub const unreported = Reported(None, None, None, None, None, None, None)
 
 @external(erlang, "atomics", "new")
 fn new_counters(size: Int, options: List(Nil)) -> Counters
@@ -87,8 +89,10 @@ pub fn new(started_ms: Int) -> Trace {
 pub fn observe(trace: Trace, event: types.Event, now_ms: Int) -> Nil {
   let Trace(counters, started_ms, notes) = trace
   case event {
-    types.Responded(_) | types.Metered(..) | types.Served(..) ->
-      process.send(notes, #(event, now_ms))
+    types.Responded(_)
+    | types.Metered(..)
+    | types.Served(..)
+    | types.Billed(_) -> process.send(notes, #(event, now_ms))
     types.Started(_) -> {
       process.send(notes, #(event, now_ms))
       count(counters, started_ms, now_ms, None)
@@ -142,6 +146,7 @@ fn note(reported: Reported, event: types.Event, at_ms: Int) -> Reported {
       )
     types.Metered(usage, total) ->
       Reported(..reported, usage: Some(usage), total_tokens: total)
+    types.Billed(cost) -> Reported(..reported, cost: Some(cost))
     types.Served(model_version, trace_id) ->
       Reported(
         ..reported,

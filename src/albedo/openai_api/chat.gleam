@@ -1,3 +1,4 @@
+import albedo/openai_api/cost
 import albedo/openai_api/fields
 import albedo/openai_api/reasoning
 import albedo/openai_api/replay
@@ -22,6 +23,8 @@ pub opaque type State {
     usage: Option(types.Usage),
     finish: Option(types.Finish),
     terminal: Bool,
+    /// How the frames of this route name a price, when they name one.
+    cost: cost.Reader,
   )
 }
 
@@ -56,8 +59,18 @@ type ToolFragment {
   )
 }
 
-pub fn new() -> State {
-  State(None, None, None, reasoning.new(), dict.new(), None, None, False)
+pub fn new(reader: cost.Reader) -> State {
+  State(
+    None,
+    None,
+    None,
+    reasoning.new(),
+    dict.new(),
+    None,
+    None,
+    False,
+    reader,
+  )
 }
 
 pub fn feed(
@@ -78,7 +91,8 @@ pub fn feed(
         Ok(chunk) -> Ok(chunk)
         Error(Nil) -> decode_chunk(value)
       })
-      apply_chunk(state, chunk)
+      use #(state, events, turn) <- result.try(apply_chunk(state, chunk))
+      Ok(#(state, list.append(events, cost.event(state.cost, value)), turn))
     }
   }
 }

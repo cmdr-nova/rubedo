@@ -6,6 +6,7 @@ import albedo/harness/extensions/openai/fast
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -192,7 +193,7 @@ fn pool_mode(
         request,
         fast_enabled,
       ))
-      openai_api.stream(client, request, on_event)
+      openai_api.stream(client, request, on_event, cost.gateway)
     },
     reject: fn(_) { Nil },
   )

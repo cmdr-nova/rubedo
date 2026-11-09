@@ -3,6 +3,7 @@
 //// Makes at most three requests per protocol; stops a protocol on its first error.
 
 import albedo/openai_api as openai
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/io
 import gleam/json
@@ -62,13 +63,18 @@ fn run(client: types.Client, model: String, iteration: Int) -> Nil {
   let request = types.Request(..request, max_output_tokens: Some(256))
   let #(result, metrics) =
     measure(fn() {
-      openai.stream(client, request, fn(event) {
-        case event {
-          types.TextDelta(_, _, value) -> text(string.byte_size(value))
-          _ -> Nil
-        }
-        types.Continue
-      })
+      openai.stream(
+        client,
+        request,
+        fn(event) {
+          case event {
+            types.TextDelta(_, _, value) -> text(string.byte_size(value))
+            _ -> Nil
+          }
+          types.Continue
+        },
+        cost.none,
+      )
     })
   let protocol = case client.protocol {
     types.Responses -> "responses"

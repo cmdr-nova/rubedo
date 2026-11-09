@@ -15,6 +15,7 @@ import albedo/clock
 import albedo/daemon/store
 import albedo/daemon/stream_trace
 import albedo/harness/compaction
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -29,7 +30,7 @@ import gleam/string
 import sqlight
 
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]'); CREATE INDEX IF NOT EXISTS provider_requests_session_finished ON provider_requests(session,id,finished_ms);DROP INDEX IF EXISTS provider_requests_session; CREATE INDEX IF NOT EXISTS provider_requests_head ON provider_requests(head_hash,model,id);"
+  "CREATE TABLE IF NOT EXISTS provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT); CREATE INDEX IF NOT EXISTS provider_requests_session_finished ON provider_requests(session,id,finished_ms);DROP INDEX IF EXISTS provider_requests_session; CREATE INDEX IF NOT EXISTS provider_requests_head ON provider_requests(head_hash,model,id);"
 
 /// What the call was for. A turn is the model loop; a summarizer is the
 /// compaction summary call `loop.summarize` makes; a background call is one
@@ -283,23 +284,59 @@ pub type Call {
 }
 
 /// Writes one row and answers its id, so the caller can attach the transcript
-/// seq the call produced once it is committed.
+/// seq the call produced, once the row is committed. The same transaction adds
+/// the figures of the row to the total cost of the session.
 pub fn record(database: store.Store, call: Call) -> Result(Int, String) {
+  let Call(session:, reported:, ..) = call
   store.query(database, fn(db) {
     use _ <- result.try(store.run(db, insert, values(call)))
-    store.one(
+    use id <- result.try(store.one(
       db,
       "SELECT last_insert_rowid()",
       [],
       decode.field(0, decode.int, decode.success),
       "provider request row id",
-    )
+    ))
+    use _ <- result.try(spend_in(db, session, reported.cost))
+    Ok(id)
   })
+}
+
+/// Adds the figures of this call to the total cost of the session, in the same
+/// transaction as the row. The rows are the record, and the session keeps their
+/// total, so a client reads one value and does not scan the rows. Every row
+/// counts, because every attempt costs money: a retry, a summarizer call, a
+/// cache-warming ping. A call that names no figure adds nothing.
+fn spend_in(
+  db: sqlight.Connection,
+  session: String,
+  figures: Option(types.Cost),
+) -> Result(Nil, String) {
+  case figures {
+    None -> Ok(Nil)
+    Some(figures) -> {
+      use previous <- result.try(
+        store.one(
+          db,
+          "SELECT usage_spent FROM sessions WHERE id=?",
+          [sqlight.text(session)],
+          decode.field(0, decode.optional(decode.string), decode.success),
+          "session spend",
+        )
+        |> result.map(option.then(_, cost.from_json)),
+      )
+      let spent = cost.add_cost(option.unwrap(previous, cost.no_cost), figures)
+      store.run(db, "UPDATE sessions SET usage_spent=? WHERE id=?", [
+        sqlight.text(cost_text(spent)),
+        sqlight.text(session),
+      ])
+    }
+  }
 }
 
 // `seq` starts null and is attached after the call's transcript row commits.
 const insert =
-  "INSERT INTO provider_requests(session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort) VALUES(?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  "INSERT INTO provider_requests(session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort,cost) VALUES(?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 
 fn values(call: Call) -> List(sqlight.Value) {
   let Call(
@@ -388,6 +425,7 @@ fn values(call: Call) -> List(sqlight.Value) {
     sqlight.nullable(sqlight.text, reported.model_version),
     sqlight.nullable(sqlight.text, reported.trace_id),
     sqlight.nullable(sqlight.text, effort),
+    sqlight.nullable(sqlight.text, option.map(reported.cost, cost_text)),
   ]
 }
 
@@ -452,6 +490,9 @@ pub type Row {
     response_id: Option(String),
     model_version: Option(String),
     trace_id: Option(String),
+    /// The cost that the provider reported for the call. None when the provider
+    /// names no cost, or for a row written before the ledger kept it.
+    cost: Option(types.Cost),
   )
 }
 
@@ -693,7 +734,7 @@ fn chain_marks(chain: String) -> List(#(Int, String)) {
 
 // Named, in decoder order, so a column added later cannot shift a read.
 const columns =
-  "id,session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort"
+  "id,session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort,cost"
 
 fn row_decoder() -> decode.Decoder(Row) {
   use id <- decode.field(0, decode.int)
@@ -734,6 +775,12 @@ fn row_decoder() -> decode.Decoder(Row) {
   use model_version <- decode.field(35, decode.optional(decode.string))
   use trace_id <- decode.field(36, decode.optional(decode.string))
   use effort <- decode.field(37, decode.optional(decode.string))
+  use cost <- decode.field(
+    38,
+    decode.then(decode.optional(decode.string), fn(stored) {
+      decode.success(option.then(stored, cost.from_json))
+    }),
+  )
   let streamed =
     option.map(events, fn(events) {
       stream_trace.Streamed(
@@ -779,6 +826,7 @@ fn row_decoder() -> decode.Decoder(Row) {
     response_id,
     model_version,
     trace_id,
+    cost,
   ))
 }
 
@@ -797,6 +845,11 @@ fn cache_mark_json(mark: types.CacheMark) -> Json {
   json.object(
     list.append(through, [#("ttlSeconds", json.int(mark.ttl_seconds))]),
   )
+}
+
+/// The stored form of a cost: the figures that the provider named, as JSON.
+fn cost_text(value: types.Cost) -> String {
+  json.to_string(cost.to_json(value))
 }
 
 fn marks_decoder(stored: String) -> decode.Decoder(List(types.CacheMark)) {

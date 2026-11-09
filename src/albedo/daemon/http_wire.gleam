@@ -252,8 +252,11 @@ pub fn input(outcome: operations.InputOutcome) -> json.Json {
   events.input(outcome)
 }
 
-pub fn usage(metadata: Option(usage.Metadata)) -> json.Json {
-  events.usage(metadata)
+pub fn usage(
+  metadata: Option(usage.Metadata),
+  spent: Option(types.Cost),
+) -> json.Json {
+  events.usage(metadata, spent)
 }
 
 pub fn request(row: requests.Row) -> json.Json {

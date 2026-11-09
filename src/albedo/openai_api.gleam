@@ -9,7 +9,7 @@
 ////     _ -> Nil
 ////   }
 ////   types.Continue
-//// })
+//// }, cost.gateway)
 //// ```
 ////
 //// Callbacks run in the calling process. Returning Stop closes the connection.
@@ -22,6 +22,7 @@
 //// verified TLS for https, and kept alive between requests to the same host.
 //// Requests stay as iodata.
 
+import albedo/openai_api/cost
 import albedo/openai_api/request
 import albedo/openai_api/sse
 import albedo/openai_api/stream as reducer
@@ -152,8 +153,14 @@ pub fn stream(
   client: Client,
   request: Request,
   on_event: fn(Event) -> Control,
+  cost: cost.Reader,
 ) -> Result(Turn, Error) {
-  stream_with(client, request, reducer.reducer(client.protocol), on_event)
+  stream_with(
+    client,
+    request,
+    reducer.reducer_with(client.protocol, cost),
+    on_event,
+  )
 }
 
 /// `stream` with the reducer a provider whose chunks need reading first

@@ -816,6 +816,12 @@ type ContinueInputRequest struct {
 	Kind     string  `json:"kind"`
 }
 
+// Cost The amount a provider reported for one call, and the statement that the amount belongs to.
+type Cost struct {
+	Basis string  `json:"basis"`
+	Usd   float64 `json:"usd"`
+}
+
 // Counter defines model for Counter.
 type Counter = int64
 
@@ -4074,6 +4080,7 @@ type Usage struct {
 	Model               *ID        `json:"model" nullable:"true"`
 	ObservedAt          *Timestamp `json:"observed_at" nullable:"true"`
 	PromptTokens        *Counter   `json:"prompt_tokens" nullable:"true"`
+	Spent               *Cost      `json:"spent,omitempty" nullable:"true"`
 	TokensPerSecond     *float64   `json:"tokens_per_second" nullable:"true"`
 	TotalTokens         *Counter   `json:"total_tokens" nullable:"true"`
 }

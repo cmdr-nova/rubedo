@@ -116,6 +116,7 @@ pub type Capture {
     current_progress: List(tool_progress_state.Snapshot),
     history_high_water: Int,
     usage: Option(usage.Metadata),
+    spent: Option(types.Cost),
     kernel: session_namespace.KernelObservation,
     activity: session_activity.Projection,
     created_at: Option(Int),
@@ -140,6 +141,7 @@ pub type Summary {
     current_progress: List(tool_progress_state.Snapshot),
     activity: session_activity.Projection,
     usage: Option(usage.Metadata),
+    spent: Option(types.Cost),
   )
 }
 
@@ -153,6 +155,7 @@ pub type StatusRead {
     status: session_activity.Status,
     kernel: session_namespace.KernelObservation,
     usage: Option(usage.Metadata),
+    spent: Option(types.Cost),
     glances: Option(List(selection.Glance)),
   )
 }
@@ -527,6 +530,10 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
+    use spent <- result.try(conversation.load_spend(
+      runtime.ledger(host),
+      info.id,
+    ))
     use captured <- result.try(conversation.capture(
       runtime.ledger(host),
       info.id,
@@ -581,6 +588,7 @@ pub fn start(
         history: None,
         results_settled: False,
         latest_usage: latest_usage,
+        spent: spent,
         activity: activity,
         pending_switch: None,
         steering: steering,
@@ -1451,6 +1459,7 @@ fn summary_state(state: State) -> Summary {
     tool_progress_state.snapshots(state.tool_progress),
     state.live_activity,
     state.latest_usage,
+    state.spent,
   )
 }
 
@@ -1461,16 +1470,17 @@ fn summary_state(state: State) -> Summary {
 fn status_state(state: State) -> fn() -> Result(StatusRead, String) {
   let kernel = session_namespace.kernel_observer(state)
   // Bind the facts, not `state`, so the transcript stays in the actor.
-  let #(id, cursor, status, usage, glances) = #(
+  let #(id, cursor, status, usage, spent, glances) = #(
     state.info.id,
     Cursor(state.generation, state.sequence),
     session_state.current_status(state),
     state.latest_usage,
+    state.spent,
     state.announced_glances,
   )
   fn() {
     use observed <- result.map(kernel())
-    StatusRead(id, cursor, status, observed, usage, glances)
+    StatusRead(id, cursor, status, observed, usage, spent, glances)
   }
 }
 
@@ -1562,6 +1572,7 @@ fn capture_in(
       summary.current_progress,
       durable.history_high_water,
       summary.usage,
+      summary.spent,
       kernel,
       summary.activity,
       durable.created_at,
@@ -2691,6 +2702,8 @@ fn handle(
     BackgroundFinished(id, started, outcome) ->
       case turn.owner(state.activity, id) {
         Some(turn.Run(work: turn.Background(reply), ..) as run) -> {
+          // The call is a row now. Read what it added before the client is told.
+          let state = synced_spend(state)
           let state = case run.cancelled, outcome {
             False, Ok(_) -> rewarmed(state, started)
             _, _ -> state
@@ -4817,6 +4830,9 @@ fn finished_turn(
   outcome: Result(Nil, String),
   persisted: Result(Int, String),
 ) -> State {
+  // The calls of the run are rows now, so the store knows their cost. Read the
+  // total here, once per run, and tell a client when it changed.
+  let state = synced_spend(state)
   let state = session_state.State(..state, finishing: False)
   let state = clear_tool_progress(session_state.flush_output(state))
   let state =
@@ -4852,7 +4868,8 @@ fn finished_turn(
         view.Failure(Some(run.id), "turn_failed", error),
       )
     // Compaction makes no provider request, so the footer's last real
-    // usage is stale; the strategy's own estimate replaces it.
+    // usage is stale, and the estimate of the strategy replaces it. The total
+    // cost of the session is not a measurement of a call, so it stays.
     turn.Compaction(..), _, Ok(_), Ok(_) -> {
       case context_snapshot.estimate(state.context) {
         Some(tokens) -> {
@@ -4867,7 +4884,7 @@ fn finished_turn(
             )
           session_state.emit(
             session_state.State(..state, latest_usage: Some(metadata)),
-            view.Usage(metadata),
+            view.Usage(Some(metadata), state.spent),
           )
         }
         None -> state
@@ -5054,6 +5071,9 @@ fn summary_finish(
   outcome: Result(Nil, String),
 ) -> actor.Next(State, Message) {
   process.demonitor_process(run.monitor)
+  // The summary is a provider call, so it added to the total cost of the
+  // session.
+  let state = synced_spend(state)
   case outcome {
     Error(reason) ->
       process.send(
@@ -5135,7 +5155,8 @@ fn start_summary(
 
 /// A background call repeats the session's last turn call, so the provider's
 /// cache clock starts over from it, warm or cold: the cached count fades from
-/// there now, and clients hear the moved steps.
+/// there now, and clients receive the steps that changed. The caller synced the
+/// spend first, so the frame carries the cost of the call.
 fn rewarmed(state: State, started: Int) -> State {
   case state.latest_usage {
     Some(usage.Metadata(cache: Some(fade), ..) as metadata) -> {
@@ -5151,12 +5172,27 @@ fn rewarmed(state: State, started: Int) -> State {
         Ok(_) ->
           session_state.emit(
             session_state.State(..state, latest_usage: Some(metadata)),
-            view.Usage(metadata),
+            view.Usage(Some(metadata), state.spent),
           )
         Error(_) -> state
       }
     }
     _ -> state
+  }
+}
+
+/// A run ended, so its calls are rows and the store knows what the session has
+/// spent. Read the total once and tell a client when it changed. Usage that a
+/// call reports during the run cannot know the total.
+fn synced_spend(state: State) -> State {
+  case conversation.load_spend(runtime.ledger(state.host), state.info.id) {
+    Ok(spent) if spent == state.spent -> state
+    Ok(spent) ->
+      session_state.emit(
+        session_state.State(..state, spent: spent),
+        view.Usage(state.latest_usage, spent),
+      )
+    Error(_) -> state
   }
 }
 
@@ -5453,7 +5489,7 @@ fn remember_usage(
         latest_usage: Some(metadata),
         context: context_snapshot.with_usage(state.context, metadata),
       )
-      |> session_state.emit(view.Usage(metadata))
+      |> session_state.emit(view.Usage(Some(metadata), state.spent))
   }
 }
 

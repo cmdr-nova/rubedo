@@ -3392,6 +3392,12 @@ export interface components {
             live_job_count: components["schemas"]["Counter"] | null;
             instance_id: components["schemas"]["ID"] | null;
         };
+        /** @description The amount a provider reported for one call, and the statement that the amount belongs to. */
+        Cost: {
+            usd: number;
+            /** @enum {string} */
+            basis: "charged" | "counted" | "listed";
+        };
         Usage: {
             model: components["schemas"]["ID"] | null;
             observed_at: components["schemas"]["Timestamp"] | null;
@@ -3406,6 +3412,7 @@ export interface components {
             cache_ttl_seconds: components["schemas"]["Counter"] | null;
             cache_miss_tokens?: components["schemas"]["Counter"] | null;
             cache_drift_tokens?: components["schemas"]["Counter"] | null;
+            spent?: components["schemas"]["Cost"] | null;
             cache_fade: {
                 at: components["schemas"]["Timestamp"];
                 cached_tokens: components["schemas"]["Counter"] | null;

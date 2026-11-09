@@ -8,10 +8,12 @@ import albedo/harness/extensions/bedrock/wire as bedrock_wire
 import albedo/harness/extensions/vertex/wire as vertex_wire
 import albedo/openai_api
 import albedo/openai_api/bridge
+import albedo/openai_api/cost
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
-import gleam/option.{None}
+import gleam/dynamic.{type Dynamic}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -137,5 +139,23 @@ pub fn encode_gemini(
 /// Reduces an OpenAI `/responses` SSE stream into a Turn whose replay item is a
 /// single portable `ChatCompletions` assistant message.
 pub fn responses_reducer() -> reducer.Reducer {
-  bridge.responses_reducer()
+  bridge.responses_reducer(cost)
+}
+
+/// The cost that OpenCode Go reports for a call. `cost` is money charged to a
+/// balance or a key. `opencode.allowance` is the amount that a Go plan counted
+/// against its limit. `opencode.list_cost` is the list price of the call when a
+/// plan included it. A call that a plan covers reports zero charged and still
+/// names the last two figures.
+pub fn cost(frame: Dynamic) -> Option(types.Cost) {
+  let figures =
+    types.Cost(
+      charged_usd: cost.in_usage(frame, ["cost"]),
+      counted_usd: cost.in_usage(frame, ["opencode", "allowance"]),
+      listed_usd: cost.in_usage(frame, ["opencode", "list_cost"]),
+    )
+  case cost.priced(figures) {
+    True -> Some(figures)
+    False -> None
+  }
 }

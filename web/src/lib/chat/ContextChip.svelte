@@ -18,6 +18,8 @@
     cacheExpiryAt,
     computeSegments,
     contextTokens,
+    costBasis,
+    formatCharge,
     formatCountdown,
     isCacheWarm,
     NEAR,
@@ -296,20 +298,29 @@
 
   const ttlBadgeText = $derived.by(() => {
     if (!usage || unknown) return null;
+    // The bar beside the badge shows the cache share, and the tint shows that
+    // the cache is warm. The badge shows only how long the cache lasts. The dot
+    // and the number then leave room for the amount at any ui scale.
     if (warm) {
       if (expiryAt !== null && expiryAt > now) {
-        return `cache warm · ${formatCountdown(expiryAt, now)}`;
+        return `● ${formatCountdown(expiryAt, now)}`;
       }
       if (cached !== null && cached > 0) {
-        return `cache warm · ${shortCount(cached)}`;
+        return `● ${shortCount(cached)}`;
       }
-      return 'cache warm';
+      return '● warm';
     }
     if (usage.cache_fade.length > 0 || usage.cached_prompt_tokens !== null) {
-      return 'cache expired';
+      return 'expired';
     }
     return null;
   });
+
+  // The dot and the tint already show that the cache is warm. This title gives
+  // the full meaning of the badge.
+  const ttlBadgeTitle = $derived(
+    warm ? 'cache warm: how long the provider holds it' : 'cache expired',
+  );
 
   const triggerFreePct = $derived(summary?.compaction?.trigger_free_percent ?? (100 - NEAR));
   const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
@@ -354,12 +365,25 @@
     return { state: 'idle', top: '✂', sub: 'compact' };
   });
 
+  // The total cost of every call that the session made, and the statement that
+  // it belongs to. The figure for one call stays in the ledger and is never
+  // shown. The total is not a measurement of this model, so it can show when the
+  // model has no measurement.
+  const charge = $derived(usage?.spent == null ? null : formatCharge(usage.spent.usd));
+  const chargeTitle = $derived(
+    usage?.spent == null
+      ? ''
+      : (costBasis[usage.spent.basis] ?? 'total cost of this session'),
+  );
+  // The amount belongs to the session, so it shows beside the context even when
+  // the model has no measurement.
   const contextLine = $derived(
-    !usage
+    !usage && charge === null
       ? null
-      : percent === null
-        ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
-        : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`,
+      : (percent === null
+          ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
+          : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`) +
+        (charge === null ? '' : ` · ${charge}`),
   );
   const RING = 2 * Math.PI * 5;
 
@@ -453,10 +477,15 @@
   {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
     {@const windowShare = Math.min(1, tokens / size)}
     <div class="m2-head">
-      <span><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
-      {#if ttlBadgeText}
-        <span class="ttl-badge" class:warm>{ttlBadgeText}</span>
-      {/if}
+      <span class="fill"><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
+      <span class="stats">
+        {#if charge}
+          <span class="cost" title={chargeTitle}>{charge}</span>
+        {/if}
+        {#if ttlBadgeText}
+          <span class="ttl-badge" class:warm title={ttlBadgeTitle}>{ttlBadgeText}</span>
+        {/if}
+      </span>
     </div>
     <div class="m2-bar-wrap">
       <div
@@ -761,16 +790,32 @@
   .context-line.muted {
     color: var(--muted);
   }
+  /* The fill is on the left. The amount and the cache badge are on the right.
+     If the popover is too narrow for both, the badges start a new line at the
+     left and look like a caption below the fill. */
   .m2-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 4px 10px;
     font-size: calc(11px * var(--ui-scale));
     min-height: 18px;
   }
   .m2-head strong {
     font-family: var(--mono);
     font-weight: 650;
+  }
+  .m2-head .stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .m2-head .cost {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: calc(10.5px * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
   }
   .ttl-badge {
     display: inline-flex;

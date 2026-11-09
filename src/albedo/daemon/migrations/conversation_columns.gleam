@@ -23,6 +23,7 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
       #("usage_cache", "TEXT"),
       #("usage_cache_miss_tokens", "INTEGER"),
       #("usage_cache_drift_tokens", "INTEGER"),
+      #("usage_spent", "TEXT"),
       #("effort", "TEXT"),
       #("prepared_head", "INTEGER"),
       #("name", "TEXT"),
@@ -53,6 +54,7 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
       #("model_version", "TEXT"),
       #("trace_id", "TEXT"),
       #("effort", "TEXT"),
+      #("cost", "TEXT"),
     ]),
   )
   store.add_columns(db, "transcript", [

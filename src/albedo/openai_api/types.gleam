@@ -505,6 +505,24 @@ fn reasoning_tokens_decoder() -> decode.Decoder(Option(Int)) {
   )
 }
 
+/// The cost that a provider reported for one call, in US dollars. A gateway can
+/// name more than one figure for the same call: a plan that covered the call
+/// still says what it counted, and a call that the plan included still has a
+/// list price. A reader names only the figures that it was told to read, and a
+/// zero is never one of them. OpenCode reports `cost: 0` for a call that its
+/// plan covered and names the allowance instead.
+pub type Cost {
+  Cost(
+    /// Money charged to a balance or a key.
+    charged_usd: Option(Float),
+    /// Money counted against a plan that is already paid for: a Copilot AI
+    /// credit or an OpenCode Go allowance.
+    counted_usd: Option(Float),
+    /// The list price of the call, when nothing was charged for it.
+    listed_usd: Option(Float),
+  )
+}
+
 pub type Finish {
   Complete
   ToolCalls
@@ -548,6 +566,10 @@ pub type Event {
   /// Which model build served the response, and the provider's trace id for
   /// it, when the provider names them.
   Served(model_version: Option(String), trace_id: Option(String))
+  /// The cost that the provider reports for the call, when it names one beside
+  /// its usage. GitHub Copilot bills a subscription in AI credits, and a
+  /// per-token gateway brings its own price.
+  Billed(cost: Cost)
 }
 
 /// The first response id starts the turn and stays its id. A provider that

@@ -137,7 +137,7 @@ pub fn status(
     #("cursor", http_wire.cursor(read.cursor)),
     #("status", events.status(read.status)),
     #("kernel", http_wire.kernel(read.kernel)),
-    #("usage", http_wire.usage(read.usage)),
+    #("usage", http_wire.usage(read.usage, read.spent)),
     #("glances", events.glances(glances)),
   ])
 }
@@ -299,7 +299,7 @@ pub fn encode(
         ),
         #("pending_inputs", json.array(capture.pending_inputs, pending_input)),
         #("input_order", json.int(capture.input_order)),
-        #("usage", http_wire.usage(capture.usage)),
+        #("usage", http_wire.usage(capture.usage, capture.spent)),
         #("history", history),
         #("glances", events.glances(capture.composition.glances)),
       ]),

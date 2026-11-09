@@ -123,6 +123,7 @@ func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Sessi
 	doc := &PageDocument{Title: strings.TrimPrefix(command, "/"), Rows: []PageRow{}, Actions: []PageAction{}, Session: &snapshot}
 	next := ""
 	seen := map[string]bool{}
+	var calls int
 	appendRow := func(id, text, badge string, details any) {
 		encoded, _ := json.MarshalIndent(details, "", "  ")
 		doc.Rows = append(doc.Rows, PageRow{ID: id, Text: text, Badge: badge, Detail: string(encoded), Tone: TonePlain})
@@ -156,7 +157,12 @@ func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Sessi
 				return nil, err
 			}
 			for _, entry := range page.Items {
+				calls++
 				appendRow(fmt.Sprint(entry.Sequence), entry.ProviderProfile+" · "+entry.Model, entry.Outcome, entry)
+			}
+			doc.Summary = fmt.Sprintf("%d calls", calls)
+			if spent := snapshot.wire.Usage.Spent; spent != nil {
+				doc.Summary += " · spent " + spent.Basis + " " + FormatCharge(spent.Usd)
 			}
 			next = value(page.Next)
 		default:

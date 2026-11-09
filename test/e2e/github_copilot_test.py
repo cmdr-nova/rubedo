@@ -104,8 +104,19 @@ MODELS_DEV = {
 }
 
 
-def anthropic_events(answer):
-    """An Anthropic Messages stream carrying `answer` as text."""
+def anthropic_events(answer, billing=None):
+    """An Anthropic Messages stream that carries `answer` as text.
+
+    `billing` is the charge that Copilot reports beside the final usage, in
+    nano AI units: billionths of an AI credit, and one credit costs one cent.
+    """
+    delta = {
+        "type": "message_delta",
+        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+        "usage": {"output_tokens": 5},
+    }
+    if billing is not None:
+        delta["copilot_usage"] = {"total_nano_aiu": billing}
     return [
         {
             "type": "message_start",
@@ -125,11 +136,7 @@ def anthropic_events(answer):
             "delta": {"type": "text_delta", "text": answer},
         },
         {"type": "content_block_stop", "index": 0},
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-            "usage": {"output_tokens": 5},
-        },
+        delta,
         {"type": "message_stop"},
     ]
 
@@ -334,17 +341,18 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from messages"}]
         )
 
-    def test_claude_requests_mark_the_prefix_they_repeat(self):
-        """The Messages route caches only what a request marks.
+    def test_claude_requests_mark_their_cache_and_record_the_charge(self):
+        """The Messages route caches only what a request marks, and reports the charge.
 
-        A Claude turn repeats a large prefix every call, so without a
-        breakpoint it pays the write price again each time: the last tool comes
-        last so it can carry one, and the final input does too.
+        A Claude turn repeats a large prefix at every call, so without a
+        breakpoint it pays the full price each time. Copilot names the charge of
+        the call as `copilot_usage`, in nano AI units, beside the usage of its
+        last frame.
         """
         app, provider = self.start(
             MESSAGES_MODEL,
-            [Reply("text", events=anthropic_events("marked"))],
-            token="github-fixture-marks",
+            [Reply("text", events=anthropic_events("marked", billing=420_000_000))],
+            token="github-fixture-billing",
         )
         session = app.session()
         self.ask(app, session, "hello")
@@ -365,6 +373,15 @@ class GithubCopilotTests(unittest.TestCase):
             all("cache_control" not in tool for tool in body["tools"][:-1]),
             body["tools"],
         )
+
+        # 420 million nano AI units is 0.42 of an AI credit, and one credit
+        # costs one cent: $0.0042, counted against the subscription and not
+        # charged to a balance. A client shows the total of the session. The
+        # figure for one call stays in the ledger.
+        with app.api(f"/sessions/{session}?tail=0") as response:
+            usage = json.load(response)["usage"]
+        self.assertEqual(usage["spent"]["basis"], "counted")
+        self.assertAlmostEqual(usage["spent"]["usd"], 0.0042)
 
     def test_the_picker_lists_only_the_models_the_account_may_pick(self):
         app, provider = self.start(CHAT_MODEL, [])

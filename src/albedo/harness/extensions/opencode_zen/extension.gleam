@@ -13,6 +13,7 @@ import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/extensions/opencode_zen/catalog
 import albedo/harness/rotation
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/int
 import gleam/json
@@ -143,6 +144,7 @@ fn stream(
           False -> request
         },
         on_event,
+        cost.gateway,
       )
   }
 }

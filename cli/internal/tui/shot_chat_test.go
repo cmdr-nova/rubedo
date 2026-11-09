@@ -73,6 +73,40 @@ func init() {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "notes", Completed: 1, Total: new(int64(2))}, w, h)
 		}},
 		shotState{name: "compaction-legacy", view: func(w, h int) string { return renderCompactionChatShot(nil, w, h) }},
+		shotState{name: "usage-cost", view: func(w, h int) string {
+			return renderUsageChatShot(daemon.Usage{
+				Model:              "claude-haiku-5.5",
+				PromptTokens:       new(int(396_000)),
+				CachedPromptTokens: new(int(392_000)),
+				CompletionTokens:   new(int(1_100)),
+				Spent:              &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
+			}, w, h)
+		}},
+		shotState{name: "usage-cost-below-a-cent", view: func(w, h int) string {
+			return renderUsageChatShot(daemon.Usage{
+				Model:              "claude-haiku-5.5",
+				PromptTokens:       new(int(1_200)),
+				CachedPromptTokens: new(int(0)),
+				Spent:              &daemon.Cost{Usd: 0.0018, Basis: daemon.BasisCharged},
+			}, w, h)
+		}},
+		shotState{name: "usage-no-charge", view: func(w, h int) string {
+			return renderUsageChatShot(daemon.Usage{
+				Model:              "deepseek-v4.1-flash",
+				PromptTokens:       new(int(32_000)),
+				CachedPromptTokens: new(int(24_000)),
+			}, w, h)
+		}},
+		shotState{name: "usage-cost-after-model-switch", view: func(w, h int) string {
+			// The last call used the old model. The spend belongs to the session,
+			// so it still shows.
+			return renderUsageChatShotForModel(daemon.Usage{
+				Model:              "claude-haiku-5.5",
+				PromptTokens:       new(int(396_000)),
+				CachedPromptTokens: new(int(392_000)),
+				Spent:              &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
+			}, "deepseek-v4.1-flash", w, h)
+		}},
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
@@ -180,6 +214,25 @@ func renderFastFaceShot(index, tick, width, height int) string {
 	m.ProgressFrame = tick
 	for m.moodSeed = 0; m.phaseMood().pick(m.moodSeed, len(fastAnimations)) != index; m.moodSeed++ {
 	}
+	return m.View()
+}
+
+// renderUsageChatShot renders a settled chat. Its footer shows the cache share
+// of the last call and the total spend of the session.
+func renderUsageChatShot(usage daemon.Usage, width, height int) string {
+	return renderUsageChatShotForModel(usage, usage.Model, width, height)
+}
+
+// renderUsageChatShotForModel renders the same footer as renderUsageChatShot,
+// for a session whose current model is not the model of the usage.
+func renderUsageChatShotForModel(usage daemon.Usage, model string, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: model, Provider: "github-copilot"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.Usage = &usage
+	window, windowModel := 400_000, usage.Model
+	m.window, m.windowModel = &window, &windowModel
+	m.SetSize(width, height)
 	return m.View()
 }
 

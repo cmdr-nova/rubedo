@@ -490,7 +490,9 @@ export class Transcript {
         case 'reset': {
           const snapshot = batch.snapshot ?? {};
           this.phase = snapshot.status?.phase ?? null;
-          if (snapshot.usage) this.usage = snapshot.usage.observed_at ? snapshot.usage : null;
+          // A usage object with no measurement and no spend is not usage. A
+          // spend alone still shows the cost of the session.
+          if (snapshot.usage) this.usage = snapshot.usage.observed_at || snapshot.usage.spent ? snapshot.usage : null;
           this.live = (snapshot.active_output ?? []).flatMap((output: any) =>
             output.kind === 'text' || output.kind === 'thinking' ? [{ id: output.message_id, kind: output.kind, text: output.text ?? '…' }] : [],
           );

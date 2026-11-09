@@ -499,6 +499,13 @@ func (m *ChatModel) handleSubmittedCommand(input string, cmds *[]tea.Cmd) {
 		}
 		if m.Usage != nil {
 			statusText += "\ntokens: " + formatUsage(m.Usage)
+			if m.Usage.Spent != nil {
+				statusText += "\nspent: " + daemon.FormatCharge(m.Usage.Spent.Usd)
+				if m.Usage.Spent.Basis != "" {
+					statusText += " (" + m.Usage.Spent.Basis + ")"
+				}
+				statusText += " this session"
+			}
 		}
 		m.appendSettledEntry(HistoryEntry{Kind: EntryNote, Text: statusText})
 		m.refreshViewportContent()

@@ -20,6 +20,7 @@ import albedo/harness/extensions/antigravity/stream as antigravity
 import albedo/harness/extensions/claude/stream as claude
 import albedo/harness/extensions/vertex/stream as vertex
 import albedo/openai_api as openai
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/float
 import gleam/int
@@ -160,6 +161,7 @@ fn stream(protocol: Protocol, base: String) -> Result(types.Turn, types.Error) {
         openai.client(protocol, base, ""),
         openai.request("mock", [types.User("go")]),
         on_event,
+        cost.none,
       )
     Claude ->
       openai.exchange(

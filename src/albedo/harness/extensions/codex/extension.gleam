@@ -9,6 +9,7 @@ import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -211,7 +212,10 @@ fn resolve(
         context.profile,
         context.fast,
         context.cyber_access,
-        openai_api.stream,
+        // The ChatGPT backend names no charge.
+        fn(client, request, on_event) {
+          openai_api.stream(client, request, on_event, cost.none)
+        },
       ),
       client_for(access, context.session),
       fn(client, error) {

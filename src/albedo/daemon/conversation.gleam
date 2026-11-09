@@ -19,6 +19,7 @@ import albedo/harness/cache_fade
 import albedo/harness/extensions/python/cell_storage
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/skills/catalog as skills
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
@@ -3344,6 +3345,30 @@ pub fn load_usage(
       "SELECT usage_model,usage_recorded_at,usage_prompt_tokens,usage_completion_tokens,usage_cached_prompt_tokens,usage_cache_creation_tokens,usage_cache_write_5m_tokens,usage_cache_write_1h_tokens,usage_reasoning_tokens,usage_cache,usage_cache_miss_tokens,usage_cache_drift_tokens FROM sessions WHERE id=?",
       [sqlight.text(id)],
       usage_decoder(),
+      "session not found",
+    )
+  })
+}
+
+/// The total cost of every call that the session made, as the request ledger
+/// totalled it, with one total per statement. The rows are the record, and
+/// `requests.record` adds each row into this total.
+pub fn load_spend(
+  store: store.Store,
+  id: String,
+) -> Result(Option(types.Cost), String) {
+  store.snapshot(store, fn(db) {
+    store.one(
+      db,
+      "SELECT usage_spent FROM sessions WHERE id=?",
+      [sqlight.text(id)],
+      decode.field(
+        0,
+        decode.then(decode.optional(decode.string), fn(stored) {
+          decode.success(option.then(stored, cost.from_json))
+        }),
+        decode.success,
+      ),
       "session not found",
     )
   })

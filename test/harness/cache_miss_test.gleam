@@ -48,6 +48,7 @@ fn row(id: Int, input: Int, cached: Int) -> Row {
     response_id: None,
     model_version: None,
     trace_id: None,
+    cost: None,
   )
 }
 

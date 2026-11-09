@@ -197,11 +197,19 @@ func (m ChatModel) renderFooter() string {
 // contextStat is how much of the prompt was read from cache, fading as the
 // provider lets its cache go, and how full the context is: "392k/396k cached
 // (38%)", with a shorter form for narrow footers. The share turns yellow near
-// the window, where compaction starts.
+// the window, where compaction starts. Both forms also show the total spend of
+// the session. That total belongs to the session, so a measurement from
+// another model, or no measurement, does not hide it.
 func (m ChatModel) contextStat() (full, short string) {
 	usage := m.Usage
+	// Show the total of the session, not the figure of the last call: the
+	// total answers what the work has cost.
+	charge := ""
+	if usage != nil && usage.Spent != nil {
+		charge = DefaultStyles.Faint.Render(" · " + daemon.FormatCharge(usage.Spent.Usd))
+	}
 	if usage == nil || usage.Model != "" && m.Model != "" && usage.Model != m.Model {
-		return DefaultStyles.Faint.Render("—/— cached"), DefaultStyles.Faint.Render("—/—")
+		return DefaultStyles.Faint.Render("—/— cached") + charge, DefaultStyles.Faint.Render("—/—") + charge
 	}
 	count := func(n *int) string {
 		if n == nil || *n < 0 {
@@ -219,7 +227,7 @@ func (m ChatModel) contextStat() (full, short string) {
 		}
 		share = " " + style.Render(fmt.Sprintf("(%d%%)", pct))
 	}
-	return ratio + DefaultStyles.Faint.Render(" cached") + share, ratio + share
+	return ratio + DefaultStyles.Faint.Render(" cached") + share + charge, ratio + share + charge
 }
 
 // cachedNow is what a request would read from cache at now: the measured

@@ -9725,6 +9725,18 @@ components:
           - type: 'null'
       required: [state, stage, build, stale, staleness_reasons, live_job_count, running_jobs, instance_id]
       additionalProperties: false
+    Cost:
+      type: object
+      description: The amount a provider reported for one call, and the statement that the amount belongs to.
+      properties:
+        usd:
+          type: number
+          minimum: 0
+        basis:
+          type: string
+          enum: [charged, counted, listed]
+      required: [usd, basis]
+      additionalProperties: false
     Usage:
       type: object
       properties:
@@ -9781,6 +9793,10 @@ components:
         cache_drift_tokens:
           anyOf:
           - $ref: '#/components/schemas/Counter'
+          - type: 'null'
+        spent:
+          anyOf:
+          - $ref: '#/components/schemas/Cost'
           - type: 'null'
         cache_fade:
           type: array

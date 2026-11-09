@@ -5,6 +5,7 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/runtime
 import albedo/openai_api as openai
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/io
 import gleam/json
@@ -90,7 +91,7 @@ fn run(
     False -> {
       let start = now()
       use turn <- result.try(
-        openai.stream(client, request, fn(_) { types.Continue })
+        openai.stream(client, request, fn(_) { types.Continue }, cost.none)
         |> result.map_error(fn(error) {
           string.inspect(error) |> string.replace(client.api_key, "[redacted]")
         }),

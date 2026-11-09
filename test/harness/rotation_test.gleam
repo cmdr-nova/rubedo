@@ -13,6 +13,7 @@ import albedo/harness/extensions/vertex/stream as vertex_stream
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -519,6 +520,15 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
   cleanup(root)
 }
 
+/// A compatible-endpoint stream for a pool whose stream reports no price here.
+fn plain_stream(
+  client: types.Client,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  openai_api.stream(client, request, on_event, cost.none)
+}
+
 pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ = write(home, "creds.json", codex_accounts)
@@ -526,13 +536,12 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
   list.each(["plain", "pinned"], fn(profile) {
-    let pool = codex.profile_pool(home, "limits", profile, openai_api.stream)
+    let pool = codex.profile_pool(home, "limits", profile, plain_stream)
     let assert Ok(first) = pool.current()
     pool.mark(first, body)
     |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   })
-  let rotating =
-    codex.profile_pool(home, "limits", "rotating", openai_api.stream)
+  let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
   second.api_key |> should.equal("codex-two")
   rotating.mark(second, body)

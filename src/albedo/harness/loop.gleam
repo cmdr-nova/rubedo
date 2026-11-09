@@ -330,7 +330,7 @@ fn converse(
   // Sending the same request again buys another full reasoning pass that
   // likely ends the same way, so the one retry says what went wrong.
   use called <- result.try(
-    case !state.allow_empty_reply && speechless(answered.1) {
+    case !state.allow_empty_reply && speechless(answered.turn) {
       False -> Ok(Answered(answered))
       True -> {
         let nudge = types.User(speechless_nudge)
@@ -348,7 +348,7 @@ fn converse(
       }
     },
   )
-  use #(row, turn, sent, attempt) <- go_on(state, id, inputs, step, called)
+  use Called(attempt, row, turn, sent) <- go_on(state, id, inputs, step, called)
   let cache = fading(state, sent)
   let cache_loss = case row {
     Some(id) ->
@@ -636,7 +636,7 @@ pub fn background(
   )
   |> result.try(whole)
   |> result.map(fn(attempt) {
-    let turn = attempt.1
+    let turn = attempt.turn
     compaction.Answer(
       turn.usage,
       compaction.reply_text(visible_text(turn), turn.finish),
@@ -1046,10 +1046,7 @@ fn call(
   reset_progress: fn(Int) -> Nil,
   salvage: fn(String) -> Result(List(types.Input), String),
   first: Int,
-) -> Result(
-  Attempt(#(Option(Int), types.Turn, extension.SentCall, Int)),
-  types.Error,
-) {
+) -> Result(Attempt(Called), types.Error) {
   let input_chain =
     requests.input_chain(
       option.unwrap(request.instructions, ""),
@@ -1145,7 +1142,7 @@ fn call(
         _, _ -> Nil
       }
       case outcome {
-        Ok(turn) -> Ok(#(row, turn, sent, attempt))
+        Ok(turn) -> Ok(Called(attempt, row, turn, sent))
         Error(error) -> Error(error)
       }
     },
@@ -1155,6 +1152,17 @@ fn call(
     salvage,
     first,
     0,
+  )
+}
+
+/// One provider call that ended: the attempt that made it, the request row
+/// that it left, the turn that it settled, and the call as it went out.
+type Called {
+  Called(
+    attempt: Int,
+    row: Option(Int),
+    turn: types.Turn,
+    sent: extension.SentCall,
   )
 }
 
@@ -1658,7 +1666,7 @@ fn summarize(
   }
   let summary_request =
     types.Request(..summary_request, max_output_tokens: Some(max_output_tokens))
-  use #(_, turn, _, _) <- result.try(
+  use called <- result.try(
     call(
       call_context(state),
       requests.Summarizer,
@@ -1682,7 +1690,7 @@ fn summarize(
       <> describe(state.upstream, model, error)
     }),
   )
-  compaction.reply_text(visible_text(turn), turn.finish)
+  compaction.reply_text(visible_text(called.turn), called.turn.finish)
 }
 
 /// The request a turn would send now, under its own prompt, tools, tool
