@@ -57,8 +57,39 @@
       then evaluated.config.systemd.user.services.albedo.Unit.X-Restart-Triggers or []
       else evaluated.config.launchd.agents.albedo-daemon.restartTriggers or []
     );
+  skillDirectory = pkgs.linkFarm "albedo-example-skill" [
+    {
+      name = "SKILL.md";
+      path = pkgs.writeText "example-skill" ''
+        ---
+        name: example
+        description: Example skill.
+        ---
+        Read resources/example.txt.
+      '';
+    }
+    {
+      name = "resources/example.txt";
+      path = pkgs.writeText "example-resource" "Skill resource.\n";
+    }
+  ];
   cases = {
     disabled = evaluate {};
+    disabledSkills = evaluate {programs.albedo.skills.example = skillDirectory;};
+    clientSkills = evaluate {
+      programs.albedo = {
+        enable = true;
+        package = samplePackage;
+        skills.example = skillDirectory;
+      };
+    };
+    serviceSkills = evaluate {
+      services.albedo = {
+        enable = true;
+        package = samplePackage;
+      };
+      programs.albedo.skills.example = skillDirectory;
+    };
     client = evaluate {programs.albedo.enable = true;};
     service = evaluate {
       services.albedo.enable = true;
@@ -217,6 +248,10 @@
     then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment
     else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
 in
+  assert !(cases.disabledSkills.config.home.file ? ".albedo/skills/example");
+  assert lib.all (evaluated:
+    evaluated.config.home.file.".albedo/skills/example".source == skillDirectory)
+  [cases.clientSkills cases.serviceSkills];
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
   assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";
   assert triggers cases.settings == triggers (settingsCase settings);
@@ -245,7 +280,7 @@ in
   assert cases.disabled.config.services.albedo.package == cases.disabled.config.programs.albedo.package;
   assert cases.both.config.services.albedo.package == cases.both.config.programs.albedo.package;
     builtins.deepSeq (map checkConfiguration (builtins.attrValues cases)) {
-      inherit cases homeDirectory specialHomeDirectory serviceName;
+      inherit cases homeDirectory specialHomeDirectory serviceName skillDirectory;
       inherit mcpOverride;
       mcpImport = mcpCase {};
       passed = true;

@@ -72,6 +72,12 @@ in
       substitute ${settingsPreflight} settings-preflight --replace-fail ${lib.escapeShellArg native.homeDirectory} "$TMPDIR/private"
       source ${./check-home.sh}
 
+      # Check Home Manager's installed link, including the skill's resources.
+      skill=${native.cases.clientSkills.config.home-files}/.albedo/skills/example
+      test -L "$skill"
+      cmp ${native.skillDirectory}/SKILL.md "$skill/SKILL.md"
+      cmp ${native.skillDirectory}/resources/example.txt "$skill/resources/example.txt"
+
       mkdir "$out"
       cp normalized "$out/${fixtureName}"
       cp ${source} "$out/generated-${fixtureName}"

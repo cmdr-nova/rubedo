@@ -31,6 +31,38 @@ does not change this module's `${home.homeDirectory}/.albedo` declaration.
 The module creates a missing daemon directory with mode 0700, preserves an
 existing directory, and keeps data when you disable the service.
 
+## Install skills
+
+`programs.albedo.skills` links named skill directories into `~/.albedo/skills`
+when either the client or service is enabled. Use the same directory sources
+for other agents to share skills:
+
+```nix
+{
+	programs.albedo.enable = true;
+	programs.albedo.skills = {
+		review = ./skills/review;
+		changelog = pkgs.writeTextDir "SKILL.md" ''
+			---
+			name: changelog
+			description: Write a changelog entry for a completed change.
+			---
+			Describe the user-visible change in one sentence.
+		'';
+	};
+}
+```
+
+Each directory must contain `SKILL.md`. Its frontmatter name must match the
+attribute name. Scripts and other resources remain available beside it.
+Skill contents enter the Nix store, so keep secrets elsewhere.
+
+Albedo also discovers `~/.agents/skills`; you do not need to declare those
+skills again. A skill in `.albedo/skills` wins over one with the same name in
+`.agents/skills` at the same scope. Project skills take precedence over both
+user directories. Run `/reload session` in an existing session after activation
+to pick up changes, or start a new session. No daemon restart is needed.
+
 ## Declare global settings
 
 Set `services.albedo.settings` to native JSON objects for your global settings:

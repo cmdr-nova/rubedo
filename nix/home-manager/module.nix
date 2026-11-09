@@ -110,6 +110,18 @@
 in {
   options.programs.albedo = {
     enable = lib.mkEnableOption "the albedo terminal client";
+    skills = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = {};
+      example = lib.literalExpression "{ review = ./skills/review; }";
+      description = ''
+        Skill directories to link under ~/.albedo/skills when the client or
+        service is enabled. Each directory must contain SKILL.md, whose frontmatter
+        name matches the attribute name. Resources and scripts stay with the skill.
+        Use pkgs.writeTextDir "SKILL.md" for inline content. Skill contents
+        enter the world-readable Nix store, so do not include secrets.
+      '';
+    };
     package = lib.mkOption {
       type = lib.types.package;
       default = albedoPackage;
@@ -167,6 +179,11 @@ in {
 
   config = lib.mkMerge [
     (lib.mkIf client.enable {home.packages = [client.package];})
+    (lib.mkIf (client.enable || service.enable) {
+      home.file = lib.mapAttrs' (name: source:
+        lib.nameValuePair ".albedo/skills/${name}" {inherit source;})
+      client.skills;
+    })
     (lib.mkIf service.enable {
       assertions = [
         {
