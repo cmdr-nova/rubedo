@@ -67,6 +67,9 @@ class McpTests(unittest.TestCase):
         def prepare(app):
             app.env.update(
                 ALBEDO_MCP_SECRET="configured-secret",
+                # The name the server is given is the daemon variable it reads, as
+                # grafana does with GRAFANA_URL: the removal list must not undo it.
+                FAKE_REFERRED="referred-secret",
                 ALBEDO_MCP_CLOSED=str(app.root / "closed"),
                 ALBEDO_MCP_AMBIENT="must-not-reach-the-server",
                 ALBEDO_MCP_CONTROL=str(app.root / "control"),
@@ -97,6 +100,7 @@ class McpTests(unittest.TestCase):
                     "args": args,
                     "env": {
                         "FAKE_SECRET": {"env": "ALBEDO_MCP_SECRET"},
+                        "FAKE_REFERRED": {"env": "FAKE_REFERRED"},
                         "FAKE_MCP_CLOSED": {"env": "ALBEDO_MCP_CLOSED"},
                         "FAKE_MCP_CONTROL": {"env": "ALBEDO_MCP_CONTROL"},
                         "FAKE_LITERAL": "configured-literal",
@@ -270,6 +274,7 @@ class McpTests(unittest.TestCase):
                 "echoed": "ping from albedo",
                 "secret": "stored-secret",
                 "literal": "configured-literal",
+                "referenced": "referred-secret",
                 "ambient": None,
             },
         )

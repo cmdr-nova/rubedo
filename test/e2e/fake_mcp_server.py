@@ -143,6 +143,7 @@ for line in sys.stdin:
                                 "echoed": arguments.get("message"),
                                 "secret": os.environ.get("FAKE_SECRET"),
                                 "literal": os.environ.get("FAKE_LITERAL"),
+                                "referenced": os.environ.get("FAKE_REFERRED"),
                                 **(
                                     {"cwd": os.getcwd()}
                                     if os.environ.get("FAKE_REPORT_CWD")
