@@ -4,7 +4,7 @@
   self,
   system,
 }: let
-  pkgs = import inputs.nixpkgs {inherit system;};
+  pkgs = inputs.nixpkgs.legacyPackages.${system};
   inherit (pkgs) lib;
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   homeDirectory = "/tmp/albedo-home-manager-check";
@@ -23,6 +23,9 @@
       inherit pkgs;
       modules = [
         self.homeModules.default
+        # Home Manager's nixpkgs module imports nixpkgs again for every
+        # evaluation; this check would hold dozens of identical instances.
+        {_module.args.pkgs = lib.mkForce pkgs;}
         {
           home = {
             username = "albedo-check";
@@ -43,14 +46,14 @@
     extensions.subagents.maxOpenChildren = 8;
     picker.thinking = true;
   };
-  settingsCase = declarations:
-    evaluate {
-      services.albedo = {
-        enable = true;
-        package = samplePackage;
-        settings = declarations;
-      };
+  settingsModule = declarations: {
+    services.albedo = {
+      enable = true;
+      package = samplePackage;
+      settings = declarations;
     };
+  };
+  settingsCase = declarations: evaluate (settingsModule declarations);
   triggers = evaluated:
     map toString (
       if isLinux
@@ -73,42 +76,6 @@
       path = pkgs.writeText "example-resource" "Skill resource.\n";
     }
   ];
-  cases = {
-    disabled = evaluate {};
-    disabledSkills = evaluate {programs.albedo.skills.example = skillDirectory;};
-    clientSkills = evaluate {
-      programs.albedo = {
-        enable = true;
-        package = samplePackage;
-        skills.example = skillDirectory;
-      };
-    };
-    serviceSkills = evaluate {
-      services.albedo = {
-        enable = true;
-        package = samplePackage;
-      };
-      programs.albedo.skills.example = skillDirectory;
-    };
-    client = evaluate {programs.albedo.enable = true;};
-    service = evaluate {
-      services.albedo.enable = true;
-      services.albedo.package = samplePackage;
-    };
-    settings = settingsCase settings;
-    emptySettings = settingsCase {
-      config = {};
-      picker = {};
-    };
-    filteredSettings = settingsCase (settings // {picker = {};});
-    disabledSettings = evaluate {services.albedo.settings = settings;};
-    both = evaluate {
-      home.homeDirectory = lib.mkForce specialHomeDirectory;
-      programs.albedo.enable = true;
-      programs.albedo.package = samplePackage;
-      services.albedo.enable = true;
-    };
-  };
   # programs.mcp.servers as a user would write them, covering each shape
   # Albedo imports differently.
   sharedMcpServers = {
@@ -133,54 +100,183 @@
       };
     };
   };
-  mcpCase = {
+  mcpModule = {
     servers ? sharedMcpServers,
     sharedEnabled ? true,
     # Pass integration = {}; to test the module's default.
     integration ? {enableMcpIntegration = true;},
     settings ? {},
-  }:
-    evaluate {
-      programs.mcp = {
-        enable = sharedEnabled;
-        inherit servers;
+  }: {
+    programs.mcp = {
+      enable = sharedEnabled;
+      inherit servers;
+    };
+    services.albedo =
+      integration
+      // {
+        enable = true;
+        package = samplePackage;
+        inherit settings;
       };
-      services.albedo =
-        integration
-        // {
+  };
+  mcpCase = arguments: evaluate (mcpModule arguments);
+  skillLinked = evaluated: [
+    (lib.assertMsg (evaluated.config.home.file.".albedo/skills/example".source == skillDirectory) "Skill directory is not linked")
+  ];
+  samePackage = evaluated: [
+    (lib.assertMsg (evaluated.config.services.albedo.package == evaluated.config.programs.albedo.package) "Service package does not default to the client package")
+  ];
+  # The service files and activation entries check.nix compares with the
+  # fixtures, as strings.
+  serviceFiles = configuration: let
+    # home-manager exposes its rendered agent directory in this builder command.
+    # Retain its context so comparing the plist builds the upstream renderer.
+    agentDirectory = let
+      command = configuration.home.extraBuilderCommands;
+      matched = builtins.match ''.*ln -s "([^"]+)" \$out/LaunchAgents.*'' command;
+    in
+      builtins.appendContext (builtins.head matched) (builtins.getContext command);
+  in {
+    source =
+      if isLinux
+      then "${configuration.xdg.configFile."systemd/user/${serviceName}.service".source}"
+      else "${agentDirectory}/${serviceName}.plist";
+    path = expectedPath configuration;
+    executable = lib.getExe' configuration.services.albedo.package "albedo";
+  };
+  activationEntries = configuration:
+    lib.mapAttrs (_: entry: entry.data) (builtins.intersectAttrs {
+        albedoHome = null;
+        checkAlbedoHome = null;
+        albedoSettings = null;
+        checkAlbedoSettings = null;
+      }
+      configuration.home.activation);
+  expectedPath = config:
+    lib.makeBinPath (
+      [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package
+    );
+  # Each scenario is evaluated once: its checks and the strings check.nix
+  # renders all read that one evaluation, and only those forced strings are
+  # kept. An evaluation left reachable from a binding stays in memory until the
+  # check ends, and CI evaluates every system's check in one process (OOM).
+  # `checked` scenarios also pass checkConfiguration.
+  scenarios = {
+    disabled = {
+      module = {};
+      checks = samePackage;
+    };
+    disabledSkills = {
+      module = {programs.albedo.skills.example = skillDirectory;};
+      checks = evaluated: [
+        (lib.assertMsg (!(evaluated.config.home.file ? ".albedo/skills/example")) "Skills linked with the client and service disabled")
+      ];
+    };
+    clientSkills = {
+      module = {
+        programs.albedo = {
           enable = true;
           package = samplePackage;
-          inherit settings;
+          skills.example = skillDirectory;
         };
-    };
-  mcpOverride = mcpCase {
-    settings.extensions = {
-      enabled.mcp = false;
-      mcp.servers.context7 = {
-        type = "stdio";
-        command = "replacement";
-        env.TOKEN.env = "REPLACEMENT_TOKEN";
       };
+      checks = skillLinked;
+      render = configuration: {homeFiles = "${configuration.home-files}";};
+    };
+    serviceSkills = {
+      module = {
+        services.albedo = {
+          enable = true;
+          package = samplePackage;
+        };
+        programs.albedo.skills.example = skillDirectory;
+      };
+      checks = skillLinked;
+    };
+    client.module = {programs.albedo.enable = true;};
+    service = {
+      module = {
+        services.albedo.enable = true;
+        services.albedo.package = samplePackage;
+      };
+      checks = evaluated: [
+        (lib.assertMsg (evaluated.config.programs.albedo.package == self.packages.${system}.albedo) "Client package does not default to this flake's")
+        (lib.assertMsg (!(evaluated.config.services.albedo.package.meta ? mainProgram)) "Sample package has a mainProgram")
+      ];
+      render = configuration: serviceFiles configuration // {activation = activationEntries configuration;};
+    };
+    settings = {
+      module = settingsModule settings;
+      checks = evaluated: [
+        (lib.assertMsg (triggers evaluated == triggers (settingsCase settings)) "Equal settings give different restart triggers")
+        (lib.assertMsg (triggers evaluated != triggers (settingsCase (settings // {picker.thinking = false;}))) "Changed settings give the same restart triggers")
+      ];
+      render = configuration: {activation = activationEntries configuration;};
+    };
+    emptySettings.module = settingsModule {
+      config = {};
+      picker = {};
+    };
+    filteredSettings.module = settingsModule (settings // {picker = {};});
+    disabledSettings.module = {services.albedo.settings = settings;};
+    both = {
+      module = {
+        home.homeDirectory = lib.mkForce specialHomeDirectory;
+        programs.albedo.enable = true;
+        programs.albedo.package = samplePackage;
+        services.albedo.enable = true;
+      };
+      checks = samePackage;
+      # Only Linux compares this unit with the fixture.
+      render = configuration: lib.optionalAttrs isLinux (serviceFiles configuration);
+    };
+    mcpImport = {
+      module = mcpModule {};
+      checked = false;
+      checks = evaluated: [
+        (lib.assertMsg (triggers evaluated != triggers (mcpCase {servers = sharedMcpServers // {everything.command = "uvx";};})) "Changing an imported MCP server does not restart the daemon")
+      ];
+      render = configuration: {activation = activationEntries configuration;};
+    };
+    mcpOverride = {
+      module = mcpModule {
+        settings.extensions = {
+          enabled.mcp = false;
+          mcp.servers.context7 = {
+            type = "stdio";
+            command = "replacement";
+            env.TOKEN.env = "REPLACEMENT_TOKEN";
+          };
+        };
+      };
+      checked = false;
+      render = configuration: {activation = activationEntries configuration;};
     };
   };
+  runScenario = {
+    module,
+    checked ? true,
+    checks ? _: [],
+    render ? _: {},
+  }: let
+    evaluated = evaluate module;
+    rendered = render evaluated.config;
+  in
+    assert lib.all lib.id (checks evaluated);
+      builtins.deepSeq (lib.optional checked (checkConfiguration evaluated)) (builtins.deepSeq rendered rendered);
   pickerOnly = {picker.thinking = true;};
   # Without an effective import the settings documents stay as declared.
-  importHasNoEffect = arguments: triggers (mcpCase (arguments // {settings = pickerOnly;})) == triggers (settingsCase pickerOnly);
+  pickerOnlyTriggers = triggers (settingsCase pickerOnly);
+  importHasNoEffect = arguments: triggers (mcpCase (arguments // {settings = pickerOnly;})) == pickerOnlyTriggers;
   rejectsMcpServers = servers: !(builtins.tryEval (builtins.deepSeq (mcpCase {inherit servers;}).activationPackage.drvPath true)).success;
-  pathOverride = evaluate (lib.mkMerge [
-    {services.albedo.enable = true;}
-    (lib.mkIf isLinux {systemd.user.sessionVariables.PATH = customPath;})
-    (lib.mkIf (!isLinux) {
-      launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH = lib.mkForce customPath;
-    })
-  ]);
-  withNix =
-    (evaluate {
-      services.albedo.enable = true;
-      nix.package = pkgs.nix;
-    }).config;
-  expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix];
-  configuredNixAvailable =
+  configuredNixAvailable = let
+    withNix =
+      (evaluate {
+        services.albedo.enable = true;
+        nix.package = pkgs.nix;
+      }).config;
+    expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix];
+  in
     if isLinux
     then lib.elem "\"PATH=${expectedNixPath}\"" withNix.systemd.user.services.${serviceName}.Service.Environment
     else withNix.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == expectedNixPath;
@@ -243,22 +339,23 @@
   rejectsSettings = declarations:
     !(builtins.tryEval (builtins.deepSeq (settingsCase declarations).activationPackage.drvPath true)).success;
   invalidHomes = ["/tmp/invalid\nhome"] ++ lib.optional (!isLinux) "/tmp/invalid{home}";
-  pathOverrideWorks =
+  pathOverrideWorks = let
+    pathOverride = evaluate (lib.mkMerge [
+      {services.albedo.enable = true;}
+      (lib.mkIf isLinux {systemd.user.sessionVariables.PATH = customPath;})
+      (lib.mkIf (!isLinux) {
+        launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH = lib.mkForce customPath;
+      })
+    ]);
+  in
     if isLinux
     then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment
     else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
 in
-  assert !(cases.disabledSkills.config.home.file ? ".albedo/skills/example");
-  assert lib.all (evaluated:
-    evaluated.config.home.file.".albedo/skills/example".source == skillDirectory)
-  [cases.clientSkills cases.serviceSkills];
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
   assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";
-  assert triggers cases.settings == triggers (settingsCase settings);
-  assert triggers cases.settings != triggers (settingsCase (settings // {picker.thinking = false;}));
   assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
   assert lib.assertMsg (lib.all importHasNoEffect [{integration = {};} {sharedEnabled = false;} {servers = {};}]) "An inactive MCP import changed settings";
-  assert lib.assertMsg (triggers (mcpCase {}) != triggers (mcpCase {servers = sharedMcpServers // {everything.command = "uvx";};})) "Changing an imported MCP server does not restart the daemon";
   assert lib.assertMsg (lib.all rejectsMcpServers [
     {"bad name".command = "server";}
     {
@@ -274,14 +371,10 @@ in
       };
     }
   ]) "Unsupported MCP import accepted";
-  assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH";
-  assert cases.service.config.programs.albedo.package == self.packages.${system}.albedo;
-  assert !(cases.service.config.services.albedo.package.meta ? mainProgram);
-  assert cases.disabled.config.services.albedo.package == cases.disabled.config.programs.albedo.package;
-  assert cases.both.config.services.albedo.package == cases.both.config.programs.albedo.package;
-    builtins.deepSeq (map checkConfiguration (builtins.attrValues cases)) {
-      inherit cases homeDirectory specialHomeDirectory serviceName skillDirectory;
-      inherit mcpOverride;
-      mcpImport = mcpCase {};
+  assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH"; let
+    rendered = lib.mapAttrs (_: runScenario) scenarios;
+  in
+    builtins.deepSeq rendered {
+      inherit rendered homeDirectory specialHomeDirectory serviceName skillDirectory;
       passed = true;
     }
