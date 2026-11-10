@@ -14,7 +14,7 @@ import albedo/openai_api/bridge
 import albedo/openai_api/cost
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
+import albedo/openai_api/types.{type Error, type Request, Responses}
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/json
@@ -23,6 +23,82 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree
+
+pub type Client {
+  Client(connection: types.Client, session_id: String)
+}
+
+pub fn client(base_url: String, token: String, session: String) -> Client {
+  let connection = openai_api.client(types.ChatCompletions, base_url, token)
+  Client(types.Client(..connection, timeout_ms: 120_000), session)
+}
+
+pub const api_version = "2026-08-01"
+
+/// Identity accepted by Copilot, shared with its token/model API requests.
+pub const identity =
+  Identity(
+    integration_id: "vscode-chat",
+    editor_version: "vscode/1.104.1",
+    editor_plugin_version: "copilot-chat/0.30.0",
+    user_agent: "GitHubCopilotChat/0.30.0",
+  )
+
+pub type Identity {
+  Identity(
+    integration_id: String,
+    editor_version: String,
+    editor_plugin_version: String,
+    user_agent: String,
+  )
+}
+
+pub fn headers(client: Client, request: Request) -> List(#(String, String)) {
+  let vision = case
+    list.any(request.input, fn(input) {
+      case input {
+        types.UserImage(_, images) | types.ToolOutput(images: images, ..) ->
+          images != []
+        _ -> False
+      }
+    })
+  {
+    True -> [#("copilot-vision-request", "true")]
+    False -> []
+  }
+  let initiator = case list.last(request.input) {
+    Ok(types.User(_)) | Ok(types.UserImage(_, _)) -> "user"
+    _ -> "agent"
+  }
+  let identity_headers =
+    openai_api.headers(client.connection, [
+      #("user-agent", identity.user_agent),
+      #("editor-version", identity.editor_version),
+      #("editor-plugin-version", identity.editor_plugin_version),
+      #("copilot-integration-id", identity.integration_id),
+      #("x-github-api-version", api_version),
+    ])
+  [
+    #("x-initiator", initiator),
+    #("x-interaction-id", client.session_id),
+    #("x-interaction-type", "conversation-agent"),
+    #("openai-intent", "conversation-edits"),
+    ..list.append(vision, identity_headers)
+  ]
+}
+
+fn validate(client: Client, model: String) -> Result(Nil, Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  case
+    string.trim(client.session_id) == ""
+    || openai_api.unsafe_header(client.session_id)
+    || openai_api.unsafe_header(model)
+  {
+    True ->
+      Error(types.InvalidRequest("invalid GitHub Copilot session identity"))
+    False -> Ok(Nil)
+  }
+}
 
 pub type Route {
   ChatRoute
@@ -78,15 +154,20 @@ pub fn stream(
   request: Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
+  use _ <- result.try(validate(client, request.model))
   case route(request.model) {
-    ChatRoute ->
-      openai_api.stream_encoded(
-        client,
+    ChatRoute -> {
+      use prepared <- result.try(openai_api.encode_request(
+        client.connection,
         request,
         encode_openai,
-        reducer.reducer_with(client.protocol, cost),
+      ))
+      openai_api.exchange(
+        openai_api.Exchange(..prepared, headers: headers(client, request)),
+        reducer.reducer_with(client.connection.protocol, cost),
         on_event,
       )
+    }
     ResponsesRoute -> {
       use exchange <- result.try(encode_responses(client, request))
       openai_api.exchange(exchange, bridge.responses_reducer(cost), on_event)
@@ -131,11 +212,11 @@ pub fn encode_responses(
   use body <- result.map(encode_openai(Responses, rewritten))
   openai_api.Exchange(
     base(client) <> "/responses",
-    openai_api.request_headers(client, request),
+    headers(client, request),
     body,
-    client.timeout_ms,
+    client.connection.timeout_ms,
     None,
-    client.max_event_bytes,
+    client.connection.max_event_bytes,
     True,
   )
 }
@@ -168,21 +249,21 @@ pub fn encode_messages(
       True -> "interleaved-thinking-2025-05-14,extended-cache-ttl-2025-04-11"
       False -> "interleaved-thinking-2025-05-14"
     }),
-    ..openai_api.request_headers(client, request)
+    ..headers(client, request)
   ]
   openai_api.Exchange(
     base(client) <> "/v1/messages",
     headers,
     body,
-    client.timeout_ms,
+    client.connection.timeout_ms,
     None,
-    client.max_event_bytes,
+    client.connection.max_event_bytes,
     True,
   )
 }
 
 fn base(client: Client) -> String {
-  string.remove_suffix(string.trim(client.base_url), "/")
+  string.remove_suffix(string.trim(client.connection.base_url), "/")
 }
 
 /// Copilot's strict validation rejects schemas with optional tool parameters.

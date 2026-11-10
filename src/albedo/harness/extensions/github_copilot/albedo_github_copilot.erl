@@ -28,8 +28,8 @@
 -define(SCOPE, <<"read:user">>).
 -define(API_VERSION, <<"2026-08-01">>).
 -define(USER_API_VERSION, <<"2025-04-01">>).
-%% The client identity Copilot accepts, kept in step with `copilot_identity` in
-%% albedo/openai_api.gleam: GitHub refuses a `copilot-integration-id` it does not
+%% The client identity Copilot accepts, kept in step with `identity` in
+%% albedo/harness/extensions/github_copilot/wire.gleam: GitHub refuses a `copilot-integration-id` it does not
 %% know, and an integration cannot be registered. Borrowed with the OAuth app.
 -define(EDITOR_VERSION, <<"vscode/1.104.1">>).
 -define(EDITOR_PLUGIN, <<"copilot-chat/0.30.0">>).

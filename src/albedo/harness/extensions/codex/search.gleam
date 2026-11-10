@@ -2,6 +2,7 @@
 //// with its hosted `web_search` tool, and the pages it cites and searched
 //// become the sources.
 
+import albedo/harness/extensions/codex/wire
 import albedo/harness/web_search
 import albedo/openai_api
 import albedo/openai_api/stream
@@ -25,20 +26,24 @@ type Item {
 /// searching is refused: it would be the model's memory passed off as a
 /// search result.
 pub fn run(
-  client: types.Client,
+  client: wire.Client,
   model: String,
   query: web_search.Query,
 ) -> Result(web_search.Answer, String) {
+  use _ <- result.try(
+    wire.validate(client, model) |> result.map_error(web_search.failure),
+  )
   let exchange =
     openai_api.Exchange(
-      url: string.remove_suffix(client.base_url, "/") <> "/codex/responses",
-      headers: openai_api.headers(client, model),
+      url: string.remove_suffix(client.connection.base_url, "/")
+        <> "/codex/responses",
+      headers: wire.headers(client, model, None),
       body: json.to_string_tree(body(model, query.text)),
       // A search can go quiet for a while between its last result and the
       // first words of the answer.
       timeout_ms: 120_000,
       first_event_timeout_ms: None,
-      max_event_bytes: client.max_event_bytes,
+      max_event_bytes: client.connection.max_event_bytes,
       require_event_stream: False,
     )
   use turn <- result.try(

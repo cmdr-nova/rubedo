@@ -8,26 +8,45 @@ import albedo/openai_api/request as shared
 import albedo/openai_api/sse
 import albedo/openai_api/stream
 import albedo/openai_api/types.{
-  type Client, type Control, type Error, type Event, type Input, type Request,
-  type Turn, Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput,
-  User, UserImage,
+  type Control, type Error, type Event, type Input, type Request, type Turn,
+  Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput, User,
+  UserImage,
 }
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 import gleam/string_tree.{type StringTree}
+
+pub type Client {
+  Client(connection: types.Client, session_id: String)
+}
+
+pub fn client(base_url: String, key: String, session: String) -> Client {
+  Client(openai_api.client(ChatCompletions, base_url, key), session)
+}
 
 pub fn stream(
   client: Client,
   request: Request,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(
+    case
+      string.trim(client.session_id) == ""
+      || openai_api.unsafe_header(client.session_id)
+    {
+      True -> Error(types.InvalidRequest("invalid Mistral session identity"))
+      False -> Ok(Nil)
+    },
+  )
   use request <- result.try(prepare(request))
   openai_api.stream_encoded(
-    client,
+    client.connection,
     request,
-    fn(protocol, request) { encode(session_id(client), protocol, request) },
+    fn(protocol, request) { encode(client.session_id, protocol, request) },
     reducer(),
     on_event,
   )
@@ -163,11 +182,4 @@ pub fn encode(
     }
   }
   json.to_string_tree(json.object(fields))
-}
-
-fn session_id(client: Client) -> String {
-  case client.policy {
-    types.Mistral(session) -> session
-    _ -> ""
-  }
 }

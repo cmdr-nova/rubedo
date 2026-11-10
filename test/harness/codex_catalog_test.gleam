@@ -5,6 +5,7 @@ import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
+import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bit_array
@@ -414,21 +415,22 @@ pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_tes
     catalog.blue_model_at(home, bearer, account, model, 10_000, get)
   }
   let first =
-    types.Client(
-      types.Responses,
-      "",
-      "bearer-one",
-      1000,
-      1_000_000,
-      types.Codex("account-one", "s"),
+    codex_wire.Client(
+      types.Client(types.Responses, "", "bearer-one", 1000, 1_000_000),
+      "account-one",
+      "s",
     )
   let rotated =
-    types.Client(
+    codex_wire.Client(
       ..first,
-      api_key: "bearer-two",
-      policy: types.Codex("account-two", "s"),
+      connection: types.Client(..first.connection, api_key: "bearer-two"),
+      account_id: "account-two",
     )
-  let replaced = types.Client(..first, api_key: "replaced-bearer")
+  let replaced =
+    codex_wire.Client(
+      ..first,
+      connection: types.Client(..first.connection, api_key: "replaced-bearer"),
+    )
   script([response(200, "{\"version\":\"1.2.3\"}"), response(200, blue)])
   let assert Ok(allowed) =
     codex.request_for_cyber_with(

@@ -6,6 +6,7 @@ import albedo/harness/accounts
 import albedo/harness/extension as harness_extension
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/codex/extension as codex
+import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
@@ -13,7 +14,6 @@ import albedo/harness/extensions/vertex/stream as vertex_stream
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
-import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -461,11 +461,11 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
   let tried = process.new_subject()
   let pool =
     codex.profile_pool(home, "plain-session", "plain", fn(client, _, _) {
-      process.send(tried, client.api_key)
+      process.send(tried, client.connection.api_key)
       Error(types.HttpError(401, "revoked"))
     })
   let assert Ok(first) = pool.current()
-  first.api_key |> should.equal("codex-one")
+  first.connection.api_key |> should.equal("codex-one")
   rotation.stream(
     pool,
     first,
@@ -480,7 +480,7 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
     codex.profile_failure(home, "plain", first, types.HttpError(401, "revoked"))
   string.ends_with(message, "run /login") |> should.be_true
   let assert Ok(again) = pool.current()
-  again.api_key |> should.equal("codex-one")
+  again.connection.api_key |> should.equal("codex-one")
   cleanup(root)
 }
 
@@ -491,8 +491,8 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
   let tried = process.new_subject()
   let pool =
     codex.profile_pool(home, "rotate-session", "rotating", fn(client, _, _) {
-      process.send(tried, client.api_key)
-      case client.api_key {
+      process.send(tried, client.connection.api_key)
+      case client.connection.api_key {
         "codex-one" -> Error(types.HttpError(401, "revoked"))
         _ -> Error(types.HttpError(500, "sibling answered"))
       }
@@ -522,11 +522,11 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
 
 /// A compatible-endpoint stream for a pool whose stream reports no price here.
 fn plain_stream(
-  client: types.Client,
+  client: codex_wire.Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  openai_api.stream(client, request, on_event, cost.none)
+  codex_wire.stream(client, request, on_event)
 }
 
 pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
@@ -543,7 +543,7 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
-  second.api_key |> should.equal("codex-two")
+  second.connection.api_key |> should.equal("codex-two")
   rotating.mark(second, body)
   |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   cleanup(root)
@@ -619,16 +619,20 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
     "{\"error\":{\"type\":\"UsageLimit\",\"message\":\"Rolling 5h usage limit reached\"}}"
   let pool = opencode_go.pool(home, "rotating", "go-session")
   let assert Ok(first) = pool.current()
-  first.api_key |> should.equal(first_key)
-  first.base_url |> should.equal("http://127.0.0.1:1/a")
-  first.policy |> should.equal(types.OpenCodeGo("go-session", ""))
-  openai_api.headers(first, "glm-5.3-flash")
+  first.connection.api_key |> should.equal(first_key)
+  first.connection.base_url |> should.equal("http://127.0.0.1:1/a")
+  opencode_go_wire.headers(first)
   |> list.contains(#("x-opencode-session", "go-session"))
   |> should.be_true
   rotation.stream(
     rotation.Pool(
       ..pool,
-      stream: limited_stream([first_key], body, tried, api_key),
+      stream: limited_stream(
+        [first_key],
+        body,
+        tried,
+        fn(client: opencode_go_wire.Client) { client.connection.api_key },
+      ),
     ),
     first,
     openai_api.request("glm-5.3-flash", [types.User("hi")]),
@@ -639,8 +643,8 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   |> should.equal(Error(types.HttpError(500, "sibling answered")))
   drain(tried, []) |> should.equal([first_key, second_key])
   let assert Ok(next) = pool.current()
-  next.api_key |> should.equal(second_key)
-  next.base_url |> should.equal("http://127.0.0.1:1/b")
+  next.connection.api_key |> should.equal(second_key)
+  next.connection.base_url |> should.equal("http://127.0.0.1:1/b")
   let pinned =
     "{\"providers\":{\"rotating\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"}}}"
   let _ = write(home, "config.json", pinned)
@@ -676,11 +680,16 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
     let tried = process.new_subject()
     let pool = opencode_go.pool(home, profile, profile)
     let assert Ok(first) = pool.current()
-    first.api_key |> should.equal(first_key)
+    first.connection.api_key |> should.equal(first_key)
     rotation.stream(
       rotation.Pool(
         ..pool,
-        stream: limited_stream([first_key], body, tried, api_key),
+        stream: limited_stream(
+          [first_key],
+          body,
+          tried,
+          fn(client: opencode_go_wire.Client) { client.connection.api_key },
+        ),
       ),
       first,
       request(),
@@ -691,7 +700,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
     |> should.equal(Error(types.HttpError(429, body)))
     drain(tried, []) |> should.equal([first_key])
     let assert Ok(again) = pool.current()
-    again.api_key |> should.equal(first_key)
+    again.connection.api_key |> should.equal(first_key)
   })
   cleanup(root)
 }
@@ -724,9 +733,8 @@ pub fn opencode_go_oauth_account_sends_org_header_test() -> Nil {
     )
   let pool = opencode_go.pool(home, "go", "go-oauth-session")
   let assert Ok(client) = pool.current()
-  client.api_key |> should.equal(token)
-  client.policy |> should.equal(types.OpenCodeGo("go-oauth-session", "org_42"))
-  let sent_headers = openai_api.headers(client, "glm-5.3-flash")
+  client.connection.api_key |> should.equal(token)
+  let sent_headers = opencode_go_wire.headers(client)
   sent_headers
   |> list.contains(#("x-opencode-session", "go-oauth-session"))
   |> should.be_true
@@ -757,7 +765,7 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
   |> should.equal(opencode_go_wire.GeminiRoute)
 
   let client =
-    openai_api.opencode_go_client(
+    opencode_go_wire.client(
       "https://opencode.ai/zen/go/v1",
       "test-token",
       "sess-1",
@@ -772,7 +780,12 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
       Some(256),
       types.Options(..types.defaults, effort: Some("low")),
     )
-  let assert Ok(gem_ex) = opencode_go_wire.encode_gemini(client, req)
+  let assert Ok(gem_ex) =
+    opencode_go_wire.encode_gemini(
+      client.connection,
+      opencode_go_wire.headers(client),
+      req,
+    )
   gem_ex.url
   |> should.equal(
     "https://opencode.ai/inference/go/v1/models/gemini-4-argon-contributor:streamGenerateContent?alt=sse",
@@ -800,12 +813,22 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
       Some(128),
       types.defaults,
     )
-  let assert Ok(resp_ex) = opencode_go_wire.encode_responses(client, follow_up)
+  let assert Ok(resp_ex) =
+    opencode_go_wire.encode_responses(
+      client.connection,
+      opencode_go_wire.headers(client),
+      follow_up,
+    )
   resp_ex.url
   |> should.equal("https://opencode.ai/inference/go/v1/responses")
 
   let msg_req = types.Request(..follow_up, model: "claude-haiku-5-5")
-  let assert Ok(msg_ex) = opencode_go_wire.encode_messages(client, msg_req)
+  let assert Ok(msg_ex) =
+    opencode_go_wire.encode_messages(
+      client.connection,
+      opencode_go_wire.headers(client),
+      msg_req,
+    )
   msg_ex.url
   |> should.equal("https://opencode.ai/inference/go/v1/messages")
 }

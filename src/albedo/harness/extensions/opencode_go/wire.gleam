@@ -11,7 +11,7 @@ import albedo/openai_api/bridge
 import albedo/openai_api/cost
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
+import albedo/openai_api/types.{type Error, type Request, Responses}
 import gleam/dynamic.{type Dynamic}
 import gleam/json
 import gleam/list
@@ -19,6 +19,44 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
+
+pub type Client {
+  Client(connection: types.Client, session_id: String, org_id: String)
+}
+
+pub fn client(
+  base_url: String,
+  key: String,
+  session: String,
+  org: String,
+) -> Client {
+  Client(openai_api.client(types.ChatCompletions, base_url, key), session, org)
+}
+
+pub fn validate(client: Client) -> Result(Nil, Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  case
+    string.trim(client.session_id) == ""
+    || openai_api.unsafe_header(client.session_id)
+    || openai_api.unsafe_header(client.org_id)
+  {
+    True -> Error(types.InvalidRequest("invalid OpenCode Go session identity"))
+    False -> Ok(Nil)
+  }
+}
+
+pub fn headers(client: Client) -> List(#(String, String)) {
+  let extra = [
+    #("user-agent", "albedo/1.0"),
+    #("x-opencode-client", "albedo"),
+    #("x-opencode-session", client.session_id),
+  ]
+  let extra = case client.org_id {
+    "" -> extra
+    org -> [#("x-opencode-org-id", org), ..extra]
+  }
+  openai_api.headers(client.connection, extra)
+}
 
 pub type Route {
   ChatRoute
@@ -58,7 +96,8 @@ pub fn base_url(url: String) -> String {
 /// Encodes a ChatCompletions-projected request into an OpenAI `/responses`
 /// exchange for OpenCode Go models backed by Responses (GPT, Grok, Muse Spark).
 pub fn encode_responses(
-  client: Client,
+  client: types.Client,
+  headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
   use inputs <- result.try(bridge.responses_inputs(request.input))
@@ -66,7 +105,7 @@ pub fn encode_responses(
   use body <- result.map(encode_openai(Responses, rewritten))
   openai_api.Exchange(
     base_url(client.base_url) <> "/responses",
-    openai_api.request_headers(client, request),
+    headers,
     body,
     client.timeout_ms,
     None,
@@ -89,7 +128,8 @@ pub fn cache_marks(request: Request) -> List(types.CacheMark) {
 /// exchange via `bedrock_wire.encode_body`, marking the prefixes the gateway
 /// can serve from its cache.
 pub fn encode_messages(
-  client: Client,
+  client: types.Client,
+  headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
   use body <- result.map(bedrock_wire.encode_body_cached(
@@ -99,7 +139,7 @@ pub fn encode_messages(
   let headers = [
     #("anthropic-version", "2023-06-01"),
     #("x-api-key", client.api_key),
-    ..openai_api.headers(client, request.model)
+    ..headers
   ]
   openai_api.Exchange(
     base_url(client.base_url) <> "/messages",
@@ -115,7 +155,8 @@ pub fn encode_messages(
 /// Encodes a ChatCompletions-projected request into a Gemini
 /// `:streamGenerateContent?alt=sse` exchange via `vertex_wire.encode_body`.
 pub fn encode_gemini(
-  client: Client,
+  client: types.Client,
+  headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
   use body <- result.map(vertex_wire.encode_body(request))
@@ -126,7 +167,7 @@ pub fn encode_gemini(
     <> ":streamGenerateContent?alt=sse"
   openai_api.Exchange(
     url,
-    openai_api.headers(client, request.model),
+    headers,
     body,
     120_000,
     None,
@@ -175,11 +216,15 @@ pub fn stream_chat(
   request: Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, Error) {
-  openai_api.stream_encoded(
-    client,
+  use _ <- result.try(validate(client))
+  use prepared <- result.try(openai_api.encode_request(
+    client.connection,
     request,
     encode_openai,
-    reducer.reducer_with(client.protocol, cost),
+  ))
+  openai_api.exchange(
+    openai_api.Exchange(..prepared, headers: headers(client)),
+    reducer.reducer_with(client.connection.protocol, cost),
     on_event,
   )
 }

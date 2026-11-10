@@ -12,7 +12,6 @@ import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/oauth
 import albedo/harness/rotation
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -67,13 +66,18 @@ fn resolve(
   let pool = pool(context.home, context.profile, context.session)
   use client <- result.map(pool.current())
   let upstream =
-    rotation.client_upstream(
+    rotation.upstream(
+      client.connection.base_url,
+      client.connection.protocol,
       pool,
       client,
       fn(client, error) {
         explain_key(context.home, context.profile, client, error)
       },
-      fn(client) { native_label(context.home, context.profile, client.api_key) },
+      fn(client) {
+        native_label(context.home, context.profile, client.connection.api_key)
+      },
+      types.any_images,
     )
   // Claude models are served on the Messages route, which caches only the
   // prefixes a request marks; Copilot's other routes cache on their own.
@@ -85,22 +89,22 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   rotation.Pool(
     current: fn() {
       use #(base_url, token) <- result.try(native_access(home, profile, session))
       case string.trim(base_url) {
         "" -> Error("GitHub Copilot has no API endpoint for this account")
-        _ -> Ok(openai_api.copilot_client(base_url, token, session))
+        _ -> Ok(wire.client(base_url, token, session))
       }
     },
     mark: fn(client, body) {
-      native_limited(home, profile, client.api_key, body)
+      native_limited(home, profile, client.connection.api_key, body)
       |> rotation.mark_limit
     },
-    same: rotation.same_client,
+    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
     stream: wire.stream,
-    reject: fn(client) { native_expire(home, client.api_key) },
+    reject: fn(client) { native_expire(home, client.connection.api_key) },
   )
 }
 
@@ -109,12 +113,12 @@ pub fn pool(
 pub fn explain_key(
   home: String,
   profile: String,
-  client: types.Client,
+  client: wire.Client,
   error: types.Error,
 ) -> Option(String) {
   case error {
     types.HttpError(429, body) ->
-      case native_limited(home, profile, client.api_key, body) {
+      case native_limited(home, profile, client.connection.api_key, body) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "GitHub Copilot limit reached until " <> limit.until,

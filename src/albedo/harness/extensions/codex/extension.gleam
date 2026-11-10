@@ -9,7 +9,6 @@ import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/harness/web_search
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -205,7 +204,9 @@ fn resolve(
   // pool: a pool reconnect is not a reason to reach the network again.
   catalog.refresh_later(context.home, access.token, access.account_id)
   let upstream =
-    rotation.client_upstream(
+    rotation.upstream(
+      base_url,
+      types.Responses,
       profile_pool_with_fast(
         context.home,
         context.session,
@@ -220,18 +221,16 @@ fn resolve(
         profile_failure(context.home, context.profile, client, error)
       },
       account_label,
+      types.any_images,
     )
   // The ChatGPT backend answers `Unsupported parameter: max_output_tokens`
   // and applies its own ceiling.
   extension.Upstream(..upstream, output: extension.ProviderCeiling)
 }
 
-/// The ChatGPT account a client speaks for, or a hash of its key.
-fn account_label(client: types.Client) -> String {
-  case client.policy {
-    types.Codex(account_id, _) -> account_id
-    _ -> rotation.key_label(client.api_key)
-  }
+/// The ChatGPT account this connection speaks for.
+fn account_label(client: wire.Client) -> String {
+  client.account_id
 }
 
 /// The session's current account as a client.
@@ -239,12 +238,12 @@ fn connect(
   home: String,
   session: String,
   profile: String,
-) -> Result(types.Client, String) {
+) -> Result(wire.Client, String) {
   account(home, session, profile) |> result.map(client_for(_, session))
 }
 
-fn client_for(access: Access, session: String) -> types.Client {
-  openai_api.codex_client(base_url, access.token, access.account_id, session)
+fn client_for(access: Access, session: String) -> wire.Client {
+  wire.client(base_url, access.token, access.account_id, session)
 }
 
 fn account(
@@ -261,9 +260,9 @@ pub fn pool(
   home: String,
   session: String,
   fast: Bool,
-  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+  stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   profile_pool_with_fast(home, session, "", fast, None, stream)
 }
 
@@ -272,9 +271,9 @@ pub fn profile_pool(
   home: String,
   session: String,
   profile: String,
-  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+  stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   profile_pool_with_fast(home, session, profile, False, None, stream)
 }
 
@@ -284,15 +283,15 @@ fn profile_pool_with_fast(
   profile: String,
   fast: Bool,
   cyber_access: Option(String),
-  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+  stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
     mark: fn(client, body) {
       limited(home, profile, client, body) |> rotation.mark_limit
     },
-    same: rotation.same_client,
+    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
     stream: fn(client, request, on_event) {
       request_for_mode(home, client, request, fast)
       |> result.try(fn(request) {
@@ -303,7 +302,7 @@ fn profile_pool_with_fast(
     reject: fn(client) {
       case native_explicit_accounts(home, profile) {
         True -> {
-          let _ = native_revoke(home, client.api_key)
+          let _ = native_revoke(home, client.connection.api_key)
           Nil
         }
         False -> Nil
@@ -314,13 +313,20 @@ fn profile_pool_with_fast(
 
 fn request_for_mode(
   home: String,
-  client: types.Client,
+  client: wire.Client,
   request: types.Request,
   fast: Bool,
 ) -> Result(types.Request, types.Error) {
-  case fast, client.policy {
-    True, types.Codex(account_id, _) ->
-      case catalog.fast_mode(home, client.api_key, account_id, request.model) {
+  case fast {
+    True ->
+      case
+        catalog.fast_mode(
+          home,
+          client.connection.api_key,
+          client.account_id,
+          request.model,
+        )
+      {
         extension.FastAvailable(mode, _) ->
           Ok(
             types.Request(
@@ -336,8 +342,7 @@ fn request_for_mode(
             "cannot use fast mode with selected ChatGPT account: " <> reason,
           ))
       }
-    True, _ -> Error(types.InvalidRequest("fast mode requires a Codex account"))
-    False, _ ->
+    False ->
       Ok(
         types.Request(
           ..request,
@@ -349,7 +354,7 @@ fn request_for_mode(
 
 fn request_for_cyber(
   home: String,
-  client: types.Client,
+  client: wire.Client,
   request: types.Request,
   intent: Option(String),
 ) -> Result(types.Request, types.Error) {
@@ -359,21 +364,28 @@ fn request_for_cyber(
 /// Per-attempt Blue gate; the verifier is injectable for offline rotation tests.
 pub fn request_for_cyber_with(
   home: String,
-  client: types.Client,
+  client: wire.Client,
   request: types.Request,
   intent: Option(String),
   verify: fn(String, String, String, String) -> Result(Bool, String),
 ) -> Result(types.Request, types.Error) {
-  case intent, client.policy {
-    None, _ ->
+  case intent {
+    None ->
       Ok(
         types.Request(
           ..request,
           options: types.Options(..request.options, cyber_access: None),
         ),
       )
-    Some("daybreak_blue"), types.Codex(account_id, _) ->
-      case verify(home, client.api_key, account_id, request.model) {
+    Some("daybreak_blue") ->
+      case
+        verify(
+          home,
+          client.connection.api_key,
+          client.account_id,
+          request.model,
+        )
+      {
         Ok(eligible) ->
           case eligible {
             True ->
@@ -397,8 +409,7 @@ pub fn request_for_cyber_with(
             <> reason,
           ))
       }
-    _, _ ->
-      Error(types.InvalidRequest("Daybreak Blue requires a Codex account"))
+    _ -> Error(types.InvalidRequest("Daybreak Blue requires a Codex account"))
   }
 }
 
@@ -406,10 +417,10 @@ pub fn request_for_cyber_with(
 fn limited(
   home: String,
   profile: String,
-  client: types.Client,
+  client: wire.Client,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  native_limited(home, profile, client.api_key, body)
+  native_limited(home, profile, client.connection.api_key, body)
   |> result.replace_error(Nil)
 }
 
@@ -423,7 +434,7 @@ fn limited(
 /// explains one, the rotation has already tried every sibling with room.
 pub fn account_failure(
   home: String,
-  client: types.Client,
+  client: wire.Client,
   error: types.Error,
 ) -> Option(String) {
   profile_failure(home, "", client, error)
@@ -433,16 +444,16 @@ pub fn account_failure(
 pub fn profile_failure(
   home: String,
   profile: String,
-  client: types.Client,
+  client: wire.Client,
   error: types.Error,
 ) -> Option(String) {
-  case client.policy, error {
-    types.Codex(_, _), types.HttpError(401, _) -> {
+  case error {
+    types.HttpError(401, _) -> {
       use <- bool.guard(
         !native_explicit_accounts(home, profile),
         Some("ChatGPT sign-in was revoked; run /login"),
       )
-      let message = case native_revoke(home, client.api_key) {
+      let message = case native_revoke(home, client.connection.api_key) {
         Ok("") -> "ChatGPT sign-in was revoked and has been removed"
         Ok(email) ->
           "ChatGPT sign-in for " <> email <> " was revoked and has been removed"
@@ -453,11 +464,11 @@ pub fn profile_failure(
       }
       Some(message <> "; run /login")
     }
-    types.Codex(_, _), types.HttpError(429, body) ->
+    types.HttpError(429, body) ->
       limited(home, profile, client, body)
       |> option.from_result
       |> option.map(limit_message)
-    _, _ -> None
+    _ -> None
   }
 }
 

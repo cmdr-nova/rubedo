@@ -12,23 +12,83 @@ import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
 
+pub type Client {
+  Client(connection: types.Client, account_id: String, session_id: String)
+}
+
+pub fn client(
+  base_url: String,
+  token: String,
+  account: String,
+  session: String,
+) -> Client {
+  Client(openai_api.client(types.Responses, base_url, token), account, session)
+}
+
+pub fn validate(client: Client, model: String) -> Result(Nil, types.Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  case
+    openai_api.unsafe_header(model)
+    || list.any([client.account_id, client.session_id], fn(id) {
+      string.trim(id) == "" || openai_api.unsafe_header(id)
+    })
+  {
+    True -> Error(types.InvalidRequest("invalid Codex request identity"))
+    False -> Ok(Nil)
+  }
+}
+
+pub fn headers(
+  client: Client,
+  model: String,
+  service_tier: option.Option(String),
+) -> List(#(String, String)) {
+  let hint = case service_tier {
+    Some(tier) -> "model=" <> model <> ";tier=" <> tier
+    None -> "model=" <> model
+  }
+  let headers = [
+    #("chatgpt-account-id", client.account_id),
+    #("originator", "albedo"),
+    #("user-agent", "albedo"),
+    #("openai-beta", "responses=experimental"),
+    #("x-codex-routing-hint", hint),
+    #("session_id", client.session_id),
+    #("x-client-request-id", new_request_id()),
+  ]
+  openai_api.headers(client.connection, headers)
+}
+
 pub fn stream(
-  client: types.Client,
+  client: Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  case client.policy {
-    types.Codex(_, session) ->
-      openai_api.stream_encoded(
-        client,
-        request,
-        fn(protocol, request) { encode(session, protocol, request) },
-        stream.reducer_with(client.protocol, cost.none),
-        on_event,
-      )
-    _ -> Error(types.InvalidRequest("Codex client required"))
-  }
+  use _ <- result.try(validate(client, request.model))
+  use body <- result.try(encode(
+    client.session_id,
+    client.connection.protocol,
+    request,
+  ))
+  let connection = client.connection
+  openai_api.exchange(
+    openai_api.Exchange(
+      string.remove_suffix(connection.base_url, "/") <> "/codex/responses",
+      headers(client, request.model, request.options.service_tier),
+      body,
+      connection.timeout_ms,
+      None,
+      connection.max_event_bytes,
+      // This endpoint can send SSE under a generic content type.
+      False,
+    ),
+    stream.reducer_with(connection.protocol, cost.none),
+    on_event,
+  )
 }
+
+@external(erlang, "albedo_native", "new_id")
+fn new_request_id() -> String
 
 pub fn encode(
   session: String,

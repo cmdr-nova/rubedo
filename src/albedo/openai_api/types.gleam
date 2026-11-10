@@ -33,26 +33,6 @@ pub fn protocol_decoder() -> decode.Decoder(Protocol) {
   })
 }
 
-pub type ProviderPolicy {
-  OpenAI
-  Codex(account_id: String, session_id: String)
-  OpenCodeGo(session_id: String, org_id: String)
-  /// OpenCode Zen carrying the OpenCode client's own identity: the user agent
-  /// it launches with and the header set its model requests send. The gateway
-  /// answers the free tier (`-free` models) only for a client that looks like
-  /// that one, so a request on a free model is dressed as OpenCode's.
-  OpenCodeZen(session_id: String, project_id: String, user_agent: String)
-  /// Mistral's Chat Completions, which refuses any field it does not document:
-  /// `max_tokens` instead of `max_completion_tokens`, no `stream_options`, and
-  /// the session as `prompt_cache_key` so its requests are likelier to hit a
-  /// cache.
-  Mistral(session_id: String)
-  /// GitHub Copilot: GitHub's own client identity and API version on every
-  /// request, over the account's Copilot token. `session_id` names the
-  /// interaction Copilot's request accounting sees.
-  GitHubCopilot(session_id: String)
-}
-
 pub type Client {
   Client(
     protocol: Protocol,
@@ -60,7 +40,6 @@ pub type Client {
     api_key: String,
     timeout_ms: Int,
     max_event_bytes: Int,
-    policy: ProviderPolicy,
   )
 }
 

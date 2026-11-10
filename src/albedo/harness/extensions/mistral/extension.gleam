@@ -13,7 +13,6 @@ import albedo/harness/extensions/models/extension as models
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/harness/settings
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -71,11 +70,16 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session)
   use client <- result.map(pool.current())
-  rotation.client_upstream(
+  rotation.upstream(
+    client.connection.base_url,
+    client.connection.protocol,
     pool,
     client,
     fn(_, error) { explain(error) },
-    fn(client) { native_label(context.home, context.profile, client.api_key) },
+    fn(client) {
+      native_label(context.home, context.profile, client.connection.api_key)
+    },
+    types.any_images,
   )
 }
 
@@ -85,7 +89,7 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   let session = case string.trim(session) {
     "" -> "albedo"
     id -> id
@@ -93,13 +97,21 @@ pub fn pool(
   rotation.Pool(
     current: fn() {
       use #(endpoint, key) <- result.map(native_access(home, profile, session))
-      openai_api.mistral_client(endpoint, key, session)
+      wire.client(endpoint, key, session)
     },
     mark: fn(client, body) {
-      native_limited(home, profile, client.api_key, rotation.key_lasting(body))
+      native_limited(
+        home,
+        profile,
+        client.connection.api_key,
+        rotation.key_lasting(body),
+      )
       |> rotation.mark_limit
     },
-    same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
+    same: fn(a, b) {
+      a.connection.base_url == b.connection.base_url
+      && a.connection.api_key == b.connection.api_key
+    },
     stream: wire.stream,
     reject: fn(_) { Nil },
   )

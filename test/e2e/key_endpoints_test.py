@@ -65,6 +65,55 @@ class KeyEndpointTests(unittest.TestCase):
                 )
                 self.assertEqual(len(provider.requests), SESSIONS)
 
+    def test_zen_keeps_its_identity_on_chat_and_responses_routes(self):
+        with closing(Provider(lambda _request: text("ok"))) as provider:
+            profiles = {
+                name: {
+                    "extension": "opencode-zen",
+                    "baseUrl": provider.url,
+                    "apiKey": "zen-key",
+                    "protocol": "chat_completions",
+                    "model": model,
+                }
+                for name, model in (
+                    ("chat", "fixture-model"),
+                    ("responses", "muse-spark-fixture"),
+                )
+            }
+            with Albedo(provider, providers=profiles) as app:
+                for profile, path in (
+                    ("chat", "/chat/completions"),
+                    ("responses", "/responses"),
+                ):
+                    app.profile = profile
+                    session = app.session()
+                    before = len(provider.requests)
+                    for _ in range(2):
+                        app.prompt(session, "say ok").close()
+                        app.idle(session)
+                    sent = provider.requests[before:]
+                    self.assertEqual(len(sent), 2)
+                    self.assertTrue(
+                        all(record["path"].endswith(path) for record in sent)
+                    )
+                    identities = []
+                    for record in sent:
+                        headers = record["headers"]
+                        self.assertEqual(headers["authorization"], "Bearer zen-key")
+                        self.assertEqual(headers["x-opencode-client"], "cli")
+                        self.assertTrue(headers["user-agent"].startswith("opencode/"))
+                        identity = headers["x-opencode-session"]
+                        self.assertTrue(identity.startswith("ses_"))
+                        for key in (
+                            "x-opencode-session-id",
+                            "x-session-affinity",
+                            "x-session-id",
+                        ):
+                            self.assertEqual(headers[key], identity)
+                        self.assertTrue(headers["x-opencode-project"])
+                        identities.append(identity)
+                    self.assertEqual(identities[0], identities[1])
+
     def test_opencode_go_profiles_keep_their_own_endpoint_and_key(self):
         self.assert_own_endpoint(*self.start("opencode-go", "qwen-fixture"))
 

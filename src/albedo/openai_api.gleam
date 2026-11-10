@@ -32,7 +32,7 @@ import albedo/openai_api/types.{
   type Request, type Turn, ChatCompletions, Responses,
 }
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
@@ -46,78 +46,6 @@ pub fn client(protocol: Protocol, base_url: String, api_key: String) -> Client {
     api_key,
     timeout_ms: 60_000,
     max_event_bytes: 8 * 1024 * 1024,
-    policy: types.OpenAI,
-  )
-}
-
-/// ChatGPT subscription transport. OAuth and account selection stay outside
-/// the protocol adapter; this client owns only Codex wire policy.
-pub fn codex_client(
-  base_url: String,
-  access_token: String,
-  account_id: String,
-  session_id: String,
-) -> Client {
-  types.Client(
-    ..client(Responses, base_url, access_token),
-    policy: types.Codex(account_id, session_id),
-  )
-}
-
-/// OpenCode Go subscription transport: Chat Completions with per-conversation
-/// `x-opencode-session` routing and prompt-cache affinity.
-pub fn opencode_go_client(
-  base_url: String,
-  api_key: String,
-  session_id: String,
-  org_id: String,
-) -> Client {
-  types.Client(
-    ..client(ChatCompletions, base_url, api_key),
-    policy: types.OpenCodeGo(session_id, org_id),
-  )
-}
-
-/// Mistral's own Chat Completions, keyed to `session_id` for cache affinity.
-pub fn mistral_client(
-  base_url: String,
-  api_key: String,
-  session_id: String,
-) -> Client {
-  types.Client(
-    ..client(ChatCompletions, base_url, api_key),
-    policy: types.Mistral(session_id),
-  )
-}
-
-/// GitHub Copilot's client: GitHub's own client identity on every request, and
-/// the session as the interaction id Copilot's request accounting sees.
-pub fn copilot_client(
-  base_url: String,
-  api_key: String,
-  session_id: String,
-) -> Client {
-  types.Client(
-    ..client(ChatCompletions, base_url, api_key),
-    timeout_ms: 120_000,
-    policy: types.GitHubCopilot(session_id),
-  )
-}
-
-/// OpenCode Zen transport carrying OpenCode's own client identity: the user
-/// agent its binary launches with, the session and project headers its model
-/// requests send, and `session_id` — which the gateway only accepts in the
-/// shape OpenCode mints, `ses_` then nine hex then `ffe` then fourteen base62.
-pub fn opencode_zen_client(
-  base_url: String,
-  api_key: String,
-  session_id: String,
-  project_id: String,
-  user_agent: String,
-) -> Client {
-  types.Client(
-    ..client(ChatCompletions, base_url, api_key),
-    policy: types.OpenCodeZen(session_id, project_id, user_agent),
   )
 }
 
@@ -163,169 +91,43 @@ pub fn stream_encoded(
   reducer: reducer.Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
-  use _ <- result.try(validate_client(client))
-  use _ <- result.try(validate_policy(client.policy, request.model))
-  use body <- result.try(encode(client.protocol, request))
-  let path = case client.policy, client.protocol {
-    types.Codex(_, _), _ -> "/codex/responses"
-    _, Responses -> "/responses"
-    _, ChatCompletions -> "/chat/completions"
-  }
-  exchange(
-    Exchange(
-      string.remove_suffix(client.base_url, "/") <> path,
-      request_headers(client, request),
-      body,
-      client.timeout_ms,
-      None,
-      client.max_event_bytes,
-      // ChatGPT's Codex endpoint currently streams valid SSE with a generic
-      // content type. Its framing, not that header, is authoritative.
-      require_event_stream: case client.policy {
-        types.Codex(_, _) -> False
-        types.OpenAI
-        | types.OpenCodeGo(_, _)
-        | types.OpenCodeZen(_, _, _)
-        | types.Mistral(_)
-        | types.GitHubCopilot(_) -> True
-      },
-    ),
-    reducer,
-    on_event,
-  )
+  use prepared <- result.try(encode_request(client, request, encode))
+  exchange(prepared, reducer, on_event)
 }
 
-/// The headers a streaming request for `model` carries through `client`.
-pub fn headers(client: Client, model: String) -> List(#(String, String)) {
-  headers_for(client, model, None)
-}
-
-pub fn request_headers(
+/// Prepare a standard OpenAI request; an adapter may replace its URL or headers.
+pub fn encode_request(
   client: Client,
   request: Request,
-) -> List(#(String, String)) {
-  let headers = headers_for(client, request.model, request.options.service_tier)
-  case client.policy {
-    // Copilot bills and rate-limits a request differently depending on who
-    // started it, so the header follows the conversation, not the client.
-    types.GitHubCopilot(session_id) -> {
-      let vision = case request_has_images(request) {
-        True -> [#("copilot-vision-request", "true")]
-        False -> []
-      }
-      [
-        #("x-initiator", copilot_initiator(request)),
-        #("x-interaction-id", session_id),
-        #("x-interaction-type", "conversation-agent"),
-        #("openai-intent", "conversation-edits"),
-        ..list.append(vision, headers)
-      ]
-    }
-    _ -> headers
+  encode: fn(Protocol, Request) -> Result(StringTree, Error),
+) -> Result(Exchange, Error) {
+  use _ <- result.try(validate_client(client))
+  use body <- result.try(encode(client.protocol, request))
+  let path = case client.protocol {
+    Responses -> "/responses"
+    ChatCompletions -> "/chat/completions"
   }
+  Ok(Exchange(
+    string.remove_suffix(client.base_url, "/") <> path,
+    headers(client, []),
+    body,
+    client.timeout_ms,
+    None,
+    client.max_event_bytes,
+    require_event_stream: True,
+  ))
 }
 
-/// Copilot's API version, which its model endpoint asks for as well.
-pub const copilot_api_version = "2026-08-01"
-
-/// The client identity Copilot's API accepts. GitHub checks
-/// `copilot-integration-id` against a fixed list of integrations and answers
-/// `bad request: unknown Copilot-Integration-Id` for any other value, so an
-/// extension sending `albedo` gets a 400, and there is no way to register one.
-/// This is the identity the chat clients present, borrowed along with the OAuth
-/// app the sign-in uses, and named as borrowed in robot-docs/auth.md.
-pub const copilot_identity =
-  CopilotIdentity(
-    integration_id: "vscode-chat",
-    editor_version: "vscode/1.104.1",
-    editor_plugin_version: "copilot-chat/0.30.0",
-    user_agent: "GitHubCopilotChat/0.30.0",
-  )
-
-pub type CopilotIdentity {
-  CopilotIdentity(
-    integration_id: String,
-    editor_version: String,
-    editor_plugin_version: String,
-    user_agent: String,
-  )
-}
-
-/// Who started the request: user text with nothing after it is the person's own
-/// message, everything else is the agent continuing a turn.
-fn copilot_initiator(request: Request) -> String {
-  case list.last(request.input) {
-    Ok(types.User(_)) | Ok(types.UserImage(_, _)) -> "user"
-    _ -> "agent"
-  }
-}
-
-fn request_has_images(request: Request) -> Bool {
-  list.any(request.input, fn(input) {
-    case input {
-      types.UserImage(_, images) -> !list.is_empty(images)
-      types.ToolOutput(images:, ..) -> !list.is_empty(images)
-      _ -> False
-    }
-  })
-}
-
-fn headers_for(
+/// Standard JSON/SSE headers and optional bearer authentication.
+pub fn headers(
   client: Client,
-  model: String,
-  service_tier: Option(String),
+  extra: List(#(String, String)),
 ) -> List(#(String, String)) {
-  let routing_hint = case service_tier {
-    Some(tier) -> "model=" <> model <> ";tier=" <> tier
-    None -> "model=" <> model
-  }
-  let headers = [
-    #("content-type", "application/json"),
-    #("accept", "text/event-stream"),
-  ]
-  let headers = case client.policy {
-    types.OpenAI | types.Mistral(_) -> headers
-    types.GitHubCopilot(_) -> [
-      #("user-agent", copilot_identity.user_agent),
-      #("editor-version", copilot_identity.editor_version),
-      #("editor-plugin-version", copilot_identity.editor_plugin_version),
-      #("copilot-integration-id", copilot_identity.integration_id),
-      #("x-github-api-version", copilot_api_version),
-      ..headers
-    ]
-    types.OpenCodeZen(session_id, project_id, user_agent) -> [
-      #("user-agent", user_agent),
-      #("x-opencode-client", "cli"),
-      #("x-opencode-session", session_id),
-      #("x-opencode-session-id", session_id),
-      #("x-session-affinity", session_id),
-      #("x-session-id", session_id),
-      #("x-opencode-project", project_id),
-      ..headers
-    ]
-    types.OpenCodeGo(session_id, org_id) -> {
-      let headers = [
-        #("user-agent", "albedo/1.0"),
-        #("x-opencode-client", "albedo"),
-        #("x-opencode-session", session_id),
-        ..headers
-      ]
-      case org_id {
-        "" -> headers
-        _ -> [#("x-opencode-org-id", org_id), ..headers]
-      }
-    }
-    types.Codex(account_id, session_id) -> [
-      #("chatgpt-account-id", account_id),
-      #("originator", "albedo"),
-      #("user-agent", "albedo"),
-      #("openai-beta", "responses=experimental"),
-      #("x-codex-routing-hint", routing_hint),
-      #("session_id", session_id),
-      #("x-client-request-id", new_request_id()),
-      ..headers
-    ]
-  }
+  let headers =
+    list.append(extra, [
+      #("content-type", "application/json"),
+      #("accept", "text/event-stream"),
+    ])
   case client.api_key {
     "" -> headers
     key -> [#("authorization", "Bearer " <> key), ..headers]
@@ -352,7 +154,7 @@ pub type Exchange {
   )
 }
 
-fn validate_client(client: Client) -> Result(Nil, Error) {
+pub fn validate_client(client: Client) -> Result(Nil, Error) {
   case
     client.timeout_ms <= 0 || client.max_event_bytes <= 0,
     string.contains(client.api_key, "\r")
@@ -367,63 +169,7 @@ fn validate_client(client: Client) -> Result(Nil, Error) {
   }
 }
 
-fn validate_policy(
-  policy: types.ProviderPolicy,
-  model: String,
-) -> Result(Nil, Error) {
-  case policy {
-    types.OpenAI -> Ok(Nil)
-    types.Mistral(session_id) ->
-      case string.trim(session_id) == "" || unsafe_header(session_id) {
-        True -> Error(types.InvalidRequest("invalid Mistral session identity"))
-        False -> Ok(Nil)
-      }
-    types.OpenCodeZen(session_id, project_id, user_agent) ->
-      case
-        string.trim(session_id) == ""
-        || string.trim(user_agent) == ""
-        || unsafe_header(session_id)
-        || unsafe_header(project_id)
-        || unsafe_header(user_agent)
-      {
-        True ->
-          Error(types.InvalidRequest("invalid OpenCode Zen session identity"))
-        False -> Ok(Nil)
-      }
-    types.OpenCodeGo(session_id, org_id) ->
-      case
-        string.trim(session_id) == ""
-        || unsafe_header(session_id)
-        || unsafe_header(org_id)
-      {
-        True ->
-          Error(types.InvalidRequest("invalid OpenCode Go session identity"))
-        False -> Ok(Nil)
-      }
-    types.GitHubCopilot(session_id) ->
-      case
-        string.trim(session_id) == ""
-        || unsafe_header(session_id)
-        || unsafe_header(model)
-      {
-        True ->
-          Error(types.InvalidRequest("invalid GitHub Copilot session identity"))
-        False -> Ok(Nil)
-      }
-    types.Codex(account_id, session_id) ->
-      case
-        unsafe_header(model)
-        || list.any([account_id, session_id], fn(id) {
-          string.trim(id) == "" || unsafe_header(id)
-        })
-      {
-        True -> Error(types.InvalidRequest("invalid Codex request identity"))
-        False -> Ok(Nil)
-      }
-  }
-}
-
-fn unsafe_header(value: String) -> Bool {
+pub fn unsafe_header(value: String) -> Bool {
   string.contains(value, "\r") || string.contains(value, "\n")
 }
 
@@ -492,6 +238,3 @@ fn sse_error(error: sse.Error) -> Error {
     sse.Malformed(message) -> types.InvalidEvent(message)
   }
 }
-
-@external(erlang, "albedo_native", "new_id")
-fn new_request_id() -> String

@@ -2,6 +2,7 @@
 import albedo/clock
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
+import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/types
@@ -101,10 +102,10 @@ fn limited_stream(
   limited: List(String),
   body: String,
   tried: process.Subject(String),
-) -> fn(types.Client, a, b) -> Result(c, types.Error) {
-  fn(client: types.Client, _request, _on_event) {
-    process.send(tried, client.api_key)
-    case list.contains(limited, client.api_key) {
+) -> fn(codex_wire.Client, a, b) -> Result(c, types.Error) {
+  fn(client: codex_wire.Client, _request, _on_event) {
+    process.send(tried, client.connection.api_key)
+    case list.contains(limited, client.connection.api_key) {
       True -> Error(types.HttpError(429, body))
       False -> Error(types.HttpError(500, "second account answered"))
     }
@@ -114,9 +115,9 @@ fn limited_stream(
 fn rotate(
   home: String,
   session: String,
-  first: types.Client,
+  first: codex_wire.Client,
   request: types.Request,
-  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+  stream: fn(codex_wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
   pause: fn(Int) -> Nil,
 ) -> Result(types.Turn, types.Error) {
@@ -174,7 +175,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
   let request = openai_api.request("gpt-5.5", [types.User("hi")])
   rotation.stream(
     codex.pool(home, session, True, fn(client, request, _) {
-      let assert types.Codex(account, _) = client.policy
+      let account = client.account_id
       let tier = case request.options.service_tier {
         Some(tier) -> tier
         None -> "missing"
@@ -258,13 +259,13 @@ pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
     "swarm-session",
     first,
     request,
-    limited_stream([first.api_key], body, tried),
+    limited_stream([first.connection.api_key], body, tried),
     fn(_) { panic as "a sibling had room; nothing should wait" },
   )
   |> should.equal(Error(types.HttpError(500, "second account answered")))
   let attempts = drain(tried, [])
   list.length(attempts) |> should.equal(2)
-  list.first(attempts) |> should.equal(Ok(first.api_key))
+  list.first(attempts) |> should.equal(Ok(first.connection.api_key))
   cleanup(root)
 }
 
@@ -280,7 +281,7 @@ pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
     first,
     request,
     limited_stream(
-      [first.api_key],
+      [first.connection.api_key],
       "{\"detail\":\"Rate limit exceeded\"}",
       tried,
     ),
@@ -299,7 +300,7 @@ pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
   let body =
     "{\"error\":{\"type\":\"rate_limit_exceeded\",\"resets_in_seconds\":20}}"
   let #(_, second) = codex_client(home, "other-busy-swarm")
-  let both = list.unique([first.api_key, second.api_key])
+  let both = list.unique([first.connection.api_key, second.connection.api_key])
   let request = openai_api.request("gpt-5.5", [types.User("hi")])
   let paused = process.new_subject()
   rotate(
@@ -331,7 +332,11 @@ pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
     "spent-swarm",
     first,
     request,
-    limited_stream(list.unique([first.api_key, second.api_key]), body, tried),
+    limited_stream(
+      list.unique([first.connection.api_key, second.connection.api_key]),
+      body,
+      tried,
+    ),
     fn(_) { panic as "a usage limit lasts hours; it must not be waited on" },
   )
   |> should.equal(Error(types.HttpError(429, body)))
@@ -362,11 +367,11 @@ pub fn selected_account_overrides_the_session_pin_test() -> Nil {
   cleanup(root)
 }
 
-fn codex_client(home: String, session: String) -> #(String, types.Client) {
+fn codex_client(home: String, session: String) -> #(String, codex_wire.Client) {
   let assert Ok(access) = native_access(home, session)
   #(
     access.account_id,
-    openai_api.codex_client(
+    codex_wire.client(
       "http://127.0.0.1",
       access.token,
       access.account_id,

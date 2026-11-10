@@ -16,25 +16,16 @@ import gleam/string_tree.{type StringTree}
 @external(erlang, "albedo_openai_transport", "materialize")
 fn materialize(body: StringTree) -> Result(String, String)
 
-fn copilot_client() -> types.Client {
-  types.Client(
-    types.ChatCompletions,
-    "https://api.githubcopilot.com",
-    "token",
-    120_000,
-    8_388_608,
-    types.GitHubCopilot("session"),
-  )
+fn copilot_client() -> copilot.Client {
+  copilot.client("https://api.githubcopilot.com", "token", "session")
 }
 
-fn opencode_client() -> types.Client {
-  types.Client(
-    types.ChatCompletions,
+fn opencode_client() -> opencode.Client {
+  opencode.client(
     "https://opencode.ai/inference/go/v1",
     "key",
-    120_000,
-    8_388_608,
-    types.OpenCodeGo("session", "org"),
+    "session",
+    "org",
   )
 }
 
@@ -200,7 +191,11 @@ pub fn copilot_messages_marks_match_the_body_test() -> Nil {
 pub fn opencode_messages_marks_use_the_default_lease_test() -> Nil {
   use request <- list.each(requests())
   let assert Ok(exchange) =
-    opencode.encode_messages(opencode_client(), limited(request))
+    opencode.encode_messages(
+      opencode_client().connection,
+      opencode.headers(opencode_client()),
+      limited(request),
+    )
   let assert Ok(encoded) = encoded_marks(body_text(exchange))
   assert declared_marks(opencode.cache_marks(request)) == encoded
   assert list.all(encoded, fn(mark) { mark.1 == 300 })

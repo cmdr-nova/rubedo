@@ -30,6 +30,15 @@ const provider_name = "opencode-zen"
 /// reserved stubs the model is told never to call.
 const gate_tool_names = ["bash", "glob", "grep", "read"]
 
+type Client {
+  Client(
+    connection: types.Client,
+    session_id: String,
+    project_id: String,
+    user_agent: String,
+  )
+}
+
 pub fn extension() -> extension.Extension {
   extension.Extension(
     provider_name,
@@ -67,12 +76,11 @@ fn resolve(
       // known: only a free-lane request asks for OpenCode's.
       let free = free_lane(context.model, api_key)
       let client =
-        openai_api.opencode_zen_client(
-          base_url,
-          case free {
+        Client(
+          openai_api.client(types.ChatCompletions, base_url, case free {
             True -> "public"
             False -> api_key
-          },
+          }),
           native_session(context.session),
           native_project(context.home),
           native_user_agent(),
@@ -94,10 +102,10 @@ pub fn free_lane(model: String, api_key: String) -> Bool {
 
 /// An upstream served by the shared OpenAI-compatible stream, shaped for the
 /// free lane when it is a free-tier model.
-fn upstream(client: types.Client, free: Bool) -> extension.Upstream {
+fn upstream(client: Client, free: Bool) -> extension.Upstream {
   extension.Upstream(
-    client.base_url,
-    client.protocol,
+    client.connection.base_url,
+    client.connection.protocol,
     fn(request, on_event) { stream(client, free, request, on_event) },
     explain,
     fn() { None },
@@ -111,11 +119,26 @@ fn upstream(client: types.Client, free: Bool) -> extension.Upstream {
 /// contributor models on the Responses route only — they answer 400 to a
 /// Chat Completions request — and everything else on Chat Completions.
 fn stream(
-  client: types.Client,
+  client: Client,
   free: Bool,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(
+    case
+      string.trim(client.session_id) == ""
+      || string.trim(client.user_agent) == ""
+      || list.any(
+        [client.session_id, client.project_id, client.user_agent],
+        openai_api.unsafe_header,
+      )
+    {
+      True ->
+        Error(types.InvalidRequest("invalid OpenCode Zen session identity"))
+      False -> Ok(Nil)
+    },
+  )
   case responses_only(request.model) {
     True -> {
       // Zen's Responses half takes `tool_choice: auto` on the free lane and
@@ -134,20 +157,29 @@ fn stream(
             )
           False -> request
         })
-      use exchange <- result.try(wire.encode_responses(client, request))
+      use exchange <- result.try(wire.encode_responses(
+        client.connection,
+        headers(client),
+        request,
+      ))
       openai_api.exchange(exchange, wire.responses_reducer(), on_event)
     }
-    False ->
-      openai_api.stream_encoded(
-        client,
-        case free {
-          True -> shape_for_free_lane(request)
-          False -> request
-        },
+    False -> {
+      let request = case free {
+        True -> shape_for_free_lane(request)
+        False -> request
+      }
+      use prepared <- result.try(openai_api.encode_request(
+        client.connection,
+        request,
         wire.encode_openai,
-        stream.reducer_with(client.protocol, cost.gateway),
+      ))
+      openai_api.exchange(
+        openai_api.Exchange(..prepared, headers: headers(client)),
+        stream.reducer_with(client.connection.protocol, cost.gateway),
         on_event,
       )
+    }
   }
 }
 
@@ -250,3 +282,15 @@ fn native_user_agent() -> String
 
 @external(erlang, "albedo_opencode_zen", "free")
 fn native_free(model: String) -> Bool
+
+fn headers(client: Client) -> List(#(String, String)) {
+  openai_api.headers(client.connection, [
+    #("user-agent", client.user_agent),
+    #("x-opencode-client", "cli"),
+    #("x-opencode-session", client.session_id),
+    #("x-opencode-session-id", client.session_id),
+    #("x-session-affinity", client.session_id),
+    #("x-session-id", client.session_id),
+    #("x-opencode-project", client.project_id),
+  ])
+}

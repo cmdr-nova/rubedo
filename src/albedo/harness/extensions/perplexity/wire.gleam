@@ -65,7 +65,7 @@ pub fn encode_for_mode(
   use body <- result.try(body(request, fast_enabled))
   Ok(openai_api.Exchange(
     string.remove_suffix(client.base_url, "/") <> "/agent",
-    openai_api.headers(client, request.model),
+    openai_api.headers(client, []),
     body,
     client.timeout_ms,
     None,

@@ -63,13 +63,16 @@ fn resolve(
   let pool = pool(context.home, context.profile, context.session)
   use client <- result.map(pool.current())
   let upstream =
-    rotation.client_upstream(
+    rotation.upstream(
+      client.connection.base_url,
+      client.connection.protocol,
       pool,
       client,
       fn(client, error) {
         explain_key(context.home, context.profile, client, error)
       },
-      fn(client) { rotation.key_label(client.api_key) },
+      fn(client) { rotation.key_label(client.connection.api_key) },
+      types.any_images,
     )
   // Claude models are served on the Messages route, which caches only the
   // prefixes a request marks; the gateway's other routes cache on their own.
@@ -81,31 +84,40 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(wire.Client) {
   rotation.Pool(
     current: fn() { connect(home, profile, session) },
     mark: fn(client, body) {
       limited(home, profile, client, body) |> rotation.mark_limit
     },
-    same: rotation.same_client,
+    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
     stream: stream,
-    reject: fn(client) { native_expire(home, client.api_key) },
+    reject: fn(client) { native_expire(home, client.connection.api_key) },
   )
 }
 
 pub fn stream(
-  client: types.Client,
+  client: wire.Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
+  use _ <- result.try(wire.validate(client))
   case wire.route(request.model) {
     wire.ChatRoute -> wire.stream_chat(client, request, on_event)
     wire.ResponsesRoute -> {
-      use exchange <- result.try(wire.encode_responses(client, request))
+      use exchange <- result.try(wire.encode_responses(
+        client.connection,
+        wire.headers(client),
+        request,
+      ))
       openai_api.exchange(exchange, wire.responses_reducer(), on_event)
     }
     wire.MessagesRoute -> {
-      use exchange <- result.try(wire.encode_messages(client, request))
+      use exchange <- result.try(wire.encode_messages(
+        client.connection,
+        wire.headers(client),
+        request,
+      ))
       openai_api.exchange(
         exchange,
         claude_stream.reducer_with(request.model, request.tools, wire.cost),
@@ -113,7 +125,11 @@ pub fn stream(
       )
     }
     wire.GeminiRoute -> {
-      use exchange <- result.try(wire.encode_gemini(client, request))
+      use exchange <- result.try(wire.encode_gemini(
+        client.connection,
+        wire.headers(client),
+        request,
+      ))
       openai_api.exchange(exchange, vertex_stream.reducer(), on_event)
     }
   }
@@ -123,7 +139,7 @@ fn connect(
   home: String,
   profile: String,
   session: String,
-) -> Result(types.Client, String) {
+) -> Result(wire.Client, String) {
   use #(base_url, api_key, org_id) <- result.try(native_access(
     home,
     profile,
@@ -136,7 +152,7 @@ fn connect(
         "" -> "opencode-go"
         id -> id
       }
-      Ok(openai_api.opencode_go_client(base_url, api_key, session_id, org_id))
+      Ok(wire.client(base_url, api_key, session_id, org_id))
     }
   }
 }
@@ -144,10 +160,10 @@ fn connect(
 fn limited(
   home: String,
   profile: String,
-  client: types.Client,
+  client: wire.Client,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  native_limited(home, profile, client.api_key, body)
+  native_limited(home, profile, client.connection.api_key, body)
   |> result.replace_error(Nil)
 }
 
@@ -155,7 +171,7 @@ fn limited(
 pub fn explain_key(
   home: String,
   profile: String,
-  client: types.Client,
+  client: wire.Client,
   error: types.Error,
 ) -> Option(String) {
   case error {

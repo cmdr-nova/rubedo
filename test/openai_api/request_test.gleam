@@ -89,22 +89,26 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
       decode.success(tier)
     })
   let codex_client =
-    openai.codex_client(
+    codex_wire.client(
       "https://chatgpt.com/backend-api",
       "token",
       "account",
       "session",
     )
   let assert True =
-    list.contains(openai.request_headers(codex_client, fast), #(
-      "x-codex-routing-hint",
-      "model=model;tier=priority",
-    ))
+    list.contains(
+      codex_wire.headers(codex_client, fast.model, fast.options.service_tier),
+      #("x-codex-routing-hint", "model=model;tier=priority"),
+    )
   let assert True =
-    list.contains(openai.request_headers(codex_client, ordinary), #(
-      "x-codex-routing-hint",
-      "model=model",
-    ))
+    list.contains(
+      codex_wire.headers(
+        codex_client,
+        ordinary.model,
+        ordinary.options.service_tier,
+      ),
+      #("x-codex-routing-hint", "model=model"),
+    )
   let assert Ok("priority") =
     json.parse(
       string_tree.to_string(result.unwrap(
