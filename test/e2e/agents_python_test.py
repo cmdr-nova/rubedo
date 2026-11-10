@@ -145,7 +145,7 @@ class AgentsPythonTests(unittest.TestCase):
         }
         try:
             with Albedo(provider, providers=providers) as app:
-                lead = app.session()
+                lead = app.session(name="lead")
                 app.prompt(lead, "spawn a scout").close()
 
                 def observed():
@@ -189,8 +189,7 @@ class AgentsPythonTests(unittest.TestCase):
                 self.assertIn("ASK", child)
                 self.assertIn("only the user deletes", child)
                 self.assertTrue(
-                    "SENT delivered spawn a scout" in child
-                    or "SENT queued spawn a scout" in child
+                    "SENT delivered lead" in child or "SENT queued lead" in child
                 )
                 task = next(r for r in observed() if 'kind="task"' in r["user"])
                 self.assertIn('You are child agent "scout"', task["context"])

@@ -66,7 +66,7 @@ class KernelResetTests(unittest.TestCase):
 
     def test_kernel_crash_emits_one_shot_reset_notice_and_daemon_crash_reattaches(self):
         app = self.app
-        session = app.session()
+        session = app.session(name="kernel recovery")
         self.assertEqual(self.turn(session, "first prompt"), [])
         unused = app.session()
         app.restart(crash=True)
@@ -105,4 +105,4 @@ class KernelResetTests(unittest.TestCase):
             info = next(
                 item for item in json.load(response)["items"] if item["id"] == session
             )
-        self.assertEqual(info["name"], "still alive")
+        self.assertEqual(info["name"], "kernel recovery")
