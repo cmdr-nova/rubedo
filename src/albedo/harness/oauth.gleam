@@ -1,6 +1,7 @@
 //// Browser OAuth sign-ins that the daemon runs for every client. An extension
 //// describes its provider; `albedo_oauth` owns the callback listener, the
-//// race with a pasted code, and locked creds.json storage.
+//// race with a pasted code, and sign-in commits. `albedo_auth_accounts` owns
+//// account storage and public descriptors.
 
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -95,7 +96,7 @@ pub fn cancel_identified(
   logins: List(Login),
 ) -> Result(String, #(Int, String, String))
 
-@external(erlang, "albedo_oauth", "rename_account")
+@external(erlang, "albedo_auth_accounts", "rename_account")
 pub fn rename_account(
   home: String,
   logins: List(Login),
@@ -103,7 +104,7 @@ pub fn rename_account(
   label: String,
 ) -> Result(String, #(Int, String, String))
 
-@external(erlang, "albedo_oauth", "put_key")
+@external(erlang, "albedo_auth_accounts", "put_key")
 pub fn put_key(
   home: String,
   provider: String,
@@ -113,7 +114,7 @@ pub fn put_key(
   label: String,
 ) -> Result(#(Bool, String), #(Int, String, String))
 
-@external(erlang, "albedo_oauth", "auth_snapshot")
+@external(erlang, "albedo_auth_accounts", "auth_snapshot")
 pub fn auth_snapshot(
   home: String,
   logins: List(Login),
@@ -121,20 +122,20 @@ pub fn auth_snapshot(
 
 /// Every account `GET /auth` describes, with its Google project and
 /// per-meter limit marks. Secret values are never part of it.
-@external(erlang, "albedo_oauth", "account_overview")
+@external(erlang, "albedo_auth_accounts", "account_overview")
 pub fn account_overview(
   home: String,
   logins: List(Login),
 ) -> Result(json.Json, String)
 
-@external(erlang, "albedo_oauth", "remove_account")
+@external(erlang, "albedo_auth_accounts", "remove_account")
 pub fn remove_account(
   home: String,
   logins: List(Login),
   id: String,
 ) -> Result(Nil, #(Int, String, String))
 
-@external(erlang, "albedo_oauth", "accounts")
+@external(erlang, "albedo_auth_accounts", "accounts")
 pub fn accounts(home: String, login: Login) -> List(Account)
 
 /// The `iss` the authorization response carried (RFC 9207), for an
