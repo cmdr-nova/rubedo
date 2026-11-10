@@ -41,11 +41,64 @@ RECALL = (
 )
 
 
+DECORATED = """def add(amount):
+    def decorate(fn):
+        return lambda: fn() + amount
+    return decorate
+
+def multiply(factor):
+    def decorate(fn):
+        return lambda: fn() * factor
+    return decorate
+
+def add_async(fn):
+    async def wrapped():
+        return await fn() + 100
+    return wrapped
+
+def mark(cls):
+    cls.value += 100
+    return cls
+
+noise = '''unrelated
+@not_a_decorator
+'''
+@(
+    add(100)
+)
+# Keep stacked decorators in their original order.
+@multiply(
+    10
+)
+def decorated():
+    return 7
+
+@add_async
+async def decorated_async():
+    return 8
+
+@mark
+class Decorated:
+    value = 9
+
+print('DECORATED', decorated(), await decorated_async(), Decorated.value)
+"""
+RECALL_DECORATED = (
+    "print('DECORATED', decorated(), await decorated_async(), Decorated.value)"
+)
+
+
 # exclusive: requires the daemon-wide idle-kernel timing knob
 @exclusive
 class KernelStateTests(unittest.TestCase):
     def setUp(self):
-        cells = {"define": DEFINE, "fail": FAIL, "recall": RECALL}
+        cells = {
+            "define": DEFINE,
+            "fail": FAIL,
+            "recall": RECALL,
+            "decorated": DECORATED,
+            "recall decorated": RECALL_DECORATED,
+        }
 
         def script(request):
             if request["input"][-1].get("role") == "user":
@@ -104,3 +157,19 @@ class KernelStateTests(unittest.TestCase):
         self.assertIn("RESULT 42 3 9 [1] 7 5 alive b xml.dom False False False", output)
         # Every definition re-ran, so the restore is lossless and silent.
         self.assertEqual(latest_user(self.provider.requests[-2]["request"]), "recall")
+
+    def test_decorated_definitions_keep_behavior_after_release(self):
+        session = self.app.session()
+        self.turn(session, "decorated")
+        self.assertIn(
+            "DECORATED 170 108 109",
+            self.provider.requests[-1]["request"]["input"][-1]["output"],
+        )
+        # A second release also exercises registration of replayed definitions.
+        for _ in range(2):
+            self.released(session)
+            self.turn(session, "recall decorated")
+            self.assertIn(
+                "DECORATED 170 108 109",
+                self.provider.requests[-1]["request"]["input"][-1]["output"],
+            )

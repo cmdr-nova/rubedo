@@ -1084,7 +1084,24 @@ def _definition_changes(
     source: str, tree: ast.Module
 ) -> list[tuple[ast.stmt, set[str], str | None, bool]]:
     changes: list[tuple[ast.stmt, set[str], str | None, bool]] = []
+    # Match Python source lines without splitting formfeeds or Unicode separators.
+    lines = re.split(r"\r\n|\r|\n", source)
+    previous_end = 0
     for statement in tree.body:
+        source_span = statement
+        if (
+            isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and statement.decorator_list
+        ):
+            # A decorator expression may start after its @ on another line.
+            # The preceding statement bounds the scan away from string contents.
+            for index in range(previous_end, statement.lineno - 1):
+                if lines[index].lstrip(" \t\f").startswith("@"):
+                    source_span = ast.copy_location(ast.Pass(), statement)
+                    source_span.lineno = index + 1
+                    source_span.col_offset = 0
+                    break
+        previous_end = statement.end_lineno or statement.lineno
         names: set[str] = set()
         definition = isinstance(
             statement,
@@ -1115,7 +1132,7 @@ def _definition_changes(
                 (
                     statement,
                     names,
-                    ast.get_source_segment(source, statement) if definition else None,
+                    ast.get_source_segment(source, source_span) if definition else None,
                     isinstance(statement, ast.Import),
                 )
             )
