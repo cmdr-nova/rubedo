@@ -145,6 +145,37 @@ class McpDisclosureTests(unittest.TestCase):
         self.assertIn("big/find_page", output)
         self.assertIn("found by search", output)
 
+    def test_known_resource_uris_are_readable_without_listed_resources_or_tools(self):
+        uris = ["docs://private/page", "skill://demo/SKILL.md"]
+        for name in ("small", "big"):
+            control = self.app.root / name
+            (control / "tools").write_text("[]")
+            (control / "resources").write_text(
+                json.dumps({uri: f"{name}: {uri}" for uri in uris})
+            )
+        self.assertEqual(self.set_mcp()["state"], "applied")
+        self.cell = "\n".join(
+            f"print((await mcp.call('{name}/read_resource', uri={uri!r})).contents[0].text)"
+            for name in ("small", "big")
+            for uri in uris
+        )
+        requests = self.turn("read the known resources")
+        output = next(
+            item["output"]
+            for item in requests[-1]["input"]
+            if item.get("type") == "function_call_output"
+        )
+        for name in ("small", "big"):
+            self.assertEqual(
+                self.index(requests[0])[name]["operations"], ["read_resource"]
+            )
+            for uri in uris:
+                self.assertIn(f"{name}: {uri}", output)
+        with self.app.api(
+            f"/extensions/skills/loads?session_id={self.session}"
+        ) as response:
+            self.assertEqual(json.load(response)["items"], [])
+
     def test_saved_legacy_tools_setting_is_ignored(self):
         self.configure(self.app, {"small": "native"})
         self.assertEqual(self.set_mcp()["state"], "applied")

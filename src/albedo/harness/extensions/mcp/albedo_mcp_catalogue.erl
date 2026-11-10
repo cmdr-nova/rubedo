@@ -24,16 +24,21 @@ discover(#{name := Name, client := Client, call_timeout := Timeout, config := Co
     Enabled = maps:get(<<"enabledTools">>, Config, null),
     Disabled = maps:get(<<"disabledTools">>, Config, []),
     try
-        {ok, Tools0} = ?CLIENT:list(Client, <<"tools/list">>, <<"tools">>, Timeout),
+        Caps = case ?CLIENT:capabilities(Client) of C when is_map(C) -> C; _ -> #{} end,
+        Tools0 = case is_map_key(<<"tools">>, Caps) of
+            true ->
+                {ok, ListedTools} = ?CLIENT:list(Client, <<"tools/list">>, <<"tools">>, Timeout),
+                ListedTools;
+            false -> []
+        end,
         Http = maps:get(<<"type">>, Config, undefined) =:= <<"http">>,
         Tools = [T || T <- Tools0, allowed(maps:get(<<"name">>, T, <<>>), Enabled, Disabled),
                       not Http orelse mirrorable(Name, T)],
         true = length(Tools) =< 256,
-        Caps = case ?CLIENT:capabilities(Client) of C when is_map(C) -> C; _ -> #{} end,
         {Resources, ResourceTemplates} = resources(Client, Caps, Timeout),
         Prompts = prompts(Client, Caps, Timeout),
         ToolOps = [tool_operation(Name, T, Timeout) || T <- Tools],
-        ResourceOps = [resource_operation(Name, Timeout) || Resources =/= [] orelse ResourceTemplates =/= []],
+        ResourceOps = [resource_operation(Name, Timeout) || is_map_key(<<"resources">>, Caps)],
         PromptOps = [prompt_operation(Name, Timeout) || Prompts =/= []],
         Summary = #{description => describe(?CLIENT:description(Client)),
                     resources => [summary_item(R, <<"uri">>) || R <- Resources],

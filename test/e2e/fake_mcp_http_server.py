@@ -37,11 +37,19 @@ TOOLS = [
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, modern=False, get=True, tools=None, oauth=None):
+    def __init__(
+        self,
+        modern=False,
+        get=True,
+        tools=None,
+        oauth=None,
+        resources: dict[str, str] | None = None,
+    ):
         super().__init__(("127.0.0.1", 0), Handler)
         self.oauth = oauth
         self.modern = modern
         self.get = get
+        self.resources = resources
         self.tools = TOOLS if tools is None else tools
         self.seen = []
         self.answers = {}
@@ -52,6 +60,13 @@ class Server(ThreadingHTTPServer):
         self.streams = 0
         self.replay = {}
         self.stopping = False
+
+    @property
+    def capabilities(self) -> dict:
+        return {
+            **({"tools": {"listChanged": True}} if self.tools else {}),
+            **({"resources": {}} if self.resources is not None else {}),
+        }
 
     @property
     def url(self):
@@ -240,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
                 id,
                 {
                     "protocolVersion": "2025-06-18",
-                    "capabilities": {"tools": {"listChanged": True}},
+                    "capabilities": self.mcp_server.capabilities,
                     "serverInfo": {"name": "fake-http", "version": "1"},
                 },
                 session=SESSION,
@@ -335,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "resultType": "complete",
                     "supportedVersions": [MODERN],
-                    "capabilities": {"tools": {"listChanged": True}},
+                    "capabilities": self.mcp_server.capabilities,
                     "_meta": {
                         "io.modelcontextprotocol/serverInfo": {
                             "name": "fake-modern",
@@ -344,6 +359,17 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 },
             )
+        if method in ("resources/list", "resources/templates/list"):
+            key = "resources" if method == "resources/list" else "resourceTemplates"
+            return self.json(id, {"resultType": "complete", key: []})
+        if method == "resources/read":
+            uri = message["params"]["uri"]
+            resources = self.mcp_server.resources or {}
+            if uri not in resources:
+                return self.json(
+                    id, error={"code": -32002, "message": "resource not found"}
+                )
+            return self.json(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
         if method == "tools/list":
             page = self.page(message)
             page.update(resultType="complete", ttlMs=0, cacheScope="private")

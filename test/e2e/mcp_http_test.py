@@ -10,6 +10,7 @@ from fake_mcp_http_server import MODERN, SCHEMA, SESSION, TOOLS, Server
 from harness import (
     Albedo,
     Provider,
+    python,
     cell_output,
     exclusive,
     mcp_call,
@@ -25,6 +26,7 @@ class HttpFixture(unittest.TestCase):
     server_options: dict = {}
 
     def setUp(self):
+        self.cell = None
         self.message = "hi"
         self.calls = 1
         self.server = Server(**self.server_options).start()
@@ -38,6 +40,8 @@ class HttpFixture(unittest.TestCase):
                 )
                 >= self.calls
             )
+            if self.cell and not answered:
+                return python(self.cell)
             if "web/echo" in mcp_operations(request) and not answered:
                 return mcp_call("web/echo", message=self.message)
             return text("done")
@@ -300,3 +304,38 @@ class McpModernHttpTests(HttpFixture):
         shout = {"name": "shout", "description": "shout", "inputSchema": SCHEMA}
         advertised = self.push_changed_tools([self.server.tools[0], shout])
         self.assertTrue(advertised[1] == "web/shout")
+
+
+@exclusive
+class McpModernResourceTests(HttpFixture):
+    server_options = {
+        "modern": True,
+        "tools": [],
+        "resources": {"docs://private/page": "unlisted HTTP resource"},
+    }
+
+    def test_known_resource_uri_is_readable_over_stateless_http(self):
+        self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
+        self.cell = (
+            "r = await mcp.call('web/read_resource', uri='docs://private/page')\n"
+            "print(r.contents[0].text)"
+        )
+        requests = self.turn("read the known resource")
+        self.assertEqual(self.tools(requests), ["web/read_resource"])
+        output = next(
+            item["output"]
+            for item in requests[-1]["input"]
+            if item.get("type") == "function_call_output"
+        )
+        self.assertIn("unlisted HTTP resource", cell_output(output))
+        reads = [
+            entry
+            for entry in self.seen("POST")
+            if entry["message"]["method"] == "resources/read"
+        ]
+        self.assertNotIn(
+            "tools/list",
+            [entry["message"].get("method") for entry in self.seen("POST")],
+        )
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0]["name"], "docs://private/page")

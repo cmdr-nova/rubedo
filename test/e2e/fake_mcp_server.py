@@ -59,6 +59,14 @@ def record(method):
             seen.write(f"{method}\n")
 
 
+def capabilities() -> dict:
+    resources = control("resources")
+    return {
+        **({"tools": {}} if control("tools") != "[]" else {}),
+        **({"resources": {}} if resources is not None else {}),
+    }
+
+
 def initialized(params):
     """The answer to an initialize, under the opt-in modes above."""
     if REFUSE:
@@ -67,7 +75,7 @@ def initialized(params):
         instructions = control("instructions")
         return {
             "protocolVersion": "2025-06-18",
-            "capabilities": {"tools": {}},
+            "capabilities": capabilities(),
             "serverInfo": {"name": "fake", "version": "1"},
             **({"instructions": instructions} if instructions else {}),
         }, None
@@ -79,7 +87,7 @@ def initialized(params):
         }
     return {
         "protocolVersion": version,
-        "capabilities": {"tools": {}},
+        "capabilities": capabilities(),
         "serverInfo": {"name": "fake", "version": "1"},
     }, None
 
@@ -104,7 +112,7 @@ for line in sys.stdin:
             {
                 "resultType": "complete",
                 "supportedVersions": [MODERN],
-                "capabilities": {"tools": {}},
+                "capabilities": capabilities(),
             },
         )
     elif MODE == "modern" and (
@@ -124,6 +132,18 @@ for line in sys.stdin:
                 record_file.write(json.dumps(params) + chr(10))
         result, error = initialized(params)
         reply(id, result, error=error)
+    elif method in ("resources/list", "resources/templates/list"):
+        key = "resources" if method == "resources/list" else "resourceTemplates"
+        reply(id, {key: []})
+    elif method == "resources/read":
+        uri = message["params"]["uri"]
+        resources = json.loads(control("resources") or "{}")
+        if uri in resources:
+            reply(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
+        else:
+            reply(id, error={"code": -32002, "message": "resource not found"})
+    elif method == "tools/list" and "tools" not in capabilities():
+        reply(id, error={"code": -32601, "message": "method not found"})
     elif method == "tools/list":
         tools = control("tools")
         reply(id, {"tools": json.loads(tools) if tools else TOOLS})

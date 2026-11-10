@@ -80,7 +80,7 @@ A stdio server is launched as an exact executable and argument vector through Al
 
 ## Tools and lifecycle
 
-Discovered capabilities are named `mcp_<server>_<operation>_<hash>`, so two servers that expose the same tool name stay distinct and stable. Resources and prompts, when a server offers them, appear as one `read_resource` and one `get_prompt` operation per server. Connections belong to the session composition: enabling, disabling, or reloading the extension prepares a replacement first and closes the previous connections only after a successful swap.
+Discovered capabilities are named `mcp_<server>_<operation>_<hash>`, so two servers that expose the same tool name stay distinct and stable. A server advertising resource support gets one `read_resource` operation, even when its resource and template lists are empty. It reads an exact URI as ordinary content, including `skill://` URIs, without activating a skill. Listed prompts appear as one `get_prompt` operation per server. Connections belong to the session composition: enabling, disabling, or reloading the extension prepares a replacement first and closes the previous connections only after a successful swap.
 
 ### Reached from Python
 
