@@ -175,6 +175,7 @@ class ActivationTests(unittest.TestCase):
             {
                 "kind": "new",
                 "workspace": str(self.destination),
+                "name": "activation neighbour",
                 "provider_profile": self.app.profile,
             },
             {"If-None-Match": "*"},
@@ -394,7 +395,7 @@ class ActivationTests(unittest.TestCase):
                 if line["profile"] == self.app.profile
             )
 
-        session = self.app.session()
+        session = self.app.session(name="usage transfer")
         self.app.prompt(session, "a call made on the source").close()
         self.app.idle(session)
         source_calls, target_calls = calls_on(self.app.daemon), calls_on(self.target)

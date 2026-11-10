@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime
 
-from harness import Albedo, Provider, Reply, exclusive, text
+from harness import Albedo, Provider, Reply, exclusive, text, wait_until
 
 FIRST = {
     "input_tokens": 100,
@@ -93,7 +93,7 @@ class UsageSummaryTests(unittest.TestCase):
     def run_prompts(self, *prompts):
         sessions = []
         for prompt in prompts:
-            session = self.app.session()
+            session = self.app.session(name="usage fixture")
             self.app.prompt(session, prompt).close()
             self.app.idle(session)
             sessions.append(session)
@@ -180,6 +180,31 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertEqual(
             [millis(day["start"]) - millis(days[0]["start"]) for day in days],
             [0, DAY_MS, 2 * DAY_MS],
+        )
+
+    def test_title_generation_counts_alongside_the_main_turn(self):
+        self.provider.title_script = lambda request: text(
+            "Generated title", usage=SECOND
+        )
+        session = self.app.session()
+        self.app.prompt(session, "first").close()
+        self.app.idle(session)
+        wait_until(
+            lambda: self.totals(self.usage())["calls"] == 2,
+            10,
+            "the title request was not counted",
+        )
+        self.assertEqual(
+            self.totals(self.usage()),
+            {
+                "calls": 2,
+                "errors": 0,
+                "input_tokens": 400,
+                "cached_input_tokens": 160,
+                "cache_creation_tokens": 0,
+                "output_tokens": 60,
+                "reasoning_tokens": 10,
+            },
         )
 
     def test_a_deleted_session_keeps_what_it_used(self):
