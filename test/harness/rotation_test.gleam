@@ -2,6 +2,7 @@
 //// limit states and captured clocks the E2E fake provider cannot reproduce.
 
 import albedo/clock
+import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/accounts
 import albedo/harness/extension as harness_extension
 import albedo/harness/extensions/antigravity/extension as antigravity
@@ -10,7 +11,6 @@ import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
-import albedo/harness/extensions/vertex/stream as vertex_stream
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
@@ -794,7 +794,7 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
   |> list.contains(#("x-opencode-org-id", "org-1"))
   |> should.be_true
 
-  let reducer = vertex_stream.reducer()
+  let reducer = gemini_stream.reducer()
   let assert Ok(#(reducer, _, None)) =
     reducer.feed(
       "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"pong\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":1}}",

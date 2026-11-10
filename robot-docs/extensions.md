@@ -96,6 +96,8 @@ Host routes receive `host.Context(store, session, searches)` and the request str
 
 The shared Anthropic Messages codec in `anthropic_api/` owns schema normalization, portable request bodies and SSE reduction. Claude keeps its identity-bearing request encoder and tool aliases; Bedrock, Copilot and OpenCode Go use raw tool names.
 
+The shared Gemini codec in `gemini_api/` owns the `generateContent` body and its SSE reduction for Vertex and OpenCode Go. Antigravity's Cloud Code Assist encoder and reducer stay in its extension.
+
 The shared OpenAI request codec encodes standard Responses and Chat Completions fields without provider identities. Codex, Mistral and Copilot apply their request rules in their own `wire.gleam`; OpenCode Go and Zen share gateway encoding there. Adapters pass an encoder to `openai_api.stream_encoded`, or use their encoded body in an `Exchange`. The shared client carries only endpoint, bearer credential, replay protocol and transport limits. Provider-owned connection records keep account and session identity. Their wire modules choose URLs, identity headers and provider validation, then submit an `Exchange` to the shared transport.
 
 

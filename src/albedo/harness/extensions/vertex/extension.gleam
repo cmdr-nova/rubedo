@@ -5,10 +5,10 @@
 //// default path).
 
 import albedo/daemon/configuration
+import albedo/gemini_api/stream
 import albedo/harness/extension
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/fast
-import albedo/harness/extensions/vertex/stream
 import albedo/harness/extensions/vertex/wire
 import albedo/openai_api
 import albedo/openai_api/types

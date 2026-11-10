@@ -1,4 +1,4 @@
-//// Vertex Gemini SSE chunks reduced to albedo events and a plain
+//// Gemini `streamGenerateContent` SSE chunks reduced to albedo events and a plain
 //// chat-shaped replay message: text, thinking text, and tool calls only.
 
 import albedo/openai_api/decoding

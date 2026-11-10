@@ -3,8 +3,8 @@
 //// OpenAI-shaped fake provider cannot exercise. These tests need neither
 //// Google credentials nor network calls; ADC tests cover shape selection only.
 
+import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/auth
-import albedo/harness/extensions/vertex/stream
 import albedo/harness/extensions/vertex/wire
 import albedo/openai_api
 import albedo/openai_api/types

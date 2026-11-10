@@ -16,9 +16,9 @@
 //// call arguments, and ALBEDO_BENCH_MSACC=1 prints microstate accounting.
 
 import albedo/anthropic_api/stream as anthropic
+import albedo/gemini_api/stream as vertex
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
-import albedo/harness/extensions/vertex/stream as vertex
 import albedo/openai_api as openai
 import albedo/openai_api/cost
 import albedo/openai_api/types

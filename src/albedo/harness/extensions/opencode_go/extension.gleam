@@ -2,10 +2,10 @@
 //// Anthropic Messages, and Gemini wire formats.
 
 import albedo/anthropic_api/stream as messages_stream
+import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/extension
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
-import albedo/harness/extensions/vertex/stream as vertex_stream
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
@@ -130,7 +130,7 @@ pub fn stream(
         wire.headers(client),
         request,
       ))
-      openai_api.exchange(exchange, vertex_stream.reducer(), on_event)
+      openai_api.exchange(exchange, gemini_stream.reducer(), on_event)
     }
   }
 }
