@@ -1,6 +1,6 @@
 //// Anthropic Messages SSE into albedo events and chat-shaped portable replay.
 
-import albedo/harness/extensions/claude/wire
+import albedo/anthropic_api/request
 import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/fields
@@ -32,21 +32,32 @@ type State {
     detail: Option(String),
     /// How the frames of this route name a price, when they name one.
     cost: cost.Reader,
+    /// The name this route sends for a tool.
+    wire_name: fn(String) -> String,
   )
 }
 
-/// A stream for a route that names no price.
-pub fn reducer(model: String, tools: List(types.Tool)) -> Reducer {
-  reducer_with(model, tools, cost.none)
-}
+/// Native blocks in stored transcripts retain their original detail tag.
+pub const blocks_detail = "claude.blocks"
 
-pub fn reducer_with(
+/// A stream for a route that sends tools under their own names.
+pub fn reducer(
   model: String,
   tools: List(types.Tool),
   reader: cost.Reader,
 ) -> Reducer {
+  reducer_with_names(model, tools, reader, fn(name) { name })
+}
+
+/// A stream for a route that renames tools on the wire.
+pub fn reducer_with_names(
+  model: String,
+  tools: List(types.Tool),
+  reader: cost.Reader,
+  wire_name: fn(String) -> String,
+) -> Reducer {
   stream.wrap(
-    State(model, tools, None, [], None, None, None, reader),
+    State(model, tools, None, [], None, None, None, reader, wire_name),
     step,
     fn(_) { Error(types.UnexpectedEnd) },
   )
@@ -174,7 +185,9 @@ fn start(
     "tool_use" -> {
       let id = field(value, ["content_block", "id"])
       let name = field(value, ["content_block", "name"])
-      Some(Tool(index, id, original_name(name, state.tools), []))
+      Some(
+        Tool(index, id, original_name(name, state.tools, state.wire_name), []),
+      )
     }
     _ -> None
   }
@@ -281,7 +294,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       })
     }),
   )
-  let native = list.filter_map(blocks, native_block)
+  let native = list.filter_map(blocks, native_block(_, state.wire_name))
   let joined = fn(pick) { blocks |> list.filter_map(pick) |> string.concat }
   let text =
     joined(fn(block) {
@@ -305,7 +318,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       Some(
         json.preprocessed_array([
           json.object([
-            #("type", json.string(wire.blocks_detail)),
+            #("type", json.string(blocks_detail)),
             #("model", json.string(state.model)),
             #("blocks", json.preprocessed_array(native)),
           ]),
@@ -352,7 +365,10 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
   ))
 }
 
-fn native_block(block: Block) -> Result(Json, Nil) {
+fn native_block(
+  block: Block,
+  wire_name: fn(String) -> String,
+) -> Result(Json, Nil) {
   case block {
     Text(_, chunks) ->
       Ok(
@@ -371,7 +387,7 @@ fn native_block(block: Block) -> Result(Json, Nil) {
       )
     Thinking(_, _, None) -> Error(Nil)
     Tool(_, id, name, chunks) ->
-      Ok(wire.tool_use_block(id, name, arguments(chunks)))
+      Ok(request.tool_use_block(id, wire_name(name), arguments(chunks)))
   }
 }
 
@@ -425,10 +441,14 @@ fn cache_creation_decoder() -> decode.Decoder(CacheWrites) {
   decode.success(CacheWrites(write_5m, write_1h))
 }
 
-fn original_name(name: String, tools: List(types.Tool)) -> String {
+fn original_name(
+  name: String,
+  tools: List(types.Tool),
+  wire_name: fn(String) -> String,
+) -> String {
   tools
   |> list.find(fn(tool) {
-    string.lowercase(wire.claude_name(tool.name)) == string.lowercase(name)
+    string.lowercase(wire_name(tool.name)) == string.lowercase(name)
   })
   |> result.map(fn(tool) { tool.name })
   |> result.unwrap(name)

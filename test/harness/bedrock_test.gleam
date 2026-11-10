@@ -4,13 +4,14 @@
 // fixed AWS endpoint policy. Native fixtures use temporary files/helpers,
 // never real AWS credentials or network.
 
+import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extension as harness_extension
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/extensions/claude/stream as claude_stream
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
 import gleam/bit_array
@@ -298,7 +299,7 @@ pub fn tool_choice_and_effort_encode_as_documented_fields_test() -> Nil {
   assert at(tool_entry, ["name"], decode.string) == "bash"
 }
 
-pub fn tool_schemas_reuse_claudes_combinator_flattening_test() -> Nil {
+pub fn tool_schemas_flatten_anthropic_combinators_test() -> Nil {
   let assert Ok(schema) =
     json.parse(
       "{\"oneOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"]}],\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}}}",
@@ -342,7 +343,7 @@ fn feed_all(
   }
 }
 
-pub fn a_bedrock_turn_replays_through_claudes_own_reducer_test() -> Nil {
+pub fn a_bedrock_turn_replays_through_the_messages_reducer_test() -> Nil {
   let chunks = [
     "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}",
     "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
@@ -352,7 +353,10 @@ pub fn a_bedrock_turn_replays_through_claudes_own_reducer_test() -> Nil {
     "{\"type\":\"message_stop\"}",
   ]
   let assert Ok(turn) =
-    feed_all(claude_stream.reducer("anthropic.claude-sonnet-5", []), chunks)
+    feed_all(
+      messages_stream.reducer("anthropic.claude-sonnet-5", [], cost.none),
+      chunks,
+    )
   assert turn.finish == types.Complete
   let assert [item] = turn.output
   let value = body([types.User("ping"), types.Replay(item)])

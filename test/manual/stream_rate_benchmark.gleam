@@ -15,9 +15,9 @@
 //// runs one protocol, ALBEDO_BENCH_TOOLS=P streams P percent of the deltas as tool
 //// call arguments, and ALBEDO_BENCH_MSACC=1 prints microstate accounting.
 
+import albedo/anthropic_api/stream as anthropic
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
-import albedo/harness/extensions/claude/stream as claude
 import albedo/harness/extensions/vertex/stream as vertex
 import albedo/openai_api as openai
 import albedo/openai_api/cost
@@ -166,7 +166,7 @@ fn stream(protocol: Protocol, base: String) -> Result(types.Turn, types.Error) {
     Claude ->
       openai.exchange(
         exchange(base <> "/messages"),
-        claude.reducer("mock", []),
+        anthropic.reducer("mock", [], cost.none),
         on_event,
       )
     Vertex ->

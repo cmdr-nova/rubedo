@@ -1,13 +1,14 @@
 // Signed Claude SSE replay, schema unions, billing hashes, and stored-credential enumeration have edge cases absent from the fake E2E provider.
 import albedo/anthropic_api/schema as schemas
+import albedo/anthropic_api/stream as messages_stream
 import albedo/daemon/message_content as events
 import albedo/daemon/projection
 import albedo/daemon/transcript
 import albedo/harness/extension
-import albedo/harness/extensions/claude/stream
 import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/transport
@@ -414,7 +415,7 @@ pub fn claude_stream_preserves_tool_calls_and_replay_test() -> Nil {
     "{\"type\":\"message_stop\"}",
   ]
   let reducer =
-    stream.reducer("claude-opus-5-5", [
+    wire.reducer("claude-opus-5-5", [
       types.Tool("bash", "run", json.object([]), False),
     ])
   let assert Ok(turn) = feed_all(reducer, chunks)
@@ -456,9 +457,51 @@ pub fn claude_stream_preserves_tool_calls_and_replay_test() -> Nil {
   assert string.contains(encoded, "hello")
 }
 
+pub fn foreign_raw_names_with_same_model_rebuild_claude_calls_and_results_test() -> Nil {
+  let model = "claude-opus-5-5"
+  let tools = [types.Tool("read", "read", json.object([]), False)]
+  let chunks = [
+    "{\"type\":\"message_start\",\"message\":{\"id\":\"foreign\"}}",
+    "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"plan\",\"signature\":\"foreign-signature\"}}",
+    "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"foreign-signature\"}}",
+    "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"read-1\",\"name\":\"read\",\"input\":{}}}",
+    // A model-invented MCP tool must use the same mapping as a registered tool.
+    "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"unknown-1\",\"name\":\"mcp_invented\",\"input\":{}}}",
+    "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+    "{\"type\":\"message_stop\"}",
+  ]
+  let assert Ok(turn) =
+    feed_all(messages_stream.reducer(model, tools, cost.none), chunks)
+  let request =
+    types.Request(
+      model,
+      None,
+      [
+        types.Replay(list_first(turn.output)),
+        types.ToolOutput("read-1", "read result", []),
+        types.ToolOutput("unknown-1", "unknown result", []),
+      ],
+      tools,
+      None,
+      types.defaults,
+    )
+  let assert Ok(openai_api.Exchange(body: body, ..)) =
+    wire.encode(no_files_home, subscription, limited(request))
+  let encoded = sent(body)
+  assert string.contains(encoded, "\"name\":\"Read\"")
+  assert string.contains(
+    encoded,
+    "\"name\":\"" <> wire.claude_name("mcp_invented") <> "\"",
+  )
+  assert string.contains(encoded, "\"tool_use_id\":\"read-1\"")
+  assert string.contains(encoded, "\"tool_use_id\":\"unknown-1\"")
+  assert string.contains(encoded, "\"type\":\"text\",\"text\":\"plan\"")
+  assert !string.contains(encoded, "foreign-signature")
+}
+
 pub fn claude_refusal_details_and_text_reach_failure_message_test() -> Nil {
   let assert Ok(turn) =
-    feed_all(stream.reducer("claude-opus-5-5", []), [
+    feed_all(wire.reducer("claude-opus-5-5", []), [
       "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_refusal\"}}",
       "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
       "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"I can’t help with that request.\"}}",
@@ -489,7 +532,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
     "{\"type\":\"message_stop\"}",
   ]
   let #(deltas, turn) =
-    feed_thinking(stream.reducer("claude-opus-5-5", []), chunks, [])
+    feed_thinking(wire.reducer("claude-opus-5-5", []), chunks, [])
   assert deltas == ["weighing ", "options"]
   let item = list_first(turn.output)
   assert events.thinking_text(item) == "weighing options"
@@ -523,6 +566,16 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
   assert thinking == "weighing options"
   let assert Ok([_, [signature, _], _]) = decode.run(value, block("signature"))
   assert signature == "sig_1"
+  let assert Ok([_, native, _]) =
+    decode.run(
+      value,
+      decode.at(
+        ["messages"],
+        decode.list(decode.at(["content"], decode.dynamic)),
+      ),
+    )
+  assert json.to_string(types.encode_value(native))
+    == "[{\"signature\":\"sig_1\",\"thinking\":\"weighing options\",\"type\":\"thinking\"},{\"text\":\"done\",\"type\":\"text\"}]"
 
   let entry =
     transcript.Entry(types.Replay(item), None, Some("claude"), None, None, None)
@@ -1069,7 +1122,7 @@ pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
 
 // Claude's fixed authenticated endpoint cannot receive the E2E fixture payloads.
 pub fn malformed_stream_diagnostics_preserve_types_without_payloads_test() -> Nil {
-  let reducer = stream.reducer("claude-opus-5-5", [])
+  let reducer = wire.reducer("claude-opus-5-5", [])
   let assert Error(types.InvalidEvent(message)) =
     reducer.feed(
       "{\"type\":\"content_block_delta\",\"index\":\"secret-provider-value\",\"delta\":{\"type\":\"text_delta\"}}",

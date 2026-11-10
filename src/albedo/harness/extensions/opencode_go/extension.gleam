@@ -1,8 +1,8 @@
 //// OpenCode Go subscription provider over Chat Completions, Responses,
 //// Anthropic Messages, and Gemini wire formats.
 
+import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extension
-import albedo/harness/extensions/claude/stream as claude_stream
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/extensions/vertex/stream as vertex_stream
@@ -120,7 +120,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         exchange,
-        claude_stream.reducer_with(request.model, request.tools, wire.cost),
+        messages_stream.reducer(request.model, request.tools, wire.cost),
         on_event,
       )
     }

@@ -99,7 +99,7 @@ Authentication tries, in order: the profile's own `apiKey` (sent as `x-api-key`,
 
 Only HTTPS AWS `bedrock-runtime`/`bedrock-mantle` hosts are accepted; embedded credentials, ports, non-root paths, query strings, and fragments are rejected before authentication. A `credential_process` is a trusted local executable: quoted arguments are parsed without a shell, and it inherits the daemon's environment. Its output and runtime remain bounded, and failure messages never include its stdout. The usage-feed command runner retains its separate environment allowlist. This is a limited credential chain, not the AWS SDK: native SSO, assume-role chains, and instance/container metadata are not resolved.
 
-Replay keeps assistant text and tool calls only; signed extended-thinking blocks are not carried across turns, so multi-turn thinking context starts fresh each turn. The SSE reducer is `claude`'s own (`harness/extensions/claude/stream.gleam`): Bedrock's Messages route emits the identical event shape.
+Replay keeps assistant text and tool calls only; signed extended-thinking blocks are not carried across turns, so multi-turn thinking context starts fresh each turn. The shared SSE reducer (`anthropic_api/stream.gleam`) reads Bedrock's Messages events using the raw tool names sent on that route.
 
 ### Converse and ConverseStream
 

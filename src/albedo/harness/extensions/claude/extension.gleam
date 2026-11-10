@@ -6,7 +6,6 @@ import albedo/harness/extension
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/search as claude_search
-import albedo/harness/extensions/claude/stream
 import albedo/harness/extensions/claude/wire
 import albedo/harness/extensions/models/extension as models
 import albedo/harness/oauth
@@ -133,7 +132,7 @@ fn resolve(
         let outcome =
           openai_api.exchange(
             exchange,
-            stream.reducer(request.model, request.tools),
+            wire.reducer(request.model, request.tools),
             on_event,
           )
         case outcome {

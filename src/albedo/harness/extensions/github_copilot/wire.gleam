@@ -8,7 +8,7 @@
 //// items (`openai_api/bridge`), so switching models keeps the conversation.
 
 import albedo/anthropic_api/request as messages_request
-import albedo/harness/extensions/claude/stream as claude_stream
+import albedo/anthropic_api/stream as messages_stream
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
@@ -176,7 +176,7 @@ pub fn stream(
       use exchange <- result.try(encode_messages(client, request))
       openai_api.exchange(
         exchange,
-        claude_stream.reducer_with(request.model, request.tools, cost),
+        messages_stream.reducer(request.model, request.tools, cost),
         on_event,
       )
     }

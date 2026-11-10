@@ -1,12 +1,16 @@
 //// Albedo chat history into Anthropic Messages. Replay preserves Claude's
 //// signed thinking blocks; foreign-model turns replay as text and tool calls.
 
+import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/schema
+import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/claude/fast as fast_mode
 import albedo/harness/rotation
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/replay
+import albedo/openai_api/stream
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -33,7 +37,10 @@ type History {
   History(messages: List(Message), calls: Dict(String, String))
 }
 
-pub const blocks_detail = "claude.blocks"
+/// Claude alone sends Claude Code tool aliases on the Messages wire.
+pub fn reducer(model: String, tools: List(types.Tool)) -> stream.Reducer {
+  messages_stream.reducer_with_names(model, tools, cost.none, claude_name)
+}
 
 /// The Claude Code release requests claim to be. Anthropic refuses newer models
 /// to older clients (`claude_code_version_too_old`), so this tracks the newest
@@ -430,7 +437,7 @@ fn replay_decoder() -> decode.Decoder(Replay) {
       [],
       decode.list(decode.dynamic),
     )
-    decode.success(case kind == blocks_detail {
+    decode.success(case kind == messages_stream.blocks_detail {
       True -> Some(#(model, blocks))
       False -> None
     })
@@ -475,19 +482,6 @@ fn native_calls_match(
   }
 }
 
-pub fn tool_use_block(id: String, name: String, arguments: String) -> Json {
-  let input =
-    json.parse(arguments, decode.dynamic)
-    |> result.map(types.encode_value)
-    |> result.unwrap(json.object([]))
-  json.object([
-    #("type", json.string("tool_use")),
-    #("id", json.string(id)),
-    #("name", json.string(claude_name(name))),
-    #("input", input),
-  ])
-}
-
 fn portable_blocks(message: Replay) -> List(Json) {
   let text =
     list.filter_map(
@@ -505,7 +499,11 @@ fn portable_blocks(message: Replay) -> List(Json) {
   list.append(
     text,
     list.map(message.calls, fn(call) {
-      tool_use_block(call.id, call.name, call.arguments)
+      messages_request.tool_use_block(
+        call.id,
+        claude_name(call.name),
+        call.arguments,
+      )
     }),
   )
 }
