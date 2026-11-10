@@ -59,11 +59,7 @@ pub fn codex_client(
   session_id: String,
 ) -> Client {
   types.Client(
-    Responses,
-    base_url,
-    access_token,
-    timeout_ms: 60_000,
-    max_event_bytes: 8 * 1024 * 1024,
+    ..client(Responses, base_url, access_token),
     policy: types.Codex(account_id, session_id),
   )
 }
@@ -77,11 +73,7 @@ pub fn opencode_go_client(
   org_id: String,
 ) -> Client {
   types.Client(
-    ChatCompletions,
-    base_url,
-    api_key,
-    timeout_ms: 60_000,
-    max_event_bytes: 8 * 1024 * 1024,
+    ..client(ChatCompletions, base_url, api_key),
     policy: types.OpenCodeGo(session_id, org_id),
   )
 }
@@ -93,11 +85,7 @@ pub fn mistral_client(
   session_id: String,
 ) -> Client {
   types.Client(
-    ChatCompletions,
-    base_url,
-    api_key,
-    timeout_ms: 60_000,
-    max_event_bytes: 8 * 1024 * 1024,
+    ..client(ChatCompletions, base_url, api_key),
     policy: types.Mistral(session_id),
   )
 }
@@ -110,11 +98,8 @@ pub fn copilot_client(
   session_id: String,
 ) -> Client {
   types.Client(
-    ChatCompletions,
-    base_url,
-    api_key,
+    ..client(ChatCompletions, base_url, api_key),
     timeout_ms: 120_000,
-    max_event_bytes: 8 * 1024 * 1024,
     policy: types.GitHubCopilot(session_id),
   )
 }
@@ -131,11 +116,7 @@ pub fn opencode_zen_client(
   user_agent: String,
 ) -> Client {
   types.Client(
-    ChatCompletions,
-    base_url,
-    api_key,
-    timeout_ms: 60_000,
-    max_event_bytes: 8 * 1024 * 1024,
+    ..client(ChatCompletions, base_url, api_key),
     policy: types.OpenCodeZen(session_id, project_id, user_agent),
   )
 }
