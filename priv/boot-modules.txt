@@ -123,6 +123,7 @@ albedo_runtime_catalog
 albedo_sessions
 albedo_settings_read
 albedo_skills
+albedo_skills_frontmatter
 albedo_sse_bytes
 base64
 dict
