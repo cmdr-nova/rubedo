@@ -2,10 +2,10 @@
 //// OpenAI Responses (`/responses`), Anthropic Messages (`/messages`), and
 //// Google Gemini (`:streamGenerateContent?alt=sse`). Every route converts from
 //// and reduces back to portable ChatCompletions replay items, reusing the
-//// shared OpenAI, Anthropic Messages, and Vertex encoders and reducers.
+//// shared OpenAI, Anthropic Messages, and Gemini encoders and reducers.
 
 import albedo/anthropic_api/request as messages_request
-import albedo/harness/extensions/vertex/wire as vertex_wire
+import albedo/gemini_api/request as gemini_request
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
@@ -153,13 +153,13 @@ pub fn encode_messages(
 }
 
 /// Encodes a ChatCompletions-projected request into a Gemini
-/// `:streamGenerateContent?alt=sse` exchange via `vertex_wire.encode_body`.
+/// `:streamGenerateContent?alt=sse` exchange via `gemini_request.encode_body`.
 pub fn encode_gemini(
   client: types.Client,
   headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use body <- result.map(vertex_wire.encode_body(request))
+  use body <- result.map(gemini_request.encode_body(request))
   let url =
     base_url(client.base_url)
     <> "/models/"
