@@ -15,6 +15,7 @@ from harness import (
     ROOT,
     Albedo,
     Provider,
+    Reply,
     exclusive,
     latest_user,
     python,
@@ -212,6 +213,59 @@ class SessionStatusPushTests(unittest.TestCase):
                 if glance["extension"] == "work"
             )
             self.assertEqual(glance["title"], "active work")
+
+    def test_a_running_turn_pushes_what_it_has_spent(self):
+        """A watching client hears the running total as each call's cost lands.
+
+        The total was read only when the run ended, so a turn that made many
+        calls showed nothing spent for all of it. The first call here is a tool
+        call, and its cost arrives while the second call is still in flight.
+        """
+        calls = []
+        inflight = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def script(_request):
+            calls.append(1)
+            if len(calls) == 1:
+                return Reply(
+                    "python",
+                    "print(1)",
+                    usage={"input_tokens": 100, "output_tokens": 20, "cost": 0.5},
+                )
+            inflight.set()
+            if not release.wait(30):
+                raise AssertionError("the test did not release the provider")
+            return text(
+                "done", usage={"input_tokens": 100, "output_tokens": 20, "cost": 0.25}
+            )
+
+        self.provider.script = script
+        with Albedo(self.provider, protocol="responses") as app:
+            session = app.session()
+            stream = self.subscribe(app, session)
+            stream.batch()
+            app.prompt(session, "spend something").close()
+            # The second call is in flight, so the turn has not ended while the
+            # total of the first is read.
+            self.assertTrue(inflight.wait(30))
+            first = stream.pushed(
+                lambda event: (
+                    event["type"] == "usage"
+                    and (event["data"]["spent"] or {}).get("usd") == 0.5
+                )
+            )
+            self.assertEqual(first["data"]["spent"]["basis"], "charged")
+            release.set()
+            app.idle(session)
+            settled = stream.pushed(
+                lambda event: (
+                    event["type"] == "usage"
+                    and (event["data"]["spent"] or {}).get("usd") == 0.75
+                )
+            )
+            self.assertEqual(settled["data"]["spent"]["basis"], "charged")
 
 
 # exclusive: holds the daemon's one runtime actor still

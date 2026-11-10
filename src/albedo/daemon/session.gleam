@@ -64,6 +64,7 @@ import albedo/openai_api/types
 import gleam/bool
 import gleam/erlang/process.{type Subject}
 import gleam/int
+import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -4860,8 +4861,9 @@ fn finished_turn(
   outcome: Result(Nil, String),
   persisted: Result(Int, String),
 ) -> State {
-  // The calls of the run are rows now, so the store knows their cost. Read the
-  // total here, once per run, and tell a client when it changed.
+  // The calls of the run are rows now, so the store knows their cost: read the
+  // total once more, so a call that no committed response followed still reaches
+  // a client.
   let state = synced_spend(state)
   let state = session_state.State(..state, finishing: False)
   let state = clear_tool_progress(session_state.flush_output(state))
@@ -5211,18 +5213,34 @@ fn rewarmed(state: State, started: Int) -> State {
   }
 }
 
-/// A run ended, so its calls are rows and the store knows what the session has
-/// spent. Read the total once and tell a client when it changed. Usage that a
-/// call reports during the run cannot know the total.
+/// A run ended. The actor read the total as each committed response landed, so
+/// this read is for the calls that committed nothing: a failed attempt, a
+/// background call, a summary. Read the total and tell a client when it changed.
 fn synced_spend(state: State) -> State {
-  case conversation.load_spend(runtime.ledger(state.host), state.info.id) {
-    Ok(spent) if spent == state.spent -> state
-    Ok(spent) ->
+  let spent = spend_of(state)
+  case spent == state.spent {
+    True -> state
+    False ->
       session_state.emit(
         session_state.State(..state, spent: spent),
         view.Usage(state.latest_usage, spent),
       )
-    Error(_) -> state
+  }
+}
+
+/// The total that the ledger holds for the session, per basis. The rows are the
+/// record, and the ledger adds each call's figures into the total as it writes
+/// them, so there is nothing else to read. A store that cannot be read says so,
+/// and leaves the total that the actor already knew.
+fn spend_of(state: State) -> Option(types.Cost) {
+  case conversation.load_spend(runtime.ledger(state.host), state.info.id) {
+    Ok(spent) -> spent
+    Error(error) -> {
+      io.println_error(
+        "spend read failed for session " <> state.info.id <> ": " <> error,
+      )
+      state.spent
+    }
   }
 }
 
@@ -5506,20 +5524,26 @@ fn start_worker(
   |> session_state.announce
 }
 
-/// Usage a committed model response carried becomes the session's latest.
+/// Usage a committed model response carried becomes the session's latest. The
+/// call's row is in the ledger by now, so the total is read here too: a turn can
+/// run for hours, and a client must see what it has spent while it runs, not
+/// only once it ends.
 fn remember_usage(
   state: session_state.State(Message),
   metadata: Option(usage.Metadata),
 ) -> session_state.State(Message) {
   case metadata {
     None -> state
-    Some(metadata) ->
-      session_state.State(
-        ..state,
-        latest_usage: Some(metadata),
-        context: context_snapshot.with_usage(state.context, metadata),
-      )
-      |> session_state.emit(view.Usage(Some(metadata), state.spent))
+    Some(metadata) -> {
+      let state =
+        session_state.State(
+          ..state,
+          latest_usage: Some(metadata),
+          context: context_snapshot.with_usage(state.context, metadata),
+          spent: spend_of(state),
+        )
+      session_state.emit(state, view.Usage(Some(metadata), state.spent))
+    }
   }
 }
 
