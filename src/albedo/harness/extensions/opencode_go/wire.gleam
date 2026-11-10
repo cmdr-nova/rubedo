@@ -2,9 +2,9 @@
 //// OpenAI Responses (`/responses`), Anthropic Messages (`/messages`), and
 //// Google Gemini (`:streamGenerateContent?alt=sse`). Every route converts from
 //// and reduces back to portable ChatCompletions replay items, reusing the
-//// shared OpenAI, Bedrock/Claude, and Vertex wire/stream encoders and reducers.
+//// shared OpenAI, Anthropic Messages, and Vertex encoders and reducers.
 
-import albedo/harness/extensions/bedrock/wire as bedrock_wire
+import albedo/anthropic_api/request as messages_request
 import albedo/harness/extensions/vertex/wire as vertex_wire
 import albedo/openai_api
 import albedo/openai_api/bridge
@@ -121,18 +121,18 @@ pub const cache_ttl_seconds = 300
 
 /// What `encode_messages` marks, as the request ledger records it.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {
-  bedrock_wire.cache_marks(request, cache_ttl_seconds)
+  messages_request.cache_marks(request, cache_ttl_seconds)
 }
 
 /// Encodes a ChatCompletions-projected request into an Anthropic `/messages`
-/// exchange via `bedrock_wire.encode_body`, marking the prefixes the gateway
+/// exchange via `messages_request.encode_body_cached`, marking the prefixes the gateway
 /// can serve from its cache.
 pub fn encode_messages(
   client: types.Client,
   headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use body <- result.map(bedrock_wire.encode_body_cached(
+  use body <- result.map(messages_request.encode_body_cached(
     request,
     cache_ttl_seconds,
   ))

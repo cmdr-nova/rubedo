@@ -7,7 +7,7 @@
 //// route converts from and reduces back to portable ChatCompletions replay
 //// items (`openai_api/bridge`), so switching models keeps the conversation.
 
-import albedo/harness/extensions/bedrock/wire as bedrock_wire
+import albedo/anthropic_api/request as messages_request
 import albedo/harness/extensions/claude/stream as claude_stream
 import albedo/openai_api
 import albedo/openai_api/bridge
@@ -228,7 +228,7 @@ pub const cache_ttl_seconds = 3600
 
 /// What `encode_messages` marks, as the request ledger records it.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {
-  bedrock_wire.cache_marks(request, cache_ttl_seconds)
+  messages_request.cache_marks(request, cache_ttl_seconds)
 }
 
 /// A ChatCompletions-projected request as a Copilot `/v1/messages` exchange.
@@ -239,7 +239,7 @@ pub fn encode_messages(
   client: Client,
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
-  use body <- result.map(bedrock_wire.encode_body_cached(
+  use body <- result.map(messages_request.encode_body_cached(
     request,
     cache_ttl_seconds,
   ))
