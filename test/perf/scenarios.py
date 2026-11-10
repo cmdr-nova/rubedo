@@ -310,11 +310,12 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             checkpoint("empty", 0)
             if name in ("chat", "coding", "long") and meter:
                 meter.load_code()
+            # Named sessions keep title requests out of the recorded workloads.
             if name == "boot":
-                app.session()
+                app.session(name="performance fixture")
                 checkpoint("idle", 1)
             elif name in ("chat", "long", "coding", "kernel"):
-                session = app.session()
+                session = app.session(name="performance fixture")
                 if name in ("coding", "kernel"):
                     (app.workspace / "calc.py").write_text(
                         "def add(a, b):\n    return a - b\n"
@@ -386,12 +387,12 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         discovery.write_text(original)
             elif name == "fan-out":
                 for i in range(1, 21):
-                    turn(app.session(), SHORT, i)
+                    turn(app.session(name="performance fixture"), SHORT, i)
                     # Every session: daemon PSS moves in allocator-carrier steps
                     # of a few MB, so a three-point slope is noisy.
                     checkpoint("sessions", i)
             elif name == "agents":
-                parent = app.session()
+                parent = app.session(name="performance fixture")
                 turn(parent, SHORT, 1)
                 for i in range(3):
                     recording.turn = i + 2
@@ -416,7 +417,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                 checkpoint("family", 4)
             elif name == "pool":
                 assert meter is not None or record
-                first = app.session()
+                first = app.session(name="performance fixture")
                 turn(first, cell("print('cold')"), 1)
                 checkpoint("cold", 1)
                 if meter:
@@ -437,7 +438,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         "spares warmed by a wake",
                     )
                     checkpoint("warm", 2)
-                second = app.session()
+                second = app.session(name="performance fixture")
                 turn(second, cell("print('adopted')"), 3)
                 checkpoint("adopted", 3)
                 if meter:
@@ -452,9 +453,9 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                     checkpoint("rest", 3)
                 pool_sessions.update(first=first, second=second)
             elif name == "idle":
-                app.session()
-                turn(app.session(), f"Turn 1. {SHORT}", 1)
-                kept = app.session()
+                app.session(name="performance fixture")
+                turn(app.session(name="performance fixture"), f"Turn 1. {SHORT}", 1)
+                kept = app.session(name="performance fixture")
                 # Last, so its kernel is usually still held when the hour
                 # starts; a model wait over 50 ms (3 s scaled) releases it
                 # sooner, so whether it was is reported, not required.
