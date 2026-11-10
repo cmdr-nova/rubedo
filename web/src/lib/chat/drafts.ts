@@ -67,6 +67,10 @@ export class Draft {
   /** Shows the draft's text in a composer that is open; set by it while it is. */
   show: ((text: string) => void) | null = null;
 
+  /** Focuses the editor while its composer is mounted. */
+  focus: (() => void) | null = null;
+  focusRequested = false;
+
   /** Appends cancelled messages after what is typed, each a paragraph, their images renumbered after the draft's. */
   restore(sends: { text: string; images: Attached[] }[]) {
     const parts = this.#text.trim() ? [this.#text.trimEnd()] : [];

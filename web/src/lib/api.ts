@@ -350,6 +350,50 @@ export async function readShellOutput(sessionId: string, id: string, offset: num
   return get<components['schemas']['ShellCommandOutput']>(`/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=${limit}`, signal);
 }
 
+/** One side question exchange: a question asked beside the session's turn, with its answer when it lands. */
+export type SideQuestion = components['schemas']['SideQuestion'];
+
+/** Asks a side question with a retry-stable id; the same id and question answer the current exchange and start nothing. */
+export async function askSideQuestion(sessionId: string, questionId: string, question: string): Promise<SideQuestion> {
+  return request<{ side_question: SideQuestion }>('PUT', `/sessions/${sessionId}/side-questions/${questionId}`, { body: { question } }).then((value) => value.side_question);
+}
+
+export async function cancelSideQuestion(sessionId: string, questionId: string): Promise<SideQuestion> {
+  return request<{ side_question: SideQuestion }>('POST', `/sessions/${sessionId}/side-questions/${questionId}/cancel`, { body: {} }).then((value) => value.side_question);
+}
+
+/**
+ * Creates the session a side question continues in, under a caller-chosen
+ * id, so a repeated press retries the same creation. A lost response is
+ * answered from the created session only when its recorded intent matches.
+ */
+export async function continueSideQuestion(sourceSessionId: string, questionId: string, newSessionId: string): Promise<components['schemas']['Session']> {
+  try {
+    return await request<components['schemas']['Session']>('PUT', `/sessions/${newSessionId}`, {
+      body: { kind: 'side_question', source_session_id: sourceSessionId, side_question_id: questionId, name: null },
+      headers: { 'if-none-match': '*' },
+    });
+  } catch (error) {
+    const existing = await getSession(newSessionId).catch(() => null);
+    const submitted = existing?.creation?.submitted;
+    if (existing && submitted?.kind === 'side_question' && submitted.source_session_id === sourceSessionId && submitted.side_question_id === questionId) return existing;
+    throw error;
+  }
+}
+
+let sideQuestionsSupport: Promise<boolean> | undefined;
+
+/** Whether the daemon offers side questions (`side_questions` capability); read once per page. */
+export function sideQuestionsSupported(): Promise<boolean> {
+  return (sideQuestionsSupport ??= get<components['schemas']['Server']>('/server').then(
+    (server) => (server.capabilities.side_questions ?? 0) >= 1,
+    () => {
+      sideQuestionsSupport = undefined;
+      return false;
+    },
+  ));
+}
+
 export type Job = components['schemas']['JobRecord'];
 
 /** A page of a job's output: the bytes from `offset` to `next_offset`, cut on characters. */

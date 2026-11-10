@@ -4,6 +4,7 @@
 
 import albedo/daemon/acp
 import albedo/daemon/operations
+import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/harness/location
 import gleam/json
@@ -26,6 +27,12 @@ pub type Intent {
     source_session_id: String,
     checkpoint_id: String,
     name: Option(String),
+  )
+  SideQuestionSession(
+    source_session_id: String,
+    side_question_id: String,
+    name: Option(String),
+    exchange: Option(side_question.Promotion),
   )
   ChildSession(
     parent_id: String,
@@ -74,6 +81,12 @@ pub fn encode(intent: Intent) -> json.Json {
       #("kind", json.string("fork")),
       #("source_session_id", json.string(source)),
       #("checkpoint_id", json.string(checkpoint)),
+      #("name", json.nullable(name, json.string)),
+    ]
+    SideQuestionSession(source, question, name, _) -> [
+      #("kind", json.string("side_question")),
+      #("source_session_id", json.string(source)),
+      #("side_question_id", json.string(question)),
       #("name", json.nullable(name, json.string)),
     ]
     ChildSession(parent, address, name, input_id, task, model, effort) -> [
@@ -196,6 +209,8 @@ pub fn failure(code: String) -> operations.Rejection {
       operations.Rejection(400, code, "provider profile was not found")
     "model is available from multiple providers; use provider/model" ->
       operations.Rejection(409, "model_ambiguous", code)
+    "side_question_not_found" ->
+      operations.Rejection(404, code, "side question not found")
     "checkpoint not found" ->
       operations.Rejection(404, "checkpoint_not_found", code)
     "invalid branch checkpoint or session id" ->

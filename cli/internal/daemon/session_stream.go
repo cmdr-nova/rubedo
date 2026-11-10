@@ -195,7 +195,7 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 			if len(snapshot.wire.History.Items) > 0 {
 				before = snapshot.wire.History.Items[0].Position
 			}
-			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands}})
+			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion}})
 			decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
 			if err != nil {
 				return streamFailure(StreamProtocol, err)

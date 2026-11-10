@@ -450,3 +450,25 @@ fork that did not commit). `GET /storage` reports `shell_output_bytes`, each fil
 once however many names it has. Captures from before files, and a database
 without a file, keep their output in `shell_command_output` rows of at most
 64 KiB, read when no capture file exists; nothing migrates them.
+
+## Side questions
+
+`/btw <question>` asks one question alongside the current turn. The session actor
+owns one transient exchange; a new question replaces a finished exchange. The
+worker captures the committed transcript boundary, projects it without writes,
+compaction or a Python kernel, and makes one metered provider attempt. It keeps
+the turn's instructions, tools and cache prefix, but asks for no tool calls and
+cannot execute any. Questions accept at most 16,384 UTF-8 bytes; answers retain
+at most 65,536 bytes. Streaming text and queued steering are outside the capture.
+
+The side question occupies no parent run slot. Interrupt leaves it alone; cancel,
+close, deletion, owner death and a five-minute deadline stop its worker. Reset
+snapshots and `side_question` events expose the latest exchange. Unload, rewind
+and daemon restart discard it. Usage is recorded as kind `side` on the parent.
+
+Continue creates an ordinary session containing the captured prefix, results
+for tools left open at that checkpoint, the exact question and the stored answer.
+The transaction creates these rows together, makes no provider call, and inherits
+the source's current fork configuration. The actor reserves one continuation id;
+a retry with that id is allowed, another id is refused. Identified creation
+receipts remain readable after the source exchange disappears.

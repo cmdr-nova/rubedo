@@ -32,6 +32,7 @@ type SessionPreview struct {
 }
 type CreateSessionRequest struct {
 	Kind, Workspace, Provider, Model, Effort, Name, SourceSessionID, CheckpointID, ParentID, Address, Task, CyberAccess string
+	SideQuestionID                                                                                                      string
 
 	// ContextWindow is the tokens a new session compacts against; zero keeps the model's window.
 	ContextWindow int64
@@ -69,7 +70,9 @@ type Session struct {
 	Moved *SessionMoved `json:"-"`
 	// MovePending is set while the session's move waits in checklist.
 	MovePending *SessionMovePending `json:"-"`
-	wire        protocol.Session
+	// SideQuestion is the session's latest side question exchange, if any.
+	SideQuestion *SideQuestion `json:"-"`
+	wire         protocol.Session
 }
 type Location struct {
 	Host  *string `json:"host"`
@@ -95,6 +98,10 @@ func sessionValue(wire protocol.Session) Session {
 	session.Glances = glancesValue(wire.Glances)
 	session.Moved = movedValue(wire.Moved)
 	session.MovePending = movePendingValue(wire.MovePending)
+	if wire.SideQuestion != nil {
+		question := *wire.SideQuestion
+		session.SideQuestion = &question
+	}
 	return session
 }
 
@@ -124,6 +131,11 @@ func validateSession(wire protocol.Session) error {
 	}
 	if err := validateActiveOutput(wire.ID, wire.ActiveOutput); err != nil {
 		return err
+	}
+	if wire.SideQuestion != nil {
+		if err := validSideQuestion(*wire.SideQuestion); err != nil {
+			return err
+		}
 	}
 	return validateSessionStatus(wire.Status)
 }

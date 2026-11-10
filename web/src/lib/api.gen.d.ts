@@ -636,6 +636,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/side-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["putSideQuestion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/side-questions/{question_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelSideQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/shell-commands/{command_id}": {
         parameters: {
             query?: never;
@@ -3360,9 +3392,9 @@ export interface components {
             model: components["schemas"]["ID"] | null;
             effort: string | null;
         };
-        SessionCreationRequest: components["schemas"]["NewSessionRequest"] | components["schemas"]["ForkSessionRequest"] | components["schemas"]["ChildSessionRequest"] | components["schemas"]["ACPSessionRequest"];
+        SessionCreationRequest: components["schemas"]["NewSessionRequest"] | components["schemas"]["ForkSessionRequest"] | components["schemas"]["SideQuestionSessionRequest"] | components["schemas"]["ChildSessionRequest"] | components["schemas"]["ACPSessionRequest"];
         Creation: {
-            submitted: components["schemas"]["NewSessionIntent"] | components["schemas"]["ForkSessionIntent"] | components["schemas"]["ChildSessionIntent"] | components["schemas"]["ACPSessionIntent"];
+            submitted: components["schemas"]["NewSessionIntent"] | components["schemas"]["ForkSessionIntent"] | components["schemas"]["SideQuestionSessionRequest"] | components["schemas"]["ChildSessionIntent"] | components["schemas"]["ACPSessionIntent"];
             resolved: {
                 workspace: components["schemas"]["Workspace"];
                 provider_profile: components["schemas"]["ID"] | null;
@@ -3685,6 +3717,7 @@ export interface components {
             selection: components["schemas"]["SessionSelection"];
             composition: components["schemas"]["Composition"];
             kernel: components["schemas"]["Kernel"];
+            side_question?: components["schemas"]["SideQuestion"] | null;
             shell_commands: components["schemas"]["ShellCommand"][];
             pending_inputs: components["schemas"]["PendingInput"][];
             input_order: components["schemas"]["Counter"];
@@ -4254,7 +4287,7 @@ export interface components {
             cached_tokens: components["schemas"]["TokenObservation"];
             failure: components["schemas"]["SafeReason"] | null;
             /** @enum {string} */
-            kind: "turn" | "summarizer" | "background" | "title";
+            kind: "turn" | "summarizer" | "background" | "title" | "side";
             provider_profile: components["schemas"]["ID"];
             account_id: components["schemas"]["ID"] | null;
             effort: string | null;
@@ -4908,6 +4941,35 @@ export interface components {
             sequence: components["schemas"]["Counter"];
             data: components["schemas"]["SessionStatus"];
         };
+        SideQuestionRequest: {
+            question: string;
+        };
+        SideQuestion: {
+            id: components["schemas"]["UUIDv7"];
+            question: string;
+            /** @enum {string} */
+            status: "running" | "answered" | "failed" | "cancelled";
+            answer: string | null;
+            error: string | null;
+            asked_at: number;
+            continuation_session_id: string | null;
+        };
+        SideQuestionEnvelope: {
+            side_question: components["schemas"]["SideQuestion"];
+        };
+        SessionSideQuestionEvent: {
+            /** @constant */
+            type: "side_question";
+            sequence: components["schemas"]["Counter"];
+            data: components["schemas"]["SideQuestionEnvelope"];
+        };
+        SideQuestionSessionRequest: {
+            /** @constant */
+            kind: "side_question";
+            source_session_id: components["schemas"]["ID"];
+            side_question_id: components["schemas"]["UUIDv7"];
+            name?: string | null;
+        };
         ShellCommandRequest: {
             command: string;
         };
@@ -5088,7 +5150,7 @@ export interface components {
                 url: components["schemas"]["ResourceURL"];
             };
         };
-        SessionEvent: components["schemas"]["SessionStatusEvent"] | components["schemas"]["SessionInputEvent"] | components["schemas"]["SessionShellCommandEvent"] | components["schemas"]["SessionTextEvent"] | components["schemas"]["SessionThinkingEvent"] | components["schemas"]["SessionMessageEvent"] | components["schemas"]["SessionToolProgressEvent"] | components["schemas"]["SessionToolEvent"] | components["schemas"]["SessionNoteEvent"] | components["schemas"]["SessionRetryEvent"] | components["schemas"]["SessionUsageEvent"] | components["schemas"]["SessionCommittedEvent"] | components["schemas"]["SessionTurnCompletedEvent"] | components["schemas"]["SessionCompactedEvent"] | components["schemas"]["SessionErrorEvent"] | components["schemas"]["SessionInvalidateEvent"] | components["schemas"]["SessionKernelEvent"] | components["schemas"]["SessionGlancesEvent"];
+        SessionEvent: components["schemas"]["SessionStatusEvent"] | components["schemas"]["SessionInputEvent"] | components["schemas"]["SessionShellCommandEvent"] | components["schemas"]["SessionSideQuestionEvent"] | components["schemas"]["SessionTextEvent"] | components["schemas"]["SessionThinkingEvent"] | components["schemas"]["SessionMessageEvent"] | components["schemas"]["SessionToolProgressEvent"] | components["schemas"]["SessionToolEvent"] | components["schemas"]["SessionNoteEvent"] | components["schemas"]["SessionRetryEvent"] | components["schemas"]["SessionUsageEvent"] | components["schemas"]["SessionCommittedEvent"] | components["schemas"]["SessionTurnCompletedEvent"] | components["schemas"]["SessionCompactedEvent"] | components["schemas"]["SessionErrorEvent"] | components["schemas"]["SessionInvalidateEvent"] | components["schemas"]["SessionKernelEvent"] | components["schemas"]["SessionGlancesEvent"];
         ResetEvent: {
             /** @constant */
             type: "reset";
@@ -7579,6 +7641,78 @@ export interface operations {
             410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    putSideQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                question_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideQuestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Current side question. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideQuestionEnvelope"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    cancelSideQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                question_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyRequest"];
+            };
+        };
+        responses: {
+            /** @description Current side question. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideQuestionEnvelope"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
             503: components["responses"]["Problem503"];
         };
     };

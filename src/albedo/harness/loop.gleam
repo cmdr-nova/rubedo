@@ -633,12 +633,40 @@ pub fn title(
   auxiliary(state, request, prefix, requests.Title)
 }
 
+pub type SideReply {
+  SideReply(text: String, finish: types.Finish)
+}
+
+pub fn side(
+  state: CallContext,
+  request: types.Request,
+  prefix: requests.Prefix,
+) -> Result(SideReply, String) {
+  auxiliary_turn(state, request, prefix, requests.Side)
+  |> result.map(fn(turn) { SideReply(visible_text(turn), turn.finish) })
+}
+
 fn auxiliary(
   state: CallContext,
   request: types.Request,
   prefix: requests.Prefix,
   kind: requests.Kind,
 ) -> Result(compaction.Answer, String) {
+  auxiliary_turn(state, request, prefix, kind)
+  |> result.map(fn(turn) {
+    compaction.Answer(
+      turn.usage,
+      compaction.reply_text(visible_text(turn), turn.finish),
+    )
+  })
+}
+
+fn auxiliary_turn(
+  state: CallContext,
+  request: types.Request,
+  prefix: requests.Prefix,
+  kind: requests.Kind,
+) -> Result(types.Turn, String) {
   call(
     state,
     kind,
@@ -653,13 +681,7 @@ fn auxiliary(
     1,
   )
   |> result.try(whole)
-  |> result.map(fn(attempt) {
-    let turn = attempt.turn
-    compaction.Answer(
-      turn.usage,
-      compaction.reply_text(visible_text(turn), turn.finish),
-    )
-  })
+  |> result.map(fn(attempt) { attempt.turn })
   |> result.map_error(describe(state.upstream, request.model, _))
 }
 
@@ -1171,7 +1193,7 @@ fn call(
     first,
     0,
     case kind {
-      requests.Title -> 1
+      requests.Title | requests.Side -> 1
       _ -> attempts
     },
   )

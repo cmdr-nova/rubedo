@@ -51,7 +51,7 @@
   import { busy, clock } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { popped } from '../board.svelte';
-  import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
+  import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, sideQuestionsSupported, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
   import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
@@ -81,7 +81,10 @@
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
-  import { catalogue, cdCommand, invoke, type Command } from '../commands';
+  import { btwCommand, catalogue, cdCommand, invoke, type Command } from '../commands';
+  import { SideQuestions } from '../side-questions.svelte';
+  import { layout } from '../layout.svelte';
+  import SideQuestion from './SideQuestion.svelte';
   import { cdTarget, splitHost } from '../folderQuery';
   import { CdQuestion } from './cd.svelte';
   import CdDialog from './CdDialog.svelte';
@@ -184,7 +187,9 @@
   });
 
   // svelte-ignore state_referenced_locally
-  const transcript = new Transcript(sessionId, () => prefs.collapseTraces);
+  const sideQuestions = new SideQuestions(sessionId);
+  // svelte-ignore state_referenced_locally
+  const transcript = new Transcript(sessionId, () => prefs.collapseTraces, sideQuestions);
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
   const view = $derived(session && transcript.phase ? { ...session, status: { ...session.status!, phase: transcript.phase } } : session);
   const running = $derived(busy(view));
@@ -496,7 +501,7 @@
   let commands = $state<Command[]>([]);
   let answer = $state<{ name: string; text: string; failed: boolean } | null>(null);
   let refreshCommands = $state<() => void>(() => {});
-  const offered = $derived([...commands, cdCommand]);
+  const offered = $derived([...commands, cdCommand, btwCommand]);
   $effect(() => {
     const id = sessionId;
     const controller = new AbortController();
@@ -547,6 +552,7 @@
 
   async function command(chosen: Command, rest: string) {
     answer = null;
+    if (chosen === btwCommand) return btw(rest);
     if (chosen === cdCommand) return cd(rest);
     try {
       const outcome = await invoke(sessionId, chosen, rest, uuidv7());
@@ -555,6 +561,39 @@
       if (chosen.delivery === 'mutation') sessions.refresh();
     } catch (error) {
       answer = { name: chosen.slash_name, text: String((error as Error).message ?? error), failed: true };
+    }
+  }
+
+  // /btw as the client runs it: the question goes to the side-question
+  // resource and its card, never to the transcript or pending inputs.
+  async function btw(rest: string) {
+    if (!(await sideQuestionsSupported())) {
+      answer = { name: '/btw', text: 'this daemon is too old for side questions; update it and try again', failed: true };
+      return;
+    }
+    if (!rest) {
+      if (!sideQuestions.reopen()) answer = { name: '/btw', text: 'no side question yet; ask one with /btw followed by your question', failed: false };
+      return;
+    }
+    try {
+      await sideQuestions.ask(rest);
+    } catch (error) {
+      answer = { name: '/btw', text: String((error as Error).message ?? error), failed: true };
+    }
+  }
+
+  /** Opens the session a side question continued in, the way any session opens here. */
+  async function openContinued(id: string) {
+    const draft = draftOf(id);
+    draft.focusRequested = true;
+    sessions.refresh();
+    if (full) layout.focusSession(id);
+    else if (layout.phone) layout.open(id);
+    else boards.board?.openSession(id, windowId);
+    await tick();
+    if (draft.focus) {
+      draft.focusRequested = false;
+      draft.focus();
     }
   }
 
@@ -867,6 +906,7 @@
         <button onclick={() => question && (question.hidden = false)}>show</button>
       </section>
     {/if}
+    <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} commands={offered} locked={session?.moved ? `this session moved to ${session.moved.host}; new messages go to it there` : ''} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
   </div>
   {#if inline && shown}

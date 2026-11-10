@@ -136,3 +136,11 @@ Claude and Antigravity event and replay decoding preserve JSON error categories 
 SSE framing keeps native binary search (a single-byte search each for LF and CR), sub-binary compaction, and native UTF-8 validation of each completed line; `bit_array.to_string` would walk one codepoint per call. Gleam owns field splitting and uses a line that arrived whole without copying it. The events most of a stream is (Responses text, reasoning, and argument deltas; a chat chunk of text, reasoning text, or tool call fragments; Claude's content block deltas; a Vertex or Cloud Code Assist chunk of text and thought parts) are read with the field readers in `openai_api/fields.gleam` instead of `gleam/dynamic/decode`, which re-validates every string and builds field paths even on success; any other shape falls back to the decoder, which owns error messages. Avoid two-byte `binary:match` patterns and `string:trim` on hot paths: both compile a pattern per call. `gleam run -m manual/stream_benchmark` times framing, reduction, and request encoding offline; `gleam run -m manual/stream_rate_benchmark` streams Responses, Chat Completions, Claude, Vertex, and Cloud Code Assist from `test/manual/mock_openai_server.py` through the real transport and reducers, optionally with tool-call arguments and several streams at once, and reports CPU, reductions, and latency per token.
 
 Session-name generation is recorded as `kind=title`. It shares the ordinary request accounting and authorization path, but does not retry transient transport failures. Completion refreshes session spend even after the main turn ends. Cancellation allows the transport to finish recording observed usage before the worker is terminated. As with other requests, a hard process or daemon crash can prevent recording final provider usage.
+
+## Side inference
+
+Request kind `side` records one side-question attempt with a null transcript
+seq. It contributes to session spend and hourly usage, but does not replace the
+last turn, cache-warming prefix, latest usage or context snapshot. The request
+is non-patient and has no transport retry. Cancelling allows the transport two
+seconds to record observed usage before terminating its helper.

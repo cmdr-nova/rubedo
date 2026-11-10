@@ -100,6 +100,8 @@ func NewCreation(fields CreateSessionRequest) (*OperationHandle, error) {
 		body = request
 	case "fork":
 		body = protocol.ForkSessionRequest{Kind: kind, SourceSessionID: fields.SourceSessionID, CheckpointID: fields.CheckpointID, Name: optionalText(fields.Name)}
+	case "side_question":
+		body = protocol.SideQuestionSessionRequest{Kind: kind, SourceSessionID: protocol.ID(fields.SourceSessionID), SideQuestionID: protocol.UUIDv7(fields.SideQuestionID), Name: optionalText(fields.Name)}
 	case "child":
 		inputID, err := operationID()
 		if err != nil {
@@ -121,6 +123,9 @@ func NewCreation(fields CreateSessionRequest) (*OperationHandle, error) {
 	handle.operation = operation{Name: "create session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewCreateSessionRequestWithBody(base, id, &protocol.CreateSessionParams{IfNoneMatch: "*"}, "application/json", body)
 	}, Body: json.RawMessage(payload), Headers: http.Header{"If-None-Match": {"*"}}, Policy: receiptRecovery, Handle: handle}
+	if kind == "side_question" {
+		handle.operation.Capability = "side_questions"
+	}
 	return handle, nil
 }
 
@@ -292,6 +297,8 @@ func sameCreationIntent(expected, stored json.RawMessage) bool {
 	case "new":
 		optional = []string{"name", "provider_profile", "model", "effort"}
 	case "fork":
+		optional = []string{"name"}
+	case "side_question":
 		optional = []string{"name"}
 	case "child":
 		optional = []string{"model", "effort"}

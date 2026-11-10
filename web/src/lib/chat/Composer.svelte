@@ -215,11 +215,18 @@
     renderToDom(text, false);
     const show = (next: string) => setText(next, false);
     draft.show = show;
+    const focus = () => editor?.focus();
+    draft.focus = focus;
+    if (draft.focusRequested) {
+      draft.focusRequested = false;
+      focus();
+    }
     document.addEventListener('selectionchange', updateCaret);
     return () => {
       document.removeEventListener('selectionchange', updateCaret);
       clearTimeout(hoverTimer);
       if (draft.show === show) draft.show = null;
+      if (draft.focus === focus) draft.focus = null;
     };
   });
 
@@ -290,7 +297,12 @@
       onshell(shell).then((accepted) => { if (accepted) { images.clear(); draft.next = 0; setText("", true); } }).catch((error) => (notice = String((error as Error).message ?? error)));
       return;
     }
-    const typed = oncommand && !marked.length ? parse(commands, text) : null;
+    const parsed = oncommand ? parse(commands, text) : null;
+    if (parsed?.command.id === 'web:btw' && marked.length) {
+      notice = 'side questions use the existing conversation; remove attached images first';
+      return;
+    }
+    const typed = !marked.length ? parsed : null;
     if (typed) {
       oncommand!(typed.command, typed.rest);
       setText('', false);

@@ -1,4 +1,4 @@
-import { getShellCommand, readContentBatch, readEntryContent, readHistory, readRequests, sendContinue, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SkillLoad, type ShellCommand } from './api';
+import { getShellCommand, readContentBatch, readEntryContent, readHistory, readRequests, sendContinue, sendMessage, uuidv7, type ContentPart, type HistoryEntry, type Phase, type SideQuestion, type SkillLoad, type ShellCommand } from './api';
 import type { Trace } from './burst';
 import type { Attached } from './chat/attachments';
 import type { Usage } from './context';
@@ -356,6 +356,8 @@ export class Transcript {
   constructor(
     readonly sessionId: string,
     collapse: () => boolean = () => false,
+    /** The chat's side-question store, fed from resets and `side_question` events. */
+    readonly sideQuestions?: { applyReset(value: SideQuestion | null): void; applyEvent(value: unknown): void },
   ) {
     this.#collapse = collapse;
   }
@@ -498,6 +500,7 @@ export class Transcript {
           );
           this.progress = (snapshot.current_progress ?? []).map(progressOf);
           this.shellCommands = (snapshot.shell_commands ?? []).flatMap((command: unknown) => { const checked = shellCommandOf(command); return checked ? [checked] : []; });
+          this.sideQuestions?.applyReset(snapshot.side_question ?? null);
           void this.#refreshShells();
           this.#commit(null);
           break;
@@ -524,6 +527,9 @@ export class Transcript {
           if (shell) this.trackShell(shell);
           break;
         }
+        case 'side_question':
+          this.sideQuestions?.applyEvent(data.side_question);
+          break;
         case 'tool_progress': {
           const next = progressOf(data.progress);
           this.progress = [...this.progress.filter((item) => item.id !== next.id), next];

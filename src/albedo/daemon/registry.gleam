@@ -38,6 +38,7 @@ import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/location
 import albedo/harness/oauth
 import albedo/harness/runtime
+import albedo/openai_api/types
 import albedo/transfer
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -1582,7 +1583,8 @@ fn create_checked(
             None,
           ))
         }
-        session_creation.ForkSession(source, _, _name) -> {
+        session_creation.ForkSession(source, _, _name)
+        | session_creation.SideQuestionSession(source, _, _name, _) -> {
           use above <- result.try(
             conversation.get(db, source)
             |> result.map_error(session_creation.failure),
@@ -1640,7 +1642,8 @@ fn create_checked(
           let resolved = conversation.resolved_creation(info)
           let name = case intent {
             session_creation.NewSession(_, name, _, _, _, _, _)
-            | session_creation.ForkSession(_, _, name) -> name
+            | session_creation.ForkSession(_, _, name)
+            | session_creation.SideQuestionSession(_, _, name, _) -> name
             session_creation.ChildSession(_, _, name, _, _, _, _) -> Some(name)
             session_creation.AcpSession(..) -> None
           }
@@ -1675,6 +1678,19 @@ fn commit_creation(
         creation,
         acp.encode_identities(identities) |> json.to_string,
       )
+    session_creation.SideQuestionSession(source, _, _, exchange) -> {
+      use promotion <- result.try(option.to_result(
+        exchange,
+        "side_question_not_found",
+      ))
+      history.fork_identified(
+        db,
+        history.ForkCreation(source, id, promotion.checkpoint, creation, [
+          types.User(promotion.question),
+          types.Assistant(promotion.answer),
+        ]),
+      )
+    }
     session_creation.ForkSession(source, checkpoint, _) -> {
       use checkpoint <- result.try(
         int.parse(checkpoint)
@@ -1682,7 +1698,7 @@ fn commit_creation(
       )
       history.fork_identified(
         db,
-        history.ForkCreation(source, id, checkpoint, creation),
+        history.ForkCreation(source, id, checkpoint, creation, []),
       )
     }
     session_creation.ChildSession(parent, address, _, input_id, task, _, _) -> {

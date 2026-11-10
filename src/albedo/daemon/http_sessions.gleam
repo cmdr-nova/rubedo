@@ -15,6 +15,7 @@ import albedo/daemon/http_catalog
 import albedo/daemon/http_configuration
 import albedo/daemon/http_session_resource
 import albedo/daemon/http_session_stream
+import albedo/daemon/http_side_questions
 import albedo/daemon/http_wire
 import albedo/daemon/image
 import albedo/daemon/mail
@@ -28,6 +29,7 @@ import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_configuration
 import albedo/daemon/session_deletion
 import albedo/daemon/session_workspace
+import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/daemon/usage
@@ -210,7 +212,24 @@ pub fn create(
       id,
       submitted,
     ))
-    case registry.create_session_identified(registry, id, submitted, choice) {
+    use #(submitted, side_owner) <- result.try(resolve_side_creation(
+      registry,
+      ledger,
+      id,
+      submitted,
+    ))
+    let created =
+      registry.create_session_identified(registry, id, submitted, choice)
+    case side_owner, submitted {
+      Some(worker), session_creation.SideQuestionSession(_, question, _, _) ->
+        case read_side_creation_outcome(ledger, id, submitted, created) {
+          Some(committed) ->
+            session.settle_side_continuation(worker, question, id, committed)
+          None -> Nil
+        }
+      _, _ -> Nil
+    }
+    case created {
       Error("session_exists") ->
         creation_failure(ledger, id, http_api.failure("session_exists"), None)
       Error("session_deleted") ->
@@ -247,6 +266,28 @@ pub fn create(
     }
   }
   http_api.answer(outcome)
+}
+
+// An ambiguous reply can follow a durable commit. Keep the claim until a
+// retained decision proves whether this target consumed the continuation.
+fn read_side_creation_outcome(
+  ledger: store.Store,
+  id: String,
+  submitted: session_creation.Intent,
+  outcome: Result(operations.Receipt, String),
+) -> Option(Bool) {
+  case outcome {
+    Ok(receipt) -> Some(receipt.status == "accepted")
+    Error(_) ->
+      case conversation.creation(ledger, id) {
+        Ok(Some(record)) ->
+          Some(
+            record.submitted
+            == Some(session_creation.encode(submitted) |> json.to_string),
+          )
+        _ -> None
+      }
+  }
 }
 
 /// An ACP creation carries its attachment token and gets its overlay
@@ -2232,4 +2273,70 @@ pub fn retitle(
     Ok(http_api.reply(200, body))
   }
   http_api.answer(outcome)
+}
+
+fn resolve_side_creation(
+  registry: Subject(Message),
+  ledger: store.Store,
+  id: String,
+  intent: session_creation.Intent,
+) -> Result(
+  #(session_creation.Intent, Option(session.Session)),
+  http_api.Failure,
+) {
+  case intent {
+    session_creation.SideQuestionSession(source, question, name, _) -> {
+      use _ <- result.try(case operations.validate_id(id, usage.now()) {
+        Ok(_) -> Ok(Nil)
+        Error(reason) -> {
+          use receipt <- result.try(
+            operations.lookup(ledger, id) |> result.map_error(http_api.failure),
+          )
+          use record <- result.try(
+            conversation.creation(ledger, id)
+            |> result.map_error(http_api.failure),
+          )
+          case receipt, record {
+            Some(_), _ | _, Some(_) -> Ok(Nil)
+            _, _ -> Error(http_api.failure(reason))
+          }
+        }
+      })
+      use owner <- result.try(
+        registry.existing(registry, source)
+        |> result.map_error(http_api.failure),
+      )
+      let claim = case owner {
+        Some(worker) -> session.claim_side_continuation(worker, question, id)
+        None -> Error(side_question.NotFound)
+      }
+      case claim {
+        Ok(promotion) ->
+          Ok(#(
+            session_creation.SideQuestionSession(
+              source,
+              question,
+              name,
+              Some(promotion),
+            ),
+            owner,
+          ))
+        Error(reason) -> {
+          // Retained identity decisions must remain readable after the exchange is gone.
+          use receipt <- result.try(
+            operations.lookup(ledger, id) |> result.map_error(http_api.failure),
+          )
+          use record <- result.try(
+            conversation.creation(ledger, id)
+            |> result.map_error(http_api.failure),
+          )
+          case record, receipt {
+            Some(_), _ | _, Some(_) -> Ok(#(intent, None))
+            _, _ -> Error(http_side_questions.failure(reason))
+          }
+        }
+      }
+    }
+    _ -> Ok(#(intent, None))
+  }
 }

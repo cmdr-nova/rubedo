@@ -36,12 +36,14 @@ import albedo/daemon/session_prompt
 import albedo/daemon/session_provider
 import albedo/daemon/session_run
 import albedo/daemon/session_salvage
+import albedo/daemon/session_side_question
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/session_switch
 import albedo/daemon/session_title
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
+import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/daemon/tool_progress as tool_progress_state
 import albedo/daemon/transcript
@@ -134,6 +136,7 @@ pub type Capture {
     workspace_change: Option(session_workspace.Pending),
     preview: conversation.Preview,
     active_output: List(active_output.Snapshot),
+    side_question: Option(side_question.Exchange),
     shell_commands: List(shell_commands.Command),
   )
 }
@@ -308,6 +311,25 @@ pub type Message {
   ReadCompactAt(Subject(Result(json.Json, String)))
   ChangeCompactAt(Option(Int), Subject(Result(json.Json, String)))
   ReadName(Subject(Result(json.Json, String)))
+  AskSideQuestion(
+    String,
+    String,
+    Subject(Result(side_question.Exchange, side_question.Refusal)),
+  )
+  SideQuestionFinished(
+    String,
+    session_run.Supervised(session_side_question.Answer),
+  )
+  CancelSideQuestion(
+    String,
+    Subject(Result(side_question.Exchange, side_question.Refusal)),
+  )
+  ClaimSideContinuation(
+    String,
+    String,
+    Subject(Result(side_question.Promotion, side_question.Refusal)),
+  )
+  SettleSideContinuation(String, String, Bool)
   GenerateTitle(Subject(Result(json.Json, String)))
   TitleFinished(Int, Result(String, String))
   /// The person's name for the session, or None to clear it.
@@ -581,6 +603,7 @@ pub fn start(
       session_state.State(
         title_job: None,
         active_output: active_output.new(home, info.id, generation),
+        side_question: None,
         shell_commands: shells,
         shell_worker: None,
         info: info,
@@ -1567,6 +1590,7 @@ fn capture_in(
       shell_commands.Command(..c, output: shell_commands.prefix(c.output, 4096))
     })
   use active_output <- result.try(active_output.capture(state.active_output))
+  let side = state.side_question
   let kernel = session_namespace.kernel_observer(state)
   let #(host, home, id) = #(state.host, state.home, state.info.id)
   Ok(fn() {
@@ -1595,6 +1619,7 @@ fn capture_in(
       durable.workspace_change,
       durable.preview,
       active_output,
+      side,
       shells,
     ))
   })
@@ -2161,6 +2186,47 @@ fn handle(
     }
 
     ReadName(reply) -> answer(state, reply, session_naming.read(state))
+    AskSideQuestion(id, question, reply) -> ask_side(state, id, question, reply)
+    SideQuestionFinished(id, outcome) -> finish_side(state, id, outcome)
+    CancelSideQuestion(id, reply) -> {
+      case state.side_question {
+        Some(exchange) if exchange.id == id -> {
+          let exchange = case exchange.progress {
+            side_question.Running(worker, stop) -> {
+              turn.cancel_call(worker, stop)
+              side_question.Exchange(
+                ..exchange,
+                progress: side_question.Cancelled,
+              )
+            }
+            _ -> exchange
+          }
+          answer(publish_side(state, exchange), reply, Ok(exchange))
+        }
+        _ -> answer(state, reply, Error(side_question.NotFound))
+      }
+    }
+    ClaimSideContinuation(id, target, reply) -> {
+      case side_question.claim(state.side_question, id, target) {
+        Error(reason) -> answer(state, reply, Error(reason))
+        Ok(#(exchange, promotion)) ->
+          answer(
+            session_state.State(..state, side_question: Some(exchange)),
+            reply,
+            Ok(promotion),
+          )
+      }
+    }
+    SettleSideContinuation(id, target, created) -> {
+      case state.side_question {
+        Some(exchange) if exchange.id == id ->
+          actor.continue(publish_side(
+            state,
+            side_question.settle(exchange, target, created),
+          ))
+        _ -> actor.continue(state)
+      }
+    }
     GenerateTitle(reply) -> {
       let #(state, result) = regenerate_title(state)
       answer(state, reply, result)
@@ -2920,6 +2986,7 @@ fn handle(
     }
     CloseForDeletion(reply) -> {
       cancel_title(state)
+      cancel_side_worker(state)
       stop_shell_worker(state)
       let state =
         session_state.State(
@@ -2961,6 +3028,7 @@ fn handle(
     }
     Close(reply) -> {
       cancel_title(state)
+      cancel_side_worker(state)
       stop_shell_worker(state)
       case turn.running(state.activity) {
         Some(run) -> {
@@ -5747,10 +5815,15 @@ fn finish_workspace(
   }
 }
 
-/// Whether a message only observes session state and must not settle a move.
+/// Whether a message must bypass normal turn and workspace-move settlement.
 fn read_only(message: Message) -> Bool {
   case message {
-    CollectQuiet
+    AskSideQuestion(..)
+    | SideQuestionFinished(..)
+    | CancelSideQuestion(..)
+    | ClaimSideContinuation(..)
+    | SettleSideContinuation(..)
+    | CollectQuiet
     | ShellEnded(_, _, _, _, _)
     | ShellChanged(_, _)
     | StopShell(_, _)
@@ -6420,5 +6493,148 @@ fn cancel_title(state: State) -> Nil {
   case state.title_job {
     Some(job) -> turn.cancel_call(job.worker, job.stop)
     None -> Nil
+  }
+}
+
+pub fn ask_side_question(
+  worker: Session,
+  id: String,
+  question: String,
+) -> Result(side_question.Exchange, side_question.Refusal) {
+  actor_call.try_call(worker, 5000, AskSideQuestion(id, question, _))
+  |> result.unwrap(Error(side_question.Unavailable))
+}
+
+pub fn cancel_side_question(
+  worker: Session,
+  id: String,
+) -> Result(side_question.Exchange, side_question.Refusal) {
+  actor_call.try_call(worker, 5000, CancelSideQuestion(id, _))
+  |> result.unwrap(Error(side_question.Unavailable))
+}
+
+pub fn claim_side_continuation(
+  worker: Session,
+  id: String,
+  target: String,
+) -> Result(side_question.Promotion, side_question.Refusal) {
+  actor_call.try_call(worker, 5000, ClaimSideContinuation(id, target, _))
+  |> result.unwrap(Error(side_question.Unavailable))
+}
+
+pub fn settle_side_continuation(
+  worker: Session,
+  id: String,
+  target: String,
+  created: Bool,
+) -> Nil {
+  process.send(worker, SettleSideContinuation(id, target, created))
+}
+
+fn publish_side(state: State, exchange: side_question.Exchange) -> State {
+  case state.side_question == Some(exchange) {
+    True -> state
+    False ->
+      session_state.emit(
+        session_state.State(..state, side_question: Some(exchange)),
+        view.SideQuestion(exchange),
+      )
+  }
+}
+
+fn cancel_side_worker(state: State) -> Nil {
+  case state.side_question {
+    Some(side_question.Exchange(
+      progress: side_question.Running(worker, stop),
+      ..,
+    )) -> turn.cancel_call(worker, stop)
+    _ -> Nil
+  }
+}
+
+fn finish_side(
+  state: State,
+  id: String,
+  outcome: session_run.Supervised(session_side_question.Answer),
+) -> actor.Next(State, Message) {
+  let state = synced_spend(state)
+  case state.side_question {
+    Some(exchange) if exchange.id == id ->
+      case exchange.progress {
+        side_question.Running(..) -> {
+          let progress = case outcome {
+            session_run.Done(Ok(answer)) ->
+              side_question.Answered(
+                answer.text,
+                answer.checkpoint,
+                side_question.NotContinued,
+              )
+            session_run.Done(Error(reason)) -> side_question.Failed(reason)
+            session_run.Stopped ->
+              side_question.Failed("side question cancelled or timed out")
+          }
+          actor.continue(publish_side(
+            state,
+            side_question.Exchange(..exchange, progress:),
+          ))
+        }
+        _ -> actor.continue(state)
+      }
+    _ -> actor.continue(state)
+  }
+}
+
+fn ask_side(
+  state: State,
+  id: String,
+  question: String,
+  reply: Subject(Result(side_question.Exchange, side_question.Refusal)),
+) -> actor.Next(State, Message) {
+  use <- bool.lazy_guard(state.closing || state.moved != None, fn() {
+    answer(
+      state,
+      reply,
+      Error(side_question.NoContext("send a message first in an open session")),
+    )
+  })
+  case side_question.admit(state.side_question, id, question) {
+    Error(reason) -> answer(state, reply, Error(reason))
+    Ok(side_question.Replayed(exchange)) -> answer(state, reply, Ok(exchange))
+    Ok(side_question.Admitted) ->
+      case session_state.composition(state) {
+        None ->
+          answer(
+            state,
+            reply,
+            Error(side_question.NoContext(
+              "send a message first to prepare conversation context",
+            )),
+          )
+        Some(prepared) -> {
+          let capture =
+            session_side_question.Capture(
+              state.host,
+              state.home,
+              state.info,
+              prepared,
+              state.pin,
+            )
+          let #(worker, stop) =
+            session_side_question.start(
+              capture,
+              question,
+              state.self,
+              SideQuestionFinished(id, _),
+            )
+          let exchange =
+            side_question.Exchange(
+              id,
+              question,
+              usage.now(),
+              side_question.Running(worker, stop),
+            )
+          answer(publish_side(state, exchange), reply, Ok(exchange))
+        }
+      }
   }
 }

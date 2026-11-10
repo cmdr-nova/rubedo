@@ -104,3 +104,8 @@ SSH sign-in also uses Bubble Tea's interactive process handoff.
 `/retitle` starts another request using bounded original human messages and visible assistant replies. It leaves the current name visible while running. A successful explicit regeneration sets a user-owned name. A newer manual name, model rename, or model/profile switch supersedes the pending result. `/rename` without arguments and `commands.rename()` still report naming ownership; the model keeps its initial and later rename tool. Errors from explicit regeneration appear as a notice, without failing the main turn.
 
 Title input excludes expanded skill bodies, paste contents, attachments, resource metadata, system context, and tool output. Human-authored text can still contain secrets. Initial input is limited to 2,000 scalars, regeneration context to 8,000. Only one title request runs per session, independently of its main turn. Session close cancels title work. Stop cancels an initial title request only when its accepted input is within the captured input boundary; explicit regeneration is independent of the main turn. Legacy message-excerpt titles are cleared on startup while explicit and model names survive.
+
+## Client side questions
+
+`/btw <question>` is a client-run entry, not a catalog command or model binding.
+`/btw` alone reopens the latest exchange. See [side questions](sessions.md#side-questions).

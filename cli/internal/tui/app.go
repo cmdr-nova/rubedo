@@ -470,6 +470,12 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setChatSession(msg.Session, true)
 
+	case ChatSideQuestionOpenMsg:
+		if m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID || msg.Generation != m.Chat.Generation {
+			return m, nil
+		}
+		return m, m.openSession(msg.Session)
+
 	case ChatOpenContextInspectorMsg:
 		return m, m.openContextInspector()
 

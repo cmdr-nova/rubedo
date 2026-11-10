@@ -2155,6 +2155,98 @@ paths:
             schema:
               $ref: '#/components/schemas/EmptyRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /sessions/{session_id}/side-questions/{question_id}:
+    put:
+      operationId: putSideQuestion
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: question_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SideQuestionRequest'
+      responses:
+        '200':
+          description: Current side question.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SideQuestionEnvelope'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /sessions/{session_id}/side-questions/{question_id}/cancel:
+    post:
+      operationId: cancelSideQuestion
+      tags: [sessions]
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ID'
+      - name: question_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUIDv7'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyRequest'
+      responses:
+        '200':
+          description: Current side question.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SideQuestionEnvelope'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /sessions/{session_id}/shell-commands/{command_id}:
     put:
       operationId: putShellCommand
@@ -9706,6 +9798,7 @@ components:
       oneOf:
       - $ref: '#/components/schemas/NewSessionRequest'
       - $ref: '#/components/schemas/ForkSessionRequest'
+      - $ref: '#/components/schemas/SideQuestionSessionRequest'
       - $ref: '#/components/schemas/ChildSessionRequest'
       - $ref: '#/components/schemas/ACPSessionRequest'
     Creation:
@@ -9715,6 +9808,7 @@ components:
           oneOf:
           - $ref: '#/components/schemas/NewSessionIntent'
           - $ref: '#/components/schemas/ForkSessionIntent'
+          - $ref: '#/components/schemas/SideQuestionSessionRequest'
           - $ref: '#/components/schemas/ChildSessionIntent'
           - $ref: '#/components/schemas/ACPSessionIntent'
         resolved:
@@ -10128,6 +10222,10 @@ components:
             $ref: '#/components/schemas/Composition'
           kernel:
             $ref: '#/components/schemas/Kernel'
+          side_question:
+            anyOf:
+            - $ref: '#/components/schemas/SideQuestion'
+            - type: 'null'
           shell_commands:
             type: array
             items:
@@ -11714,7 +11812,7 @@ components:
           - type: 'null'
         kind:
           type: string
-          enum: [turn, summarizer, background, title]
+          enum: [turn, summarizer, background, title, side]
         provider_profile:
           $ref: '#/components/schemas/ID'
         account_id:
@@ -13568,6 +13666,67 @@ components:
           $ref: '#/components/schemas/SessionStatus'
       required: [type, sequence, data]
       additionalProperties: false
+    SideQuestionRequest:
+      type: object
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          x-max-utf8-bytes: 16384
+      required: [question]
+      additionalProperties: false
+    SideQuestion:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/UUIDv7'
+        question:
+          type: string
+        status:
+          type: string
+          enum: [running, answered, failed, cancelled]
+        answer:
+          type: [string, 'null']
+        error:
+          type: [string, 'null']
+        asked_at:
+          type: integer
+        continuation_session_id:
+          type: [string, 'null']
+      required: [id, question, status, answer, error, asked_at, continuation_session_id]
+      additionalProperties: false
+    SideQuestionEnvelope:
+      type: object
+      properties:
+        side_question:
+          $ref: '#/components/schemas/SideQuestion'
+      required: [side_question]
+      additionalProperties: false
+    SessionSideQuestionEvent:
+      type: object
+      properties:
+        type:
+          const: side_question
+        sequence:
+          $ref: '#/components/schemas/Counter'
+        data:
+          $ref: '#/components/schemas/SideQuestionEnvelope'
+      required: [type, sequence, data]
+      additionalProperties: false
+    SideQuestionSessionRequest:
+      type: object
+      properties:
+        kind:
+          const: side_question
+        source_session_id:
+          $ref: '#/components/schemas/ID'
+        side_question_id:
+          $ref: '#/components/schemas/UUIDv7'
+        name:
+          type: [string, 'null']
+      required: [kind, source_session_id, side_question_id]
+      additionalProperties: false
     ShellCommandRequest:
       type: object
       properties:
@@ -13966,6 +14125,7 @@ components:
       - $ref: '#/components/schemas/SessionStatusEvent'
       - $ref: '#/components/schemas/SessionInputEvent'
       - $ref: '#/components/schemas/SessionShellCommandEvent'
+      - $ref: '#/components/schemas/SessionSideQuestionEvent'
       - $ref: '#/components/schemas/SessionTextEvent'
       - $ref: '#/components/schemas/SessionThinkingEvent'
       - $ref: '#/components/schemas/SessionMessageEvent'

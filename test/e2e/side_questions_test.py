@@ -1,0 +1,218 @@
+"""Side inference must stay outside the parent turn and continue only once."""
+
+import json
+import sqlite3
+import threading
+import unittest
+import urllib.error
+
+from harness import Albedo, Provider, error, operation_id, python, text, wait_until
+
+
+class SideQuestionTests(unittest.TestCase):
+    def setUp(self):
+        self.turn_waiting = threading.Event()
+        self.turn_release = threading.Event()
+        self.side_waiting = threading.Event()
+        self.side_release = threading.Event()
+        self.hold_side = False
+        self.side_reply = text("side answer")
+
+        def script(request):
+            last = json.dumps(request["input"][-1])
+            if "side-question" in last:
+                self.side_waiting.set()
+                if self.hold_side:
+                    self.side_release.wait(20)
+                return self.side_reply
+            if "hold parent" in last:
+                self.turn_waiting.set()
+                self.turn_release.wait(20)
+            return text("parent answer")
+
+        self.provider = Provider(script)
+        self.addCleanup(self.provider.close)
+        self.app = Albedo(self.provider, protocol="responses")
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+        self.addCleanup(self.side_release.set)
+        self.addCleanup(self.turn_release.set)
+        self.session = self.app.session()
+
+    def put(self, identity, question="side question"):
+        with self.app.api(
+            f"/sessions/{self.session}/side-questions/{identity}",
+            {"question": question},
+            method="PUT",
+        ) as response:
+            return json.load(response)["side_question"]
+
+    def snapshot(self):
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            return json.load(response)
+
+    def done(self, identity):
+        observed = []
+
+        def finished():
+            observed[:] = [self.snapshot()["side_question"]]
+            return (
+                observed[0]
+                and observed[0]["id"] == identity
+                and observed[0]["status"] != "running"
+            )
+
+        wait_until(finished, 15, "side question did not settle")
+        return observed[0]
+
+    def prepared(self):
+        self.app.prompt(self.session, "first message").close()
+        self.app.idle(self.session)
+
+    def refusal(self, code, action):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            action()
+        self.assertEqual(json.load(caught.exception)["code"], code)
+
+    def test_unprepared_session_does_not_call_provider(self):
+        self.refusal("side_question_no_context", lambda: self.put(operation_id()))
+        self.assertEqual(self.provider.requests, [])
+
+    def test_answer_beside_turn_has_same_prefix_and_never_enters_history(self):
+        self.app.prompt(self.session, "hold parent").close()
+        self.assertTrue(self.turn_waiting.wait(10))
+        identity = operation_id()
+        self.assertEqual(self.put(identity)["status"], "running")
+        self.assertEqual(self.done(identity)["answer"], "side answer")
+        self.assertEqual(self.snapshot()["status"]["phase"], "generating")
+        parent, side = [record["request"] for record in self.provider.requests]
+        self.assertEqual(parent.get("instructions"), side.get("instructions"))
+        self.assertEqual(parent.get("tools"), side.get("tools"))
+        self.assertEqual(parent["input"], side["input"][:-1])
+        self.turn_release.set()
+        self.app.idle(self.session)
+        history = json.dumps(self.app.history(self.session))
+        self.assertNotIn("side question", history)
+        self.assertNotIn("side answer", history)
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as database:
+            rows = database.execute(
+                "SELECT kind,seq FROM provider_requests WHERE session=? AND kind='side'",
+                (self.session,),
+            ).fetchall()
+        self.assertEqual(rows, [("side", None)])
+
+    def test_tool_only_reply_cannot_execute(self):
+        self.prepared()
+        self.side_reply = python("raise Exception('must not execute')")
+        identity = operation_id()
+        self.put(identity)
+        self.assertEqual(self.done(identity)["status"], "failed")
+        self.assertNotIn("must not execute", json.dumps(self.app.history(self.session)))
+
+    def test_provider_failure_leaves_parent_running(self):
+        self.side_reply = error(500, "fixture failure")
+        self.app.prompt(self.session, "hold parent").close()
+        self.assertTrue(self.turn_waiting.wait(10))
+        identity = operation_id()
+        self.put(identity)
+        self.assertEqual(self.done(identity)["status"], "failed")
+        self.turn_release.set()
+        self.app.idle(self.session)
+
+    def test_replay_conflict_busy_and_cancel(self):
+        self.prepared()
+        self.hold_side = True
+        identity = operation_id()
+        first = self.put(identity)
+        self.assertTrue(self.side_waiting.wait(10))
+        self.assertEqual(self.put(identity), first)
+        self.refusal("side_question_conflict", lambda: self.put(identity, "changed"))
+        self.refusal("side_question_busy", lambda: self.put(operation_id()))
+        with self.app.api(
+            f"/sessions/{self.session}/side-questions/{identity}/cancel",
+            {},
+            method="POST",
+        ) as response:
+            self.assertEqual(
+                json.load(response)["side_question"]["status"], "cancelled"
+            )
+        self.side_release.set()
+        self.hold_side = False
+        replacement = operation_id()
+        self.put(replacement)
+        self.assertEqual(self.done(replacement)["status"], "answered")
+
+    def test_continue_copies_question_answer_once_without_provider_call(self):
+        self.prepared()
+        identity = operation_id()
+        self.put(identity)
+        self.done(identity)
+        self.app.prompt(self.session, "later parent message").close()
+        self.app.idle(self.session)
+        before = len(self.provider.requests)
+        target = operation_id()
+        body = {
+            "kind": "side_question",
+            "source_session_id": self.session,
+            "side_question_id": identity,
+            "name": None,
+        }
+
+        def create(session):
+            return self.app.api(
+                f"/sessions/{session}",
+                body,
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            )
+
+        with create(target) as response:
+            self.assertEqual(json.load(response)["id"], target)
+        self.addCleanup(self.app.delete_tree, target)
+        self.assertEqual(len(self.provider.requests), before)
+        history = json.dumps(self.app.history(target))
+        self.assertIn("side question", history)
+        self.assertIn("side answer", history)
+        self.assertNotIn("later parent message", history)
+        with self.assertRaises(urllib.error.HTTPError) as retry:
+            create(target)
+        self.assertEqual(retry.exception.code, 412)
+        self.refusal("side_question_continued", lambda: create(operation_id()))
+        self.assertEqual(
+            self.snapshot()["side_question"]["continuation_session_id"], target
+        )
+        self.app.prompt(target, "follow up in continuation").close()
+        self.app.idle(target)
+        followup = json.dumps(self.provider.requests[-1]["request"]["input"])
+        self.assertIn("side question", followup)
+        self.assertIn("side answer", followup)
+
+    def test_invalid_and_conflicting_targets_leave_the_exchange_available(self):
+        self.prepared()
+        question = operation_id()
+        self.put(question)
+        self.done(question)
+        body = {
+            "kind": "side_question",
+            "source_session_id": self.session,
+            "side_question_id": question,
+            "name": None,
+        }
+
+        def create(target):
+            return self.app.api(
+                f"/sessions/{target}",
+                body,
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            )
+
+        self.refusal("identity_invalid", lambda: create("not-a-uuid"))
+        unrelated = self.app.session()
+        with self.assertRaises(urllib.error.HTTPError) as conflict:
+            create(unrelated)
+        self.assertEqual(conflict.exception.code, 412)
+        target = operation_id()
+        with create(target) as response:
+            self.assertEqual(json.load(response)["id"], target)
+        self.addCleanup(self.app.delete_tree, target)

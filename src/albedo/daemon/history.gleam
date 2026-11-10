@@ -36,6 +36,7 @@ pub type ForkCreation {
     branch_id: String,
     checkpoint: Int,
     creation: conversation.Creation,
+    tail: List(types.Input),
   )
 }
 
@@ -62,6 +63,11 @@ pub fn fork_identified(
             request.branch_id,
             request.checkpoint,
           ))
+          use _ <- result.try(
+            list.try_each(request.tail, fn(input) {
+              append_input(db, request.branch_id, info.provider, input)
+            }),
+          )
           conversation.record_creation_in(
             db,
             request.branch_id,
@@ -555,19 +561,31 @@ fn append_note(
   origin: String,
   text: String,
 ) -> Result(Nil, String) {
-  let input = types.User(note.wrap(origin, text))
+  append_input(db, id, provider, types.User(note.wrap(origin, text)))
+}
+
+fn append_input(
+  db: sqlight.Connection,
+  id: String,
+  provider: String,
+  input: types.Input,
+) -> Result(Nil, String) {
   use position <- result.try(store.one(
     db,
-    "INSERT INTO transcript(session,payload,timestamp,provider,row_class) VALUES(?,?,?,?,?) RETURNING seq",
+    "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase) VALUES(?,?,?,?,?,?) RETURNING seq",
     [
       sqlight.text(id),
       sqlight.blob(pack(input)),
       sqlight.int(usage.now()),
       sqlight.text(provider),
       sqlight.text(transcript.row_class(input)),
+      case input {
+        types.Assistant(_) -> sqlight.text("final")
+        _ -> sqlight.null()
+      },
     ],
     decode.field(0, decode.int, decode.success),
-    "rewind note was not committed",
+    "history input was not committed",
   ))
   conversation.index_entry_in(db, id, position, input)
 }

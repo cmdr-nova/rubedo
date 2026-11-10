@@ -562,8 +562,8 @@ pub fn creation(
     [
       "kind", "workspace", "name", "provider_profile", "model", "effort",
       "context_window", "cyber_access", "source_session_id", "checkpoint_id",
-      "parent_id", "address", "initial_input_id", "task", "client_id",
-      "mcp_servers",
+      "side_question_id", "parent_id", "address", "initial_input_id", "task",
+      "client_id", "mcp_servers",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
@@ -620,6 +620,24 @@ pub fn creation(
           ))
         },
       )
+    "side_question" ->
+      body(req, ["kind", "source_session_id", "side_question_id", "name"], {
+        use source <- decode.field(
+          "source_session_id",
+          bounded_string(512, True),
+        )
+        use question <- decode.field(
+          "side_question_id",
+          bounded_string(512, True),
+        )
+        use name <- nullable_string("name")
+        decode.success(creation.SideQuestionSession(
+          source,
+          question,
+          name,
+          None,
+        ))
+      })
     "fork" ->
       body(req, ["kind", "source_session_id", "checkpoint_id", "name"], {
         use source <- decode.field(

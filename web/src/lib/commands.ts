@@ -34,6 +34,21 @@ export const cdCommand: Command = {
   delivery: 'input',
 };
 
+/**
+ * /btw, which the client runs itself: it asks the daemon's side-question
+ * resource and shows the answer above the composer. It is never an input,
+ * so the question never enters the transcript.
+ */
+export const btwCommand: Command = {
+  id: 'web:btw',
+  command_id: 'web:btw',
+  slash_name: '/btw',
+  description: 'ask a side question about this conversation',
+  arguments: [{ name: 'question', label: 'question', type: 'text', required: false, default: null, choices: [], minimum: null, maximum: null, description: 'what to ask' }],
+  caller_permissions: ['human'],
+  delivery: 'input',
+};
+
 /** Human commands from the loaded composition, or native declarations before its first load. */
 export async function catalogue(sessionId: string, signal?: AbortSignal): Promise<Command[]> {
   const commands: Command[] = [];

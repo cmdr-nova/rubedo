@@ -728,3 +728,57 @@ pub fn start_background(
     )),
   )
 }
+
+pub type Supervised(a) {
+  Done(Result(a, String))
+  Stopped
+}
+
+pub fn supervised(
+  owner: process.Subject(message),
+  deadline_ms: Int,
+  run: fn(turn.Latch) -> Result(a, String),
+  finished: fn(Supervised(a)) -> message,
+) -> #(process.Pid, turn.Latch) {
+  let stop = turn.latch()
+  let worker =
+    process.spawn_unlinked(fn() {
+      let assert Ok(owner_pid) = process.subject_owner(owner)
+      let owner_monitor = process.monitor(owner_pid)
+      let answer = process.new_subject()
+      let helper =
+        process.spawn_unlinked(fn() {
+          let outcome = run(stop)
+          process.send(answer, Done(outcome))
+        })
+      let helper_monitor = process.monitor(helper)
+      let selector =
+        process.new_selector()
+        |> process.select(answer)
+        |> turn.select_stop(Stopped)
+        |> process.select_specific_monitor(owner_monitor, fn(_) { Stopped })
+        |> process.select_specific_monitor(helper_monitor, fn(_) { Stopped })
+      let received = case turn.raised(stop) {
+        True -> Ok(Stopped)
+        False -> process.selector_receive(selector, deadline_ms)
+      }
+      let outcome = case received {
+        Ok(Done(outcome)) -> Done(outcome)
+        _ -> {
+          turn.cancel_call(helper, stop)
+          let outcome = process.receive(answer, 2000)
+          case outcome {
+            Ok(Done(_)) -> Nil
+            _ -> {
+              process.kill(helper)
+            }
+          }
+          Stopped
+        }
+      }
+      process.demonitor_process(owner_monitor)
+      process.demonitor_process(helper_monitor)
+      process.send(owner, finished(outcome))
+    })
+  #(worker, stop)
+}

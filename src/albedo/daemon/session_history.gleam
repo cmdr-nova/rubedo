@@ -535,3 +535,17 @@ fn publish_entry(
     )
   }
 }
+
+/// Read-only projection: legacy result moves are settled only in memory.
+pub fn inputs_through(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+) -> Result(List(types.Input), String) {
+  conversation.load_entries_through(ledger, session, upper)
+  |> result.map(fn(entries) { tool_results.settle_entries(entries).0 })
+  |> result.try(attributed(ledger, session, provider, _))
+  |> result.try(projection.for_model_chronological(_, provider, protocol))
+}

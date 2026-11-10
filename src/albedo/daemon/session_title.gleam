@@ -35,58 +35,23 @@ pub type Selection {
   Selection(host: runtime.Runtime, home: String, info: conversation.Info)
 }
 
-type Completion {
-  Finished(Result(String, String))
-  Stopped
-}
-
 pub fn start(
   selection: Selection,
   request: TitleRequest,
   owner: process.Subject(message),
   finished: fn(Result(String, String)) -> message,
 ) -> #(process.Pid, turn.Latch) {
-  let stop = turn.latch()
-  let worker =
-    process.spawn_unlinked(fn() {
-      let assert Ok(owner_pid) = process.subject_owner(owner)
-      let owner_monitor = process.monitor(owner_pid)
-      let answer = process.new_subject()
-      let helper =
-        process.spawn_unlinked(fn() {
-          let outcome = generate(selection, request, owner, stop)
-          process.send(answer, Finished(outcome))
-        })
-      let helper_monitor = process.monitor(helper)
-      let selector =
-        process.new_selector()
-        |> process.select(answer)
-        |> turn.select_stop(Stopped)
-        |> process.select_specific_monitor(owner_monitor, fn(_) { Stopped })
-        |> process.select_specific_monitor(helper_monitor, fn(_) { Stopped })
-      let received = case turn.raised(stop) {
-        True -> Ok(Stopped)
-        False -> process.selector_receive(selector, deadline_ms)
-      }
-      let outcome = case received {
-        Ok(Finished(outcome)) -> outcome
-        _ -> {
-          turn.cancel_call(helper, stop)
-          let outcome = process.receive(answer, 2000)
-          case outcome {
-            Ok(Finished(_)) -> Nil
-            _ -> {
-              process.kill(helper)
-            }
-          }
-          Error("title generation cancelled or timed out")
-        }
-      }
-      process.demonitor_process(owner_monitor)
-      process.demonitor_process(helper_monitor)
-      process.send(owner, finished(outcome))
-    })
-  #(worker, stop)
+  session_run.supervised(
+    owner,
+    deadline_ms,
+    fn(stop) { generate(selection, request, owner, stop) },
+    fn(outcome) {
+      finished(case outcome {
+        session_run.Done(answer) -> answer
+        session_run.Stopped -> Error("title generation cancelled or timed out")
+      })
+    },
+  )
 }
 
 fn generate(

@@ -3055,6 +3055,7 @@ type Session struct {
 	RootID        ID               `json:"root_id"`
 	Selection     SessionSelection `json:"selection"`
 	ShellCommands []ShellCommand   `json:"shell_commands"`
+	SideQuestion  *SideQuestion    `json:"side_question,omitempty" nullable:"true"`
 	StartedBy     *ID              `json:"started_by" nullable:"true"`
 	Status        SessionStatus    `json:"status"`
 	Usage         Usage            `json:"usage"`
@@ -3386,6 +3387,13 @@ type SessionShellCommandEvent struct {
 	Type     string               `json:"type"`
 }
 
+// SessionSideQuestionEvent defines model for SessionSideQuestionEvent.
+type SessionSideQuestionEvent struct {
+	Data     SideQuestionEnvelope `json:"data"`
+	Sequence Counter              `json:"sequence"`
+	Type     string               `json:"type"`
+}
+
 // SessionStatus defines model for SessionStatus.
 type SessionStatus struct {
 	BlockingReason *SafeReason `json:"blocking_reason" nullable:"true"`
@@ -3641,6 +3649,41 @@ type ShutdownRequest struct {
 	// StopKernels End every Python kernel this daemon holds instead of leaving them running for the next daemon to attach to. Sessions save their variables first, as when they go idle; running jobs end.
 	StopKernels *bool  `json:"stop_kernels,omitempty"`
 	TimeoutMs   *int64 `json:"timeout_ms,omitempty"`
+}
+
+// SideQuestion defines model for SideQuestion.
+type SideQuestion struct {
+	Answer                *string `json:"answer" nullable:"true"`
+	AskedAt               int64   `json:"asked_at"`
+	ContinuationSessionID *string `json:"continuation_session_id" nullable:"true"`
+	Error                 *string `json:"error" nullable:"true"`
+
+	// ID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
+	ID       UUIDv7 `json:"id"`
+	Question string `json:"question"`
+	Status   string `json:"status"`
+}
+
+// SideQuestionEnvelope defines model for SideQuestionEnvelope.
+type SideQuestionEnvelope struct {
+	SideQuestion SideQuestion `json:"side_question"`
+}
+
+// SideQuestionRequest defines model for SideQuestionRequest.
+type SideQuestionRequest struct {
+	Question string `json:"question"`
+}
+
+// SideQuestionSessionRequest defines model for SideQuestionSessionRequest.
+type SideQuestionSessionRequest struct {
+	Kind string  `json:"kind"`
+	Name *string `json:"name,omitempty" nullable:"true"`
+
+	// SideQuestionID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
+	SideQuestionID UUIDv7 `json:"side_question_id"`
+
+	// SourceSessionID Opaque identity. Never infer a resource type or route from its contents.
+	SourceSessionID ID `json:"source_session_id"`
 }
 
 // SkillInputRequest defines model for SkillInputRequest.
@@ -5095,6 +5138,12 @@ type RewindSessionJSONRequestBody = RewindRequest
 // PutShellCommandJSONRequestBody defines body for PutShellCommand for application/json ContentType.
 type PutShellCommandJSONRequestBody = ShellCommandRequest
 
+// PutSideQuestionJSONRequestBody defines body for PutSideQuestion for application/json ContentType.
+type PutSideQuestionJSONRequestBody = SideQuestionRequest
+
+// CancelSideQuestionJSONRequestBody defines body for CancelSideQuestion for application/json ContentType.
+type CancelSideQuestionJSONRequestBody = EmptyRequest
+
 // GenerateSessionTitleJSONRequestBody defines body for GenerateSessionTitle for application/json ContentType.
 type GenerateSessionTitleJSONRequestBody = GenerateSessionTitleJSONBody
 
@@ -6418,6 +6467,22 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 	StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutSideQuestionWithBody performs a PUT /sessions/{session_id}/side-questions/{question_id} (the `PutSideQuestion` operationId) request,
+	// with any type of body and a specified content type.
+	PutSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutSideQuestion performs a PUT /sessions/{session_id}/side-questions/{question_id} (the `PutSideQuestion` operationId) request.
+	// Takes a body of the `application/json` content type.
+	PutSideQuestion(ctx context.Context, sessionID ID, questionID UUIDv7, body PutSideQuestionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelSideQuestionWithBody performs a POST /sessions/{session_id}/side-questions/{question_id}/cancel (the `CancelSideQuestion` operationId) request,
+	// with any type of body and a specified content type.
+	CancelSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelSideQuestion performs a POST /sessions/{session_id}/side-questions/{question_id}/cancel (the `CancelSideQuestion` operationId) request.
+	// Takes a body of the `application/json` content type.
+	CancelSideQuestion(ctx context.Context, sessionID ID, questionID UUIDv7, body CancelSideQuestionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GenerateSessionTitleWithBody Generate a session name from the conversation
 	//
@@ -9413,6 +9478,62 @@ func (c *Client) GetShellCommandOutput(ctx context.Context, sessionID ID, comman
 // Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 func (c *Client) StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStopShellCommandRequest(c.Server, sessionID, commandID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutSideQuestionWithBody performs a PUT /sessions/{session_id}/side-questions/{question_id} (the `PutSideQuestion` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PutSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutSideQuestionRequestWithBody(c.Server, sessionID, questionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutSideQuestion performs a PUT /sessions/{session_id}/side-questions/{question_id} (the `PutSideQuestion` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) PutSideQuestion(ctx context.Context, sessionID ID, questionID UUIDv7, body PutSideQuestionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutSideQuestionRequest(c.Server, sessionID, questionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelSideQuestionWithBody performs a POST /sessions/{session_id}/side-questions/{question_id}/cancel (the `CancelSideQuestion` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) CancelSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelSideQuestionRequestWithBody(c.Server, sessionID, questionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelSideQuestion performs a POST /sessions/{session_id}/side-questions/{question_id}/cancel (the `CancelSideQuestion` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) CancelSideQuestion(ctx context.Context, sessionID ID, questionID UUIDv7, body CancelSideQuestionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelSideQuestionRequest(c.Server, sessionID, questionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16259,6 +16380,114 @@ func NewStopShellCommandRequest(server string, sessionID ID, commandID UUIDv7) (
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewPutSideQuestionRequest calls the generic PutSideQuestion builder with application/json body
+func NewPutSideQuestionRequest(server string, sessionID ID, questionID UUIDv7, body PutSideQuestionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutSideQuestionRequestWithBody(server, sessionID, questionID, "application/json", bodyReader)
+}
+
+// NewPutSideQuestionRequestWithBody constructs an http.Request for the PutSideQuestion method, with any body, and a specified content type
+func NewPutSideQuestionRequestWithBody(server string, sessionID ID, questionID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "question_id", questionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/side-questions/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCancelSideQuestionRequest calls the generic CancelSideQuestion builder with application/json body
+func NewCancelSideQuestionRequest(server string, sessionID ID, questionID UUIDv7, body CancelSideQuestionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCancelSideQuestionRequestWithBody(server, sessionID, questionID, "application/json", bodyReader)
+}
+
+// NewCancelSideQuestionRequestWithBody constructs an http.Request for the CancelSideQuestion method, with any body, and a specified content type
+func NewCancelSideQuestionRequestWithBody(server string, sessionID ID, questionID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "question_id", questionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/side-questions/%s/cancel", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
