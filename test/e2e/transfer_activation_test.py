@@ -385,15 +385,12 @@ class ActivationTests(unittest.TestCase):
     # ---- tests -------------------------------------------------------------
 
     def test_imported_request_history_does_not_count_as_target_usage(self):
-        # The source's fixture profile is unique on the shared daemon. The
-        # private target already made one local call in setUp.
+        # Filter before aggregation: other tests can fill the top-model list.
+        query = urllib.parse.urlencode({"provider": f"responses:{self.provider.url}"})
+
         def calls_on(daemon):
-            summary = answer(daemon, "GET", "/usage")
-            return sum(
-                line["calls"]
-                for line in summary["lines"]
-                if line["profile"] == self.app.profile
-            )
+            summary = answer(daemon, "GET", f"/usage?{query}")
+            return sum(day["calls"] for day in summary["days"])
 
         session = self.app.session(name="usage transfer")
         self.app.prompt(session, "a call made on the source").close()
