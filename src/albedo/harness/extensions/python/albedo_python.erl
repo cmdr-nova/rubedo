@@ -1062,6 +1062,7 @@ loop(S0) ->
             end;
         {Port, {data, Data}} when Port =/= none, byte_size(Data) =< 8388608 ->
             case wire(Data, S) of
+                {frame, #{<<"type">> := <<"done">>, <<"restart">> := true} = Done, S1} -> restart(Done, S1);
                 {frame, Frame, S1} -> loop(notice(S1, handle_frame(Frame, S1)));
                 {hello, Hello, S1} -> loop(notice(S1, hello(Hello, S1)));
                 {pong, Seq, S1} -> loop(probe_answered(Seq, S1));
@@ -1831,6 +1832,24 @@ wedged(Verdict, S = #{kernel := Kernel, port := Port}) ->
     close_port(Port),
     report(wedged, shutdown(S1#{port => none}, ?ESCALATE_TERM_MS, ?ESCALATE_KILL_MS)),
     wedged.
+
+%% A cell's threads kept the kernel past its memory cap after the cap
+%% interrupted it (albedo_cells.stop_threads), and its done frame asks for a
+%% new kernel. The kernel and its jobs end first and the caller hears the
+%% result after, so the session's next cell finds this owner gone and boots a
+%% fresh kernel, which restores the namespace last saved to disk, as after a
+%% wedge.
+restart(Restart, S = #{kernel := Kernel}) ->
+    Done = maps:remove(<<"restart">>, Restart),
+    case {Done, maps:get(active, S)} of
+        {#{<<"id">> := Id}, {From, Ref, Timer, Caller, Id}} ->
+            log({kernel_restart, Kernel, memory_cap}),
+            erlang:cancel_timer(Timer), demonitor(Caller, [flush]),
+            report(restart, shutdown(S#{active => none}, ?TERM_MS, ?KILL_MS)),
+            From ! {Ref, {ok, iolist_to_binary(json:encode(Done))}},
+            nil;
+        _ -> loop(notice(S, handle_frame(Done, S)))
+    end.
 
 answer_wedged(Note, S = #{active := {From, Ref, Timer, Caller, Id}}) ->
     erlang:cancel_timer(Timer), demonitor(Caller, [flush]),

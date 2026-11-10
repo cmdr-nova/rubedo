@@ -165,6 +165,25 @@ def fan_out():
 await asyncio.to_thread(fan_out)
 """
 
+# A worker blocked in a C call (a lock nobody releases) holds memory past the
+# cap: the stop raised into it never lands, so the kernel must restart rather
+# than stay past its cap. It blocks before the memory is touched, so no
+# interrupt can reach it first; the namespace holds none of it.
+STUCK_THREAD = """
+import asyncio, os, threading, time
+print("pid", os.getpid())
+gate = threading.Lock()
+gate.acquire()
+def hold(chunk):
+    gate.acquire()
+chunk = bytearray(128 * 1024 * 1024)  # zero pages count once touched
+threading.Thread(target=hold, args=(chunk,), daemon=True).start()
+time.sleep(0.2)
+chunk[::4096] = b"\\1" * len(chunk[::4096])
+del chunk
+await asyncio.sleep(60)
+"""
+
 REMEMBER = 'import os\nkept = "still here"\nprint("pid", os.getpid())'
 # The workers are stopped: what they grew no longer changes.
 RECALL = """
@@ -180,6 +199,7 @@ print("pid", os.getpid(), kept, "stopped" if grown[0] == before else "growing")
 class CellLimitsTests(unittest.TestCase):
     def setUp(self):
         self.results = []
+        self.notes = []
 
         def script(request):
             last = request["messages"][-1]
@@ -187,6 +207,15 @@ class CellLimitsTests(unittest.TestCase):
                 self.results.append(cell_result(last["content"]))
                 return text("noted")
             user = latest_user(request)
+            if user.startswith("<system-note>"):
+                # A fresh kernel's notice comes after the prompt that picks the cell.
+                self.notes.append(user)
+                user = next(
+                    message["content"]
+                    for message in reversed(request["messages"])
+                    if message.get("role") == "user"
+                    and not message["content"].startswith("<system-note>")
+                )
             if "large spill" in user:
                 return python("print('p' * 2097152 + 'the end', end='')")
             if "page spill" in user:
@@ -232,6 +261,8 @@ class CellLimitsTests(unittest.TestCase):
                 return python(ODD_AFTER)
             if "fanout" in user:
                 return python(THREAD_HOG)
+            if "stuckthread" in user:
+                return python(STUCK_THREAD)
             if "remember" in user:
                 return python(REMEMBER)
             if "recall" in user:
@@ -321,6 +352,18 @@ class CellLimitsTests(unittest.TestCase):
         # recycled when its session rests, and the namespace comes back.
         if "stays above the cap" not in hog["output"]:
             self.assertEqual(before, after, out)
+
+    def test_a_cell_whose_threads_cannot_be_stopped_restarts_the_kernel(self):
+        stuck = self.cell("stuckthread")
+        self.assertEqual(stuck["status"], "interrupted", stuck)
+        self.assertIn("kernel is restarting", stuck["output"])
+        before = int(stuck["output"].split("pid ", 1)[1].split()[0])
+        fresh = self.cell("pidnow")
+        self.assertEqual(fresh["status"], "ok", fresh)
+        after = int(fresh["output"].split("pid ", 1)[1].split()[0])
+        self.assertNotEqual(before, after)
+        self.assertFalse(alive(before))
+        self.assertIn("python kernel got reset", " ".join(self.notes))
 
     def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(self):
         # A single allocation sails past the 100 ms sample; the limit stops it.

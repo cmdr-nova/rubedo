@@ -622,6 +622,9 @@ NATIVE_LOCK = threading.RLock()
 NATIVE_FD = -1
 DEATH_FD: int | None = None
 SHUTTING_DOWN = False
+# Cells whose threads kept the kernel past its memory cap: a waiting caller's
+# result asks the owner to replace the kernel (stop_threads).
+HELD_PAST_CAP: set[str] = set()
 DECODER = codecs.getincrementaldecoder("utf-8")("replace")
 NATIVE_SINKS: dict[asyncio.Task[object], Capture] = {}
 ACTIVE_CAPTURES: set[str] = set()
@@ -1385,7 +1388,14 @@ class Cells:
             error = failure
             status = (
                 "interrupted"
-                if isinstance(failure, (KeyboardInterrupt, asyncio.CancelledError))
+                if isinstance(
+                    failure,
+                    (
+                        KeyboardInterrupt,
+                        asyncio.CancelledError,
+                        albedo_memory.CellMemoryCap,
+                    ),
+                )
                 else "error"
             )
             capture.write(cell_traceback(failure))
@@ -2021,13 +2031,50 @@ async def announce_cells() -> None:
             BACKGROUND_RESULTS.pop(id, None)
 
 
-async def stop_threads() -> None:
+async def stop_threads() -> bool:
     """Stops the threads still running cell code before a cell the memory cap
     interrupted reports, so the next cell does not start while they grow.
-    One blocked in a C call past STOP_WAIT is left to the guard."""
-    deadline = LOOP.time() + albedo_memory.STOP_WAIT
-    while albedo_memory.stop_cell_threads() and LOOP.time() < deadline:
-        await asyncio.sleep(albedo_memory.INTERVAL / 5)
+    With the kernel back under its cap, one still running past STOP_WAIT is
+    left to the guard. True when some still run RESTART_AFTER on with the
+    kernel past its cap: the stop cannot reach them (blocked in a C call, or
+    catching BaseException), so the kernel must restart."""
+    began = LOOP.time()
+    while albedo_memory.stop_cell_threads():
+        waited = LOOP.time() - began
+        if waited >= albedo_memory.STOP_WAIT and not over_cap():
+            return False
+        if waited >= albedo_memory.RESTART_AFTER:
+            return True
+        # The interrupt's queued cancellation lands here when its SIGINT
+        # already ended a synchronous cell: the wait goes on.
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(albedo_memory.INTERVAL / 5)
+    return False
+
+
+def over_cap() -> bool:
+    return (albedo_memory.footprint() or 0) > albedo_memory.LIMIT
+
+
+RESTARTING = (
+    "so the kernel is restarting: albedo ends it and its jobs, and the next cell"
+    " starts a fresh kernel that restores the variables last saved to disk; check"
+    " side effects before rerunning anything."
+)
+# A backgrounded cell's result reaches no caller the owner could hold it for.
+STAYING = (
+    "and nothing can replace the kernel from a backgrounded cell: /kernel restart,"
+    " which the user runs, replaces it now, and a session recycles a kernel past"
+    " its cap when it rests."
+)
+
+
+def held_note(outcome: str) -> str:
+    return (
+        f"\n[threads this cell started still ran {albedo_memory.RESTART_AFTER:g} s"
+        " after the cap interrupted it (blocked in a C call, or catching"
+        f" BaseException) and keep the kernel past its cap, {outcome}]\n"
+    )
 
 
 async def execute_cell(
@@ -2037,6 +2084,7 @@ async def execute_cell(
 ) -> dict[str, object]:
     token = CELL.set(capture)
     status, value, failed = "ok", "", None
+    stuck = False
     tail = contextlib.ExitStack()
     began = LOOP.time()
     _ = swap_sink(capture)
@@ -2048,12 +2096,12 @@ async def execute_cell(
         )
         if result is not None:
             value = show(result)
-    except (KeyboardInterrupt, asyncio.CancelledError):
+    except (KeyboardInterrupt, asyncio.CancelledError, albedo_memory.CellMemoryCap):
         status = "interrupted"
         if capture.interruption == "deadline":
             capture.write("\n[cell deadline exceeded; execution interrupted]\n")
         elif capture.interruption == "memory":
-            await stop_threads()
+            stuck = await stop_threads()
             used = albedo_memory.footprint() or 0
             capture.write(
                 f"\n[kernel memory passed its cap: {albedo_memory.mebibytes(used)} held,"
@@ -2094,6 +2142,8 @@ async def execute_cell(
             )
         if moved:
             capture.write("\n" + moved)
+        if stuck and over_cap() and albedo_memory.stop_cell_threads():
+            HELD_PAST_CAP.add(capture.id)
         try:
             deliver_trace(capture, message["code"])
         except BaseException as error:
@@ -2127,6 +2177,10 @@ async def finish_background(
     try:
         if done["value"]:
             capture.write("\n[result]\n" + str(done["value"]) + "\n")
+            reread_output(done, capture)
+        if message["id"] in HELD_PAST_CAP:
+            HELD_PAST_CAP.discard(message["id"])
+            capture.write(held_note(STAYING))
             reread_output(done, capture)
     except BaseException as error:
         done["output"] = str(done.get("output", "")) + (
@@ -2426,6 +2480,11 @@ async def serve():
             _ = LOOP.create_task(finish_background(message, task))
         else:
             done = cell_outcome(task, capture)
+            if capture.id in HELD_PAST_CAP:
+                # The owner ends this kernel before the caller hears the result.
+                capture.write(held_note(RESTARTING))
+                reread_output(done, capture)
+                done["restart"] = True
             retain_cell_result(capture.id, done)
             READ_CELLS.discard(capture.id)
             send(done)

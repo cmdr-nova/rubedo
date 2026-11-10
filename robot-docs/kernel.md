@@ -401,13 +401,35 @@ Cancelling a cell does not stop threads it started (a `ThreadPoolExecutor` it
 awaits through `asyncio.to_thread`), and the soft limit below is the whole
 process's: workers that retry on `MemoryError` sit at it, every allocation the
 kernel's own threads make fails, and the kernel stops answering. So the guard
-also raises `KeyboardInterrupt` in every thread other than the main one that is
-running cell code (a frame compiled from a cell, `albedo_memory.stop_cell_threads`),
+also raises `albedo_memory.CellMemoryCap` in every thread other than the main one
+that is running cell code (a frame compiled from a cell, `albedo_memory.stop_cell_threads`),
 the interrupted cell waits up to `STOP_WAIT` (1 s) for them before it reports,
 and each later sample repeats it while the kernel is past the cap and such a
-thread is left, since a pool starts its next item when one is stopped. A thread
-blocked in a C call (a socket read) gets the interrupt when the call returns;
-one that catches `BaseException` is not stopped.
+thread is left, since a pool starts its next item when one is stopped.
+`CellMemoryCap` is a `BaseException`, so it passes the `except Exception` retry
+loops use, and it is not `KeyboardInterrupt`, so Ctrl-C handlers in cells and
+libraries do not take it for a person's interrupt and nothing in the kernel
+treats it as one; a thread it ends prints no traceback (`threading.excepthook`
+skips it).
+
+Stopping threads this way is best-effort. A thread blocked in a C call (a socket
+read, a lock, `time.sleep`) only gets the exception when the call returns, and
+one that catches `BaseException` swallows it. The exception can also land
+between any two bytecodes, so a lock the thread held may stay held and a pool's
+worker may end mid-item; that is acceptable, since the cell that owns them is
+being torn down. The backstop: when a cell the cap interrupted has waited
+`RESTART_AFTER` (5 s) for its threads, threads running cell code are still
+there, a caller still waits for the cell, and the kernel is still past its cap
+once large values have moved to disk, the cell's output says its threads kept
+the kernel past its cap and that the kernel is restarting, and its done frame
+carries `"restart": true`. The port owner ends the kernel and its jobs
+(`albedo_python:restart`: a shutdown frame, then the signal ladder) before the
+caller hears the result, so the session's next cell finds the owner gone and
+boots a fresh kernel, which restores the variables last saved to disk, as after
+a wedge. A cell already backgrounded has no caller to hold the
+result for: its output says the kernel stays past its cap, that `/kernel
+restart` replaces it, and that a session recycles a kernel past its cap when it
+rests ("bloated", below).
 
 One allocation can jump past a sample, so the kernel also sets a soft limit at
 start (`albedo_memory.enforce`): an allocation past it raises `MemoryError`

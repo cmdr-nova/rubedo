@@ -18,7 +18,7 @@ import struct
 import subprocess
 import sys
 import threading
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from types import FrameType, TracebackType
 from typing import IO, Any
 
@@ -39,6 +39,9 @@ MARGIN = LIMIT // 2 if sys.platform == "linux" else LIMIT * 2
 HEADROOM = 64 * 1024 * 1024
 # How long a cell the cap interrupted waits for the threads it started to stop.
 STOP_WAIT = 1.0
+# How long after the cap interrupted a cell its threads may still run with the
+# kernel past its cap before the kernel restarts instead.
+RESTART_AFTER = 5.0
 # The most a read of a large file may take in one call.
 READ_CHUNK = max(1024 * 1024, LIMIT // 8)
 
@@ -137,6 +140,26 @@ def _set_soft(soft: int) -> None:
         pass
 
 
+class CellMemoryCap(BaseException):
+    """Raised into a cell's threads when the memory cap interrupts the cell.
+    Not KeyboardInterrupt: that means a person pressed Ctrl-C, and the
+    handlers libraries and cells keep for it must not take this for one. A
+    BaseException passes the `except Exception` retry loops use."""
+
+
+def quiet_thread_hook(
+    hook: Callable[[threading.ExceptHookArgs], object],
+) -> Callable[[threading.ExceptHookArgs], None]:
+    """A thread the cap stopped ends without a traceback in whichever cell
+    holds the output next; any other uncaught thread exception reports."""
+
+    def quiet(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is not CellMemoryCap:
+            hook(args)
+
+    return quiet
+
+
 def runs_cell_code(frame: FrameType | None) -> bool:
     while frame is not None:
         if frame.f_code.co_filename.startswith(CELL_PREFIX):
@@ -146,7 +169,7 @@ def runs_cell_code(frame: FrameType | None) -> bool:
 
 
 def stop_cell_threads() -> int:
-    """Raises KeyboardInterrupt in every thread but the main one that is
+    """Raises CellMemoryCap in every thread but the main one that is
     running cell code (a worker a cell started, a pool it fans out over), so
     an interrupted cell's threads stop growing the kernel too. A thread blocked
     in a C call gets it when the call returns. Returns how many were hit."""
@@ -156,7 +179,7 @@ def stop_cell_threads() -> int:
         if ident == main or not runs_cell_code(frame):
             continue
         hit += ctypes.pythonapi.PyThreadState_SetAsyncExc(
-            ctypes.c_ulong(ident), ctypes.py_object(KeyboardInterrupt)
+            ctypes.c_ulong(ident), ctypes.py_object(CellMemoryCap)
         )
     return hit
 
@@ -320,4 +343,5 @@ def install() -> int | None:
                 setattr(os, name, lift_around(getattr(os, name)))
     builtins.open = guard_open(builtins.open)
     io.open = builtins.open  # type: ignore[assignment]
+    threading.excepthook = quiet_thread_hook(threading.excepthook)
     return limit
