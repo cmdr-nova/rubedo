@@ -3,13 +3,13 @@
 import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/search as codex_search
+import albedo/harness/extensions/codex/wire
 import albedo/harness/extensions/models/extension as models
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/openai_api
-import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -213,9 +213,7 @@ fn resolve(
         context.fast,
         context.cyber_access,
         // The ChatGPT backend names no charge.
-        fn(client, request, on_event) {
-          openai_api.stream(client, request, on_event, cost.none)
-        },
+        fn(client, request, on_event) { wire.stream(client, request, on_event) },
       ),
       client_for(access, context.session),
       fn(client, error) {

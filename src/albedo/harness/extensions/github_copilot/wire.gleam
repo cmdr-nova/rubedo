@@ -13,13 +13,16 @@ import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
 import albedo/openai_api/request as openai_request
+import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
 import gleam/dynamic.{type Dynamic}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/string_tree
 
 pub type Route {
   ChatRoute
@@ -76,7 +79,14 @@ pub fn stream(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   case route(request.model) {
-    ChatRoute -> openai_api.stream(client, request, on_event, cost)
+    ChatRoute ->
+      openai_api.stream_encoded(
+        client,
+        request,
+        encode_openai,
+        reducer.reducer_with(client.protocol, cost),
+        on_event,
+      )
     ResponsesRoute -> {
       use exchange <- result.try(encode_responses(client, request))
       openai_api.exchange(exchange, bridge.responses_reducer(cost), on_event)
@@ -118,11 +128,7 @@ pub fn encode_responses(
 ) -> Result(openai_api.Exchange, Error) {
   use inputs <- result.try(bridge.responses_inputs(request.input))
   let rewritten = types.Request(..request, input: inputs)
-  use body <- result.map(openai_request.encode_with_policy(
-    Responses,
-    client.policy,
-    rewritten,
-  ))
+  use body <- result.map(encode_openai(Responses, rewritten))
   openai_api.Exchange(
     base(client) <> "/responses",
     openai_api.request_headers(client, request),
@@ -177,4 +183,22 @@ pub fn encode_messages(
 
 fn base(client: Client) -> String {
   string.remove_suffix(string.trim(client.base_url), "/")
+}
+
+/// Copilot's strict validation rejects schemas with optional tool parameters.
+pub fn encode_openai(
+  protocol: types.Protocol,
+  request: Request,
+) -> Result(string_tree.StringTree, Error) {
+  let request =
+    types.Request(
+      ..request,
+      tools: list.map(request.tools, fn(tool) {
+        types.Tool(..tool, strict: False)
+      }),
+    )
+  use fields <- result.map(openai_request.fields(protocol, request))
+  json.to_string_tree(
+    json.object(list.filter(fields, fn(field) { field.0 != "service_tier" })),
+  )
 }

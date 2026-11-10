@@ -1,9 +1,10 @@
 //// Mistral's Chat Completions as albedo's shared client speaks it, with the
-//// two differences read and written here: thinking streams as typed content
+//// endpoint-specific fields: thinking streams as typed content
 //// chunks, and replayed assistant messages and tool results carry only the
 //// fields and the tool call ids Mistral accepts.
 
 import albedo/openai_api
+import albedo/openai_api/request as shared
 import albedo/openai_api/sse
 import albedo/openai_api/stream
 import albedo/openai_api/types.{
@@ -15,6 +16,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string_tree.{type StringTree}
 
 pub fn stream(
   client: Client,
@@ -22,7 +24,13 @@ pub fn stream(
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
   use request <- result.try(prepare(request))
-  openai_api.stream_with(client, request, reducer(), on_event)
+  openai_api.stream_encoded(
+    client,
+    request,
+    fn(protocol, request) { encode(session_id(client), protocol, request) },
+    reducer(),
+    on_event,
+  )
 }
 
 /// Mistral takes no user message straight after tool results, so one of these
@@ -127,3 +135,39 @@ fn native_replay(json: String, thinking: Bool) -> String
 
 @external(erlang, "albedo_mistral", "tool_id")
 fn native_tool_id(id: String) -> String
+
+/// Mistral requests usage implicitly and accepts `max_tokens`, not OpenAI's alias.
+pub fn encode(
+  session: String,
+  protocol: types.Protocol,
+  request: Request,
+) -> Result(StringTree, Error) {
+  use fields <- result.map(shared.fields(protocol, request))
+  let fields = list.filter(fields, fn(field) { field.0 != "service_tier" })
+  let fields = case protocol {
+    types.Responses -> fields
+    ChatCompletions -> {
+      let fields =
+        fields
+        |> list.filter(fn(field) { field.0 != "stream_options" })
+        |> list.map(fn(field) {
+          case field {
+            #("max_completion_tokens", value) -> #("max_tokens", value)
+            _ -> field
+          }
+        })
+      case request.options.cache {
+        False -> fields
+        True -> [#("prompt_cache_key", json.string(session)), ..fields]
+      }
+    }
+  }
+  json.to_string_tree(json.object(fields))
+}
+
+fn session_id(client: Client) -> String {
+  case client.policy {
+    types.Mistral(session) -> session
+    _ -> ""
+  }
+}

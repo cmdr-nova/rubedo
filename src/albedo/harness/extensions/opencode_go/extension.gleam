@@ -99,7 +99,7 @@ pub fn stream(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   case wire.route(request.model) {
-    wire.ChatRoute -> openai_api.stream(client, request, on_event, wire.cost)
+    wire.ChatRoute -> wire.stream_chat(client, request, on_event)
     wire.ResponsesRoute -> {
       use exchange <- result.try(wire.encode_responses(client, request))
       openai_api.exchange(exchange, wire.responses_reducer(), on_event)

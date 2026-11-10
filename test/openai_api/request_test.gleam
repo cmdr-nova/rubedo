@@ -1,6 +1,10 @@
 //// Replay must retain foreign fields and reject protocol or image mismatches.
 //// Direct inputs cover invalid metadata that daemon admission rejects first.
 
+import albedo/harness/extensions/codex/wire as codex_wire
+import albedo/harness/extensions/mistral/wire as mistral_wire
+import albedo/harness/extensions/opencode_go/wire as go_wire
+
 import albedo/openai_api as openai
 import albedo/openai_api/request
 import albedo/openai_api/types
@@ -43,11 +47,7 @@ pub fn codex_moves_workspace_context_after_the_tools_test() -> Nil {
     decode.success(#(instructions, input))
   }
   let assert Ok(encoded) =
-    request.encode_with_policy(
-      types.Responses,
-      types.Codex("account", "session"),
-      request,
-    )
+    codex_wire.encode("session", types.Responses, request)
   let assert Ok(#(
     "base prompt é",
     [
@@ -108,11 +108,7 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
   let assert Ok("priority") =
     json.parse(
       string_tree.to_string(result.unwrap(
-        request.encode_with_policy(
-          types.Responses,
-          types.Codex("account", "session"),
-          fast,
-        ),
+        codex_wire.encode("session", types.Responses, fast),
         string_tree.from_string(""),
       )),
       {
@@ -122,14 +118,16 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
     )
   list.each(
     [
-      types.OpenCodeGo("session", "org"),
-      types.Mistral("session"),
+      go_wire.encode_openai,
+      fn(protocol, request) {
+        mistral_wire.encode("session", protocol, request)
+      },
     ],
-    fn(policy) {
+    fn(encode) {
       let assert Ok(None) =
         json.parse(
           string_tree.to_string(result.unwrap(
-            request.encode_with_policy(types.ChatCompletions, policy, fast),
+            encode(types.ChatCompletions, fast),
             string_tree.from_string(""),
           )),
           {
@@ -150,10 +148,9 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
 
 pub fn codex_blue_wire_is_explicit_and_independent_of_fast_test() -> Nil {
   let ordinary = openai.request("canonical-model", [])
-  let policy = types.Codex("account", "session")
   let encoded = fn(request) {
     string_tree.to_string(result.unwrap(
-      request.encode_with_policy(types.Responses, policy, request),
+      codex_wire.encode("session", types.Responses, request),
       string_tree.from_string(""),
     ))
   }

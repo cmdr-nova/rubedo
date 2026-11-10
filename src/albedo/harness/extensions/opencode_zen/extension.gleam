@@ -14,6 +14,7 @@ import albedo/harness/extensions/opencode_zen/catalog
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/cost
+import albedo/openai_api/stream
 import albedo/openai_api/types
 import gleam/int
 import gleam/json
@@ -137,14 +138,15 @@ fn stream(
       openai_api.exchange(exchange, wire.responses_reducer(), on_event)
     }
     False ->
-      openai_api.stream(
+      openai_api.stream_encoded(
         client,
         case free {
           True -> shape_for_free_lane(request)
           False -> request
         },
+        wire.encode_openai,
+        stream.reducer_with(client.protocol, cost.gateway),
         on_event,
-        cost.gateway,
       )
   }
 }

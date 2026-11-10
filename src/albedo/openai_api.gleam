@@ -144,21 +144,28 @@ pub fn stream(
   )
 }
 
-/// `stream` with the reducer a provider whose chunks need reading first
-/// supplies; the request, route and headers stay the client's.
+/// Standard request encoding with a custom stream reducer. Providers with
+/// their own request fields use `stream_encoded` instead.
 pub fn stream_with(
   client: Client,
   request: Request,
   reducer: reducer.Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
+  stream_encoded(client, request, request.encode, reducer, on_event)
+}
+
+/// The adapter supplies its request encoder; transport and stream reduction stay shared.
+pub fn stream_encoded(
+  client: Client,
+  request: Request,
+  encode: fn(Protocol, Request) -> Result(StringTree, Error),
+  reducer: reducer.Reducer,
+  on_event: fn(Event) -> Control,
+) -> Result(Turn, Error) {
   use _ <- result.try(validate_client(client))
   use _ <- result.try(validate_policy(client.policy, request.model))
-  use body <- result.try(request.encode_with_policy(
-    client.protocol,
-    client.policy,
-    request,
-  ))
+  use body <- result.try(encode(client.protocol, request))
   let path = case client.policy, client.protocol {
     types.Codex(_, _), _ -> "/codex/responses"
     _, Responses -> "/responses"

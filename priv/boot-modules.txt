@@ -52,6 +52,7 @@ albedo@harness@extensions@artifacts@extension
 albedo@harness@extensions@bedrock@extension
 albedo@harness@extensions@claude@extension
 albedo@harness@extensions@codex@extension
+albedo@harness@extensions@codex@wire
 albedo@harness@extensions@instructions@extension
 albedo@harness@extensions@links@extension
 albedo@harness@extensions@memory@extension

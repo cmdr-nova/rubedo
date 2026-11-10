@@ -13,9 +13,12 @@ import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Client, type Error, type Request, Responses}
 import gleam/dynamic.{type Dynamic}
+import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/string_tree.{type StringTree}
 
 pub type Route {
   ChatRoute
@@ -60,11 +63,7 @@ pub fn encode_responses(
 ) -> Result(openai_api.Exchange, Error) {
   use inputs <- result.try(bridge.responses_inputs(request.input))
   let rewritten = types.Request(..request, input: inputs)
-  use body <- result.map(openai_request.encode_with_policy(
-    Responses,
-    client.policy,
-    rewritten,
-  ))
+  use body <- result.map(encode_openai(Responses, rewritten))
   openai_api.Exchange(
     base_url(client.base_url) <> "/responses",
     openai_api.request_headers(client, request),
@@ -158,4 +157,29 @@ pub fn cost(frame: Dynamic) -> Option(types.Cost) {
     True -> Some(figures)
     False -> None
   }
+}
+
+/// The gateway does not accept OpenAI service tiers on either OpenAI route.
+pub fn encode_openai(
+  protocol: types.Protocol,
+  request: Request,
+) -> Result(StringTree, Error) {
+  use fields <- result.map(openai_request.fields(protocol, request))
+  json.to_string_tree(
+    json.object(list.filter(fields, fn(field) { field.0 != "service_tier" })),
+  )
+}
+
+pub fn stream_chat(
+  client: Client,
+  request: Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, Error) {
+  openai_api.stream_encoded(
+    client,
+    request,
+    encode_openai,
+    reducer.reducer_with(client.protocol, cost),
+    on_event,
+  )
 }
