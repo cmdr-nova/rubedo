@@ -109,7 +109,7 @@ func readCapabilityCatalog(ctx context.Context, conn *Connection, session string
 		commands := make([]SessionCommand, 0, len(catalog.Loaded.Commands)+len(catalog.NativeCommands))
 		if catalog.Loaded.Revision == nil {
 			for _, declared := range catalog.NativeCommands {
-				command, err := sessionCommandValue(declared, "")
+				command, err := decodeSessionCommand(declared)
 				if err != nil {
 					return CapabilityCatalog{}, err
 				}

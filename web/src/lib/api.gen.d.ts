@@ -4408,8 +4408,8 @@ export interface components {
         };
         /** @description Pagination is independent for discovered candidates and loaded commands; next tokens identify their section. */
         Catalog: {
-            /** @description Static HTTP declarations for selected extensions when no composition has been loaded. Reading these declarations does not prepare extensions or start a kernel. */
-            native_commands?: components["schemas"]["HTTPCommand"][];
+            /** @description HTTP declarations and skill inputs selected by discovery when no composition has been loaded. Follow loaded.next for further pages. Reading these declarations does not prepare extensions or start a kernel. */
+            native_commands?: (components["schemas"]["HTTPCommand"] | components["schemas"]["InputCommand"])[];
             discovery: {
                 revision: components["schemas"]["ID"];
                 workspace: components["schemas"]["Workspace"];

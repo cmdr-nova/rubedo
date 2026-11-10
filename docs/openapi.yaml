@@ -12113,10 +12113,13 @@ components:
         native_commands:
           type: array
           items:
-            $ref: '#/components/schemas/HTTPCommand'
+            oneOf:
+            - $ref: '#/components/schemas/HTTPCommand'
+            - $ref: '#/components/schemas/InputCommand'
           maxItems: 200
-          description: Static HTTP declarations for selected extensions when no composition has
-            been loaded. Reading these declarations does not prepare extensions or start a kernel.
+          description: HTTP declarations and skill inputs selected by discovery when no composition has
+            been loaded. Follow loaded.next for further pages. Reading these declarations does not
+            prepare extensions or start a kernel.
         discovery:
           type: [object, 'null']
           properties:

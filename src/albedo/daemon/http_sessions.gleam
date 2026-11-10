@@ -484,32 +484,21 @@ pub fn catalog(
           _ -> False
         }
       })
-    let commands = case kind {
+    let loaded_commands = case kind {
       "" | "commands" -> http_catalog.commands(observed)
       _ -> []
     }
-    use native_commands <- result.try(
-      case observed.loaded_revision, observed.discovery {
-        None, Ok(discovery) if kind == "" || kind == "commands" -> {
-          let commands =
-            http_catalog.native_commands(runtime.installed(host), discovery)
-          use shown <- result.try(http_api.bounded_catalog(commands, 262_144))
-          case
-            list.length(commands) <= 200
-            && list.length(shown) == list.length(commands)
-          {
-            True -> Ok(Some(shown))
-            False ->
-              Error(http_api.Failure(
-                503,
-                "catalog_item_unavailable",
-                "native command declarations exceed the catalog size limit",
-              ))
-          }
-        }
-        _, _ -> Ok(None)
-      },
-    )
+    let native_commands = case observed.loaded_revision, observed.discovery {
+      None, Ok(discovery) if kind == "" || kind == "commands" ->
+        Some(http_catalog.native_commands(runtime.installed(host), discovery))
+      _, _ -> None
+    }
+    let commands = option.unwrap(native_commands, loaded_commands)
+    let command_revision =
+      option.unwrap(observed.loaded_revision, {
+        result.map(observed.discovery, fn(discovery) { discovery.revision })
+        |> result.unwrap("unloaded")
+      })
     let binding = http_api.page_binding(req, parameters)
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(#("", 0))
@@ -537,7 +526,7 @@ pub fn catalog(
           "discovery" ->
             result.map(observed.discovery, fn(discovery) { discovery.revision })
             |> result.unwrap("")
-          "loaded" -> option.unwrap(observed.loaded_revision, "unloaded")
+          "loaded" -> command_revision
           _ -> ""
         }
         use _ <- result.try(
@@ -636,14 +625,23 @@ pub fn catalog(
                   "revision",
                   json.nullable(observed.loaded_revision, json.string),
                 ),
-                #("commands", json.array(shown_commands, fn(value) { value })),
+                #(
+                  "commands",
+                  json.array(
+                    case native_commands {
+                      Some(_) -> []
+                      None -> shown_commands
+                    },
+                    fn(value) { value },
+                  ),
+                ),
                 #(
                   "next",
                   next(
                     "loaded",
                     offset("loaded") + list.length(shown_commands),
                     list.length(commands),
-                    option.unwrap(observed.loaded_revision, "unloaded"),
+                    command_revision,
                   ),
                 ),
               ]),
@@ -651,8 +649,11 @@ pub fn catalog(
           ],
           case native_commands {
             None -> []
-            Some(commands) -> [
-              #("native_commands", json.array(commands, fn(value) { value })),
+            Some(_) -> [
+              #(
+                "native_commands",
+                json.array(shown_commands, fn(value) { value }),
+              ),
             ]
           },
         ),

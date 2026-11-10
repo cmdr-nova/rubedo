@@ -483,9 +483,9 @@ type Catalog struct {
 		Revision *ID               `json:"revision" nullable:"true"`
 	} `json:"loaded"`
 
-	// NativeCommands Static HTTP declarations for selected extensions when no composition has been loaded. Reading these declarations does not prepare extensions or start a kernel.
-	NativeCommands []HTTPCommand    `json:"native_commands,omitempty"`
-	Pages          []PageDescriptor `json:"pages,omitempty"`
+	// NativeCommands HTTP declarations and skill inputs selected by discovery when no composition has been loaded. Follow loaded.next for further pages. Reading these declarations does not prepare extensions or start a kernel.
+	NativeCommands []json.RawMessage `json:"native_commands,omitempty"`
+	Pages          []PageDescriptor  `json:"pages,omitempty"`
 }
 
 // CatalogCandidate defines model for CatalogCandidate.

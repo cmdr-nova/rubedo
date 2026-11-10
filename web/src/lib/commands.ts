@@ -50,10 +50,10 @@ export async function catalogue(sessionId: string, signal?: AbortSignal): Promis
     const loaded = page.loaded;
     if (revision === undefined) {
       revision = loaded.revision;
-      if (revision === null) commands.push(...(page.native_commands ?? []));
     } else if (loaded.revision !== revision) {
       throw new ApiError(409, 'catalog_changed', 'the command catalogue changed; try again');
     }
+    if (revision === null) commands.push(...(page.native_commands ?? []));
     commands.push(...loaded.commands);
     if (!loaded.next) break;
     query = `kind=commands&limit=200&next=${encodeURIComponent(loaded.next)}`;

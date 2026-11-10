@@ -5,6 +5,10 @@
 package e2e
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +19,71 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
+
+func TestTUISuggestsAndInvokesASkillBeforeTheFirstMessage(t *testing.T) {
+	profile := providerRoute(t, echoReply)
+	workspace := t.TempDir()
+	skill := filepath.Join(workspace, ".agents", "skills", "first-turn-skill")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\nname: first-turn-skill\ndescription: A skill available before chatting.\n---\nFIRST_TURN_SKILL_ACTIVATED\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session := daemonSession(t, newSession(t, workspace))
+	d := driveTUI(t, &session)
+	defer d.App.Chat.Close()
+	d.Dispatch(tui.CapabilityPageChangedMsg{})
+	d.Type("/first-turn")
+	if view := d.View(); !strings.Contains(view, "/first-turn-skill") || !strings.Contains(view, "A skill available before chatting.") {
+		t.Fatalf("fresh session has no skill suggestion:\n%s", view)
+	}
+	if requests := suite.provider.requests(profile); len(requests) != 0 {
+		t.Fatal("opening autocomplete sent a model request")
+	}
+	d.Key(tea.KeyTab)
+	if got := d.App.Chat.TextArea.Value(); got != "/first-turn-skill" {
+		t.Fatalf("Tab completed %q", got)
+	}
+	d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitIdle(t, session.ID, profile, 1)
+	requests := suite.provider.requests(profile)
+	encoded, err := json.Marshal(requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), "FIRST_TURN_SKILL_ACTIVATED") {
+		t.Fatalf("the first message did not activate the selected skill: %s", encoded)
+	}
+}
+
+func TestFreshSkillCatalogPaginatesLargeDescriptions(t *testing.T) {
+	providerRoute(t, echoReply)
+	workspace := t.TempDir()
+	// Enough valid metadata to exceed one catalog response's byte budget.
+	for index := range 96 {
+		name := fmt.Sprintf("large-skill-%03d", index)
+		skill := filepath.Join(workspace, ".agents", "skills", name)
+		if err := os.MkdirAll(skill, 0700); err != nil {
+			t.Fatal(err)
+		}
+		metadata := "---\nname: " + name + "\ndescription: " + strings.Repeat("界", 1024) + "\n---\nInstructions\n"
+		if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte(metadata), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := newSession(t, workspace)
+	commands, err := daemon.ListSessionCommands(t.Context(), conn(t), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range 96 {
+		name := fmt.Sprintf("/large-skill-%03d", index)
+		if !slices.ContainsFunc(commands, func(command daemon.SessionCommand) bool { return command.Name == name }) {
+			t.Fatalf("fresh catalog lost %s across pages", name)
+		}
+	}
+}
 
 func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	providerRoute(t, echoReply)

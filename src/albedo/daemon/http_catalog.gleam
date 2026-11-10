@@ -5,6 +5,8 @@ import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
 import albedo/harness/extension/shelves
+import albedo/harness/extensions/skills/catalog as skills
+import albedo/harness/extensions/skills/extension as skills_extension
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import gleam/dict
@@ -126,27 +128,42 @@ pub fn commands(observed: runtime.CatalogObservation) -> List(json.Json) {
     observed.commands
     |> list.filter(fn(entry) { entry.1.user_turn })
     |> list.map(fn(entry) {
-      let id = entry.0 <> ":" <> entry.1.name
-      json.object([
-        #("id", json.string(id)),
-        #("slash_name", json.string(entry.1.name)),
-        #("description", json.string(entry.1.description)),
-        #("arguments", json.array(entry.1.arguments, argument)),
-        #(
-          "caller_permissions",
-          json.array(
-            case entry.1.model_callable {
-              True -> ["human", "model"]
-              False -> ["human"]
-            },
-            json.string,
-          ),
-        ),
-        #("delivery", json.string("input")),
-        #("command_id", json.string(entry.1.name)),
-      ])
+      input_command(
+        entry.0,
+        entry.1.name,
+        entry.1.description,
+        entry.1.arguments,
+        entry.1.model_callable,
+      )
     })
   list.append(declared, inputs)
+}
+
+fn input_command(
+  owner: String,
+  name: String,
+  description: String,
+  arguments: List(command.Argument),
+  model_callable: Bool,
+) -> json.Json {
+  json.object([
+    #("id", json.string(owner <> ":" <> name)),
+    #("slash_name", json.string(name)),
+    #("description", json.string(description)),
+    #("arguments", json.array(arguments, argument)),
+    #(
+      "caller_permissions",
+      json.array(
+        case model_callable {
+          True -> ["human", "model"]
+          False -> ["human"]
+        },
+        json.string,
+      ),
+    ),
+    #("delivery", json.string("input")),
+    #("command_id", json.string(name)),
+  ])
 }
 
 fn client_command(
@@ -186,31 +203,50 @@ fn client_command(
   ])
 }
 
-/// Static human HTTP bindings are readable before any composition is prepared.
+/// Selected HTTP bindings and skill inputs, without preparing a composition.
 pub fn native_commands(
   installed: List(extension.Extension),
   discovery: session_catalog.Snapshot,
 ) -> List(json.Json) {
-  installed
-  |> list.filter(fn(item) {
-    list.any(discovery.candidates, fn(candidate) {
-      candidate.kind == "extension"
-      && candidate.id == item.name
+  let bindings =
+    installed
+    |> list.filter(fn(item) {
+      list.any(discovery.candidates, fn(candidate) {
+        candidate.kind == "extension"
+        && candidate.id == item.name
+        && candidate.valid
+        && candidate.eligible
+        && candidate.effective_enabled
+      })
+    })
+    |> list.flat_map(fn(item) {
+      item.plugins
+      |> list.flat_map(fn(plugin) {
+        case plugin {
+          extension.ClientPlugin(bindings) ->
+            list.map(bindings, fn(binding) {
+              client_command(item.name, binding, item.description, False)
+            })
+          _ -> []
+        }
+      })
+    })
+  let skill_inputs =
+    discovery.candidates
+    |> list.filter(fn(candidate) {
+      candidate.kind == "skill"
       && candidate.valid
       && candidate.eligible
       && candidate.effective_enabled
     })
-  })
-  |> list.flat_map(fn(item) {
-    item.plugins
-    |> list.flat_map(fn(plugin) {
-      case plugin {
-        extension.ClientPlugin(bindings) ->
-          list.map(bindings, fn(binding) {
-            client_command(item.name, binding, item.description, False)
-          })
-        _ -> []
-      }
+    |> list.map(fn(candidate) {
+      input_command(
+        "skills",
+        skills.command_name(candidate.title),
+        candidate.description,
+        skills_extension.command_arguments(),
+        True,
+      )
     })
-  })
+  list.append(bindings, skill_inputs)
 }

@@ -178,7 +178,7 @@ pub fn commands(catalog: Catalog) -> List(Command) {
   })
 }
 
-fn command_name(name: String) -> String {
+pub fn command_name(name: String) -> String {
   case list.contains(reserved_commands, name) {
     True -> "/skill:" <> name
     False -> "/" <> name
