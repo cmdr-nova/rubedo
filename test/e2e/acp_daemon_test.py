@@ -372,6 +372,8 @@ class AcpLeaseExpiryTest(unittest.TestCase):
         with Albedo(prepare=fast_leases) as app:
             first, second = AcpClient(app), AcpClient(app)
             session_id, _ = first.create()
+            first.prompt(session_id, [{"type": "text", "text": "keep this session"}])
+            app.idle(session_id)
             lease = first.attach(session_id)["lease"]
             self.assertLessEqual(lease["lease_ms"], 1000)
             time.sleep(lease["lease_ms"] / 1000 + 0.3)
