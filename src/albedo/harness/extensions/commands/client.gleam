@@ -136,6 +136,22 @@ pub fn commands() -> List(client.Command) {
       ],
       [#("/effort", client.Form("/effort"))],
     ),
+    client.Command(
+      "/retitle",
+      client.Mutation,
+      [],
+      client.Operation(
+        "generateSessionTitle",
+        Post,
+        "/sessions/{session_id}/title-generation",
+        [#("session_id", client.Session("/id"))],
+        [],
+        [],
+        [],
+        object_schema(["message"]),
+        Some(200),
+      ),
+    ),
     configuration_read("/rename"),
     configuration_edit(
       "/rename",

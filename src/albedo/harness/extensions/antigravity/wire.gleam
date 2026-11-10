@@ -549,7 +549,7 @@ fn labels(context: Context, input: List(Input)) -> Json {
 
 fn request_id(context: Context, input: List(Input)) -> String {
   "agent/"
-  <> uuid(context.session <> ":agent")
+  <> uuid(new_request_id())
   <> "/"
   <> int.to_string(clock.system_ms())
   <> "/"
@@ -589,3 +589,6 @@ fn session_number(seed: String) -> String
 
 @external(erlang, "albedo_antigravity", "uuid")
 fn uuid(seed: String) -> String
+
+@external(erlang, "albedo_native", "new_id")
+fn new_request_id() -> String

@@ -1350,6 +1350,41 @@ paths:
           default: activity
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Next'
+  /sessions/{session_id}/title-generation:
+    parameters:
+    - name: session_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ID'
+    post:
+      operationId: generateSessionTitle
+      summary: Generate a session name from the conversation
+      tags: [sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Name generation started. The existing name stays until completion.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
   /sessions/{session_id}/fast-mode:
     parameters:
     - name: session_id
@@ -11469,7 +11504,7 @@ components:
           - type: 'null'
         kind:
           type: string
-          enum: [turn, summarizer, background]
+          enum: [turn, summarizer, background, title]
         provider_profile:
           $ref: '#/components/schemas/ID'
         account_id:

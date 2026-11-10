@@ -36,6 +36,11 @@ pub fn extension() -> extension.Extension {
         effort(),
         fast(),
         rename(),
+        command.resource(
+          "/retitle",
+          "Generate a new session name from this conversation (user only).",
+          [],
+        ),
         accounts(),
       ]),
       extension.ClientPlugin(client.commands()),
@@ -46,7 +51,9 @@ pub fn extension() -> extension.Extension {
 }
 
 const naming_instructions =
-  "Session name: the session list shows what this session is called, and unless someone names it, that is just the start of the user's latest message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`: a few words naming the work, not repeating the message. Rename it when the work turns out to be something else, but not for small shifts. If the user has already named the session, rename keeps their name. `await commands.rename()` says who named it."
+  "Session name: the session list shows what this session is called, and it stays blank until named. A background request names it alongside the first message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`. "
+  <> command.naming_guidance
+  <> " Rename it when the work turns out to be something else, but not for small shifts. If the user has already named the session, rename keeps their name. `await commands.rename()` says who named it."
 
 fn user_action(what: String, command: String) -> String {
   what <> " is a user action between turns; ask the user to run " <> command

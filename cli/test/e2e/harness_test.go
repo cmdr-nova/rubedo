@@ -505,6 +505,11 @@ func (r *fakeRoute) serveChat(w http.ResponseWriter, req *http.Request) {
 	var decoded map[string]any
 	_ = json.Unmarshal(body, &decoded) // record even a malformed body
 
+	if isTitleRequest(decoded) {
+		http.Error(w, "title generation not configured", http.StatusBadRequest)
+		return
+	}
+
 	r.mu.Lock()
 	r.requests = append(r.requests, map[string]any{
 		"authorization": req.Header.Get("Authorization"),
@@ -825,4 +830,27 @@ func sessionCondition(t *testing.T, connection *daemon.Connection, id string) da
 		t.Fatal(err)
 	}
 	return daemon.SessionCondition{ETag: current.ETag, FamilyRevision: current.FamilyRevision}
+}
+
+// Auxiliary title requests never consume a scripted main-turn response.
+func isTitleRequest(request map[string]any) bool {
+	if tools, _ := request["tools"].([]any); len(tools) != 0 {
+		return false
+	}
+	messages, _ := request["messages"].([]any)
+	for _, raw := range messages {
+		message, ok := raw.(map[string]any)
+		if !ok || message["role"] != "user" {
+			continue
+		}
+		content, _ := message["content"].(string)
+		var task struct {
+			Task    string `json:"task"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(content), &task) == nil && task.Task == "session_title" {
+			return true
+		}
+	}
+	return false
 }

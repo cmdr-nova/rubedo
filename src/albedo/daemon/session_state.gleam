@@ -42,8 +42,23 @@ pub type PendingSwitch {
   PendingSwitch(caller: String, provider: String, model: String)
 }
 
+pub type TitleRequest {
+  InitialTitle(text: String, acceptance_order: Int)
+  RegenerateTitle
+}
+
+pub type TitleJob {
+  TitleJob(
+    revision: Int,
+    request: TitleRequest,
+    worker: process.Pid,
+    stop: turn.Latch,
+  )
+}
+
 pub type State(message) {
   State(
+    title_job: Option(TitleJob),
     active_output: active_output.Projection,
     shell_commands: List(shell_commands.Command),
     shell_worker: Option(#(String, process.Pid)),

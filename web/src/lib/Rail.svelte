@@ -163,7 +163,7 @@
       onkeydown={(event) => nudge(event, session)}
       title="{session.name}\n{session.moved ? `moved to ${session.moved.workspace}` : session.move_pending ? `${homePath(session.workspace)}\nmoving to ${session.move_pending.host} · checklist pending` : homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
     >
-      <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
+      <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || ''}</span>
       {#if busy(session)}
         <span class="when"><LiveFace {session} /></span>
       {:else}

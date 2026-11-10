@@ -17,8 +17,13 @@ validate_id(Id, Now) ->
 %% Record tags must exist before safe ETF decoding in a restarted VM.
 %% Displays saved before messages held several images carry an option.
 decode_display(Payload) ->
-    case binary_to_term(Payload, [safe]) of
-        {display, Text, Source, ClientId, OperationId, Images}
+    Saved = binary_to_term(Payload, [safe]),
+    Current = case Saved of
+        {display, _, _, _, _, _} -> erlang:append_element(Saved, none);
+        _ -> Saved
+    end,
+    case Current of
+        {display, Text, Source, ClientId, OperationId, Images, TitleText}
           when is_binary(Text), is_binary(Source), is_binary(ClientId) ->
             case OperationId of none -> ok; {some, Id} when is_binary(Id) -> ok end,
             Listed = case Images of
@@ -27,7 +32,7 @@ decode_display(Payload) ->
                 _ when is_list(Images) -> Images
             end,
             [ok = image_metadata(Image) || Image <- Listed],
-            {display, Text, Source, ClientId, OperationId, Listed}
+            {display, Text, Source, ClientId, OperationId, Listed, TitleText}
     end.
 
 image_metadata({image_metadata, Mime, Width, Height, Bytes})

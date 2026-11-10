@@ -334,7 +334,7 @@ fn headers_for(
       #("openai-beta", "responses=experimental"),
       #("x-codex-routing-hint", routing_hint),
       #("session_id", session_id),
-      #("x-client-request-id", session_id),
+      #("x-client-request-id", new_request_id()),
       ..headers
     ]
   }
@@ -504,3 +504,6 @@ fn sse_error(error: sse.Error) -> Error {
     sse.Malformed(message) -> types.InvalidEvent(message)
   }
 }
+
+@external(erlang, "albedo_native", "new_id")
+fn new_request_id() -> String

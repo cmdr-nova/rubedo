@@ -156,7 +156,7 @@
     <button class="icon" aria-label="back to the board" title="back to the board (Esc)" onclick={() => layout.unfocus()}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
     </button>
-    <h1>{session?.name || 'untitled session'}</h1>
+    <h1>{session?.name || ''}</h1>
     {#if session}<span class="where" title={homePath(session.workspace)}>{place(session.workspace)}</span>{/if}
     <span class="spacer"></span>
     {#if session && busy(session)}<span class="face" aria-label="working"><LiveFace {session} /></span>{/if}

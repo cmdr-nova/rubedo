@@ -229,7 +229,7 @@ class WarmTest(unittest.TestCase):
 
     def swarm(self, parent=None):
         """A parent whose turn has run while its scout is still working."""
-        parent = parent or self.app.session()
+        parent = parent or self.app.session(name="warm test")
         child = self.spawn(parent, TASK)
         wait_for(lambda: self.requests("/child/") or None)
         self.app.prompt(parent, "run the swarm").close()
@@ -267,7 +267,7 @@ job.id"""
         """A parent whose turn started a job that runs until released, and
         then went idle waiting on it."""
         gate = self.job_gate(service, remote)
-        parent = self.app.session()
+        parent = self.app.session(name="warm test")
         self.app.prompt(parent, JOB_PROMPT).close()
         self.app.idle(parent)
         return parent, gate
@@ -276,7 +276,7 @@ job.id"""
         """A parent woken by its scout's report that a build it started is
         running, idle again with the scout idle between turns on that job."""
         gate = self.job_gate(service=False)
-        parent = self.app.session()
+        parent = self.app.session(name="warm test")
         child = self.spawn(parent, CHILD_JOB_TASK)
         wait_for(lambda: self.requests("/parent/") or None)
         self.app.idle(child)
@@ -316,7 +316,7 @@ job.id"""
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
     def test_a_session_that_disables_the_warmer_is_not_pinged(self):
-        parent = self.app.session()
+        parent = self.app.session(name="warm test")
         with self.app.api(f"/sessions/{parent}?view=configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]

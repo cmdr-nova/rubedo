@@ -1158,6 +1158,7 @@ class AcpUnusedSessionTests(AcpSessionCase):
         self.initialize(attached)
         attached_session = self.new_session(attached)
         ordinary_session = self.app.session()
+        self.assertEqual(self.provider.title_requests, [])
 
         used = self.connect()
         self.initialize(used)
@@ -1165,6 +1166,11 @@ class AcpUnusedSessionTests(AcpSessionCase):
         self.assertEqual(
             self.stop_reason(self.prompt(used, used_session, text_block("keep me"))),
             "end_turn",
+        )
+        wait_until(
+            lambda: len(self.provider.title_requests) == 1,
+            10,
+            "accepted ACP prompt starts title generation",
         )
         used.close()
 
@@ -1184,6 +1190,11 @@ class AcpUnusedSessionTests(AcpSessionCase):
                     {attached_session, ordinary_session, used_session}
                     <= self.session_ids()
                 )
+        self.assertEqual(
+            len(self.provider.title_requests),
+            1,
+            "ACP probes must not start title requests",
+        )
         self.assertIn("keep me", self.history_json(used_session))
         self.assertEqual(self.acp_state(attached_session)["attachment"], "attached")
 

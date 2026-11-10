@@ -201,7 +201,7 @@ class CacheTtlTests(unittest.TestCase):
         self.assertTrue(self.layers(self.table())["local"]["loaded"])
 
     def test_duplicate_remote_ids_are_rejected_before_replacement(self):
-        session = self.app.session()
+        session = self.app.session(name="cache ttl test")
         with self.app.api(f"/sessions/{session}/reload", {"target": "both"}):
             pass
         path = self.app.home / "cache-ttl-remote.json"
@@ -219,7 +219,7 @@ class CacheTtlTests(unittest.TestCase):
         )
 
     def test_same_revision_remote_replacement_invalidates_parsed_layer(self):
-        session = self.app.session()
+        session = self.app.session(name="cache ttl test")
         path = self.app.home / "cache-ttl-remote.json"
         write_atomic(path, REMOTE_TABLE)
         # A future mtime prevents background refresh. Restoring it after reload
@@ -285,7 +285,7 @@ class CacheTtlTests(unittest.TestCase):
         )
 
     def test_session_reload_refetches_the_remote_copy(self):
-        session = self.app.session()
+        session = self.app.session(name="cache ttl test")
         self.assertFalse((self.app.home / "cache-ttl-remote.json").exists())
         with self.app.api(
             f"/sessions/{session}/reload", {"target": "both"}
@@ -315,7 +315,7 @@ class CacheTtlTests(unittest.TestCase):
                 ],
             },
         )
-        session = self.app.session()
+        session = self.app.session(name="cache ttl test")
         self.app.prompt(session, "hello").close()
         self.app.idle(session)
         with self.app.api(f"/sessions/{session}/context?view=requests") as response:

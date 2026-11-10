@@ -39,6 +39,7 @@ pub type Kind {
   Turn
   Summarizer
   Background
+  Title
 }
 
 fn kind_name(kind: Kind) -> String {
@@ -46,6 +47,7 @@ fn kind_name(kind: Kind) -> String {
     Turn -> "turn"
     Summarizer -> "summarizer"
     Background -> "background"
+    Title -> "title"
   }
 }
 

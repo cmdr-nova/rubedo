@@ -125,6 +125,32 @@ def _provider_server(port: int = 0):
     return _server
 
 
+def title_input(request):
+    """Recognize the title task envelope without matching its instruction prose."""
+    if request.get("tools"):
+        return None
+    inputs = request.get("messages", request.get("input", []))
+    for item in inputs:
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "")
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content)
+        try:
+            value = json.loads(content)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(value, dict) and value.get("task") == "session_title":
+            if (
+                set(value) != {"task", "message"}
+                or not isinstance(value["message"], str)
+                or request.get("tools")
+            ):
+                raise AssertionError("invalid title request")
+            return value
+    return None
+
+
 class Provider:
     """Threaded fake provider that records requests and emits protocol SSE."""
 
@@ -133,6 +159,10 @@ class Provider:
         self.script = script
         self.chunk_size = chunk_size
         self.requests: list[dict] = []
+        self.title_requests: list[dict] = []
+        self.title_script = lambda request: error(
+            400, "title generation not configured"
+        )
         self._lock = threading.Lock()
         self._closed = threading.Event()
         self.route = str(next(_provider_ids))
@@ -157,10 +187,14 @@ class Provider:
             "model": request.get("model"),
             "request": request,
         }
+        title = title_input(request)
         with owner._lock:
-            owner.requests.append(record)
-            index = len(owner.requests) - 1
-        reply = owner.script(request)
+            recorded = owner.title_requests if title is not None else owner.requests
+            recorded.append(record)
+            index = len(recorded) - 1
+        reply = (
+            owner.title_script(request) if title is not None else owner.script(request)
+        )
         if isinstance(reply, (list, tuple)):
             reply = reply[min(index, len(reply) - 1)]
         if reply.silent:

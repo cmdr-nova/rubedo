@@ -79,7 +79,7 @@ class AccountRotationTest(unittest.TestCase):
         return problem
 
     def turn(self, app, session=None):
-        session = session or app.session()
+        session = session or app.session(name="account rotation test")
         app.prompt(session, "which account").close()
         app.idle(session)
         return session
@@ -313,7 +313,7 @@ class AccountRotationTest(unittest.TestCase):
             app.env.pop(variable, None)
 
         app = self.app_for(prepare=prepare, accountId=env_id)
-        session = app.session()
+        session = app.session(name="account rotation test")
         app.prompt(session, "which account").close()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:

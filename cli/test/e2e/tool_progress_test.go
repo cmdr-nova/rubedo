@@ -37,6 +37,15 @@ func TestLateChatClientRestoresNormalizedToolProgress(t *testing.T) {
 			_, _ = writer.Write([]byte(`{"data":[]}`))
 			return
 		}
+		var decoded map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&decoded); err != nil {
+			t.Error(err)
+			return
+		}
+		if isTitleRequest(decoded) {
+			http.Error(writer, "title generation not configured", http.StatusBadRequest)
+			return
+		}
 		call := calls.Add(1)
 		writer.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := writer.(http.Flusher)

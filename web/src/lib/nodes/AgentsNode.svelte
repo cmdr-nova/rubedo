@@ -37,6 +37,6 @@
   }
 </script>
 
-<WindowFrame {id} selected={!!selected} title="agents · {session?.name || 'untitled session'}">
+<WindowFrame {id} selected={!!selected} title="agents · {session?.name || ''}">
   <AgentsView sessionId={data.sessionId} onopen={open} onfit={(size) => (content = size)} />
 </WindowFrame>

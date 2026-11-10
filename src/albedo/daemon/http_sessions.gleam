@@ -851,6 +851,7 @@ fn prepare_input(
         images,
         Some(input_id),
         Some(input_id),
+        None,
       ))
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
@@ -864,6 +865,15 @@ fn prepare_input(
         [],
         Some(input_id),
         Some(input_id),
+        Some(string.join(
+          list.filter_map(blocks, fn(block) {
+            case block {
+              acp.TextBlock(text:, ..) -> Ok(text)
+              _ -> Error(Nil)
+            }
+          }),
+          "\n",
+        )),
       ))
     }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
@@ -909,6 +919,7 @@ fn prepare_input(
         [],
         Some(input_id),
         Some(input_id),
+        None,
       ))
     }
     http_api.CommandInput(command_id, supplied, _) -> {
@@ -934,6 +945,7 @@ fn prepare_input(
         [],
         Some(input_id),
         Some(input_id),
+        None,
       ))
     }
   }
@@ -2200,4 +2212,24 @@ fn apply_move_members(
         warnings,
       )
   }
+}
+
+/// Starts a human-requested name without holding the turn's execution slot.
+pub fn retitle(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use worker <- result.try(
+      registry.lookup(registry, id) |> result.map_error(http_api.failure),
+    )
+    use body <- result.try(
+      session.generate_title(worker) |> result.map_error(http_api.failure),
+    )
+    Ok(http_api.reply(200, body))
+  }
+  http_api.answer(outcome)
 }

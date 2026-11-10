@@ -756,6 +756,8 @@ fn daemon_route(
     Get, ["sessions"] ->
       http_session_collection.read(config, registry, req, live)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
+    Post, ["sessions", id, "title-generation"] ->
+      http_sessions.retitle(registry, id, req)
     Get, ["sessions", id, "fast-mode"] ->
       http_sessions.fast_mode(registry, id, req)
     Patch, ["sessions", id, "fast-mode"] ->

@@ -20,6 +20,10 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+/// Naming guidance shared by the main model and auxiliary title requests.
+pub const naming_guidance =
+  "Choose a few words naming the work, not repeating the message. Use the user's language."
+
 /// One command argument, in invocation order.
 pub type Argument {
   Argument(

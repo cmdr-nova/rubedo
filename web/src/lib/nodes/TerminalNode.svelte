@@ -13,6 +13,6 @@
   let job = $state<Job | null>(null);
 </script>
 
-<WindowFrame {id} selected={!!selected} title="terminal · {job ? headline(job.command) : session?.name || 'untitled session'}">
+<WindowFrame {id} selected={!!selected} title="terminal · {job ? headline(job.command) : session?.name || ''}">
   <TerminalView sessionId={data.sessionId} jobId={data.job} onjob={(found) => (job = found)} />
 </WindowFrame>

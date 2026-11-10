@@ -145,7 +145,8 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 	method := declared.Method
 	// Native fast-mode edits are scoped to the captured session, not arbitrary platform writes.
 	fastEdit := session != nil && session.ID != "" && method == http.MethodPatch && route == "/sessions/"+url.PathEscape(session.ID)+"/fast-mode"
-	if !strings.HasPrefix(route, "/extensions/") && method != http.MethodGet && !fastEdit {
+	titleEdit := session != nil && session.ID != "" && method == http.MethodPost && route == "/sessions/"+url.PathEscape(session.ID)+"/title-generation"
+	if !strings.HasPrefix(route, "/extensions/") && method != http.MethodGet && !fastEdit && !titleEdit {
 		return nil, errors.New("a page cannot edit platform credentials, defaults, or daemon lifecycle")
 	}
 	if method != http.MethodGet && method != http.MethodPut && method != http.MethodPost && method != http.MethodPatch && method != http.MethodDelete {

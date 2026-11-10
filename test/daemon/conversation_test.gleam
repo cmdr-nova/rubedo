@@ -1,5 +1,6 @@
 /// Legacy schema migrations preserve titles and event timestamps; E2E uses current schemas.
 import albedo/daemon/conversation
+import albedo/daemon/migrations/session_titles
 import albedo/daemon/store
 import albedo/daemon/transcript
 import albedo/harness/runtime
@@ -18,7 +19,7 @@ fn cleanup(path: String) -> Nil
 fn session(id: String) -> conversation.Info {
   conversation.Info(
     id,
-    "new session",
+    "",
     "/tmp",
     "provider",
     "model",
@@ -31,7 +32,7 @@ fn session(id: String) -> conversation.Info {
   )
 }
 
-pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
+pub fn unnamed_session_stays_unnamed_after_messages_and_legacy_recovery_test() -> Nil {
   let path = temporary_database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
@@ -62,7 +63,7 @@ pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
       conversation.Idle,
     )
   let assert Ok([before]) = conversation.list(ledger)
-  before.title |> should.equal("latest accepted 👩‍💻")
+  before.title |> should.equal("")
 
   // Recreate the old schema shape; startup performs this transcript scan once.
   let assert Ok(_) =
@@ -78,13 +79,13 @@ pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
   let ledger = runtime.ledger(restarted)
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok([after]) = conversation.list(ledger)
-  after.title |> should.equal("latest accepted 👩‍💻")
+  after.title |> should.equal("")
   after.last_assistant_at |> should.equal(None)
   runtime.stop(restarted)
   cleanup(path)
 }
 
-pub fn migration_recovers_placeholder_titles_and_activity_order_test() -> Nil {
+pub fn migration_removes_excerpts_and_preserves_activity_order_test() -> Nil {
   let path = temporary_database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
@@ -116,11 +117,12 @@ pub fn migration_recovers_placeholder_titles_and_activity_order_test() -> Nil {
   // The null activity marker makes this a one-time legacy backfill. It also
   // distinguishes a placeholder title from a real current-session title.
   let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = session_titles.run(ledger)
   let assert Ok([first, second]) = conversation.list(ledger)
   first.id |> should.equal("first")
-  first.title |> should.equal("newest prompt")
+  first.title |> should.equal("")
   second.id |> should.equal("second")
-  second.title |> should.equal("older prompt")
+  second.title |> should.equal("")
   runtime.stop(host)
   cleanup(path)
 }

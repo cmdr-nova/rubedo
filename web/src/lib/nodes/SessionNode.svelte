@@ -86,7 +86,7 @@
 {/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}
 
-<WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'} place={session ? place(session.workspace) : undefined} {menu} meta={prefs.compactBars ? undefined : bar}>
+<WindowFrame {id} selected={!!selected} title={session?.name || ''} place={session ? place(session.workspace) : undefined} {menu} meta={prefs.compactBars ? undefined : bar}>
   {#if session || !missing}
     <Chat
       sessionId={data.sessionId}

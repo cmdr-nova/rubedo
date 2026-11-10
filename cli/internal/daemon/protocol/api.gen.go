@@ -4793,6 +4793,9 @@ type GetShellCommandOutputParams struct {
 	Limit  *int64 `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GenerateSessionTitleJSONBody defines parameters for GenerateSessionTitle.
+type GenerateSessionTitleJSONBody = map[string]interface{}
+
 // GetSettingsParams defines parameters for GetSettings.
 type GetSettingsParams struct {
 	Group *string `form:"group,omitempty" json:"group,omitempty"`
@@ -5017,6 +5020,9 @@ type RewindSessionJSONRequestBody = RewindRequest
 
 // PutShellCommandJSONRequestBody defines body for PutShellCommand for application/json ContentType.
 type PutShellCommandJSONRequestBody = ShellCommandRequest
+
+// GenerateSessionTitleJSONRequestBody defines body for GenerateSessionTitle for application/json ContentType.
+type GenerateSessionTitleJSONRequestBody = GenerateSessionTitleJSONBody
 
 // RecordVisitJSONRequestBody defines body for RecordVisit for application/json ContentType.
 type RecordVisitJSONRequestBody = EmptyRequest
@@ -6338,6 +6344,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 	StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateSessionTitleWithBody Generate a session name from the conversation
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
+	GenerateSessionTitleWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateSessionTitle Generate a session name from the conversation
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
+	GenerateSessionTitle(ctx context.Context, sessionID ID, body GenerateSessionTitleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RecordVisitWithBody Count one deliberate opening
 	//
@@ -9312,6 +9332,40 @@ func (c *Client) GetShellCommandOutput(ctx context.Context, sessionID ID, comman
 // Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 func (c *Client) StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStopShellCommandRequest(c.Server, sessionID, commandID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateSessionTitleWithBody Generate a session name from the conversation
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
+func (c *Client) GenerateSessionTitleWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateSessionTitleRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateSessionTitle Generate a session name from the conversation
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
+func (c *Client) GenerateSessionTitle(ctx context.Context, sessionID ID, body GenerateSessionTitleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateSessionTitleRequest(c.Server, sessionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16107,6 +16161,53 @@ func NewStopShellCommandRequest(server string, sessionID ID, commandID UUIDv7) (
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGenerateSessionTitleRequest calls the generic GenerateSessionTitle builder with application/json body
+func NewGenerateSessionTitleRequest(server string, sessionID ID, body GenerateSessionTitleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGenerateSessionTitleRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewGenerateSessionTitleRequestWithBody constructs an http.Request for the GenerateSessionTitle method, with any body, and a specified content type
+func NewGenerateSessionTitleRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/title-generation", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

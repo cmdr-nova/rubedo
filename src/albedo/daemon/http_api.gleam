@@ -1006,6 +1006,8 @@ pub fn scalar_prefix(text: String, limit: Int) -> String {
 
 pub fn failure(code: String) -> Failure {
   case code {
+    "title_generation_in_progress" ->
+      Failure(409, code, "title generation is already running")
     "active_output_unavailable" ->
       Failure(503, code, "unfinished output is unavailable")
     "overlay_reattach_required" ->

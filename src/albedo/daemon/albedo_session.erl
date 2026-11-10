@@ -36,7 +36,12 @@ later({subject, Pid, Tag}, Message) ->
     albedo_clock:send_after(100, Pid, {Tag, Message}),
     nil.
 
-decode_submission(Payload) -> binary_to_term(Payload, [safe]).
+decode_submission(Payload) ->
+    case binary_to_term(Payload, [safe]) of
+        Old when tuple_size(Old) =:= 8, element(1, Old) =:= submission ->
+            erlang:append_element(Old, none);
+        Current -> Current
+    end.
 
 new_generation() ->
     base64:encode(crypto:strong_rand_bytes(16), #{mode => urlsafe, padding => false}).

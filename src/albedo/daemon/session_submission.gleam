@@ -63,6 +63,7 @@ pub fn display(submission: Submission) -> operations.Display {
       let #(mime_type, width, height, bytes) = types.image_meta(image)
       operations.ImageMetadata(mime_type, width, height, bytes)
     }),
+    submission.title_text,
   )
 }
 

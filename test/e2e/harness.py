@@ -1146,7 +1146,7 @@ class Albedo:
         path.write_text(json.dumps(creds))
         path.chmod(0o600)
 
-    def session(self, workspace=None):
+    def session(self, workspace=None, *, name=None):
         session_id = operation_id()
         with self.api(
             f"/sessions/{session_id}",
@@ -1154,6 +1154,7 @@ class Albedo:
                 "kind": "new",
                 "workspace": str(workspace or self.workspace),
                 "provider_profile": self.profile,
+                "name": name,
             },
             method="PUT",
             headers={"If-None-Match": "*"},

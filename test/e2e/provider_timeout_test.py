@@ -26,7 +26,7 @@ class ProviderTimeoutTest(unittest.TestCase):
     def run_turn(self, reply):
         provider = Provider(lambda _request: reply)
         with Albedo(provider, protocol="responses", prepare=capped) as app:
-            session = app.session()
+            session = app.session(name="provider timeout test")
             app.prompt(session, "think hard").close()
             snapshot = app.idle(session, timeout=90)
             with app.api(f"/sessions/{session}/context?view=requests") as response:

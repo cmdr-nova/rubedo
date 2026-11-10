@@ -517,6 +517,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/title-generation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate a session name from the conversation */
+        post: operations["generateSessionTitle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/fast-mode": {
         parameters: {
             query?: never;
@@ -4169,7 +4188,7 @@ export interface components {
             cached_tokens: components["schemas"]["TokenObservation"];
             failure: components["schemas"]["SafeReason"] | null;
             /** @enum {string} */
-            kind: "turn" | "summarizer" | "background";
+            kind: "turn" | "summarizer" | "background" | "title";
             provider_profile: components["schemas"]["ID"];
             account_id: components["schemas"]["ID"] | null;
             effort: string | null;
@@ -7156,6 +7175,37 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
+        };
+    };
+    generateSessionTitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Name generation started. The existing name stays until completion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
         };
     };
     getFastMode: {

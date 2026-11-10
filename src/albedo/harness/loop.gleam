@@ -621,12 +621,30 @@ pub fn background(
   request: types.Request,
   prefix: requests.Prefix,
 ) -> Result(compaction.Answer, String) {
+  auxiliary(state, request, prefix, requests.Background)
+}
+
+/// A title is metered like other auxiliary calls, with no transport retry.
+pub fn title(
+  state: CallContext,
+  request: types.Request,
+  prefix: requests.Prefix,
+) -> Result(compaction.Answer, String) {
+  auxiliary(state, request, prefix, requests.Title)
+}
+
+fn auxiliary(
+  state: CallContext,
+  request: types.Request,
+  prefix: requests.Prefix,
+  kind: requests.Kind,
+) -> Result(compaction.Answer, String) {
   call(
     state,
-    requests.Background,
+    kind,
     request,
     prefix,
-    // A retry is silent: a background call never shows on the stream.
+    // Auxiliary calls do not publish stream events.
     fn(_event) { True },
     fn(_event) { types.Continue },
     fn(_attempt, _event) { types.Continue },
@@ -1152,6 +1170,10 @@ fn call(
     salvage,
     first,
     0,
+    case kind {
+      requests.Title -> 1
+      _ -> attempts
+    },
   )
 }
 
@@ -1273,6 +1295,7 @@ fn retry_stream(
   salvage: fn(String) -> Result(List(types.Input), String),
   attempt: Int,
   accepted_timeouts: Int,
+  maximum: Int,
 ) -> Result(Attempt(a), types.Error) {
   case run(attempt) {
     Error(error) -> {
@@ -1282,7 +1305,7 @@ fn retry_stream(
         False -> accepted_timeouts
       }
       case
-        attempt < attempts
+        attempt < maximum
         && retryable(error)
         && accepted_timeouts <= accepted_timeout_retries
       {
@@ -1321,6 +1344,7 @@ fn retry_stream(
                     salvage,
                     attempt + 1,
                     accepted_timeouts,
+                    maximum,
                   )
                 kept -> Ok(Resumed(kept, attempt + 1))
               }

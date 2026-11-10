@@ -49,6 +49,8 @@ pub type Submission {
     images: List(types.Image),
     submission_id: Option(String),
     operation_id: Option(String),
+    /// Original human text for naming, excluding ACP resource metadata.
+    title_text: Option(String),
   )
 }
 
@@ -140,6 +142,12 @@ pub fn latch() -> Latch {
 fn raise(latch: Latch) -> Nil {
   let _ = put(latch, 1, 1)
   Nil
+}
+
+/// Cancel an auxiliary provider worker through the same latch as a turn.
+pub fn cancel_call(worker: process.Pid, stop: Latch) -> Nil {
+  raise(stop)
+  wake(worker)
 }
 
 pub fn raised(latch: Latch) -> Bool {

@@ -57,7 +57,7 @@ class ProviderRequestsTest(unittest.TestCase):
         provider = Provider(reply)
         try:
             with Albedo(provider, protocol="responses") as app:
-                session = app.session()
+                session = app.session(name="requests test")
                 for prompt in ("first", "third", "hit the limit"):
                     app.prompt(session, prompt).close()
                     app.idle(session)
@@ -109,7 +109,7 @@ class ProviderRequestsTest(unittest.TestCase):
         provider = Provider(reply)
         try:
             with Albedo(provider, protocol="responses") as app:
-                session = app.session()
+                session = app.session(name="requests test")
                 app.prompt(session, "third").close()
                 app.idle(session)
                 row = self.rows(app, session)["items"][-1]
@@ -138,7 +138,7 @@ class ProviderRequestsTest(unittest.TestCase):
         provider = Provider(script)
         try:
             with Albedo(provider, protocol="responses") as app:
-                session = app.session()
+                session = app.session(name="requests test")
                 app.prompt(session, "hello").close()
                 app.idle(session, timeout=60)
                 rows = self.rows(app, session)["items"]

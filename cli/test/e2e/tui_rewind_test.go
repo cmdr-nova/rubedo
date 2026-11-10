@@ -90,7 +90,7 @@ func TestTreeRewindsTheOpenSessionAndReturnsTheMessage(t *testing.T) {
 			added = append(added, listed)
 		}
 	}
-	archived := slices.IndexFunc(added, func(s daemon.Session) bool { return s.Archived && strings.HasPrefix(s.Title, "rewound: ") })
+	archived := slices.IndexFunc(added, func(s daemon.Session) bool { return s.Archived && s.Workspace == session.Workspace })
 	if archived < 0 {
 		t.Fatalf("no archived session holds the earlier conversation: %+v", added)
 	}

@@ -35,7 +35,7 @@ class ChatStreamTest(unittest.TestCase):
             events=[chunk({"content": "answer"}), finish, trailer],
         )
         with Albedo(self.provider, protocol="chat_completions") as app:
-            session = app.session()
+            session = app.session(name="chat stream test")
             app.prompt(session, "answer once").close()
             app.idle(session)
             row = self.request_row(app, session)
@@ -72,7 +72,7 @@ class ChatStreamTest(unittest.TestCase):
                             chunk(delta, finish),
                         ],
                     )
-                    session = app.session()
+                    session = app.session(name="chat stream test")
                     app.prompt(session, "reject the late choice").close()
                     app.idle(session)
                     row = self.request_row(app, session)
@@ -98,7 +98,7 @@ class ChatStreamTest(unittest.TestCase):
             text("done"),
         ]
         with Albedo(self.provider, protocol="chat_completions") as app:
-            session = app.session()
+            session = app.session(name="chat stream test")
             app.prompt(session, "two steps").close()
             app.idle(session)
             last = self.provider.requests[-1]["request"]["messages"]
@@ -126,7 +126,7 @@ class ChatStreamTest(unittest.TestCase):
             ],
         )
         with Albedo(self.provider, protocol="chat_completions") as app:
-            session = app.session()
+            session = app.session(name="chat stream test")
             app.prompt(session, "think").close()
             app.idle(session)
             answers = [

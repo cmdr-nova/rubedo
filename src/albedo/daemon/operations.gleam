@@ -244,6 +244,7 @@ pub type Display {
     client_id: String,
     operation_id: Option(String),
     images: List(ImageMetadata),
+    title_text: Option(String),
   )
 }
 

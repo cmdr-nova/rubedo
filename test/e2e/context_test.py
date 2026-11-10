@@ -332,7 +332,7 @@ class ContextTest(unittest.TestCase):
         )
         for representation in (session, listed):
             for field in ("name", "automatic_name"):
-                self.assertTrue(representation[field].startswith("a"))
+                self.assertEqual(representation[field], "")
                 self.assertLessEqual(len(representation[field]), 4096)
         resource = session["configuration_resource"]
         configuration = self.read(resource["url"])

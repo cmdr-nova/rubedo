@@ -241,7 +241,7 @@
         key: session.id,
         kind: 'session',
         category: 'session',
-        label: session.name || 'untitled session',
+        label: session.name || '',
         detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));

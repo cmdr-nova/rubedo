@@ -224,6 +224,7 @@ pub fn change(
               protocol,
               choices,
               patch.pin_before,
+              patch.name != None || model_changed,
               fn(db) {
                 case request {
                   SwitchModel(_, _, text, timestamp) ->

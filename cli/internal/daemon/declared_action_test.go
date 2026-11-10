@@ -16,11 +16,11 @@ import (
 
 // The command catalog may add session resources, but that must not let an
 // extension page edit another session or broaden access to platform settings.
-func TestDeclaredFastModeMutationStaysInsideCapturedSession(t *testing.T) {
+func TestDeclaredSessionMutationStaysInsideCapturedSession(t *testing.T) {
 	var delivered atomic.Int32
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		delivered.Add(1)
-		if r.Method != http.MethodPatch || r.URL.Path != "/sessions/owner/fast-mode" {
+		if !(r.Method == http.MethodPatch && r.URL.Path == "/sessions/owner/fast-mode" || r.Method == http.MethodPost && r.URL.Path == "/sessions/owner/title-generation") {
 			t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
 		}
 		_, _ = io.WriteString(w, `{"message":"fast mode disabled"}`)
@@ -32,6 +32,10 @@ func TestDeclaredFastModeMutationStaysInsideCapturedSession(t *testing.T) {
 		allowed             bool
 	}{
 		{"own fast mode", http.MethodPatch, "/sessions/owner/fast-mode", owner, true},
+		{"own title", http.MethodPost, "/sessions/owner/title-generation", owner, true},
+		{"another title", http.MethodPost, "/sessions/other/title-generation", owner, false},
+		{"title without session", http.MethodPost, "/sessions/owner/title-generation", nil, false},
+		{"wrong title method", http.MethodPatch, "/sessions/owner/title-generation", owner, false},
 		{"other session", http.MethodPatch, "/sessions/other/fast-mode", owner, false},
 		{"no captured session", http.MethodPatch, "/sessions/owner/fast-mode", nil, false},
 		{"wrong method", http.MethodPost, "/sessions/owner/fast-mode", owner, false},

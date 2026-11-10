@@ -219,10 +219,16 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	}
 }
 
-// Every prompt retitles the session. The chat keeps the configuration it
-// observed before that, so a retitle must not make /effort a conflict.
-func TestTUIEffortAfterAPromptRetitlesTheSession(t *testing.T) {
-	profile := providerRoute(t, echoReply)
+// A model-chosen title must not invalidate the configuration held by the chat.
+func TestTUIEffortAfterModelNamingKeepsConfigurationValidator(t *testing.T) {
+	profile := providerRoute(t, func(request map[string]any) string {
+		messages := request["messages"].([]any)
+		last := messages[len(messages)-1].(map[string]any)
+		if last["role"] == "tool" {
+			return "done"
+		}
+		return pythonCall("await commands.rename('Upload retries')")
+	})
 	session := daemonSession(t, newSession(t, t.TempDir()))
 	if _, err := daemon.SelectModel(t.Context(), conn(t), session.ID, daemon.ModelSelectionRequest{Model: "o3", Effort: "low", ETag: session.ETag}); err != nil {
 		t.Fatal(err)
@@ -233,7 +239,7 @@ func TestTUIEffortAfterAPromptRetitlesTheSession(t *testing.T) {
 	if _, err := daemon.NewChatClient(conn(t), session.ID).Send(t.Context(), "a prompt that names the session", nil); err != nil {
 		t.Fatal(err)
 	}
-	waitIdle(t, session.ID, profile, 1)
+	waitIdle(t, session.ID, profile, 2)
 	if retitled := daemonSession(t, session.ID); retitled.Title == session.Title {
 		t.Fatalf("the prompt kept the title %q", retitled.Title)
 	}

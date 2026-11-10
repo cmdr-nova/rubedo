@@ -77,7 +77,7 @@
     <span>session</span>
     <select bind:value={extensionsSession} disabled={extensionsSaving}>
       <option value="">none</option>
-      {#each sessions.list as session (session.id)}<option value={session.id}>{session.name || 'untitled session'}</option>{/each}
+      {#each sessions.list as session (session.id)}<option value={session.id}>{session.name || ''}</option>{/each}
     </select>
   </label>
 {/snippet}

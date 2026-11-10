@@ -107,11 +107,12 @@ fn letter(id: String, agent: String, error: String) -> turn.Submission {
     [],
     None,
     None,
+    None,
   )
 }
 
 fn chat(text: String) -> turn.Submission {
-  turn.Submission(text, text, "", turn.Chat, [], None, None)
+  turn.Submission(text, text, "", turn.Chat, [], None, None, None)
 }
 
 fn offset(commit: operations.Commit) -> option.Option(Int) {

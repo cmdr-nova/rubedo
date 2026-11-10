@@ -8,6 +8,6 @@
   const session = $derived(sessions.byId.get(data.sessionId));
 </script>
 
-<WindowFrame {id} selected={!!selected} title="extensions · {session?.name || 'untitled session'}">
+<WindowFrame {id} selected={!!selected} title="extensions · {session?.name || ''}">
   <ExtensionsView sessionId={data.sessionId} />
 </WindowFrame>

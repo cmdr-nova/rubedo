@@ -10,7 +10,7 @@
   const session = $derived(sessions.byId.get(data.sessionId));
 </script>
 
-<WindowFrame {id} selected={!!selected} title="trace · {session?.name || 'untitled session'}">
+<WindowFrame {id} selected={!!selected} title="trace · {session?.name || ''}">
   <TraceView
     sessionId={data.sessionId}
     from={data.from}
