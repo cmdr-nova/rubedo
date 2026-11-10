@@ -9,6 +9,7 @@ import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
@@ -75,4 +76,148 @@ fn dict_header(headers: List(#(String, String))) -> Result(String, Nil) {
   headers
   |> dict.from_list
   |> dict.get("anthropic-beta")
+}
+
+// A transcript from before the shared codec move, including its historical tag
+// and Claude Code alias. Keep this fixture independent of today's reducer.
+const saved_claude_turn =
+  "{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"plan\",\"tool_calls\":[{\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}],\"reasoning_details\":[{\"type\":\"claude.blocks\",\"model\":\"claude-opus-5-5\",\"blocks\":[{\"type\":\"thinking\",\"thinking\":\"plan\",\"signature\":\"saved-signature\"},{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"Read\",\"input\":{}}]}]}"
+
+pub fn historical_claude_alias_detail_replays_native_blocks_unchanged_test() -> Nil {
+  let assert Ok(item) =
+    json.parse(saved_claude_turn, types.replay_decoder(types.ChatCompletions))
+  let base = request("claude-opus-5-5")
+  let assert Ok(openai_api.Exchange(body: body, ..)) =
+    wire.encode(
+      home,
+      api_key,
+      types.Request(..base, input: [types.Replay(item)]),
+    )
+  let assert Ok([blocks]) =
+    decode.run(
+      parsed(body),
+      decode.at(
+        ["messages"],
+        decode.list(decode.at(["content"], decode.dynamic)),
+      ),
+    )
+  assert json.to_string(types.encode_value(blocks))
+    == "[{\"signature\":\"saved-signature\",\"thinking\":\"plan\",\"type\":\"thinking\"},{\"id\":\"call-1\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}]"
+}
+
+pub fn native_call_identity_must_match_even_when_its_name_is_a_valid_alias_test() -> Nil {
+  // Only the native ID differs. Reusing it would leave an unmatched tool result.
+  let saved =
+    string.replace(
+      saved_claude_turn,
+      "\"type\":\"tool_use\",\"id\":\"call-1\"",
+      "\"type\":\"tool_use\",\"id\":\"different-call\"",
+    )
+  let assert Ok(item) =
+    json.parse(saved, types.replay_decoder(types.ChatCompletions))
+  let base = request("claude-opus-5-5")
+  let assert Ok(openai_api.Exchange(body: body, ..)) =
+    wire.encode(
+      home,
+      api_key,
+      types.Request(..base, input: [
+        types.Replay(item),
+        types.ToolOutput("call-1", "result", []),
+      ]),
+    )
+  let encoded = string_tree.to_string(body)
+  assert string.contains(
+    encoded,
+    "\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"Read\"",
+  )
+  assert string.contains(encoded, "\"tool_use_id\":\"call-1\"")
+  assert !string.contains(encoded, "different-call")
+  assert !string.contains(encoded, "saved-signature")
+}
+
+pub fn malformed_native_call_identity_uses_portable_replay_test() -> Nil {
+  let native =
+    "{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"Read\",\"input\":{}}"
+  list.each(
+    [
+      "null",
+      "[]",
+      "{}",
+      "{\"type\":null}",
+      "{\"type\":42}",
+      "{\"type\":\"\"}",
+      "{\"type\":\"tool_use\",\"name\":\"Read\"}",
+      "{\"type\":\"tool_use\",\"id\":null,\"name\":\"Read\"}",
+      "{\"type\":\"tool_use\",\"id\":42,\"name\":\"Read\"}",
+      "{\"type\":\"tool_use\",\"id\":\"call-1\"}",
+      "{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":null}",
+      "{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":[]}",
+      "{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"read\"}",
+    ],
+    fn(block) {
+      let encoded =
+        replay_saved(string.replace(saved_claude_turn, native, block))
+      assert string.contains(encoded, native)
+      assert string.contains(encoded, "\"type\":\"text\",\"text\":\"plan\"")
+      assert !string.contains(encoded, "saved-signature")
+    },
+  )
+  // Even matching empty identities are malformed, not compatible native calls.
+  list.each(["call-1", "read"], fn(identity) {
+    let saved = string.replace(saved_claude_turn, identity, "")
+    let saved = case identity {
+      "read" -> string.replace(saved, "Read", "")
+      _ -> saved
+    }
+    assert !string.contains(replay_saved(saved), "saved-signature")
+  })
+}
+
+pub fn native_calls_require_full_cardinality_and_order_test() -> Nil {
+  let first =
+    "{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"Read\",\"input\":{}}"
+  let second =
+    "{\"type\":\"tool_use\",\"id\":\"call-2\",\"name\":\"invented\",\"input\":{}}"
+  let portable =
+    "{\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}"
+  let saved =
+    string.replace(
+      saved_claude_turn,
+      portable,
+      portable
+        <> ",{\"id\":\"call-2\",\"type\":\"function\",\"function\":{\"name\":\"invented\",\"arguments\":\"{}\"}}",
+    )
+  // A model-invented name need not appear in the current tool registry.
+  let valid = replay_saved(string.replace(saved, first, first <> "," <> second))
+  assert string.contains(valid, "saved-signature")
+  assert string.contains(
+    valid,
+    "{\"id\":\"call-1\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"},{\"id\":\"call-2\",\"input\":{},\"name\":\"invented\",\"type\":\"tool_use\"}",
+  )
+  list.each([first, second <> "," <> first, first <> "," <> first], fn(blocks) {
+    let encoded = replay_saved(string.replace(saved, first, blocks))
+    assert !string.contains(encoded, "saved-signature")
+    assert string.contains(encoded, first <> "," <> second)
+  })
+  let extra =
+    replay_saved(string.replace(
+      saved_claude_turn,
+      first,
+      first <> "," <> second,
+    ))
+  assert !string.contains(extra, "saved-signature")
+  assert !string.contains(extra, "call-2")
+}
+
+fn replay_saved(saved: String) -> String {
+  let assert Ok(item) =
+    json.parse(saved, types.replay_decoder(types.ChatCompletions))
+  let base = request("claude-opus-5-5")
+  let assert Ok(openai_api.Exchange(body: body, ..)) =
+    wire.encode(
+      home,
+      api_key,
+      types.Request(..base, input: [types.Replay(item)]),
+    )
+  string_tree.to_string(body)
 }

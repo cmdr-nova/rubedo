@@ -13,6 +13,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/crypto.{Sha256}
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
@@ -394,7 +395,11 @@ fn add(
         message.original_model == model,
         message.original_blocks
       {
-        True, Some(blocks) -> blocks
+        True, Some(blocks) ->
+          case native_calls_match(blocks, message.calls) {
+            True -> list.map(blocks, types.encode_value)
+            False -> portable_blocks(message)
+          }
         _, _ -> portable_blocks(message)
       }
       let calls =
@@ -412,7 +417,7 @@ type Replay {
     thinking: String,
     calls: List(types.ToolCall),
     original_model: String,
-    original_blocks: Option(List(Json)),
+    original_blocks: Option(List(Dynamic)),
   )
 }
 
@@ -426,7 +431,7 @@ fn replay_decoder() -> decode.Decoder(Replay) {
       decode.list(decode.dynamic),
     )
     decode.success(case kind == blocks_detail {
-      True -> Some(#(model, list.map(blocks, types.encode_value)))
+      True -> Some(#(model, blocks))
       False -> None
     })
   }
@@ -437,6 +442,37 @@ fn replay_decoder() -> decode.Decoder(Replay) {
     _ -> #("", None)
   }
   decode.success(Replay(message.text, thinking, message.calls, model, blocks))
+}
+
+// Compare the complete ordered call list, including IDs. Membership in the
+// current tools cannot establish that native blocks belong to these saved calls.
+fn native_calls_match(
+  blocks: List(Dynamic),
+  calls: List(types.ToolCall),
+) -> Bool {
+  let call_decoder = {
+    use kind <- decode.field("type", decode.string)
+    case kind {
+      "tool_use" -> {
+        use id <- decode.field("id", decode.string)
+        use name <- decode.field("name", decode.string)
+        case id != "" && name != "" {
+          True -> decode.success(Some(#(id, name)))
+          False -> decode.failure(None, "native tool call with identity")
+        }
+      }
+      "" -> decode.failure(None, "native block type")
+      _ -> decode.success(None)
+    }
+  }
+  let native_calls =
+    list.try_map(blocks, fn(block) { decode.run(block, call_decoder) })
+  case native_calls {
+    Ok(native_calls) ->
+      option.values(native_calls)
+      == list.map(calls, fn(call) { #(call.id, claude_name(call.name)) })
+    Error(_) -> False
+  }
 }
 
 pub fn tool_use_block(id: String, name: String, arguments: String) -> Json {
