@@ -13,6 +13,8 @@ There is no HTTP route that executes an arbitrary slash-command string. The CLIâ
 
 The Go client returns `daemon.APIError` for HTTP failures, retaining the status, daemon error code, and message. Use `errors.As` to inspect it. Workspace failures also unwrap to `daemon.WorkspaceMissingError` so the chat can offer a replacement folder. Capability checks return `daemon.UpgradeRequiredError`; the TUI recognizes that type when displaying catalog upgrade failures. Error wording does not control this routing.
 
+Declared mutation operations send a JSON object even when they have no body bindings. An argumentless command such as `/retitle` sends `{}`, not an empty HTTP body. GET operations without bindings remain bodyless.
+
 ## contributing commands
 
 `CommandPlugin` in an extension declares static commands. Human HTTP resource commands use `command.resource` for catalog metadata; their reads and changes belong to the extension service. a `ManagedPlugin` contributes dynamic ones through `Managed.commands` (this is how skills registers its slash commands). the type lives in [`command.gleam`](../src/albedo/harness/command.gleam):

@@ -197,7 +197,7 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 		headers.Set("If-Match", text)
 	}
 	var body any
-	if len(declared.Body) > 0 {
+	if method != http.MethodGet || len(declared.Body) > 0 {
 		if err := validateBodyBindings(declared.Body); err != nil {
 			return nil, err
 		}
@@ -276,10 +276,10 @@ func extensionResult(data []byte) CommandResult {
 	result := CommandResult{Result: data, Message: "Saved."}
 	var envelope struct {
 		Notification      *protocol.Notification        `json:"notification"`
-		Notifications     []protocol.TargetNotification `json:"notifications"`
 		Page              *protocol.PageDescriptor      `json:"page"`
-		Truncated         bool                          `json:"truncated"`
+		Notifications     []protocol.TargetNotification `json:"notifications"`
 		NotificationCount int64                         `json:"notification_count"`
+		Truncated         bool                          `json:"truncated"`
 	}
 	if json.Unmarshal(data, &envelope) == nil {
 		if envelope.Notification != nil && envelope.Notification.State == "failed" {
