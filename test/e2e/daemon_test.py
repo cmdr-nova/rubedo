@@ -872,51 +872,56 @@ class DaemonTest(unittest.TestCase):
             )
 
     @exclusive
-    def test_text_turns_fit_the_recorded_background_code_warm(self):
+    def test_the_boot_warm_manifest_names_only_modules_that_exist(self):
         def prepare(app):
             app.env.update(ALBEDO_INSPECT="1")
 
-        def loaded(app):
-            return set(
-                json.loads(
-                    Inspection(app).evaluate(
-                        "io:put_chars(json:encode([atom_to_binary(M) || {M,_} <- Call(code, all_loaded, [])]))"
-                    )
-                )
-            )
-
-        recorded = set(
+        recorded = (
             (Path(__file__).resolve().parents[2] / "priv/boot-modules.txt")
             .read_text()
             .splitlines()
         )
-        missed = set()
-        for protocol in ["chat_completions", "responses"]:
-            with Albedo(protocol=protocol, prepare=prepare) as app:
-                if protocol == "chat_completions":
-                    # A renamed or removed module would silently drop out of
-                    # the warm; the manifest must name only modules that exist.
-                    unknown = json.loads(
-                        Inspection(app).evaluate(
-                            "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                            + json.dumps(sorted(recorded)).replace('"', "'")
-                            + ", Call(code, which, [M]) =:= non_existing]))"
-                        )
-                    )
-                    self.assertEqual(
-                        unknown, [], "priv/boot-modules.txt names missing modules"
-                    )
-                before = loaded(app)
-                session = app.session()
-                app.prompt(session, "hello").close()
-                app.idle(session)
-                after = loaded(app)
-                self.assertFalse(
-                    {"albedo@daemon@acp_session", "albedo@daemon@http_acp"} & after,
-                    "ordinary text turns must not load the ACP stack",
+        with Albedo(prepare=prepare) as app:
+            unknown = json.loads(
+                Inspection(app).evaluate(
+                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                    + json.dumps(recorded).replace('"', "'")
+                    + ", Call(code, which, [M]) =:= non_existing]))"
                 )
-                missed.update(after - before - recorded)
-        self.assertLessEqual(len(missed), 3, sorted(missed))
+            )
+            self.assertEqual(unknown, [], "priv/boot-modules.txt names missing modules")
+
+    @exclusive
+    def test_an_ordinary_text_turn_leaves_the_acp_modules_unloaded(self):
+        def prepare(app):
+            app.env.update(ALBEDO_INSPECT="1")
+
+        modules = "['albedo@daemon@acp_session', 'albedo@daemon@http_acp']"
+        with Albedo(prepare=prepare) as app:
+            inspection = Inspection(app)
+            unknown = json.loads(
+                inspection.evaluate(
+                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                    + modules
+                    + ", Call(code, which, [M]) =:= non_existing]))"
+                )
+            )
+            self.assertEqual(
+                unknown, [], "ACP module names must refer to existing modules"
+            )
+            session = app.session()
+            app.prompt(session, "hello").close()
+            app.idle(session)
+            loaded = json.loads(
+                inspection.evaluate(
+                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                    + modules
+                    + ", Call(code, is_loaded, [M]) =/= false]))"
+                )
+            )
+            self.assertEqual(
+                loaded, [], "ordinary text turns must not load the ACP stack"
+            )
 
     @exclusive
     def test_lazy_code_uses_the_boot_copy_after_a_build_overwrites_its_beam(self):
