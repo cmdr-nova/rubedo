@@ -134,13 +134,16 @@ fn skill_command(
     True,
     True,
     False,
-    Some(fn(arguments) { prepare(own, loaded, entry, arguments) }),
+    Some(fn(arguments) { activate(own, loaded, entry, arguments) }),
     fn(_context, caller, args) {
       let arguments = dict.get(args, "arguments") |> result.unwrap("")
       case caller {
         command.UserCall -> {
-          use prepared <- result.try(prepare(own, loaded, entry, arguments))
-          Ok(command.Turn(prepared.0, prepared.1))
+          use activation <- result.try(activate(own, loaded, entry, arguments))
+          Ok(command.Turn(
+            catalog.activation_display(activation),
+            catalog.activation_prompt(activation),
+          ))
         }
         command.ModelCall -> {
           use activation <- result.try(catalog.activate(
@@ -156,22 +159,18 @@ fn skill_command(
   )
 }
 
-/// The turn a user's invocation submits: its display line and prompt.
-fn prepare(
+/// A user's activation, from a slash command or a mention in a message.
+fn activate(
   own: catalog.Catalog,
   loaded: fn(catalog.Load) -> Nil,
   entry: catalog.Command,
   arguments: String,
-) -> Result(#(String, String), String) {
-  let arguments = string.trim(arguments)
-  use activation <- result.try(catalog.activate(own, entry.name, arguments))
+) -> Result(catalog.Activation, String) {
+  use activation <- result.try(catalog.activate(
+    own,
+    entry.name,
+    string.trim(arguments),
+  ))
   loaded(catalog.activation_loaded(activation))
-  Ok(#(display(entry.command, arguments), catalog.activation_prompt(activation)))
-}
-
-fn display(name: String, arguments: String) -> String {
-  case arguments {
-    "" -> name
-    value -> name <> " " <> value
-  }
+  Ok(activation)
 }

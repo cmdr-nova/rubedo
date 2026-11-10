@@ -349,6 +349,64 @@ class SkillLoadTests(unittest.TestCase):
         self.assertEqual(user_skill(), [{"name": "demo", **expected}])
         self.assertEqual([row["name"] for row in self.loads()], ["demo"])
 
+    def test_inline_mentions_load_each_available_skill_once_and_keep_the_message(self):
+        for name, body in [
+            ("second", "SECOND_BODY"),
+            ("late", "LATE_BODY"),
+            ("unused", "UNUSED_BODY"),
+        ]:
+            source = self.source.parent.parent / name / "SKILL.md"
+            source.parent.mkdir()
+            source.write_text(f"---\nname: {name}\ndescription: {name}\n---\n{body}\n")
+        message = (
+            'Check this with "$demo" and **$second**, then $demo again. '
+            "Leave $unknown, cost$unused, \\$unused and `$unused` alone.\n"
+            # an indented marker is code: it neither opens nor closes a fence
+            "    ~~~\n"
+            "    $unused\n"
+            "\n"
+            "Then $late.\n"
+            "```\n    ```\n$unused\n```\n"
+            # a fence closes only on a bare marker run of at least its length
+            "~~~\n~~~not-a-close\n$unused\n~~~\n"
+        )
+        self.app.prompt(self.session, message).close()
+        self.app.idle(self.session)
+        forwarded = json.dumps(
+            self.provider.requests[0]["request"]["input"], ensure_ascii=False
+        )
+        self.assertEqual(forwarded.count("Check this with"), 1)
+        self.assertEqual(forwarded.count("DEMO_BODY"), 1)
+        self.assertEqual(forwarded.count("SECOND_BODY"), 1)
+        self.assertEqual(forwarded.count("LATE_BODY"), 1)
+        self.assertNotIn("UNUSED_BODY", forwarded)
+        self.assertEqual(
+            sorted((row["name"], row["count"]) for row in self.loads()),
+            [("demo", 1), ("late", 1), ("second", 1)],
+        )
+        users = [
+            part["text"]
+            for entry in self.app.history(self.session)["items"]
+            if entry["kind"] == "user"
+            for part in entry["content"]
+            if part["kind"] == "text"
+        ]
+        self.assertEqual(users, [message])
+        self.app.prompt(self.session, "Use $demo and $demo again.").close()
+        self.app.idle(self.session)
+        self.assertEqual(
+            sorted((row["name"], row["count"]) for row in self.loads()),
+            [("demo", 2), ("late", 1), ("second", 1)],
+        )
+
+    def test_inline_mentions_name_the_session_by_the_original_message(self):
+        message = "Review with $demo."
+        self.app.prompt(self.session, message).close()
+        self.app.idle(self.session)
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            session = json.load(response)
+        self.assertEqual(session["name"], message)
+
     def test_a_slash_activation_names_the_session_by_its_command(self):
         self.activate("how other daemons stream zstd")
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:

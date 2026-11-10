@@ -4,8 +4,10 @@ import (
 	"albedo/cli/internal/daemon"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type ChatCommand struct {
@@ -51,17 +53,48 @@ var AppCommands = []ChatCommand{
 }
 
 type CommandMenuModel struct {
-	Dismissed string
+	Dismissed menuDismissal
 	Catalog   []daemon.SessionCommand
 	Selected  int
+}
+
+// menuDismissal is the popup Escape closed: the draft, and the cursor when the
+// popup completes a $mention, since one draft can hold several. A slash
+// command completes the whole draft, so its dismissal ignores the cursor.
+type menuDismissal struct {
+	input  string
+	cursor int
+}
+
+func dismissalAt(input string, cursor int) menuDismissal {
+	if strings.HasPrefix(input, "/") {
+		cursor = -1
+	}
+	return menuDismissal{input: input, cursor: cursor}
 }
 
 func NewCommandMenuModel() CommandMenuModel {
 	return CommandMenuModel{}
 }
 
-func (m CommandMenuModel) Matches(input string) []ChatCommand {
-	if !strings.HasPrefix(input, "/") || strings.Contains(input, "\n") || input == m.Dismissed {
+func (m CommandMenuModel) Matches(input string, cursor int) []ChatCommand {
+	if cursor < 0 || m.Dismissed == dismissalAt(input, cursor) {
+		return nil
+	}
+	if !strings.HasPrefix(input, "/") {
+		mention, ok := skillMentionAt(input, cursor)
+		if !ok {
+			return nil
+		}
+		var matches []ChatCommand
+		for _, command := range m.Catalog {
+			if command.SkillName != "" && strings.HasPrefix(command.SkillName, mention.prefix) {
+				matches = append(matches, ChatCommand{Name: "$" + command.SkillName, Description: command.Description})
+			}
+		}
+		return matches
+	}
+	if strings.Contains(input, "\n") {
 		return nil
 	}
 
@@ -132,17 +165,31 @@ func (m CommandMenuModel) Matches(input string) []ChatCommand {
 }
 
 // OnKey handles navigation within the command popup. Returns true if consumed.
-func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, replace func(string), submit func(string)) bool {
-	matches := m.Matches(input)
+func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, cursor int, replace func(string, int), submit func(string)) bool {
+	matches := m.Matches(input, cursor)
 	if len(matches) == 0 {
 		return false
 	}
 
 	idx := max(0, min(m.Selected, len(matches)-1))
+	// Outside a slash command, the matches complete the $mention at the cursor.
+	if !strings.HasPrefix(input, "/") && (msg.String() == "tab" || msg.String() == "enter") {
+		mention, _ := skillMentionAt(input, cursor)
+		runes := []rune(input)
+		if msg.String() == "enter" && string(runes[mention.start:mention.end]) == matches[idx].Name {
+			return false
+		}
+		name := matches[idx].Name
+		if mention.end == len(runes) {
+			name += " "
+		}
+		replace(string(runes[:mention.start])+name+string(runes[mention.end:]), mention.start+utf8.RuneCountInString(name))
+		return true
+	}
 
 	switch msg.String() {
 	case "esc":
-		m.Dismissed = input
+		m.Dismissed = dismissalAt(input, cursor)
 	case "up":
 		if idx > 0 {
 			m.Selected = idx - 1
@@ -152,7 +199,7 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, replace func
 			m.Selected = idx + 1
 		}
 	case "tab":
-		replace(matches[idx].Name)
+		replace(matches[idx].Name, utf8.RuneCountInString(matches[idx].Name))
 	case "enter":
 		submit(matches[idx].Name)
 	default:
@@ -162,8 +209,8 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, replace func
 	return true
 }
 
-func (m CommandMenuModel) View(input string) string {
-	matches := m.Matches(input)
+func (m CommandMenuModel) View(input string, cursor, width int) string {
+	matches := m.Matches(input, cursor)
 	if len(matches) == 0 {
 		return ""
 	}
@@ -175,7 +222,7 @@ func (m CommandMenuModel) View(input string) string {
 	var b strings.Builder
 	for i := start; i < end; i++ {
 		cmd := matches[i]
-		desc := cmd.Name + "  " + DefaultStyles.Faint.Render(cmd.Description)
+		desc := ansi.Truncate(cmd.Name+"  "+DefaultStyles.Faint.Render(cmd.Description), max(0, width-2), "…")
 		if i == idx {
 			b.WriteString(selectedLine(selectBar()+" "+desc, 0))
 		} else {

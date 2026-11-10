@@ -12103,6 +12103,10 @@ components:
           maxItems: 2
         delivery:
           const: input
+        skill_name:
+          type: string
+          maxLength: 64
+          description: Canonical skill name for inline dollar-prefixed mentions. Present only for skill inputs.
         command_id:
           $ref: '#/components/schemas/ID'
       required: [id, slash_name, description, arguments, caller_permissions, delivery, command_id]

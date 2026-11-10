@@ -111,7 +111,7 @@ func (m ChatModel) inputRows() int {
 	if len(m.effortOptions) > 0 {
 		return 4 // breathing room, title, choices, keyboard hint; no composer
 	}
-	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value())))
+	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
 	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth()))
 }
 

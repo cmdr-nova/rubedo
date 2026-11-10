@@ -4404,6 +4404,8 @@ export interface components {
             caller_permissions: ("human" | "model")[];
             /** @constant */
             delivery: "input";
+            /** @description Canonical skill name for inline dollar-prefixed mentions. Present only for skill inputs. */
+            skill_name?: string;
             command_id: components["schemas"]["ID"];
         };
         /** @description Pagination is independent for discovered candidates and loaded commands; next tokens identify their section. */

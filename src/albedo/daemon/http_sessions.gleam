@@ -33,6 +33,8 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
 import albedo/harness/command
+import albedo/harness/extensions/skills/catalog as skills
+import albedo/harness/extensions/skills/mentions
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
@@ -663,6 +665,33 @@ pub fn catalog(
   http_api.answer(outcome)
 }
 
+/// The message with each available skill it mentions, activated once in
+/// mention order. Names that are not skills stay literal text.
+fn expand_skill_mentions(
+  worker: session.Session,
+  names: List(String),
+  text: String,
+) -> Result(String, String) {
+  case names {
+    [] -> Ok(text)
+    _ -> {
+      use #(commands, _) <- result.try(session.commands(worker))
+      let activators =
+        list.filter_map(names, fn(name) {
+          let wanted = skills.command_name(name)
+          use item <- result.try(
+            list.find(commands, fn(item) { item.name == wanted }),
+          )
+          option.to_result(item.skill_activation, Nil)
+        })
+      use activations <- result.try(
+        list.try_map(activators, fn(activate) { activate("") }),
+      )
+      Ok(skills.mention_prompt(text, activations))
+    }
+  }
+}
+
 pub fn input(
   config: Config,
   registry: Subject(Message),
@@ -809,6 +838,11 @@ fn prepare_input(
         session_id,
         input_id,
       ))
+      use expanded <- result.try(expand_skill_mentions(
+        worker,
+        mentions.names(text),
+        expanded,
+      ))
       Ok(turn.Submission(
         text,
         expanded,
@@ -862,14 +896,14 @@ fn prepare_input(
         list.find(commands, fn(command) { command.name == "/" <> name })
         |> result.replace_error("skill is not loaded"),
       )
-      use prepare <- result.try(option.to_result(
+      use activate <- result.try(option.to_result(
         command.skill_activation,
         "skill is not a turn input",
       ))
-      use #(display, text) <- result.try(prepare(arguments))
+      use activation <- result.try(activate(arguments))
       Ok(turn.Submission(
-        display,
-        text,
+        skills.activation_display(activation),
+        skills.activation_prompt(activation),
         client,
         turn.Chat,
         [],

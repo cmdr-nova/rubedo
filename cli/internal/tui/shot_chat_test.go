@@ -110,6 +110,9 @@ func init() {
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
+		shotState{name: "inline-skill", view: func(w, h int) string {
+			return renderCommandMenuChatShot("Review this patch with $baby", w, h)
+		}},
 		shotState{name: "command-argument-choices", view: func(w, h int) string {
 			return renderCommandMenuChatShot("/reload ", w, h)
 		}},
@@ -270,6 +273,7 @@ func renderCommandMenuChatShot(input string, width, height int) string {
 		Name:      "/reload",
 		Arguments: []daemon.CommandArgument{{Name: "target", Description: "reload target", Choices: []string{"session", "models", "both"}}},
 	}}
+	m.CommandMenu.Catalog = append(m.CommandMenu.Catalog, daemon.SessionCommand{Name: "/babysit-pr", SkillName: "babysit-pr", Description: "Monitor a pull request through review and CI until the outstanding checks and comments are resolved."})
 	m.TextArea.SetValue(input)
 	m.SetSize(width, height)
 	return m.View()

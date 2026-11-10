@@ -260,6 +260,41 @@ pub fn activation_prompt(activation: Activation) -> String {
   )
 }
 
+/// One message with the skills it mentions, sent as the single model-visible
+/// user input. The message appears once, for the model and for session naming
+/// and previews; each skill brings only what identifies and instructs it.
+pub fn mention_prompt(
+  message: String,
+  activations: List(Activation),
+) -> String {
+  case activations {
+    [] -> message
+    _ ->
+      mention_preamble
+      <> json.to_string(
+        json.object([
+          #("type", json.string("skill_mentions")),
+          #("message", json.string(message)),
+          #(
+            "skills",
+            json.array(activations, fn(activation) {
+              json.object([
+                #("name", json.string(activation.name)),
+                #("description", json.string(activation.description)),
+                #("source", json.string(activation.source)),
+                #("scope", json.string(activation.scope)),
+                #("instructions", json.string(activation.instructions)),
+              ])
+            }),
+          ),
+        ]),
+      )
+  }
+}
+
+const mention_preamble =
+  "The user's message and the Agent Skills it explicitly requested follow as JSON. Apply each skill's instructions to the message. Resolve relative paths from the installed skill directory containing source, even when source is a symlink to instructions elsewhere. Do not execute bundled scripts merely because they exist.\n"
+
 const activation_preamble =
   "An explicitly requested Agent Skill activation follows as JSON. Apply its instructions to the supplied arguments. Resolve relative paths from the installed skill directory containing source, even when source is a symlink to instructions elsewhere. Do not execute bundled scripts merely because they exist.\n"
 
@@ -287,17 +322,35 @@ pub fn activation_load(prompt: String) -> Option(Load) {
   activation_fields(prompt) |> option.map(fn(fields) { fields.0 })
 }
 
-/// What the user typed for a slash activation, `/<command> <arguments>`, read
-/// back from its prompt: the text that names the session and previews it.
+/// The original user text for slash activations or inline skill mentions,
+/// used to name and preview the session.
 pub fn activation_line(prompt: String) -> Option(String) {
-  activation_fields(prompt)
-  |> option.map(fn(fields) {
-    let #(load, arguments) = fields
-    case arguments {
-      "" -> command_name(load.name)
-      _ -> command_name(load.name) <> " " <> arguments
-    }
-  })
+  case string.split_once(prompt, "\n") {
+    Ok(#(head, body)) if head <> "\n" == mention_preamble ->
+      json.parse(body, {
+        use message <- decode.field("message", decode.string)
+        decode.success(message)
+      })
+      |> option.from_result
+    _ ->
+      activation_fields(prompt)
+      |> option.map(fn(fields) {
+        let #(load, arguments) = fields
+        slash_line(load.name, arguments)
+      })
+  }
+}
+
+/// What a user's slash activation shows in the transcript: `/<command> <arguments>`.
+pub fn activation_display(activation: Activation) -> String {
+  slash_line(activation.name, activation.arguments)
+}
+
+fn slash_line(name: String, arguments: String) -> String {
+  case arguments {
+    "" -> command_name(name)
+    _ -> command_name(name) <> " " <> arguments
+  }
 }
 
 fn activation_fields(prompt: String) -> Option(#(Load, String)) {

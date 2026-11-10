@@ -14,11 +14,11 @@ type CommandArgument struct {
 	field                   protocol.FormField
 }
 type SessionCommand struct {
-	Page                                               *bool
-	Name, Description, Method, ID, Delivery, CommandID string
-	Arguments                                          []CommandArgument
-	UserTurn                                           bool
-	Operation                                          protocol.ActionOperation
+	Page                                                          *bool
+	Name, Description, Method, ID, Delivery, CommandID, SkillName string
+	Arguments                                                     []CommandArgument
+	UserTurn                                                      bool
+	Operation                                                     protocol.ActionOperation
 }
 
 func decodeSessionCommand(raw json.RawMessage) (SessionCommand, error) {
@@ -29,7 +29,7 @@ func decodeSessionCommand(raw json.RawMessage) (SessionCommand, error) {
 		return SessionCommand{}, err
 	}
 	var command protocol.HTTPCommand
-	var commandID string
+	var commandID, skillName string
 	if discriminator.Delivery == "input" {
 		var input protocol.InputCommand
 		if err := decodeRequired(raw, &input); err != nil {
@@ -37,10 +37,13 @@ func decodeSessionCommand(raw json.RawMessage) (SessionCommand, error) {
 		}
 		command = protocol.HTTPCommand{ID: input.ID, SlashName: input.SlashName, Description: input.Description, Arguments: input.Arguments, CallerPermissions: input.CallerPermissions, Delivery: input.Delivery}
 		commandID = input.CommandID
+		skillName = value(input.SkillName)
 	} else if err := decodeRequired(raw, &command); err != nil {
 		return SessionCommand{}, err
 	}
-	return sessionCommandValue(command, commandID)
+	decoded, err := sessionCommandValue(command, commandID)
+	decoded.SkillName = skillName
+	return decoded, err
 }
 
 func sessionCommandValue(command protocol.HTTPCommand, commandID string) (SessionCommand, error) {

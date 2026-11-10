@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
+  import { skillMentionAt } from '../skill-mentions';
   import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
@@ -78,8 +79,16 @@
 
   const marked = $derived(referenced(text, images));
   // While the name is being typed, the commands it could be.
-  const completing = $derived(!!oncommand && /^\/\S*$/.test(text));
-  const menu = $derived(completing ? suggest(commands, text).slice(0, 8) : []);
+  // svelte-ignore state_referenced_locally
+  let caret = $state(draft.text.length);
+  let selecting = $state(false);
+  let dismissed = $state('');
+  const mention = $derived(!text.startsWith('/') ? skillMentionAt(text, caret) : null);
+  const completionKey = $derived(`${caret}:${text}`);
+  const completing = $derived(!!oncommand && !selecting && completionKey !== dismissed && (!!mention || /^\/\S*$/.test(text)));
+  const menu = $derived(completing ? (mention
+    ? commands.filter((command) => command.delivery === 'input' && command.skill_name?.startsWith(mention.prefix))
+    : suggest(commands, text)).slice(0, 8) : []);
   $effect(() => {
     if (completing) oncommands?.();
   });
@@ -198,6 +207,7 @@
     // ::after onto a second line; clearing it keeps the empty beam 1 line tall.
     if (!next && editor.childNodes.length) editor.replaceChildren();
     text = next;
+    updateCaret();
     if (hovered && !images.has(hovered.n)) hovered = null;
   }
 
@@ -205,7 +215,9 @@
     renderToDom(text, false);
     const show = (next: string) => setText(next, false);
     draft.show = show;
+    document.addEventListener('selectionchange', updateCaret);
     return () => {
+      document.removeEventListener('selectionchange', updateCaret);
       clearTimeout(hoverTimer);
       if (draft.show === show) draft.show = null;
     };
@@ -214,9 +226,57 @@
   function setText(next: string, focusEnd = false) {
     text = next;
     renderToDom(next, focusEnd);
+    if (focusEnd) caret = next.length;
+  }
+
+  function updateCaret() {
+    const selection = document.getSelection();
+    if (!editor || !selection?.rangeCount || !editor.contains(selection.anchorNode)) return;
+    selecting = !selection.isCollapsed;
+    const range = selection.getRangeAt(0).cloneRange();
+    range.selectNodeContents(editor);
+    range.setEnd(selection.anchorNode!, selection.anchorOffset);
+    caret = Math.min(text.length, serialize(range.cloneContents()).length);
+  }
+
+  function placeCaret(offset: number) {
+    if (!editor) return;
+    editor.focus();
+    const selection = document.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    let remaining = offset;
+    for (const node of editor.childNodes) {
+      const image = node instanceof HTMLElement ? Number(node.dataset.image) : 0;
+      const length = image ? marker(image).length : (node.textContent?.length ?? 0);
+      if (remaining <= length) {
+        if (node instanceof Text) range.setStart(node, remaining);
+        else if (!remaining) range.setStartBefore(node);
+        else range.setStartAfter(node);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        caret = offset;
+        return;
+      }
+      remaining -= length;
+    }
+    placeCaretAtEnd();
+    caret = text.length;
+  }
+
+  function commandLabel(command: Command): string {
+    return mention && command.delivery === 'input' ? `$${command.skill_name}` : command.slash_name;
   }
 
   function complete(command: Command) {
+    if (mention && command.delivery === 'input' && command.skill_name) {
+      const replacement = `$${command.skill_name}${mention.end === text.length ? ' ' : ''}`;
+      const offset = mention.start + replacement.length;
+      setText(text.slice(0, mention.start) + replacement + text.slice(mention.end));
+      placeCaret(offset);
+      return;
+    }
     const next = command.slash_name + (command.arguments.length || commands.some((other) => other.slash_name === command.slash_name && other.arguments.length) ? ' ' : '');
     setText(next, true);
   }
@@ -334,7 +394,7 @@
 
   function keydown(event: KeyboardEvent) {
     if (menu.length) {
-      const exact = menu[highlighted]?.slash_name === text;
+      const exact = mention ? commandLabel(menu[highlighted]) === text.slice(mention.start, mention.end) : menu[highlighted]?.slash_name === text;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         highlighted = (highlighted + (event.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length;
@@ -347,7 +407,8 @@
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        setText('', false);
+        if (mention) dismissed = completionKey;
+        else setText('', false);
         return;
       }
     }
@@ -418,7 +479,7 @@
       {#each menu as command, index (command.slash_name)}
         <li role="option" aria-selected={index === highlighted}>
           <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => complete(command)} onpointerenter={() => (highlighted = index)}>
-            <span class="slash">{command.slash_name}</span>
+            <span class="slash">{commandLabel(command)}</span>
             <span class="what">{command.description}</span>
           </button>
         </li>

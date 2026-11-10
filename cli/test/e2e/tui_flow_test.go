@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/tui"
@@ -54,6 +55,58 @@ func TestTUISuggestsAndInvokesASkillBeforeTheFirstMessage(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), "FIRST_TURN_SKILL_ACTIVATED") {
 		t.Fatalf("the first message did not activate the selected skill: %s", encoded)
+	}
+}
+
+func TestTUICompletesAnInlineSkillWithoutReplacingTheMessage(t *testing.T) {
+	profile := providerRoute(t, echoReply)
+	workspace := t.TempDir()
+	skill := filepath.Join(workspace, ".agents", "skills", "review-patch")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\nname: review-patch\ndescription: Review the patch.\n---\nINLINE_SKILL_INSTRUCTIONS\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session := daemonSession(t, newSession(t, workspace))
+	d := driveTUI(t, &session)
+	defer d.App.Chat.Close()
+	d.Dispatch(tui.CapabilityPageChangedMsg{})
+	d.connected()
+	moveLeft := func(text string) {
+		for range utf8.RuneCountInString(text) {
+			d.Key(tea.KeyLeft)
+		}
+	}
+	suggested := func() bool {
+		view := d.View()
+		return strings.Contains(view, "$review-patch") && strings.Contains(view, "Review the patch.")
+	}
+	draft, later, after := "Check 界 with $rev", " and $rev", " on this patch."
+	d.Type(draft + later + after)
+	moveLeft(after)
+	if !suggested() {
+		t.Fatalf("missing inline suggestion:\n%s", d.View())
+	}
+	// Escape closes only this mention's menu; the other mention still offers one.
+	d.Key(tea.KeyEscape)
+	if suggested() || d.App.Chat.TextArea.Value() != draft+later+after {
+		t.Fatalf("escape left the menu open or changed the draft %q:\n%s", d.App.Chat.TextArea.Value(), d.View())
+	}
+	moveLeft(later)
+	if !suggested() {
+		t.Fatalf("escape on one mention hid another's suggestion:\n%s", d.View())
+	}
+	d.Key(tea.KeyTab)
+	want := "Check 界 with $review-patch" + later + after
+	if got := d.App.Chat.TextArea.Value(); got != want {
+		t.Fatalf("completion replaced surrounding text: %q", got)
+	}
+	d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitIdle(t, session.ID, profile, 1)
+	request := suite.provider.requests(profile)[0]["body"].(map[string]any)
+	if !strings.Contains(lastUserText(request), "INLINE_SKILL_INSTRUCTIONS") {
+		t.Fatal("inline skill did not reach the model")
 	}
 }
 

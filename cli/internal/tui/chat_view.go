@@ -415,7 +415,7 @@ func (m *ChatModel) View() string {
 		rows = append(rows, "", DefaultStyles.Bold.Render(ansi.Truncate("Reasoning effort", width, "")), m.effortSelectorView(), DefaultStyles.Faint.Render(ansi.Truncate("← → choose  ·  enter apply  ·  esc cancel", width, "")))
 	} else {
 		rows = append(rows, m.composer()...)
-		if menu := m.CommandMenu.View(m.TextArea.Value()); menu != "" {
+		if menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width); menu != "" {
 			rows = append(rows, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
 		}
 	}

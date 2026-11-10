@@ -8,6 +8,7 @@
 //// against the actor it is running in.
 
 import albedo/harness/extensions/python/kernel
+import albedo/harness/extensions/skills/catalog as skills_catalog
 import albedo/harness/host
 import albedo/harness/protect
 import gleam/dict.{type Dict}
@@ -109,8 +110,11 @@ pub type Command {
     user_turn: Bool,
     /// Marks commands whose client presentation is an HTTP resource page.
     page: Bool,
-    /// Prepares a selected skill without running a command or submitting a turn.
-    skill_activation: Option(fn(String) -> Result(#(String, String), String)),
+    /// Activates a selected skill for the user with trimmed arguments and
+    /// records its load, without running a command or submitting a turn.
+    skill_activation: Option(
+      fn(String) -> Result(skills_catalog.Activation, String),
+    ),
     run: fn(Context, Caller, Dict(String, String)) -> Result(Outcome, String),
   )
 }

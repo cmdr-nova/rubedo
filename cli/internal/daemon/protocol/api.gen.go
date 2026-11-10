@@ -1666,8 +1666,11 @@ type InputCommand struct {
 	Description string `json:"description"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID        ID     `json:"id"`
-	SlashName string `json:"slash_name"`
+	ID ID `json:"id"`
+
+	// SkillName Canonical skill name for inline dollar-prefixed mentions. Present only for skill inputs.
+	SkillName *string `json:"skill_name,omitempty"`
+	SlashName string  `json:"slash_name"`
 }
 
 // InputDecision defines model for InputDecision.

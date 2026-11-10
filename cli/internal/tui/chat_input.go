@@ -76,9 +76,8 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		consumed := m.CommandMenu.OnKey(
 			msg,
 			inputVal,
-			func(replacement string) {
-				m.TextArea.SetValue(replacement)
-			},
+			m.composerCursor(),
+			m.replaceComposer,
 			func(commandName string) {
 				m.handleSubmittedCommand(commandName, &cmds)
 			},

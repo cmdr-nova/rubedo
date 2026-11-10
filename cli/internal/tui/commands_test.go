@@ -2,6 +2,7 @@ package tui
 
 import (
 	"testing"
+	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
 )
@@ -25,7 +26,7 @@ func TestCommandMenuMatchesArgumentChoices(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.input, func(t *testing.T) {
-			matches := menu.Matches(test.input)
+			matches := menu.Matches(test.input, utf8.RuneCountInString(test.input))
 			if len(matches) != len(test.want) {
 				t.Fatalf("got %v, want %v", commandNames(matches), test.want)
 			}
@@ -48,7 +49,7 @@ func commandNames(matches []ChatCommand) []string {
 
 func TestCommandMenuMatchesNames(t *testing.T) {
 	menu := CommandMenuModel{}
-	matches := menu.Matches("/rel")
+	matches := menu.Matches("/rel", 4)
 	if len(matches) == 0 || matches[0].Name != "/reload" {
 		t.Fatalf("got %v, want /reload name completion", commandNames(matches))
 	}

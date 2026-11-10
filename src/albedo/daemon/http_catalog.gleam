@@ -12,7 +12,7 @@ import albedo/harness/runtime/catalog as session_catalog
 import gleam/dict
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 
 /// Global extension switches, independent of any session or loaded kernel.
 pub fn global_extensions(
@@ -134,6 +134,7 @@ pub fn commands(observed: runtime.CatalogObservation) -> List(json.Json) {
         entry.1.description,
         entry.1.arguments,
         entry.1.model_callable,
+        skill_name: skill_name(entry.1),
       )
     })
   list.append(declared, inputs)
@@ -145,6 +146,7 @@ fn input_command(
   description: String,
   arguments: List(command.Argument),
   model_callable: Bool,
+  skill_name skill_name: Option(String),
 ) -> json.Json {
   json.object([
     #("id", json.string(owner <> ":" <> name)),
@@ -163,7 +165,22 @@ fn input_command(
     ),
     #("delivery", json.string("input")),
     #("command_id", json.string(name)),
+    ..case skill_name {
+      None -> []
+      Some(name) -> [#("skill_name", json.string(name))]
+    }
   ])
+}
+
+fn skill_name(selected: command.Command) -> Option(String) {
+  case selected.skill_activation {
+    None -> None
+    Some(_) ->
+      case selected.name {
+        "/skill:" <> name | "/" <> name -> Some(name)
+        _ -> None
+      }
+  }
 }
 
 fn client_command(
@@ -246,6 +263,7 @@ pub fn native_commands(
         candidate.description,
         skills_extension.command_arguments(),
         True,
+        skill_name: Some(candidate.title),
       )
     })
   list.append(bindings, skill_inputs)
