@@ -1,8 +1,8 @@
 //// Albedo chat history into Anthropic Messages. Replay preserves Claude's
 //// signed thinking blocks; foreign-model turns replay as text and tool calls.
 
+import albedo/anthropic_api/schema
 import albedo/harness/extensions/claude/fast as fast_mode
-import albedo/harness/extensions/claude/schema
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/decoding

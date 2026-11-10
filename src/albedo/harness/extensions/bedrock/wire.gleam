@@ -3,8 +3,8 @@
 //// only the host differs, so one encoder covers both. Replay keeps text
 //// and tool calls only; thinking is not carried across turns.
 
+import albedo/anthropic_api/schema
 import albedo/harness/extensions/bedrock/sigv4.{type Credentials}
-import albedo/harness/extensions/claude/schema
 import albedo/openai_api
 import albedo/openai_api/replay
 import albedo/openai_api/types.{
