@@ -181,19 +181,8 @@ func (m *ChatModel) btwContinueCmd() tea.Cmd {
 	}
 	session, generation, client := m.SessionID, m.Generation, m.client
 	questionID := string(exchange.ID)
-	if exchange.ContinuationSessionID != nil && *exchange.ContinuationSessionID != "" {
-		target := *exchange.ContinuationSessionID
-		m.btw.continuing = true
-		m.btw.continueErr = ""
-		return func() tea.Msg {
-			opened, err := client.OpenSideQuestionContinuation(context.Background(), target)
-			if err != nil {
-				return ChatSideQuestionContinuedMsg{Err: err, SessionID: session, QuestionID: questionID, Generation: generation}
-			}
-			return ChatSideQuestionOpenMsg{Session: opened, SessionID: session, Generation: generation}
-		}
-	}
-	if m.btw.continueHandle == nil {
+	target := exchange.ContinuationSessionID
+	if target == nil && m.btw.continueHandle == nil {
 		handle, err := daemon.NewCreation(daemon.CreateSessionRequest{Kind: "side_question", SourceSessionID: session, SideQuestionID: questionID})
 		if err != nil {
 			m.btw.continueErr = err.Error()
@@ -205,11 +194,17 @@ func (m *ChatModel) btwContinueCmd() tea.Cmd {
 	m.btw.continuing = true
 	m.btw.continueErr = ""
 	return func() tea.Msg {
-		created, err := client.ContinueSideQuestion(context.Background(), handle)
+		var opened daemon.Session
+		var err error
+		if target != nil {
+			opened, err = client.OpenSideQuestionContinuation(context.Background(), *target)
+		} else {
+			opened, err = client.ContinueSideQuestion(context.Background(), handle)
+		}
 		if err != nil {
 			return ChatSideQuestionContinuedMsg{Err: err, SessionID: session, QuestionID: questionID, Generation: generation}
 		}
-		return ChatSideQuestionOpenMsg{Session: created, SessionID: session, Generation: generation}
+		return ChatSideQuestionOpenMsg{Session: opened, SessionID: session, Generation: generation}
 	}
 }
 
@@ -290,7 +285,6 @@ func (m *ChatModel) handleBtwResult(msg tea.Msg) (tea.Cmd, bool) {
 		var apiErr *daemon.APIError
 		if errors.As(msg.Err, &apiErr) && apiErr.Code == "side_question_continued" && m.btw.exchange != nil && string(m.btw.exchange.ID) == msg.QuestionID && m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
 			// The stream named the session the other Continue created.
-			m.btw.continuing = false
 			return m.btwContinueCmd(), true
 		}
 		m.btw.continueErr = msg.Err.Error()

@@ -2,14 +2,10 @@
   import type { SideQuestions } from '../side-questions.svelte';
   import Markdown from './Markdown.svelte';
 
-  // A side question's card, docked above the composer inside its chat. It
-  // holds one exchange; the transcript never carries it.
   let { questions, onopen }: { questions: SideQuestions; onopen: (sessionId: string) => void } = $props();
 
   const exchange = $derived(questions.exchange);
-  const statusText = $derived(
-    exchange?.status === 'running' ? 'asking' : exchange?.status === 'answered' ? 'answered' : exchange?.status === 'failed' ? 'failed' : 'cancelled',
-  );
+  const statusText = $derived(exchange?.status === 'running' ? 'asking' : exchange?.status);
 
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
@@ -133,9 +129,6 @@
     cursor: default;
   }
   @media (max-width: 760px) {
-    .side-question {
-      width: 100%;
-    }
     .answer {
       max-height: 36vh;
     }

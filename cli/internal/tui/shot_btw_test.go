@@ -1,16 +1,12 @@
-// The /btw side question panel in every state a person sees, for the shot
-// gallery, plus the key routing an E2E run cannot force deterministically.
+// Panel gallery and admission races that the real-daemon TUI test cannot time.
 package tui
 
 import (
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 func init() {
@@ -105,24 +101,6 @@ func TestBtwUnsupportedDaemonNeverBecomesPrompt(t *testing.T) {
 	}
 }
 
-func TestBtwReopenAndResetClearExchange(t *testing.T) {
-	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
-	var cmds []tea.Cmd
-	m.submitInput("/btw", &cmds)
-	if !m.btw.open || m.btw.exchange != nil {
-		t.Fatalf("/btw with no exchange: open=%v exchange=%v", m.btw.open, m.btw.exchange)
-	}
-	answer := "retry.go"
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventSideQuestion, SideQuestion: &daemon.SideQuestion{ID: "q1", Question: "which file?", Status: "answered", Answer: &answer, AskedAt: 1}})
-	if m.btw.exchange == nil || m.btw.exchange.Status != "answered" {
-		t.Fatalf("stream event did not set the exchange: %#v", m.btw.exchange)
-	}
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reason: "recovery"})
-	if m.btw.exchange != nil {
-		t.Fatalf("reset to null kept the exchange: %#v", m.btw.exchange)
-	}
-}
-
 func TestBtwContinueHandleIsStablePerExchange(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
 	answer := "retry.go"
@@ -144,53 +122,6 @@ func TestBtwContinueHandleIsStablePerExchange(t *testing.T) {
 	}
 	if m.btw.continueHandle != first {
 		t.Fatal("retry changed the continuation session ID")
-	}
-}
-
-func TestBtwAskShowsAnswerAndEscDoesNotInterrupt(t *testing.T) {
-	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/side-questions/") {
-			body, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(body), "which file") {
-				t.Errorf("ask body = %s", body)
-			}
-			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-			_, _ = io.WriteString(w, `{"side_question":{"id":"`+id+`","question":"which file owns retries?","status":"running","answer":null,"error":null,"asked_at":1,"continuation_session_id":null}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	session := &daemon.Session{ID: "session", Workspace: "/work"}
-	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
-	t.Cleanup(m.Close)
-	m.Status.Running = true
-	var cmds []tea.Cmd
-	m.TextArea.SetValue("/btw which file owns retries?")
-	m.submitInput("/btw which file owns retries?", &cmds)
-	if len(m.pendingUsers) != 0 || len(cmds) != 1 {
-		t.Fatalf("ask state pending=%d cmds=%d", len(m.pendingUsers), len(cmds))
-	}
-	asked, ok := cmds[0]().(ChatSideQuestionAskedMsg)
-	if !ok || asked.Err != nil {
-		t.Fatalf("ask result = %#v", asked)
-	}
-	m, _ = m.Update(asked)
-	if m.btw.exchange == nil || m.btw.exchange.Status != "running" || !m.btw.open {
-		t.Fatalf("panel after ask: %#v open=%v", m.btw.exchange, m.btw.open)
-	}
-	answer := "retry.go"
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventSideQuestion, SideQuestion: &daemon.SideQuestion{ID: asked.QuestionID, Question: "which file owns retries?", Status: "answered", Answer: &answer, AskedAt: 1}})
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "retry.go") {
-		t.Fatalf("answer not in panel:\n%s", view)
-	}
-	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	if m.btw.open || m.Stopping || !m.Status.Running {
-		t.Fatalf("esc state open=%v stopping=%v running=%v", m.btw.open, m.Stopping, m.Status.Running)
-	}
-	// /btw alone reopens the same exchange.
-	m.submitInput("/btw", &cmds)
-	if !m.btw.open || m.btw.exchange == nil || m.btw.exchange.Status != "answered" {
-		t.Fatalf("reopen state open=%v exchange=%#v", m.btw.open, m.btw.exchange)
 	}
 }
 
