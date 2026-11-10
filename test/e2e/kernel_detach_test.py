@@ -171,7 +171,10 @@ class KernelDetachTests(unittest.TestCase):
         drains = [line for line in tail.splitlines() if line.startswith("shutdown: ")]
         self.assertEqual(len(drains), 1, tail)
         self.assertNotIn("SIGTERM received - shutting down", tail)
-        self.assertFalse(alive(shell_pid), "the session shell outlived the drain")
+        # The shell helper finishes group cleanup after its daemon port closes.
+        harness.wait_until(
+            lambda: not alive(shell_pid), 10, "the session shell outlived the drain"
+        )
         # The daemon is gone already, so restarting only boots the next one.
         self.app.restart()
         after = self.cell("survivor += 1\n(survivor, os.getpid())")
