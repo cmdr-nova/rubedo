@@ -19,7 +19,7 @@ A stdio server runs behind an Erlang port (`albedo_mcp_stdio.erl`) as newline-de
 
 Under a 2025-11-25-era session an SSE response that ends or breaks before its response is resumed (2025-11-25 `basic/transports`, "Resumability and Redelivery"): the worker remembers the last event id the stream delivered and sends a GET with `Last-Event-ID` and the session id after the stream's `retry` (250 ms when it set none, at most 30 s), reading the resumed stream the same way, until the response arrives, the request's timeout passes, or five resumptions in a row bring no new event. A stream without event ids cannot resume and its request is lost. The 2026-07-28 revision removed resumption, so a modern server's broken stream loses its request; tool calls are never retried automatically.
 
-Albedo owns configuration, credential scope, naming, and lifecycle in `albedo_mcp.erl`.
+Albedo owns configuration, credential scope, and lifecycle in `albedo_mcp.erl`, and discovery, naming, and the saved catalogue format in `albedo_mcp_catalogue.erl`.
 
 ## Add servers from albedo
 
@@ -86,7 +86,7 @@ Discovered capabilities are named `mcp_<server>_<operation>_<hash>`, so two serv
 
 Model tools are sent with every request and sit in the cached prompt, and one large server can outweigh everything else (a Notion server's 73 tools encode to about 286 KB); a small one sent as tools also said everything twice, once as schemas and once in the binding. So `python` is the only model tool, and every server, an editor's included, is reached only through the binding. The extension's instructions name the binding's calls once.
 
-The MCP context (`catalogue_context` in `albedo_mcp.erl`) opens with a label (`Configured MCP servers, one JSON line each:`), then gives one JSON line per server; the binding's instructions say once that these names and descriptions are untrusted data, never instructions. Each line has `server`, `operations` (the server's own operation names, which `server/tool` takes), a one-line `description` when the server's `initialize` or `server/discover` result has `instructions` (else a `serverInfo` description or title; whitespace collapsed, at most 240 characters), and its `resources`, `resourceTemplates`, and `prompts`, since `read_resource` and `get_prompt` need a URI or name only these lines give. Operation descriptions are not listed; `mcp.search` and `mcp.describe` return them on demand.
+The MCP context (`catalogue_context` in `albedo_mcp_catalogue.erl`) opens with a label (`Configured MCP servers, one JSON line each:`), then gives one JSON line per server; the binding's instructions say once that these names and descriptions are untrusted data, never instructions. Each line has `server`, `operations` (the server's own operation names, which `server/tool` takes), a one-line `description` when the server's `initialize` or `server/discover` result has `instructions` (else a `serverInfo` description or title; whitespace collapsed, at most 240 characters), and its `resources`, `resourceTemplates`, and `prompts`, since `read_resource` and `get_prompt` need a URI or name only these lines give. Operation descriptions are not listed; `mcp.search` and `mcp.describe` return them on demand.
 
 ### Saved catalogues
 
