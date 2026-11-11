@@ -18,6 +18,7 @@ import albedo/daemon/store
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
 import albedo/harness/extension
+import albedo/harness/extension/worker
 import albedo/harness/settings
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -72,21 +73,21 @@ fn prepare(
   _session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  let ready = process.new_subject()
-  let pid =
-    process.spawn_unlinked(fn() {
-      let inbox = process.new_subject()
-      process.send(ready, inbox)
-      serve(inbox, Warmer(None, 0, 0))
-    })
-  use inbox <- result.map(
-    process.receive(ready, 5000)
+  use #(inbox, close) <- result.map(
+    worker.start(
+      fn(ready) {
+        let inbox = process.new_subject()
+        process.send(ready, inbox)
+        serve(inbox, Warmer(None, 0, 0))
+      },
+      5000,
+    )
     |> result.replace_error("the warmer did not start"),
   )
   extension.Managed(
     ..extension.empty(),
     observe: fn(handle, event) { process.send(inbox, Observed(handle, event)) },
-    close: fn() { process.kill(pid) },
+    close: close,
   )
 }
 

@@ -19,6 +19,7 @@ import albedo/daemon/transcript
 import albedo/harness/compaction
 import albedo/harness/concurrent
 import albedo/harness/extension
+import albedo/harness/extension/worker
 import albedo/harness/extensions/lcm/extension as lcm
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/settings
@@ -823,21 +824,21 @@ fn prepare_former(
   session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  let ready = process.new_subject()
-  let pid =
-    process.spawn_unlinked(fn() {
-      let inbox = process.new_subject()
-      process.send(ready, inbox)
-      listen(inbox, Former(ledger, session, None))
-    })
-  use inbox <- result.map(
-    process.receive(ready, 5000)
+  use #(inbox, close) <- result.map(
+    worker.start(
+      fn(ready) {
+        let inbox = process.new_subject()
+        process.send(ready, inbox)
+        listen(inbox, Former(ledger, session, None))
+      },
+      5000,
+    )
     |> result.replace_error("the memory former did not start"),
   )
   extension.Managed(
     ..extension.empty(),
     observe: fn(handle, event) { process.send(inbox, Heard(handle, event)) },
-    close: fn() { process.kill(pid) },
+    close: close,
   )
 }
 
