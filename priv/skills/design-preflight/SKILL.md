@@ -1,45 +1,40 @@
 ---
 name: design-preflight
-description: Decide where a change belongs and what it must not break before writing it. Use before adding a feature or changing behavior in a subsystem you have not worked in, before choosing where new code lives, or when a change touches shared state, a hot path, stored data, or an interface other code relies on.
+description: Decide where a change belongs and what it must not break before writing it. Use before adding a feature or changing behavior in an unfamiliar subsystem, or when a change touches shared state, a hot path, stored data, or an interface other code relies on.
 ---
 
 # Design preflight
 
-Passing tests do not show that a design fits. The costly mistakes are placement and side effects that the tests never look at, and they are expensive because they surface after the change is merged. Spend a few minutes before the first edit.
+Before a substantial edit, identify the owner, affected contracts, and validation.
+Keep small changes brief.
 
-## 1. Read what the project says about this area
+## Choose the owner
 
-Read the project's instructions (`AGENTS.md`, a contributing guide) and the doc or README for the subsystem you are about to change, then the neighbouring code. Find the rule that applies and keep it in view. If a doc exists for the area, skipping it is the commonest cause of a rework.
+Read project instructions, subsystem docs, and nearby code. Name the owning
+module and dependency direction. Reuse its patterns instead of adding a parallel
+implementation. Resolve routine placement choices yourself. Ask only when an
+unresolved choice changes scope, compatibility, data treatment, cost, or visible
+behavior. Respect existing authorization and continue independent work.
 
-## 2. Name the owner
+For example, if a CLI and web form change one account setting, its shared service
+owns validation. Client feedback does not replace that check. Verify that invalid
+input leaves saved state intact. Preserve intentional differences between callers.
 
-Say which module, package, or layer owns this behavior, and which way dependencies are allowed to point. Put the code where its owner lives, not where it is convenient. Look for something that already does a similar job and reuse it. If two places could own it, that is a decision for the user, not a coin flip.
+## Check consequences
 
-For example, a web form and a CLI both change a saved account setting. Validating only in the form is convenient, but lets the CLI save invalid state. The shared settings service owns the validity rule; both clients can offer early feedback, but neither replaces that check. Test that an invalid CLI update leaves the old setting intact. If the clients intentionally allow different values, ask which contract is intended before moving the rule.
+Identify the trigger, frequency, and growing inputs. Put change-specific work
+where the change happens. Assess repeated scans at realistic sizes.
 
-## 3. Place the work on the right path
+Check affected interfaces, saved formats and migrations, cache prefixes,
+concurrency, resource lifetime, secrets, latency, and memory. Explain partial
+failure, cleanup ownership, and what survives.
 
-State how often it runs and what triggers it. Work that only matters when something changes belongs where the change happens, not in a loop that runs every turn, request, or render. Check that nothing it needs to scan grows with history or file size.
+For caches and buffers, assess limits and eviction. For durable records, establish
+growth and preservation requirements. Do not expire history just to impose a cap.
 
-## 4. List what it must not disturb
+## State the design and validation
 
-Go through the ones that apply and write the answer down:
-
-- caches and prompt or request prefixes that must stay stable
-- stored data and its format: old data, migrations, rollbacks
-- public interfaces, commands, and settings others rely on
-- concurrency, locks, and ordering
-- trust boundaries and secrets
-- startup time and memory
-
-## 5. Decide growth and failure
-
-For anything stored or retained: its cap, what removes it, and what happens at the cap. For anything that can fail: what the user or caller sees, and whether the failure can lose or delete data. A cleanup that deletes data deserves a test that shows it keeps what it should keep.
-
-## 6. Plan the test that would catch a wrong design
-
-Name the scenario, through the real program, that would fail if the design were wrong, including one unhappy path. A test that only exercises the code you just wrote does not.
-
-## Then say it
-
-Before coding, write the design in a few lines: the owner, where it runs, what it must not disturb, the test. If any of it is a choice the user might want a say in (ownership, interface shape, a data migration, behavior change), put that to them before the work, not after the push. There is time to do this properly; finishing fast is not the goal.
+Briefly state the owner, trigger, preserved contracts, and observable check.
+Reuse adequate existing coverage. Add a test when consequential behavior lacks
+coverage, following project policy. Include relevant failure cases, especially
+data preservation during cleanup. Do not test documentation wording.
