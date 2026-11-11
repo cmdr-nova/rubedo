@@ -170,17 +170,19 @@ await asyncio.to_thread(fan_out)
 # A worker blocked in a C call (a lock nobody releases) holds memory past the
 # cap: the stop raised into it never lands, so the kernel must restart rather
 # than stay past its cap. It blocks before the memory is touched, so no
-# interrupt can reach it first; the namespace holds none of it. Allocate only
-# the cap itself: the existing kernel footprint takes RSS over the cap, while
-# leaving room below the allocation limit for imports and the worker stack.
+# interrupt can reach it first; the namespace holds none of it. The memory is
+# an anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the cap
+# could interrupt the cell before any thread held it. Allocate only the cap
+# itself: the existing kernel footprint takes RSS over the cap, while leaving
+# room below the allocation limit for imports and the worker stack.
 STUCK_THREAD = f"""
-import asyncio, os, threading, time
+import asyncio, mmap, os, threading, time
 print("pid", os.getpid())
 gate = threading.Lock()
 gate.acquire()
 def hold(chunk):
     gate.acquire()
-chunk = bytearray({CAP})  # zero pages count once touched
+chunk = mmap.mmap(-1, {CAP})  # its pages count once touched, below
 threading.Thread(target=hold, args=(chunk,), daemon=True).start()
 time.sleep(0.2)
 chunk[::4096] = b"\\1" * len(chunk[::4096])
@@ -350,8 +352,8 @@ class CellLimitsTests(unittest.TestCase):
         hog = self.cell("fanout")
         self.assertEqual(hog["status"], "interrupted", hog)
         self.assertIn("kernel memory passed its cap", hog["output"])
-        after, out = self.pid("recall")
-        self.assertIn("still here stopped", out)
+        after, out = self.pid("recall", hog["output"])
+        self.assertIn("still here stopped", out, hog["output"])
         # Darwin's allocator may keep the freed pages: the kernel is then
         # recycled when its session rests, and the namespace comes back.
         if "stays above the cap" not in hog["output"]:
@@ -446,8 +448,11 @@ class CellLimitsTests(unittest.TestCase):
         self.assertIn("head 'row 0\\nrow 1\\n'", paged["output"])
         self.assertIn("iter row 0 5", paged["output"])
 
-    def pid(self, prompt):
+    def pid(self, prompt, before=""):
+        """The pid a cell printed, and its output; `before` is what an earlier
+        cell said, shown when this one printed none."""
         out = self.cell(prompt)["output"]
+        self.assertIn("pid ", out, f"{prompt}: {out}\nbefore it: {before}")
         return int(out.split("pid ", 1)[1].split()[0]), out
 
     def test_a_kernel_still_over_the_cap_is_recycled_when_its_session_rests(self):
