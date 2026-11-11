@@ -21,6 +21,44 @@ kernel was unreachable. The cell continues there and its result is journaled
 when the kernel returns. A caller must not assume that retrying a detached cell
 has no side effects.
 
+## Memory cap
+
+[`albedo_memory`](../priv/python/albedo_memory.py) reads
+`ALBEDO_KERNEL_MEMORY_BYTES`, which defaults to 256 MiB. On Linux, its preferred
+measurement sums `RssAnon`, `RssShmem`, and `VmSwap` from `/proc/self/status`.
+This counts resident anonymous and shared memory plus private anonymous swap. It
+excludes swapped shared memory and resident regular-file mappings. When the
+split counters are missing or unreadable, it falls back to the resident set in
+`/proc/self/statm`. Darwin uses `ri_phys_footprint` through libproc. The
+[Linux status-field definitions](https://docs.kernel.org/filesystems/proc.html)
+describe which mappings each counter includes.
+
+[`guard_memory`](../priv/python/albedo_cells.py) samples while cells run, at 100
+ms intervals. It interrupts cells that pass their threshold and tries to stop
+their worker threads. Sampling can overshoot the cap. A cell that starts above
+it gets 8 MiB of cleanup slack so it can release retained objects.
+[`albedo_spill.relieve`](../priv/python/albedo_spill.py) can move large
+namespace values to disk and replace them with `Paged` handles when memory
+remains high.
+
+`albedo_memory.enforce` also sets a soft allocation limit above the starting
+allocation size plus the cap and a platform margin, when supported. It uses
+`RLIMIT_DATA` on Linux and `RLIMIT_AS` on Darwin. This backstop and the sampled
+measurement cover different memory; neither is a sandbox.
+
+Thread interruption is best-effort. A thread blocked in a C call receives the
+exception only when that call returns, and a thread can catch `BaseException`.
+Under allocation pressure, thread startup can fail before reporting that it
+started, leaving `Thread.start()` waiting. Start workers before beginning a
+deliberately allocation-heavy workload.
+
+[`stop_threads`](../priv/python/albedo_cells.py) can leave a worker to the guard
+after one second if the process is back under its cap. If workers remain after
+five seconds and keep the process over its cap, the foreground cell requests a
+kernel restart. Replacement restores the last saved variables, subject to the
+[saved-state limits](kernel-state.md). Check side effects before rerunning a
+cell; current objects and background jobs need not survive replacement.
+
 ## Process jobs
 
 Use
