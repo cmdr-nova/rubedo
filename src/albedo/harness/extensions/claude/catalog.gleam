@@ -2,6 +2,7 @@
 //// account, newest first, with their limits, image input, and efforts.
 //// Nothing here names a model, so a new one appears once Anthropic lists it.
 
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -33,7 +34,7 @@ pub fn reload(home: String) -> Result(Nil, String) {
       |> result.map(fn(key) { #("x-api-key", key) })
       |> result.replace_error(error)
   })
-  use rows <- result.try(native_fetch(header))
+  use rows <- result.try(fetch(header))
   save(home, normalize(rows))
 }
 
@@ -162,8 +163,88 @@ fn model_decoder() -> decode.Decoder(Model) {
 @external(erlang, "albedo_claude_models", "read")
 fn native_read(home: String) -> Result(BitArray, Nil)
 
-@external(erlang, "albedo_claude_models", "fetch")
-fn native_fetch(header: #(String, String)) -> Result(List(Dynamic), String)
+/// A thousand models a page; more pages than this is a runaway cursor, and
+/// the rows gathered so far are kept.
+const max_pages = 10
+
+/// Every page of the list, asked with one credential header. A bearer token
+/// is a Claude Code subscription, which the API accepts only with the OAuth
+/// beta.
+fn fetch(header: #(String, String)) -> Result(List(Dynamic), String) {
+  let headers = [
+    header,
+    #("anthropic-version", "2023-06-01"),
+    #("accept", "application/json"),
+    #("user-agent", "albedo"),
+  ]
+  let headers = case header.0 {
+    "authorization" ->
+      list.append(headers, [#("anthropic-beta", "oauth-2025-04-20")])
+    _ -> headers
+  }
+  pages(headers, "", max_pages, [])
+}
+
+fn pages(
+  headers: List(#(String, String)),
+  after: String,
+  left: Int,
+  rows: List(Dynamic),
+) -> Result(List(Dynamic), String) {
+  use <- bool.guard(left == 0, Ok(rows))
+  let url =
+    "https://api.anthropic.com/v1/models?limit=1000"
+    <> case after {
+      "" -> ""
+      _ -> "&after_id=" <> after
+    }
+  case http_get(url, headers, 20_000, 10_000) {
+    Ok(#(200, _, body)) ->
+      case json.parse_bits(body, page_decoder()) {
+        Error(_) -> Error("Anthropic model list is not valid")
+        Ok(Page(data:, next: "")) -> Ok(list.append(rows, data))
+        Ok(Page(data:, next:)) ->
+          pages(headers, next, left - 1, list.append(rows, data))
+      }
+    Ok(#(status, _, _)) ->
+      Error("Anthropic model list returned HTTP " <> int.to_string(status))
+    Error(_) -> Error("Anthropic model list request failed")
+  }
+}
+
+/// One page of the list. `next` is the cursor to continue from: `last_id`
+/// when `has_more` is exactly true and `last_id` is non-empty text, else "".
+type Page {
+  Page(data: List(Dynamic), next: String)
+}
+
+fn page_decoder() -> decode.Decoder(Page) {
+  use data <- decode.field("data", decode.list(decode.dynamic))
+  use more <- decode.optional_field(
+    "has_more",
+    False,
+    decode.one_of(decode.bool, [decode.success(False)]),
+  )
+  use last <- decode.optional_field(
+    "last_id",
+    "",
+    decode.one_of(decode.string, [decode.success("")]),
+  )
+  decode.success(
+    Page(data:, next: case more {
+      True -> last
+      False -> ""
+    }),
+  )
+}
+
+@external(erlang, "albedo_http", "get")
+fn http_get(
+  url: String,
+  headers: List(#(String, String)),
+  timeout: Int,
+  connect: Int,
+) -> Result(#(Int, Dynamic, BitArray), Dynamic)
 
 @external(erlang, "albedo_claude_models", "write")
 fn native_write(home: String, encoded: String) -> Result(Nil, String)

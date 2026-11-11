@@ -3,30 +3,15 @@
 %% effort levels. A model Anthropic releases reaches the picker without an
 %% albedo update.
 -module(albedo_claude_models).
--export([read/1, fetch/1, write/2, api_key/1]).
+-export([read/1, write/2, api_key/1]).
 
 -define(CATALOG, "claude-models.json").
--define(URL, "https://api.anthropic.com/v1/models?limit=1000").
--define(TIMEOUT_MS, 20000).
-%% A thousand models a page; more pages than this is a runaway cursor.
--define(MAX_PAGES, 10).
-
 %% The cache as JSON text for the Gleam decoder.
 read(Home) ->
     case file:read_file(path(Home)) of
         {ok, Bytes} -> {ok, Bytes};
         _ -> {error, nil}
     end.
-
-%% Refetches the list with one credential header. A bearer token is a Claude
-%% Code subscription, which the API accepts only with the OAuth beta.
-fetch({Name, Value}) ->
-    Headers = [{text(Name), text(Value)},
-               {"anthropic-version", "2023-06-01"},
-               {"accept", "application/json"},
-               {"user-agent", "albedo"}]
-        ++ [{"anthropic-beta", "oauth-2025-04-20"} || Name =:= <<"authorization">>],
-    pages(Headers, "", ?MAX_PAGES, []).
 
 write(Home, Encoded) ->
     case albedo_credentials:write(path(Home), Encoded) of
@@ -44,27 +29,6 @@ api_key(Home) ->
                 [] -> {error, nil}
             end;
         _ -> {error, nil}
-    end.
-
-pages(_, _, 0, Models) -> {ok, Models};
-pages(Headers, After, Left, Models) ->
-    Url = ?URL ++ [["&after_id=", After] || After =/= ""],
-    case albedo_http:get(lists:flatten(Url), Headers, ?TIMEOUT_MS, 10000) of
-        {ok, {200, _, Body}} ->
-            try json:decode(Body) of
-                #{<<"data">> := Data} = Page when is_list(Data) ->
-                    Listed = Models ++ Data,
-                    case Page of
-                        #{<<"has_more">> := true, <<"last_id">> := <<_, _/binary>> = Last} ->
-                            pages(Headers, binary_to_list(Last), Left - 1, Listed);
-                        _ -> {ok, Listed}
-                    end;
-                _ -> {error, <<"Anthropic model list is not valid">>}
-            catch _:_ -> {error, <<"Anthropic model list is not valid">>}
-            end;
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("Anthropic model list returned HTTP ~B", [Status]))};
-        _ -> {error, <<"Anthropic model list request failed">>}
     end.
 
 path(Home) -> filename:join(text(Home), ?CATALOG).
