@@ -588,6 +588,31 @@ pub fn observation(
   )
 }
 
+/// Use the previous request's provider count when this run has one. The count
+/// includes its input and output, not material added since that response. Keep
+/// the local estimate only as the fallback, never as a floor for opaque replay
+/// bytes. The loop clears reported usage on selection changes and missing usage;
+/// preparation clears it when projecting a newly compacted request.
+///
+/// `estimated_input_tokens` is the inspector's existing measurement field;
+/// `estimate_method` distinguishes this provider count from a local estimate.
+pub fn reported_observation(
+  observation: Observation,
+  reported: Option(Int),
+) -> Observation {
+  case reported {
+    Some(tokens) ->
+      Observation(
+        ..observation,
+        estimated_input_tokens: Some(tokens),
+        estimate_method: Some(
+          "provider-reported input plus output tokens of the previous request",
+        ),
+      )
+    None -> observation
+  }
+}
+
 /// Whether this request reached the configured share of the window. Integer
 /// arithmetic keeps the threshold stable without floats.
 pub fn triggered(

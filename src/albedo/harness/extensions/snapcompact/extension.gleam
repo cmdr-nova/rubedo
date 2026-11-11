@@ -421,6 +421,7 @@ type Survey {
     shape: Shape,
     limit: Int,
     capacity: Option(Int),
+    estimated: Int,
     triggered: Bool,
     tail_budget: Int,
   )
@@ -484,9 +485,10 @@ fn survey(
     shape:,
     limit:,
     capacity:,
+    estimated:,
     triggered: compaction.triggered(
       context.force,
-      estimated,
+      option.unwrap(context.reported, estimated),
       capacity,
       config.trigger_percent,
     ),
@@ -513,6 +515,8 @@ fn visual_project(
       survey.folds,
       survey.folded,
       survey.current,
+      survey.estimated,
+      context.reported,
     ),
     survey.triggered && newly_evicted != [],
     0,
@@ -657,6 +661,8 @@ fn observation(
   folds: List(types.Input),
   before: List(types.Input),
   after: List(types.Input),
+  estimated: Int,
+  reported: Option(Int),
 ) -> Option(compaction.Observation) {
   let source = case status, folds {
     "not_needed", [] -> "durable transcript"
@@ -666,17 +672,20 @@ fn observation(
     _, _ ->
       "durable transcript through stored folds, rendered bitmap frames, and a verbatim tail"
   }
-  Some(compaction.observation(
-    "snapcompact",
-    status,
-    source,
-    source,
-    config.trigger_percent,
-    capacity,
-    compaction.estimate_inputs(folds) + compaction.estimate_inputs(after),
-    list.length(before),
-    list.length(after),
-  ))
+  Some(
+    compaction.observation(
+      "snapcompact",
+      status,
+      source,
+      source,
+      config.trigger_percent,
+      capacity,
+      estimated,
+      list.length(before),
+      list.length(after),
+    )
+    |> compaction.reported_observation(reported),
+  )
 }
 
 /// `shape` held inside the provider's edge: a narrower frame, or fewer rows,

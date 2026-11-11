@@ -10,6 +10,25 @@ A strategy has two halves. `project` returns the request its saved state makes o
 
 `harness/compaction` owns shared window validation, window selection, and unit chunking. Rolling, LCM, and notes use these helpers without importing another strategy. Chunking preserves input order and keeps an oversized unit whole. Snapcompact still delegates to rolling for models without image input.
 
+## automatic trigger measurements
+
+Rolling, visual snapcompact, and coding-lcm use the input plus output tokens the
+provider reported for the previous successful request in the same run. That
+count takes precedence over the local byte-based estimate: encrypted reasoning
+replay bytes are transport data, not text to tokenize at four bytes per token.
+`/context` labels the trigger count as provider-reported when it uses that count.
+Replay payloads themselves are unchanged and still go to the provider.
+
+This is a previous-request measurement, not an exact count for the request about
+to be sent: newly added tool results and steering are not in it. The trigger's
+free share leaves room for ordinary additions, but is not a guarantee that a
+large new result will fit. Local estimates still determine chunk and tail
+budgets. The first request of a run, a response without usage, and a changed
+model/profile selection have no reusable run-local measurement and fall back to
+the estimate. Reprojecting after compaction also drops the old measurement;
+`/compact` remains forced regardless of either count. Saved session usage is not
+reused across runs, because compaction may already have replaced its projection.
+
 ## live progress
 
 Compaction is a live run phase, including the first compaction after a strategy

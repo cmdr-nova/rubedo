@@ -182,6 +182,11 @@ fn project(
   let current = projection(resumed, history)
   let estimated =
     context.pinned_tokens + compaction.estimate_inputs(current.inputs)
+  let measured = option.unwrap(context.reported, estimated)
+  let measure = case context.reported {
+    Some(_) -> "reported by the provider for the previous request"
+    None -> "estimated from current request projection"
+  }
   // A saved projection this history still matches is already a compaction.
   let status_of = fn(when_absent) {
     case resumed {
@@ -201,17 +206,20 @@ fn project(
     }
     compaction.View(
       current.inputs,
-      Some(compaction.observation(
-        "rolling",
-        status,
-        source,
-        history_source,
-        config.trigger_percent,
-        capacity,
-        estimated,
-        list.length(history),
-        list.length(current.inputs),
-      )),
+      Some(
+        compaction.observation(
+          "rolling",
+          status,
+          source,
+          history_source,
+          config.trigger_percent,
+          capacity,
+          estimated,
+          list.length(history),
+          list.length(current.inputs),
+        )
+        |> compaction.reported_observation(context.reported),
+      ),
       due,
       // Its summary is rewritten at every compaction, so notes stay first.
       0,
@@ -225,7 +233,7 @@ fn project(
       // projection is still the user's standing instruction: honor it.
       Ok(view(
         status_of("unknown"),
-        "estimated; no configured or catalogued context window",
+        measure <> "; no configured or catalogued context window",
         None,
         False,
       ))
@@ -233,8 +241,9 @@ fn project(
       use _ <- result.try(compaction.fits_pinned(context, capacity))
       let source = case invalidated {
         True ->
-          "estimated after the transcript changed under the saved cut; saved projection ignored"
-        False -> "estimated from current request projection"
+          measure
+          <> "; transcript changed under the saved cut; saved projection ignored"
+        False -> measure
       }
       Ok(view(
         status_of("not_needed"),
@@ -242,7 +251,7 @@ fn project(
         Some(capacity),
         compaction.triggered(
           False,
-          estimated,
+          measured,
           Some(capacity),
           config.trigger_percent,
         ),
