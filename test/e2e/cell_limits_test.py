@@ -147,11 +147,15 @@ PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 # they sit at the allocation limit. Cancelling the cell's await does not stop
 # them; they must be stopped too or the kernel starves and is lost. Small
 # stacks leave allocation headroom for the heap to cross the sampled RSS cap.
+# They grow only once the pool has started all eight: a thread started at the
+# allocation limit can die before it reports that it started, and
+# Thread.start() then waits for it forever, past any stop.
 THREAD_HOG = """
 import asyncio, concurrent.futures, threading, time
 threading.stack_size(256 * 1024)
-held, grown = [], [0]
+held, grown, started = [], [0], threading.Event()
 def grow(_):
+    started.wait()
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
@@ -163,18 +167,12 @@ def grow(_):
         time.sleep(0.01)
 def fan_out():
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        list(pool.map(grow, range(8)))
+        results = pool.map(grow, range(8))  # submits all eight first
+        started.set()
+        list(results)
 await asyncio.to_thread(fan_out)
 """
 
-# A worker blocked in a C call (a lock nobody releases) holds memory past the
-# cap: the stop raised into it never lands, so the kernel must restart rather
-# than stay past its cap. It blocks before the memory is touched, so no
-# interrupt can reach it first; the namespace holds none of it. The memory is
-# an anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the cap
-# could interrupt the cell before any thread held it. Allocate only the cap
-# itself: the existing kernel footprint takes RSS over the cap, while leaving
-# room below the allocation limit for imports and the worker stack.
 # Grows past the cap a MiB at a time while most of its time goes to a slice
 # copy, which checks for no signal, so the interrupt lands in the `del` right
 # after it. `del` runs the namespace's own __delitem__, and CPython reports
@@ -192,6 +190,15 @@ while True:
         x = 0
 """
 
+# A worker blocked in a C call (a lock nobody releases) holds memory past the
+# cap: the stop raised into it never lands, so the kernel must restart rather
+# than stay past its cap. It blocks before the memory is touched, so no
+# interrupt can reach it first; the namespace holds none of it. The memory is
+# a private anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the
+# cap could interrupt the cell before any thread held it, and a shared mapping
+# swapped out would no longer count. Allocate only the cap itself: the
+# existing kernel footprint takes it over the cap, while leaving room below
+# the allocation limit for imports and the worker stack.
 STUCK_THREAD = f"""
 import asyncio, mmap, os, threading, time
 print("pid", os.getpid())
@@ -199,7 +206,7 @@ gate = threading.Lock()
 gate.acquire()
 def hold(chunk):
     gate.acquire()
-chunk = mmap.mmap(-1, {CAP})  # its pages count once touched, below
+chunk = mmap.mmap(-1, {CAP}, flags=mmap.MAP_PRIVATE)  # counts once touched, below
 threading.Thread(target=hold, args=(chunk,), daemon=True).start()
 time.sleep(0.2)
 chunk[::4096] = b"\\1" * len(chunk[::4096])

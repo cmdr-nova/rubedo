@@ -47,14 +47,36 @@ READ_CHUNK = max(1024 * 1024, LIMIT // 8)
 
 
 def footprint() -> int | None:
-    """Bytes this process holds in physical memory: the resident set from
-    /proc, or Darwin's physical footprint (what vmmap and Activity Monitor
-    report). None where neither can tell."""
+    """Bytes this process holds: on Linux its anonymous and shared memory,
+    resident or swapped out (file pages, which Linux can drop and read back,
+    do not count); on Darwin its physical footprint, what vmmap and Activity
+    Monitor report. Where /proc lacks those counters, the resident set from
+    statm. None where nothing can tell."""
+    try:
+        with open("/proc/self/status", "rb") as status:
+            held = status_held(status.read())
+        if held is not None:
+            return held
+    except OSError:
+        pass
     try:
         with open("/proc/self/statm", "rb") as statm:
             return int(statm.read().split()[1]) * PAGE
     except (OSError, IndexError, ValueError):
         return darwin_footprint(os.getpid()) if sys.platform == "darwin" else None
+
+
+def status_held(status: bytes) -> int | None:
+    """RssAnon + RssShmem + VmSwap from /proc/<pid>/status text, in bytes;
+    None when any of them is missing or unreadable."""
+    fields = dict(line.split(b":", 1) for line in status.splitlines() if b":" in line)
+    try:
+        return sum(
+            int(fields[name].split()[0]) * 1024
+            for name in (b"RssAnon", b"RssShmem", b"VmSwap")
+        )
+    except (IndexError, KeyError, ValueError):
+        return None
 
 
 def darwin_footprint(pid: int) -> int | None:
