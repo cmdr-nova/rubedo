@@ -42,6 +42,18 @@ pub fn reducer(model: String, tools: List(types.Tool)) -> stream.Reducer {
   messages_stream.reducer_with_names(model, tools, cost.none, claude_name)
 }
 
+/// Send with Claude's identity encoder and matching tool-name reducer.
+pub fn stream_for_mode(
+  home: String,
+  auth: Auth,
+  request: types.Request,
+  fast: Bool,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  use exchange <- result.try(encode_for_mode(home, auth, request, [], fast))
+  openai_api.exchange(exchange, reducer(request.model, request.tools), on_event)
+}
+
 /// The Claude Code release requests claim to be. Anthropic refuses newer models
 /// to older clients (`claude_code_version_too_old`), so this tracks the newest
 /// published CLI.

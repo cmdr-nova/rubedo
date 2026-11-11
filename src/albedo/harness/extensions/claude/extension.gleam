@@ -12,7 +12,6 @@ import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/harness/web_search
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -122,17 +121,12 @@ fn resolve(
           endpoint,
           request,
         )
-        use exchange <- result.try(wire.encode_for_mode(
-          context.home,
-          auth,
-          request,
-          [],
-          context.fast,
-        ))
         let outcome =
-          openai_api.exchange(
-            exchange,
-            wire.reducer(request.model, request.tools),
+          wire.stream_for_mode(
+            context.home,
+            auth,
+            request,
+            context.fast,
             on_event,
           )
         case outcome {
