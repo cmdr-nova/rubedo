@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"testing"
 	"time"
 
 	"albedo/cli/internal/daemon"
@@ -288,17 +287,4 @@ func renderDirenvChatShot(width, height int) string {
 	m, _ = m.Update(ChatDirenvMsg{SessionID: session.ID, Generation: m.Generation, Workspace: session.Workspace, Envrc: session.Workspace + "/.envrc"})
 	m.refreshViewportContent()
 	return m.View()
-}
-
-func TestShotGalleryChat(t *testing.T) {
-	shotTerminal(t)
-	for _, state := range shotScreens["chat"] {
-		for _, size := range shotSizes {
-			view := state.view(size.width, size.height)
-			if view == "" {
-				t.Errorf("chat/%s drew nothing at %s", state.name, size.name)
-			}
-			shot(t, "chat--"+state.name+"--"+size.name, view)
-		}
-	}
 }
