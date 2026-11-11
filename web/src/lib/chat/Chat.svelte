@@ -410,14 +410,18 @@
     scrollTo(scroller.scrollTop + (rect.top + share * rect.height - scroller.getBoundingClientRect().top) / zoom());
   }
 
+  // The thread is watched as well as the view: maths, diagrams and images
+  // draw after their message is in, and a chat at its end must follow them
+  // rather than let scroll anchoring leave it short of the end.
   $effect(() => {
-    if (!scroller) return;
+    if (!scroller || !thread) return;
     const view = scroller;
     const observer = new ResizeObserver(() => {
       if (pinned) return scrollTo(view.scrollHeight);
       if (reading?.block.isConnected) holdAt(reading.block, reading.share);
     });
     observer.observe(view);
+    observer.observe(thread);
     return () => observer.disconnect();
   });
 
