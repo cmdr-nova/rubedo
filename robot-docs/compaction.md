@@ -29,6 +29,10 @@ the estimate. Reprojecting after compaction also drops the old measurement;
 `/compact` remains forced regardless of either count. Saved session usage is not
 reused across runs, because compaction may already have replaced its projection.
 
+Rolling skips automatic compaction when no whole history unit can leave the
+verbatim tail. It reports `window_too_small` and continues the turn instead of
+failing an unproductive compaction. Forced `/compact` keeps its existing behavior.
+
 ## live progress
 
 Compaction is a live run phase, including the first compaction after a strategy

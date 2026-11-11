@@ -239,22 +239,49 @@ fn project(
       ))
     Some(compaction.Capacity(capacity, capacity_source)) -> {
       use _ <- result.try(compaction.fits_pinned(context, capacity))
+      let over =
+        compaction.triggered(
+          False,
+          measured,
+          Some(capacity),
+          config.trigger_percent,
+        )
+      let due = case over {
+        False -> False
+        True -> {
+          let remaining = case resumed {
+            Some(Resumed(tail:, ..)) -> tail
+            None -> history
+          }
+          let budget =
+            compaction.tail_budget(
+              capacity,
+              estimated,
+              False,
+              config.tail_percent,
+            )
+          let #(evicted, _) = compaction.split_tail(remaining, budget)
+          evicted != []
+        }
+      }
       let source = case invalidated {
         True ->
           measure
           <> "; transcript changed under the saved cut; saved projection ignored"
         False -> measure
       }
+      let source = case over && !due {
+        True -> source <> "; no whole history unit can leave the verbatim tail"
+        False -> source
+      }
       Ok(view(
-        status_of("not_needed"),
+        case over && !due {
+          True -> "window_too_small"
+          False -> status_of("not_needed")
+        },
         source <> "; window from " <> capacity_source,
         Some(capacity),
-        compaction.triggered(
-          False,
-          measured,
-          Some(capacity),
-          config.trigger_percent,
-        ),
+        due,
       ))
     }
   }

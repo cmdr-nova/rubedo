@@ -7,6 +7,20 @@ from harness import Albedo, Provider, Reply, text
 
 
 class CompactionProviderUsageTest(unittest.TestCase):
+    def session_with_window(self, app, tokens=50000):
+        session = app.session()
+        route = f"/sessions/{session}?view=configuration"
+        with app.api(route) as response:
+            etag = response.headers["ETag"]
+        app.api(
+            route,
+            {"context_window": tokens},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ).close()
+        return session
+
+
     def exercise(self, usage, payload_size, expect_compaction, missing_after_low=False):
         opaque = "opaque:" + "x" * payload_size
         summaries = []
@@ -122,3 +136,25 @@ class CompactionProviderUsageTest(unittest.TestCase):
             True,
             missing_after_low=True,
         )
+
+    def test_high_usage_without_evictable_history_keeps_the_turn_running(self):
+        def reply(request):
+            if request["input"][-1].get("type") == "function_call_output":
+                return text("continued without dropping the newest unit")
+            return Reply(
+                "python",
+                "print(123)",
+                usage={"input_tokens": 40000, "output_tokens": 2},
+            )
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = self.session_with_window(app)
+            app.prompt(session, "run a tool").close()
+            app.idle(session)
+            self.assertIn(
+                "continued without dropping the newest unit",
+                json.dumps(app.history(session)),
+            )
+            self.assertEqual(len(provider.requests), 2)
