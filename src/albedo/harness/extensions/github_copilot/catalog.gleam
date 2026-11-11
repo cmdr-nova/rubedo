@@ -7,7 +7,14 @@ import albedo/harness/extension
 import albedo/harness/extensions/models/extension as models
 import albedo/harness/settings
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
 
 pub const provider_name = "github-copilot"
 
@@ -40,17 +47,74 @@ fn list_models(
   let url = option.unwrap(endpoint, "")
   let fallback = models.list(provider_name, None)
   case native_listing(home, url) {
-    Ok(key) ->
-      extension.Remote(key, fn() { native_models(home, url) }, fallback)
+    Ok(key) -> extension.Remote(key, fn() { models(home, url) }, fallback)
     Error(Nil) -> extension.Local(fallback)
   }
 }
 
 @external(erlang, "albedo_github_copilot", "models")
-fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+fn native_models(
+  home: String,
+  endpoint: String,
+) -> Result(#(Int, BitArray), String)
 
 @external(erlang, "albedo_github_copilot", "listing")
 fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
 
 @external(erlang, "albedo_github_copilot", "serves")
 fn native_serves(home: String, endpoint: String) -> Bool
+
+fn models(home: String, endpoint: String) -> Result(List(String), String) {
+  use #(status, body) <- result.try(native_models(home, endpoint))
+  case status {
+    200 -> chat_model_ids(body)
+    401 -> Error("GitHub Copilot refused the credential")
+    _ -> Error("endpoint returned HTTP " <> int.to_string(status))
+  }
+}
+
+/// The usable ids, sorted and deduplicated. Invalid JSON and a body without a
+/// `data` list are both refused as the wrong shape.
+fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
+  use rows <- result.try(
+    json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+    |> result.replace_error("unexpected /models response shape"),
+  )
+  case
+    list.filter_map(rows, model_id) |> list.sort(string.compare) |> list.unique
+  {
+    [] -> Error("endpoint listed no chat models")
+    ids -> Ok(ids)
+  }
+}
+
+fn model_id(row: Dynamic) -> Result(String, Nil) {
+  // A disabled model or one that cannot call tools cannot run a session.
+  use <- bool.guard(!usable_model(row), Error(Nil))
+  use id <- result.try(
+    decode.run(row, decode.at(["id"], decode.string))
+    |> result.replace_error(Nil),
+  )
+  case id {
+    "" -> Error(Nil)
+    _ -> Ok(id)
+  }
+}
+
+fn usable_model(row: Dynamic) -> Bool {
+  case decode.run(row, decode.at(["policy", "state"], decode.string)) {
+    Ok("disabled") -> False
+    _ ->
+      case
+        decode.run(
+          row,
+          decode.at(["capabilities", "supports", "tool_calls"], decode.bool),
+        )
+      {
+        Ok(False) -> False
+        _ ->
+          decode.run(row, decode.at(["model_picker_enabled"], decode.bool))
+          != Ok(False)
+      }
+  }
+}

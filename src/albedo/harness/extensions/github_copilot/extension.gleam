@@ -15,7 +15,9 @@ import albedo/harness/rotation
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -50,7 +52,7 @@ pub fn login() -> oauth.Login {
     oauth.Device(native_device_start),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("GitHub Copilot uses device authorization") },
-    native_account,
+    account,
   )
 }
 
@@ -171,8 +173,53 @@ fn native_device_start() -> Result(
   String,
 )
 
-@external(erlang, "albedo_github_copilot", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
+/// How /login names a stored account: a GitHub sign-in by its login, or a
+/// pasted token by its masked label.
+fn account(credential: Dynamic) -> oauth.Account {
+  case
+    credential_text(credential, "type"),
+    credential_text(credential, "apiKey")
+  {
+    "oauth", _ -> {
+      let id = credential_text(credential, "accountId")
+      let label =
+        [
+          credential_text(credential, "login"),
+          credential_text(credential, "label"),
+          id,
+        ]
+        |> list.find(fn(text) { text != "" })
+        |> result.unwrap("GitHub Copilot")
+      kind_account(id, label, "github copilot · oauth", credential)
+    }
+    _, "" -> oauth.Account("", "invalid GitHub Copilot account", "", False)
+    _, key -> {
+      let id = rotation.key_label(key)
+      let label = case credential_text(credential, "label") {
+        "" -> id
+        label -> label
+      }
+      kind_account(id, label, "github copilot · token", credential)
+    }
+  }
+}
+
+/// The detail names the kind of credential, and whether it is selected.
+fn kind_account(
+  id: String,
+  label: String,
+  kind: String,
+  credential: Dynamic,
+) -> oauth.Account {
+  case oauth.selected(credential) {
+    True -> oauth.Account(id, label, kind <> " · selected", True)
+    False -> oauth.Account(id, label, kind, False)
+  }
+}
+
+fn credential_text(credential: Dynamic, field: String) -> String {
+  decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
+}
 
 @external(erlang, "albedo_github_copilot", "access")
 fn native_access(

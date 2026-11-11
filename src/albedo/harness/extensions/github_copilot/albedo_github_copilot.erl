@@ -15,7 +15,7 @@
 %% and the account pool that exchange serves. The Copilot API is an
 %% undocumented surface GitHub may change or restrict; see robot-docs/auth.md.
 
--export([device_start/0, account/1, access/3, expire/2, label/3, limited/4,
+-export([device_start/0, access/3, expire/2, label/3, limited/4,
          models/2, listing/2, serves/2, default_base_url/0]).
 
 -define(STORE, <<"github-copilot">>).
@@ -149,28 +149,6 @@ api_endpoint(_) ->
     <<>>.
 
 %% ---- accounts -----------------------------------------------------------
-
-%% How /login names a stored account.
-account(#{<<"type">> := <<"oauth">>} = Credential) ->
-    Id = albedo_provider:optional_binary(maps:get(<<"accountId">>, Credential, <<>>)),
-    Label = albedo_provider:first_nonempty([maps:get(<<"login">>, Credential, <<>>),
-                                            maps:get(<<"label">>, Credential, <<>>),
-                                            Id,
-                                            <<"GitHub Copilot">>]),
-    detail(Id, Label, Credential, <<"github copilot \xc2\xb7 oauth">>);
-account(#{<<"apiKey">> := <<_, _/binary>> = Key} = Credential) ->
-    Label = albedo_provider:first_nonempty([maps:get(<<"label">>, Credential, <<>>),
-                                            albedo_key_accounts:label(Key)]),
-    detail(albedo_key_accounts:label(Key), Label, Credential,
-           <<"github copilot \xc2\xb7 token">>);
-account(_) ->
-    {account, <<>>, <<"invalid GitHub Copilot account">>, <<>>, false}.
-
-detail(Id, Label, Credential, Kind) ->
-    case maps:get(<<"selected">>, Credential, false) =:= true of
-        true -> {account, Id, Label, <<Kind/binary, " \xc2\xb7 selected">>, true};
-        false -> {account, Id, Label, Kind, false}
-    end.
 
 %% The session's endpoint and Copilot token. A profile with its own token, a
 %% pinned account or an explicit rotation uses exactly those; otherwise the
@@ -396,36 +374,10 @@ asked_account(Home, Endpoint0) ->
 fetch(Endpoint, Token) ->
     Url = <<Endpoint/binary, "/models">>,
     case albedo_http:get(Url, copilot_headers(Token), ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {200, _, Body}} ->
-            chat_models(Body);
-        {ok, {401, _, _}} ->
-            {error, <<"GitHub Copilot refused the credential">>};
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
-
-%% A disabled model or one that cannot call tools cannot run a session.
-chat_models(Body) ->
-    case albedo_provider:decode(Body) of
-        #{<<"data">> := List} when is_list(List) ->
-            Ids = lists:usort([model_id(Model) || Model <- List, usable_model(Model)]),
-            case [Id || Id <- Ids, Id =/= <<>>] of
-                [] -> {error, <<"endpoint listed no chat models">>};
-                Usable -> {ok, Usable}
-            end;
-        _ ->
-            {error, <<"unexpected /models response shape">>}
-    end.
-
-model_id(#{<<"id">> := <<_, _/binary>> = Id}) -> Id;
-model_id(_) -> <<>>.
-
-usable_model(#{<<"policy">> := #{<<"state">> := <<"disabled">>}}) -> false;
-usable_model(#{<<"capabilities">> := #{<<"supports">> := #{<<"tool_calls">> := false}}}) -> false;
-usable_model(#{<<"model_picker_enabled">> := false}) -> false;
-usable_model(_) -> true.
 
 %% Whether `Endpoint` is the Copilot API, or a base url a Copilot profile names
 %% (which is how a test points one at a fake).
