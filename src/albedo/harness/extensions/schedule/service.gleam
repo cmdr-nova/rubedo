@@ -14,9 +14,8 @@ import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import gleam/uri
 import mist
 
@@ -111,7 +110,10 @@ pub fn dispatch(
           },
         ),
       )
-      use _ <- result.try(valid(fields.1, fields.2, fields.3, fields.4))
+      use _ <- result.try(
+        ledger.validate(fields.1, fields.2, Some(fields.3), fields.4)
+        |> result.replace_error(api.invalid("invalid schedule candidate")),
+      )
       use _ <- result.try(
         conversation.get(daemon.ledger, fields.0)
         |> result.map_error(fn(error) {
@@ -172,15 +174,10 @@ pub fn dispatch(
           decode.success(#(kind, prompt, delay, every))
         }),
       )
-      use _ <- result.try(valid(
-        fields.0,
-        fields.1,
-        case fields.2 {
-          None -> 0
-          Some(delay) -> delay
-        },
-        fields.3,
-      ))
+      use _ <- result.try(
+        ledger.validate(fields.0, fields.1, fields.2, fields.3)
+        |> result.replace_error(api.invalid("invalid schedule candidate")),
+      )
       let next_at = case fields.2 {
         None -> current.next_at
         Some(delay) -> clock.system_seconds() + delay
@@ -230,30 +227,6 @@ pub fn dispatch(
         "unsupported schedule method",
       ))
     _, _ -> Error(api.Failure(404, "not_found", "schedule resource not found"))
-  }
-}
-
-fn valid(
-  kind: String,
-  prompt: String,
-  delay: Int,
-  every: Option(Int),
-) -> Result(Nil, api.Failure) {
-  let repetition = case kind, every {
-    "once", None -> True
-    "recurring", Some(seconds) | "heartbeat", Some(seconds) ->
-      seconds >= 60 && seconds <= 31_536_000
-    _, _ -> False
-  }
-  case
-    repetition
-    && string.trim(prompt) != ""
-    && string.byte_size(prompt) <= 4096
-    && delay >= 0
-    && delay <= 31_536_000
-  {
-    True -> Ok(Nil)
-    False -> Error(api.invalid("invalid schedule candidate"))
   }
 }
 

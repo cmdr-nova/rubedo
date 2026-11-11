@@ -1,5 +1,6 @@
 import albedo/clock
 import albedo/daemon/store
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -128,6 +129,31 @@ pub fn due(db: store.Store, time: Int) -> Result(List(Job), String) {
   )
 }
 
+/// Validate text and repetition, plus a relative delay when supplied.
+pub fn validate(
+  kind: String,
+  prompt: String,
+  delay: Option(Int),
+  every: Option(Int),
+) -> Result(Nil, String) {
+  let valid_delay = case delay {
+    None -> True
+    Some(seconds) -> seconds >= 0 && seconds <= 31_536_000
+  }
+  use <- bool.guard(
+    string.trim(prompt) == "" || string.byte_size(prompt) > 4096 || !valid_delay,
+    Error("prompt must be 1–4096 bytes and delay 0–31536000 seconds"),
+  )
+  case kind, every {
+    "once", None -> Ok(Nil)
+    "recurring", Some(seconds)
+    | "heartbeat", Some(seconds)
+      if seconds >= 60 && seconds <= 31_536_000
+    -> Ok(Nil)
+    _, _ -> Error("invalid schedule repetition")
+  }
+}
+
 pub fn save(
   db: store.Store,
   session: String,
@@ -137,36 +163,27 @@ pub fn save(
   delay: Int,
   every: Option(Int),
 ) -> Result(Job, String) {
-  case
-    string.trim(prompt) == ""
-    || string.byte_size(prompt) > 4096
-    || delay < 0
-    || delay > 31_536_000
-  {
-    True -> Error("prompt must be 1–4096 bytes and delay 0–31536000 seconds")
-    False -> {
-      let next = clock.system_seconds() + delay
-      let args = [
-        sqlight.text(kind),
-        sqlight.text(prompt),
-        sqlight.int(next),
-        sqlight.nullable(sqlight.int, every),
-      ]
-      let #(sql, values) = case id {
-        None -> #(
-          "INSERT INTO schedules(session,kind,prompt,next_at,every_seconds,created_at,updated_at) VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING "
-            <> columns,
-          [sqlight.text(session), ..args],
-        )
-        Some(id) -> #(
-          "UPDATE schedules SET revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),kind=?,prompt=?,next_at=?,every_seconds=? WHERE id=? AND session=? RETURNING "
-            <> columns,
-          list.append(args, [sqlight.int(id), sqlight.text(session)]),
-        )
-      }
-      one(db, sql, values)
-    }
+  use _ <- result.try(validate(kind, prompt, Some(delay), every))
+  let next = clock.system_seconds() + delay
+  let args = [
+    sqlight.text(kind),
+    sqlight.text(prompt),
+    sqlight.int(next),
+    sqlight.nullable(sqlight.int, every),
+  ]
+  let #(sql, values) = case id {
+    None -> #(
+      "INSERT INTO schedules(session,kind,prompt,next_at,every_seconds,created_at,updated_at) VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING "
+        <> columns,
+      [sqlight.text(session), ..args],
+    )
+    Some(id) -> #(
+      "UPDATE schedules SET revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),kind=?,prompt=?,next_at=?,every_seconds=? WHERE id=? AND session=? RETURNING "
+        <> columns,
+      list.append(args, [sqlight.int(id), sqlight.text(session)]),
+    )
   }
+  one(db, sql, values)
 }
 
 pub fn delete(
@@ -242,6 +259,12 @@ pub fn page(
 }
 
 pub fn update_observed(db: store.Store, candidate: Job) -> Result(Job, String) {
+  use _ <- result.try(validate(
+    candidate.kind,
+    candidate.prompt,
+    None,
+    candidate.every,
+  ))
   one(
     db,
     "UPDATE schedules SET kind=?,prompt=?,next_at=?,every_seconds=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=? RETURNING "
