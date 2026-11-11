@@ -219,7 +219,7 @@ pub fn dispatch(
         200,
         json.object([
           #("id", json.string(int.to_string(id))),
-          #("notification", notification()),
+          #("notification", api.notification(api.NotRequested)),
         ]),
       ))
     }
@@ -262,11 +262,7 @@ fn url(id: Int) -> String {
 }
 
 fn etag(item: ledger.Job) -> String {
-  "\"schedule-"
-  <> int.to_string(item.id)
-  <> "-"
-  <> int.to_string(item.revision)
-  <> "\""
+  api.revision_etag("schedule", item.id, item.revision)
 }
 
 fn value(item: ledger.Job) -> json.Json {
@@ -284,19 +280,7 @@ fn value(item: ledger.Job) -> json.Json {
 }
 
 fn resource(item: ledger.Job) -> json.Json {
-  json.object([
-    #("url", json.string(url(item.id))),
-    #("etag", json.string(etag(item))),
-    #("value", value(item)),
-  ])
-}
-
-fn notification() -> json.Json {
-  json.object([
-    #("state", json.string("not_requested")),
-    #("code", json.null()),
-    #("detail", json.null()),
-  ])
+  api.resource(url(item.id), etag(item), value(item))
 }
 
 fn change(item: ledger.Job) -> json.Json {
@@ -305,7 +289,10 @@ fn change(item: ledger.Job) -> json.Json {
     [item.session],
     False,
   )
-  json.object([#("resource", resource(item)), #("notification", notification())])
+  json.object([
+    #("resource", resource(item)),
+    #("notification", api.notification(api.NotRequested)),
+  ])
 }
 
 /// The session's next 12 jobs for the chat sidebar, soonest first, each led

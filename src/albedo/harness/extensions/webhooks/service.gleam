@@ -292,7 +292,7 @@ fn dispatch(
         200,
         json.object([
           #("id", json.string(id)),
-          #("notification", notification()),
+          #("notification", api.notification(api.NotRequested)),
         ]),
       ))
     }
@@ -468,16 +468,13 @@ fn dispatch(
         json.object([
           #(
             "resource",
-            json.object([
-              #(
-                "url",
-                json.string("/extensions/webhooks/permissions/" <> session),
-              ),
-              #("etag", json.string(permission_etag(permission))),
-              #("value", permission_value(permission)),
-            ]),
+            api.resource(
+              "/extensions/webhooks/permissions/" <> session,
+              permission_etag(permission),
+              permission_value(permission),
+            ),
           ),
-          #("notification", notification()),
+          #("notification", api.notification(api.NotRequested)),
         ]),
       ))
     }
@@ -553,11 +550,7 @@ fn configuration(hook: hooks.Hook) -> json.Json {
 }
 
 fn resource(hook: hooks.Hook) -> json.Json {
-  json.object([
-    #("url", json.string(configuration_url(hook.id))),
-    #("etag", json.string(hook_etag(hook))),
-    #("value", configuration(hook)),
-  ])
+  api.resource(configuration_url(hook.id), hook_etag(hook), configuration(hook))
 }
 
 fn hook_view(overview: hooks.Overview) -> json.Json {
@@ -577,18 +570,10 @@ fn hook_view(overview: hooks.Overview) -> json.Json {
   ])
 }
 
-fn notification() -> json.Json {
-  json.object([
-    #("state", json.string("not_requested")),
-    #("code", json.null()),
-    #("detail", json.null()),
-  ])
-}
-
 fn change(hook: hooks.Hook, secret: Option(String)) -> json.Json {
   let fields = [
     #("resource", resource(hook)),
-    #("notification", notification()),
+    #("notification", api.notification(api.NotRequested)),
   ]
   json.object(case secret {
     None -> fields

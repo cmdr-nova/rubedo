@@ -104,6 +104,7 @@ class WebhookTests(unittest.TestCase):
         return urllib.request.urlopen(request, timeout=25)
 
     def test_hook_configuration_is_conditional_and_never_discloses_the_secret(self):
+        not_requested = {"state": "not_requested", "code": None, "detail": None}
         resource = self.hook_route + "?view=configuration"
         with self.app.api(resource) as response:
             original = json.load(response)
@@ -120,6 +121,8 @@ class WebhookTests(unittest.TestCase):
         ) as response:
             changed = json.load(response)
         self.assertNotIn(self.secret, json.dumps(changed))
+        self.assertEqual(changed["resource"]["url"], resource)
+        self.assertEqual(changed["notification"], not_requested)
         current = changed["resource"]["value"]
         for key, value in patch.items():
             self.assertEqual(current[key], value)
@@ -132,6 +135,7 @@ class WebhookTests(unittest.TestCase):
             )
         self.assertEqual(rejected.exception.code, 412)
         with self.app.api(resource) as response:
+            self.assertEqual(response.headers["ETag"], changed["resource"]["etag"])
             self.assertEqual(json.load(response), current)
         with self.app.api(self.hook_route) as response:
             self.assertNotIn(self.secret, response.read().decode("utf-8"))
