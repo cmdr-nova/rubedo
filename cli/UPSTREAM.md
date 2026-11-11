@@ -1,18 +1,26 @@
-# upstream ui
+# Terminal UI provenance
 
-terminal rendering, transcript layout, input, markdown, live python-code views,
-and the original ink patch were adapted from niri at the client boundary,
-not replaced with a new visual design.
+The original TypeScript/Ink terminal client's rendering, transcript layout,
+input, Markdown, live Python-code views, and Ink patch were adapted from
+[Niri](https://tangled.org/okami.mom/niri) at the client boundary. That work
+carried forward the existing visual design.
 
-source: https://tangled.org/okami.mom/niri
+## Go port
 
-## go port
+The terminal client was later ported to native Go using the Charm libraries
+Bubble Tea, Lip Gloss, and Bubbles. The port aimed to preserve transcript layout,
+keybindings, slash-command popovers, diff rendering, and virtual scrolling.
+These describe the historical port's intent, rather than a continuing parity
+certification against the old client.
 
-the cli was ported from the typescript/ink reference to native go using the
-charm stack (`bubbletea`, `lipgloss`, `bubbles`). the port preserves the
-transcript layout, interactive keybindings, slash-command popovers, diff rendering,
-and virtual scrolling while providing a standalone executable with bounded
-memory and streaming event processing.
+Commit `646f2611e538efc7ad103f135e78219a9c87bdca` removed the TypeScript/Ink
+reference and its visual parity harness. Go is now the only terminal client.
+Albedo also has a [web client](../robot-docs/web.md).
 
-the typescript/ink reference and its visual parity harness have since been
-removed; the go cli is the only client.
+For current behavior and contribution rules, use the [terminal client guide](../robot-docs/tui.md)
+and [screen contribution guide](../robot-docs/tui-contributing.md). The current
+[history owner](internal/tui/bounded_history.go) limits retained entries and
+estimated bytes, with limits stretched while reading older history. Those limits
+do not establish a bound on total process memory. [Event subscriptions](internal/tui/chat_subscription.go)
+own streamed session updates. Verify current behavior in these owners rather
+than treating the port's historical goals as present-day guarantees.
