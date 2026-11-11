@@ -214,6 +214,48 @@ pub fn etag(encoded: String) -> String {
   operations.fingerprint(encoded)
 }
 
+pub fn resource(url: String, etag: String, value: json.Json) -> json.Json {
+  json.object([
+    #("url", json.string(url)),
+    #("etag", json.string(etag)),
+    #("value", value),
+  ])
+}
+
+/// Quoted ID/revision validator for a trusted namespace, without hashing.
+pub fn revision_etag(namespace: String, id: Int, revision: Int) -> String {
+  "\""
+  <> namespace
+  <> "-"
+  <> int.to_string(id)
+  <> "-"
+  <> int.to_string(revision)
+  <> "\""
+}
+
+pub type Notification {
+  NotRequested
+  Queued
+  Failed(detail: String)
+}
+
+pub fn notification(status: Notification) -> json.Json {
+  let #(state, code, detail) = case status {
+    NotRequested -> #("not_requested", json.null(), json.null())
+    Queued -> #("queued", json.null(), json.null())
+    Failed(detail) -> #(
+      "failed",
+      json.string("notification_failed"),
+      json.string(detail),
+    )
+  }
+  json.object([
+    #("state", json.string(state)),
+    #("code", code),
+    #("detail", detail),
+  ])
+}
+
 @external(erlang, "albedo_http_api", "instance_id")
 pub fn instance_id() -> String
 

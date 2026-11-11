@@ -34,6 +34,8 @@ Startup callbacks run after the schema transaction commits. The host does not ro
 
 Route dispatch, query and body decoding, and domain error mapping remain extension-owned. Services that stream, serve non-JSON content, or need different admission policies use [`extension.Service`](../src/albedo/harness/extension.gleam) directly. See [Expose a JSON service](../docs/extensions.md#expose-a-json-service) for registration steps.
 
+[`http_api.resource(url, etag, value)`](../src/albedo/daemon/http_api.gleam) encodes resource envelopes. `revision_etag(namespace, id, revision)` formats integer-ID validators, and `notification(status)` encodes `NotRequested`, `Queued`, or `Failed(detail)`. Callers retain URL and payload selection, fingerprint inputs, notification effects, invalidation, transactions, and precondition checks.
+
 ## Client declarations
 
 [`client_api`](../src/albedo/harness/client_api.gleam) owns typed field kinds, declarative request bindings, and resource pages. `ClientPlugin` commands are validated during installation, before the extension initializer runs. A malformed command quarantines its extension with the command and field in the error. Installation behavior is owned by [`extension.install`](../src/albedo/harness/extension.gleam).

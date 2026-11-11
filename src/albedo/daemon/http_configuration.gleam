@@ -229,11 +229,11 @@ pub fn etag(value: session_configuration.Configuration) -> String {
 }
 
 pub fn resource(value: session_configuration.Configuration) -> json.Json {
-  json.object([
-    #("url", json.string("/sessions/" <> value.id <> "?view=configuration")),
-    #("etag", json.string(etag(value))),
-    #("value", encode(value)),
-  ])
+  http_api.resource(
+    "/sessions/" <> value.id <> "?view=configuration",
+    etag(value),
+    encode(value),
+  )
 }
 
 pub fn preferences(
