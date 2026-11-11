@@ -1,7 +1,7 @@
 -module(albedo_openai_auth).
 %% Codex sign-in, multi-account credential selection, and refresh.
 
--export([codex_access/2, codex_access/3, codex_revoke/2, codex_explicit_accounts/2, codex_limited/3, codex_limited/4, codex_exchange/3, codex_account/1, accounts/1]).
+-export([codex_access/2, codex_access/3, codex_revoke/2, codex_explicit_accounts/2, codex_limited/3, codex_limited/4, codex_exchange/3, identity/1, account_id/1, email/1, plan/1, accounts/1]).
 
 -define(SCOPE, <<"codex">>).
 -define(STORE, <<"openai-codex">>).
@@ -52,23 +52,6 @@ codex_exchange(Code, Verifier, Redirect) ->
             {error, iolist_to_binary(io_lib:format("codex token exchange failed (~B)~s", [Status, Detail]))};
         {error, Reason} -> {error, Reason}
     end.
-
-%% How /login lists a stored Codex account.
-codex_account(Credential) when is_map(Credential) ->
-    Name = first([email(Credential), account_id(Credential), <<"chatgpt account">>]),
-    Label = case plan(Credential) of
-        <<>> -> Name;
-        Plan -> <<Name/binary, " · "/utf8, Plan/binary>>
-    end,
-    Now = erlang:system_time(millisecond),
-    Detail = iolist_to_binary(
-        case albedo_accounts:limited(Credential, Now) of
-            true -> [<<"limited until ">>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
-            false -> []
-        end
-    ),
-    {account, identity(Credential), Label, Detail, selected(Credential)};
-codex_account(_) -> {account, <<>>, <<"invalid chatgpt account">>, <<>>, false}.
 
 post_token(Body) ->
     case albedo_http:post(?TOKEN_URL, [{"accept", "application/json"}],
@@ -250,8 +233,6 @@ field(Value, Key) ->
 short_hash(Token) when is_binary(Token), byte_size(Token) > 0 ->
     binary:encode_hex(binary:part(crypto:hash(sha256, Token), 0, 8), lowercase);
 short_hash(_) -> <<>>.
-
-selected(Credential) -> maps:get(<<"selected">>, Credential, false) =:= true.
 
 %% Records a Codex limit response against the account that received it, so
 %% this and later requests move to a sibling. Returns a JSON summary for the

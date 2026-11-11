@@ -1,5 +1,6 @@
 //// ChatGPT Codex subscription provider layered on the OpenAI transport.
 
+import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/search as codex_search
@@ -13,6 +14,7 @@ import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -146,7 +148,7 @@ fn login() -> oauth.Login {
     fn(grant, code, _progress) {
       native_exchange(code, grant.verifier, grant.redirect)
     },
-    native_account,
+    login_account,
   )
 }
 
@@ -495,9 +497,6 @@ fn native_exchange(
   redirect: String,
 ) -> Result(Dict(String, Dynamic), String)
 
-@external(erlang, "albedo_openai_auth", "codex_account")
-fn native_account(credential: Dynamic) -> oauth.Account
-
 @external(erlang, "albedo_openai_auth", "codex_access")
 fn native_access(
   home: String,
@@ -518,3 +517,40 @@ fn native_limited(
   access: String,
   body: String,
 ) -> Result(rotation.Limited, String)
+
+/// How /login lists a stored Codex account. Identity, email, account id and
+/// plan come from native code because they read the access token's claims.
+fn login_account(credential: Dynamic) -> oauth.Account {
+  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> oauth.Account("", "invalid chatgpt account", "", False)
+    Ok(_) -> {
+      let name = case native_email(credential), native_account_id(credential) {
+        "", "" -> "chatgpt account"
+        "", account_id -> account_id
+        email, _ -> email
+      }
+      let label = case native_plan(credential) {
+        "" -> name
+        plan -> name <> " · " <> plan
+      }
+      oauth.Account(
+        id: native_identity(credential),
+        label:,
+        detail: oauth.limit_detail(credential, clock.system_ms()),
+        selected: oauth.selected(credential),
+      )
+    }
+  }
+}
+
+@external(erlang, "albedo_openai_auth", "identity")
+fn native_identity(credential: Dynamic) -> String
+
+@external(erlang, "albedo_openai_auth", "email")
+fn native_email(credential: Dynamic) -> String
+
+@external(erlang, "albedo_openai_auth", "account_id")
+fn native_account_id(credential: Dynamic) -> String
+
+@external(erlang, "albedo_openai_auth", "plan")
+fn native_plan(credential: Dynamic) -> String
