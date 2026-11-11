@@ -5,7 +5,7 @@
 
 -include_lib("kernel/include/file.hrl").
 -export([models/2, fetch_models/2,
-         device_start/0, account/1, accounts/1, expire/2,
+         device_start/0, credential_identity/1, account_label/1, accounts/1, expire/2,
          access/3, limited/4]).
 
 -define(DEFAULT_BASE_URL, <<"https://opencode.ai/inference/go/v1">>).
@@ -126,26 +126,15 @@ optional_binary(_) -> <<>>.
 
 %% ---- /login & quota account representation ------------------------------
 
-account(Credential) when is_map(Credential) ->
-    Selected = maps:get(<<"selected">>, Credential, false) =:= true,
+%% How /login, quota and credential resolution name an account.
+account_label(Credential) ->
     Email = optional_binary(maps:get(<<"email">>, Credential, <<>>)),
     OrgName = optional_binary(maps:get(<<"orgName">>, Credential, <<>>)),
     AccountId = optional_binary(maps:get(<<"accountId">>, Credential, <<>>)),
-    BaseLabel = first_nonempty([Email, OrgName, AccountId, <<"OpenCode Go">>]),
-    Label = case Email =/= <<>> andalso OrgName =/= <<>> of
+    case Email =/= <<>> andalso OrgName =/= <<>> of
         true -> <<Email/binary, " · "/utf8, OrgName/binary>>;
-        false -> BaseLabel
-    end,
-    Now = erlang:system_time(millisecond),
-    Detail = iolist_to_binary(
-        case albedo_accounts:limited(Credential, Now) of
-            true -> [<<"limited until ">>, albedo_accounts:local_time(maps:get(<<"limitedUntil">>, Credential))];
-            false -> []
-        end
-    ),
-    {account, credential_identity(Credential), Label, Detail, Selected};
-account(_) ->
-    {account, <<>>, <<"invalid OpenCode Go account">>, <<>>, false}.
+        false -> first_nonempty([Email, OrgName, AccountId, <<"OpenCode Go">>])
+    end.
 
 credential_identity(Credential) when is_map(Credential) ->
     AccountId = optional_binary(maps:get(<<"accountId">>, Credential, <<>>)),
@@ -186,7 +175,8 @@ accounts(Home0) ->
     end.
 
 quota_entry(Value) ->
-    {account, Id, Label, _, _} = account(Value),
+    Id = credential_identity(Value),
+    Label = account_label(Value),
     #{
         <<"label">> => first_nonempty([Label, Id]),
         <<"access">> => optional_binary(maps:get(<<"access">>, Value, <<>>)),
@@ -199,8 +189,8 @@ expire(Home0, Access0) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% The entitled model IDs for OpenCode Go. The host caches them
-%% (albedo_model_lists).
+%% The status and body of OpenCode Go's /models; catalog.gleam reads the
+%% entitled ids from it and the host caches them (albedo_model_lists).
 models(Home, Endpoint) ->
     fetch_live(text(Home), binary(Endpoint)).
 
@@ -231,34 +221,10 @@ fetch_models(BaseUrl0, ApiKey0) ->
         {"user-agent", "albedo/1.0"}
     ],
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, 5000) of
-        {ok, {200, _, Body}} ->
-            try json:decode(Body) of
-                #{<<"data">> := List} when is_list(List) ->
-                    Ids = [Id || #{<<"id">> := Id} <- List, is_binary(Id), is_chat_model(Id)],
-                    {ok, lists:usort(Ids)};
-                _ -> {error, <<"unexpected /models response shape">>}
-            catch _:_ -> {error, <<"invalid JSON from /models">>}
-            end;
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
-
-%% Non-chat entitlement filter: skips image generation, TTS, audio, and realtime routes.
-is_chat_model(<<"auto">>) -> false;
-is_chat_model(Id) when is_binary(Id) ->
-    case binary:match(Id, [
-        <<"audio">>,
-        <<"tts">>,
-        <<"realtime">>,
-        <<"image">>,
-        <<"asr">>
-    ]) of
-        nomatch -> true;
-        _ -> false
-    end;
-is_chat_model(_) -> false.
 
 %% ---- key & OAuth account pool -------------------------------------------
 
@@ -379,7 +345,7 @@ id(#{<<"apiKey">> := Key}) -> token_id(Key).
 
 resolve_account_entry(Path, BaseUrl, #{<<"type">> := <<"oauth">>} = Value) ->
     Current = refreshed_oauth(Path, Value),
-    {account, _, Label, _, _} = account(Current),
+    Label = account_label(Current),
     account_entry(Current, BaseUrl, optional_binary(maps:get(<<"access">>, Current, <<>>)), Label);
 resolve_account_entry(_, BaseUrl, #{<<"apiKey">> := Key} = Value) ->
     account_entry(Value, BaseUrl, Key, <<"OpenCode Go key">>);

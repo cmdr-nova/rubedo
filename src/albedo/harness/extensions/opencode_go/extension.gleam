@@ -1,6 +1,7 @@
 //// OpenCode Go subscription provider over Chat Completions, Responses,
 //// Anthropic Messages, and Gemini wire formats.
 
+import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
@@ -9,6 +10,7 @@ import albedo/harness/rotation
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -44,7 +46,7 @@ pub fn login() -> oauth.Login {
     oauth.Device(native_device_start),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("OpenCode Go uses device authorization") },
-    native_account,
+    account,
   )
 }
 
@@ -182,8 +184,26 @@ fn native_device_start() -> Result(
   String,
 )
 
-@external(erlang, "albedo_opencode_go", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
+/// How /login names a stored account. The label and id stay native because
+/// quota polling and credential resolution name accounts the same way.
+fn account(credential: Dynamic) -> oauth.Account {
+  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> oauth.Account("", "invalid OpenCode Go account", "", False)
+    Ok(_) ->
+      oauth.Account(
+        id: credential_identity(credential),
+        label: account_label(credential),
+        detail: oauth.limit_detail(credential, clock.system_ms()),
+        selected: oauth.selected(credential),
+      )
+  }
+}
+
+@external(erlang, "albedo_opencode_go", "account_label")
+fn account_label(credential: Dynamic) -> String
+
+@external(erlang, "albedo_opencode_go", "credential_identity")
+fn credential_identity(credential: Dynamic) -> String
 
 @external(erlang, "albedo_opencode_go", "expire")
 fn native_expire(home: String, access: String) -> Nil
