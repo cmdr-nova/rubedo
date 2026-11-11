@@ -219,6 +219,16 @@ When an entry matches a catalogued model, `ModelInfo.context_tokens` becomes `co
 
 Antigravity is not on models.dev, and its model ids and required `model_enum` labels change server-side. The `antigravity` extension therefore contributes its own catalog. It asks Cloud Code Assist `fetchAvailableModels` which models the account can use, keeps the ids that the real client's agent picker shows, and caches them with their limits, labels, and the renames of retired ids in `$ALBEDO_HOME/antigravity.json`. The picker's list fetch (see [model lists](#model-lists)) rediscovers it, and requests refresh it in the background after 6 hours. A built-in table supplies each model's thinking control and serves as the list before the first discovery. A saved profile that names a retired id follows the backend's rename. The catalog answers lookups only for the Antigravity endpoint, so models.dev keeps answering for the same ids at other providers.
 
+## OpenCode Zen requests
+
+`opencode_zen/extension.gleam` resolves the profile's endpoint and credential.
+`opencode_zen/wire.gleam` chooses the lane for each request's model, including
+requests sent through an already resolved upstream. A model id containing
+`-free`, or any model on a profile with a blank credential, uses `Bearer public`
+and OpenCode's reserved `bash`, `glob`, `grep`, and `read` fingerprint tools.
+Other requests retain the resolved profile credential and their own tools.
+Session and project identity remain stable across these requests.
+
 ## contribute another catalog
 
 `extension.ModelsPlugin(ModelCatalog(lookup, list, reload))` is the catalog contract. `lookup(model, endpoint)` returns facts for one model; `list(provider, endpoint)` returns a `Listing` of the ids one catalog provider owns: `Local(ids)` for ids at hand, or `Remote(key, fetch, fallback)` for a list to ask a provider for, which the host caches (see [model lists](#model-lists)). `reload` refetches a file the catalog keeps besides its list, or is `None`. The first enabled catalog with an answer wins, so a private or offline catalog can be installed ahead of models.dev. A lookup for a profile (efforts, `/compact-at`, the picker's details) asks the catalog of the profile's own extension first: a claude profile has no base url, and Antigravity's catalog, earlier in the order, also lists Claude ids with fewer efforts and smaller limits.

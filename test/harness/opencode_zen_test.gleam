@@ -6,8 +6,9 @@
 //// `ffe`, and fourteen base62, a user agent naming an OpenCode release, and
 //// an agent request whose tool list carries OpenCode's own tool names — is
 //// pinned here instead.
+//// The resolve/stream regression also sends another model on the same upstream,
+//// which a UI model switch that resolves a fresh upstream would miss.
 
-import albedo/harness/extensions/opencode_zen/extension
 import albedo/harness/extensions/opencode_zen/wire
 import albedo/openai_api/types
 import gleam/json
@@ -35,7 +36,7 @@ fn request(tools: List(types.Tool)) -> types.Request {
 }
 
 fn native_free_lane(model: String, api_key: String) -> Bool {
-  extension.free_lane(model, api_key)
+  wire.free_lane(model, api_key)
 }
 
 fn named_tool(name: String) -> types.Tool {
@@ -132,3 +133,10 @@ fn native_project(home: String) -> String
 
 @external(erlang, "albedo_opencode_zen", "free")
 fn native_free(model: String) -> Bool
+
+pub fn zen_reused_upstream_selects_the_lane_for_each_sent_model_test() -> Nil {
+  reused_upstream_lanes() |> should.be_true
+}
+
+@external(erlang, "albedo_opencode_zen_test_support", "reused_upstream_lanes")
+fn reused_upstream_lanes() -> Bool

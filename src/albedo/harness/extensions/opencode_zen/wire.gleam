@@ -30,10 +30,18 @@ pub type Client {
 /// Chat Completions request — and everything else on Chat Completions.
 pub fn stream(
   client: Client,
-  free: Bool,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
+  let free = free_lane(request.model, client.connection.api_key)
+  let client = case free {
+    True ->
+      Client(
+        ..client,
+        connection: types.Client(..client.connection, api_key: "public"),
+      )
+    False -> client
+  }
   use _ <- result.try(openai_api.validate_client(client.connection))
   use _ <- result.try(
     case
@@ -91,6 +99,13 @@ pub fn stream(
       )
     }
   }
+}
+
+/// Whether this request uses a free model or has no profile credential.
+/// A credential-less profile keeps the free lane as its only fallback, even
+/// when the requested model would normally require a paid credential.
+pub fn free_lane(model: String, api_key: String) -> Bool {
+  native_free(model) || string.trim(api_key) == ""
 }
 
 /// Whether `model` is served on the Responses route.
@@ -155,3 +170,6 @@ fn headers(client: Client) -> List(#(String, String)) {
     #("x-opencode-project", client.project_id),
   ])
 }
+
+@external(erlang, "albedo_opencode_zen", "free")
+fn native_free(model: String) -> Bool

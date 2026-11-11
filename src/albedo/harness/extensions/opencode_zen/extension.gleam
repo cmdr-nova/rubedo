@@ -54,41 +54,26 @@ fn resolve(
   case string.trim(base_url) {
     "" -> Error("OpenCode Zen base URL is invalid")
     _ -> {
-      // Which identity the request wears is decided here, where the model is
-      // known: only a free-lane request asks for OpenCode's.
-      let free = free_lane(context.model, api_key)
       let client =
         wire.Client(
-          openai_api.client(types.ChatCompletions, base_url, case free {
-            True -> "public"
-            False -> api_key
-          }),
+          openai_api.client(types.ChatCompletions, base_url, api_key),
           native_session(context.session),
           native_project(context.home),
           native_user_agent(),
         )
-      Ok(upstream(client, free))
+      Ok(upstream(client))
     }
   }
 }
 
-/// Whether a request on `model` goes out on the free lane: one of the models
-/// the lane serves, or any model at all on a profile carrying no credential,
-/// since the free lane is the only one reachable without one. Zen serves a few
-/// models free without saying so in the id — `big-pickle` is the one that does
-/// today — and a paid model picked without a credential can only fail on the
-/// credential anyway, which is what its 401 says.
-pub fn free_lane(model: String, api_key: String) -> Bool {
-  native_free(model) || string.trim(api_key) == ""
-}
-
-/// An upstream served by the shared OpenAI-compatible stream, shaped for the
-/// free lane when it is a free-tier model.
-fn upstream(client: wire.Client, free: Bool) -> extension.Upstream {
+/// An upstream served by the shared OpenAI-compatible stream. `wire.stream`
+/// chooses the lane for each request's model, so a request for another model
+/// on this upstream still gets its own lane.
+fn upstream(client: wire.Client) -> extension.Upstream {
   extension.Upstream(
     client.connection.base_url,
     client.connection.protocol,
-    fn(request, on_event) { wire.stream(client, free, request, on_event) },
+    fn(request, on_event) { wire.stream(client, request, on_event) },
     explain,
     fn() { None },
     fn(_) { [] },
@@ -142,6 +127,3 @@ fn native_project(home: String) -> String
 
 @external(erlang, "albedo_opencode_zen", "user_agent")
 fn native_user_agent() -> String
-
-@external(erlang, "albedo_opencode_zen", "free")
-fn native_free(model: String) -> Bool
