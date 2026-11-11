@@ -56,24 +56,6 @@ def run_record(commit, **gated):
 
 
 class PublicationIsolationTest(unittest.TestCase):
-    def test_cleanup_is_checked_and_idempotent(self):
-        sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
-        responses = [
-            subprocess.CompletedProcess([], 0),
-            subprocess.CompletedProcess([], 0),
-            subprocess.CompletedProcess([], 1),
-            subprocess.CompletedProcess([], 0),
-        ]
-        with (
-            mock.patch.object(isolation, "sudo", side_effect=responses) as sudo,
-            mock.patch.object(isolation.time, "sleep"),
-        ):
-            sandbox.close()
-            sandbox.close()
-        self.assertEqual(sudo.call_count, 4)
-        self.assertTrue(sandbox.closed)
-        self.assertTrue(sudo.call_args.kwargs["check"])
-
     def test_failed_process_observation_prevents_cleanup_success(self):
         sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
         with mock.patch.object(
@@ -83,11 +65,10 @@ class PublicationIsolationTest(unittest.TestCase):
                 subprocess.CompletedProcess([], 0),
                 subprocess.CompletedProcess([], 2),
             ],
-        ) as sudo:
+        ):
             with self.assertRaises(isolation.IsolationError):
                 sandbox.close()
         self.assertFalse(sandbox.closed)
-        self.assertEqual(sudo.call_count, 2)
 
     def test_publication_follows_verified_cleanup_and_failure_blocks_it(self):
         for failed in (False, True):

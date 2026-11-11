@@ -18,6 +18,12 @@ The browser calls `/api`. The server removes that prefix, strips browser credent
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns its wire shapes.
 
+## Manual web review
+
+Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,
+scenario helpers, evidence capture, and private-resource cleanup. These manual
+checks are separate from the automated gate.
+
 ## Related pages
 
 - [All topics](README.md)

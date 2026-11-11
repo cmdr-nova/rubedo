@@ -3,8 +3,8 @@
 Compiles a daemon snapshot and a web build, makes two small git workspaces,
 then boots a private daemon on a fresh ALBEDO_HOME with the fake model from
 replies.py and seeds named chats through the HTTP API. The daemon, the fake
-model and every kernel are stopped before it exits. Run it from the checkout,
-inside `nix develop`:
+model and home-matching processes are checked during cleanup. Cleanup failures
+raise rather than reporting success. Run it from the checkout inside `nix develop`:
 
     python3 test/manual/ux/seed.py [--base /tmp/albedo-review]
 
@@ -19,7 +19,6 @@ import json
 import os
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -27,11 +26,14 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from contextlib import ExitStack
+
+from lifecycle_support import acquire_base, reap
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 CLI = ROOT / "cli/bin/albedo"
-# Keeps the daemon off the network, as the e2e harness does.
+# Disable remote model-list refreshes and cache-TTL requests.
 OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}
 PROFILE = "ux"
 
@@ -52,6 +54,7 @@ def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:
         "ALBEDO_PARENT_PID": str(parent),
         "ALBEDO_NO_BROWSER": "1",
         "ALBEDO_PRELOAD": "0",
+        "ALBEDO_STANDBY": "0",
         "ALBEDO_KERNEL_GRACE_SECONDS": "5",
     }
 
@@ -197,27 +200,27 @@ class Daemon:
         )
 
     def stop(self) -> None:
-        subprocess.run(
-            [str(CLI), "daemon", "--stop"], env=self.env, capture_output=True
-        )
-        reap(self.home)
-
-
-def reap(home: Path) -> list[str]:
-    """Stop every process whose environment names this home: the daemon's
-    kernels run detached and outlive it. Returns what it signalled."""
-    listing = subprocess.run(
-        ["ps", "-axeww", "-E", "-o", "pid=,command="], capture_output=True, text=True
-    ).stdout
-    found = []
-    for line in listing.splitlines():
-        if f"ALBEDO_HOME={home} " in line + " " and int(line.split()[0]) != os.getpid():
-            found.append(line[:160])
-            try:
-                os.kill(int(line.split()[0]), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-    return found
+        failures: list[Exception] = []
+        try:
+            subprocess.run(
+                [str(CLI), "daemon", "--stop"],
+                env=self.env,
+                capture_output=True,
+                check=True,
+                timeout=60,
+            )
+        except Exception as error:
+            failures.append(error)
+        try:
+            remaining = reap(self.home)
+            if remaining:
+                failures.append(
+                    RuntimeError(f"home-matching processes remain: {remaining}")
+                )
+        except Exception as error:
+            failures.append(error)
+        if failures:
+            raise ExceptionGroup("seed daemon cleanup incomplete", failures)
 
 
 def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen, str]:
@@ -230,7 +233,23 @@ def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen, str]:
         text=True,
     )
     assert process.stdout
-    return process, process.stdout.readline().strip()
+    try:
+        url = process.stdout.readline().strip()
+        if not url.startswith("http://"):
+            raise RuntimeError("fake provider exited without a URL")
+        return process, url
+    except BaseException:
+        stop_process(process)
+        raise
+
+
+def stop_process(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=10)
 
 
 def main() -> None:
@@ -241,6 +260,14 @@ def main() -> None:
         default=Path(os.environ.get("ALBEDO_UX", "/tmp/albedo-review")),
     )
     base = parser.parse_args().base.resolve()
+    with acquire_base(base, exclusive=True):
+        active = list((base / "runs").glob("*/.active"))
+        if active:
+            raise RuntimeError(f"unfinished review runs prevent reseeding: {active}")
+        seed(base)
+
+
+def seed(base: Path) -> None:
     if not CLI.exists():
         raise SystemExit(
             f"{CLI} is missing: go -C cli build -o bin/albedo ./cmd/albedo"
@@ -257,20 +284,22 @@ def main() -> None:
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir()
     env = {**os.environ, **daemon_env(home, executable, os.getpid())}
-    fake, url = fake_model(env)
-    provider = {
-        "extension": "openai",
-        "baseUrl": url,
-        "apiKey": "ux",
-        "model": PROFILE,
-        "protocol": "chat_completions",
-    }
-    (home / "config.json").write_text(
-        json.dumps({"providers": {PROFILE: provider}, "active": PROFILE})
-    )
-    (home / "extensions.json").write_text(json.dumps(OFFLINE))
-    daemon = Daemon(home, env)
-    try:
+    with ExitStack() as cleanup:
+        fake, url = fake_model(env)
+        cleanup.callback(stop_process, fake)
+        provider = {
+            "extension": "openai",
+            "baseUrl": url,
+            "apiKey": "ux",
+            "model": PROFILE,
+            "protocol": "chat_completions",
+        }
+        (home / "config.json").write_text(
+            json.dumps({"providers": {PROFILE: provider}, "active": PROFILE})
+        )
+        (home / "extensions.json").write_text(json.dumps(OFFLINE))
+        daemon = Daemon(home, env)
+        cleanup.callback(daemon.stop)
         daemon.start()
         for name, where, messages in CHATS:
             session = daemon.chat(base / "ws" / where)
@@ -278,9 +307,6 @@ def main() -> None:
                 daemon.say(session, message)
             daemon.name(session, name)
             print("seeded", name, flush=True)
-    finally:
-        daemon.stop()
-        fake.terminate()
     print(home)
 
 

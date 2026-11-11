@@ -5,10 +5,12 @@ private daemon, `albedo web` and a Chrome page, and hands back a Review whose
 methods click, type, drag, read the board and take screenshots::
 
     import sys; sys.path.insert(0, "test/manual/ux"); import kit
-    ui = await kit.start("dock")
-    await ui.load("sections")
-    show_image(await ui.shot("sections"))
-    await ui.stop()
+    ui = await kit.start("unique-run-name")
+    try:
+        await ui.load("sections")
+        show_image(await ui.shot("sections"))
+    finally:
+        await ui.stop()
 
 Windows are named w0, w1, ... in the order the active board first opened
 them, the same names layout() prints. Coordinates are page CSS pixels.
@@ -29,9 +31,11 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from seed import ROOT, daemon_env, fake_model_argv, web_build
+from lifecycle_support import acquire_base, reserve_run
+from lifecycle_support import processes as home_processes, reap as reap_home
 
 BASE = Path(os.environ.get("ALBEDO_UX", "/tmp/albedo-review")).resolve()
 CLI = str(ROOT / "cli/bin/albedo")
@@ -39,7 +43,7 @@ CLI = str(ROOT / "cli/bin/albedo")
 tools: Any = importlib.import_module("albedo")
 
 ALT, CTRL, META, SHIFT = 1, 2, 4, 8
-LEAST = 160  # web/src/lib/tiles/tree.ts: a tile narrower than this refuses every drop
+LEAST = 160  # Scenario minimum, not a refusal rule for every production drop.
 
 BOARD = """const active = JSON.parse(localStorage.getItem('albedo.boards.v1') ?? '{}').active;
 const board = JSON.parse(localStorage.getItem('albedo.board.v3:' + active) ?? 'null');
@@ -186,6 +190,7 @@ class Review:
     browser: Any = None
     jobs: list[Any] = field(default_factory=list)
     _at: tuple[float, float] = (0, 0)
+    lease: BinaryIO | None = None
 
     @property
     def home(self) -> Path:
@@ -258,8 +263,8 @@ class Review:
 
     async def load(self, scenario: str) -> None:
         """Put the page on a prepared board (see SCENARIOS). It replaces the
-        boards only: what the daemon holds, sent messages and notes among
-        them, stays; start() again for a clean home."""
+        localStorage, including unsent board notes. Daemon history remains.
+        Preference cookies are separate; use a new run for a fresh home."""
         await self.restore(await self.built(scenario))
 
     async def built(self, scenario: str) -> dict[str, str]:
@@ -292,7 +297,7 @@ class Review:
         await self.size(*viewport)
         if cramped:
             raise AssertionError(
-                f"{scenario}: tiles under {LEAST}px refuse every drop: {cramped}"
+                f"{scenario}: scenario tiles below the {LEAST}px minimum: {cramped}"
             )
         cache.parent.mkdir(exist_ok=True)
         cache.write_text(json.dumps({"stamp": stamp.hexdigest(), "storage": saved}))
@@ -624,46 +629,64 @@ class Review:
     # ending
 
     async def stop(self) -> list[str]:
-        """Close Chrome and stop this run's web server, daemon, fake model and
-        kernels. Returns any process still naming the run's home (should be none)."""
+        """Attempt every cleanup stage. Raise on failure or observed leftovers.
+
+        An empty result means owned handles closed and the home scan was empty,
+        not that the scan independently discovered browser processes.
+        """
+        cleanup = asyncio.create_task(self._stop())
+        try:
+            return await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            await cleanup
+            raise
+
+    async def _stop(self) -> list[str]:
+        failures: list[Exception] = []
         if self.browser is not None:
             try:
                 await self.browser.close()
-            except Exception:
-                pass
+            except Exception as error:
+                failures.append(error)
         for command in ("web", "daemon"):
-            await tools.run(CLI, command, "--stop", env=self.env, timeout=60).text(
-                check=False
-            )
+            try:
+                await tools.run(CLI, command, "--stop", env=self.env, timeout=60).text(
+                    check=True
+                )
+            except Exception as error:
+                failures.append(error)
         for job in self.jobs:
-            await job.stop()
-        await reap(self.home)
-        await asyncio.sleep(1)
-        return await processes(self.home)
+            try:
+                ending = await job.stop()
+                if not ending.gone:
+                    failures.append(RuntimeError(ending.report()))
+            except Exception as error:
+                failures.append(error)
+        remaining: list[str] = []
+        try:
+            remaining = await reap(self.home)
+            if remaining:
+                failures.append(
+                    RuntimeError(f"home-matching processes remain: {remaining}")
+                )
+        except Exception as error:
+            failures.append(error)
+        if failures:
+            raise ExceptionGroup(f"review cleanup incomplete: {self.run}", failures)
+        (self.run / ".active").unlink(missing_ok=True)
+        if self.lease is not None:
+            self.lease.close()
+            self.lease = None
+        return remaining
 
 
 async def processes(home: Path) -> list[str]:
-    """Processes whose environment names home, as 'pid command' lines."""
-    job = (
-        tools.run("ps", "-axeww", "-E", "-o", "pid=,command=", timeout=30)
-        .pipe("grep", "-F", f"ALBEDO_HOME={home} ")
-        .pipe("cut", "-c", "1-300")
-    )  # each line carries the whole environment
-    await job
-    return [
-        line[:200]
-        for line in job.read().splitlines()
-        if line.strip() and " grep -F " not in line
-    ]
+    """Home-matching process observations. Scan failure raises."""
+    return await asyncio.to_thread(home_processes, home)
 
 
-async def reap(home: Path) -> None:
-    """SIGTERM what still runs under home: kernels outlive their daemon on purpose."""
-    for line in await processes(home):
-        try:
-            os.kill(int(line.split()[0]), 15)
-        except (ProcessLookupError, ValueError):
-            pass
+async def reap(home: Path) -> list[str]:
+    return await asyncio.to_thread(reap_home, home)
 
 
 async def build(dist: Path | str = BASE / "dist") -> Path:
@@ -693,47 +716,58 @@ async def start(
         raise FileNotFoundError(
             f"no seed home in {seed}: python3 test/manual/ux/seed.py"
         )
-    run = BASE / "runs" / name
-    if run.exists():
-        await reap(run / "home")
-        shutil.rmtree(run)
-    (run / "shots").mkdir(parents=True)
-    shutil.copytree(
-        seed,
-        run / "home",
-        ignore=shutil.ignore_patterns(
-            "daemon.*", "launcher.lock", "web*", "run", "backups", "*.sock"
-        ),
-    )
+    lease = acquire_base(BASE, exclusive=False)
+    try:
+        run = reserve_run(BASE, name)
+    except BaseException:
+        lease.close()
+        raise
     env = {
         **daemon_env(run / "home", str(BASE / "daemon/albedo-daemon"), os.getpid()),
         "ALBEDO_WEB_DIST": str(dist or BASE / "dist"),
     }
-    ui = Review(name, run, env)
-    argv, extra = fake_model_argv()
-    fake = tools.run("python3", *argv, env={**env, **extra}, timeout=86400)
-    ui.jobs.append(fake)
-    url = re.search(r"http://\S+", await fake.wait_for("http://", timeout=30))
-    assert url
-    # the seed's fake model is gone; point the home at this run's
-    config = json.loads((seed / "config.json").read_text())
-    old = config["providers"]["ux"]["baseUrl"]
-    for file in ("config.json", "creds.json"):
-        path = ui.home / file
-        path.write_text(path.read_text().replace(old, url.group(0)))
-    web = tools.run(CLI, "web", "--no-open", "--port", "0", env=env, timeout=86400)
-    ui.jobs.append(web)
-    line = await web.wait_for(re.compile(r"https?://"), timeout=180)
-    link = re.search(r"https?://\S+", line)
-    assert link
-    ui.url = link.group(0)
-    ui.browser = await tools.browser.spawn()
-    ui.page = await ui.browser.new_page()
-    await ui.page.cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS})
-    await ui.size(width, height)
-    await ui.media(dark=dark, reduced_motion=reduced_motion)
-    await ui.reload()
-    return ui
+    ui = Review(name, run, env, lease=lease)
+    try:
+        (run / "shots").mkdir()
+        shutil.copytree(
+            seed,
+            run / "home",
+            ignore=shutil.ignore_patterns(
+                "daemon.*", "launcher.lock", "web*", "run", "backups", "*.sock"
+            ),
+        )
+        argv, extra = fake_model_argv()
+        fake = tools.run("python3", *argv, env={**env, **extra}, timeout=86400)
+        ui.jobs.append(fake)
+        url = re.search(r"http://\S+", await fake.wait_for("http://", timeout=30))
+        assert url
+        # the seed's fake model is gone; point the home at this run's
+        config = json.loads((seed / "config.json").read_text())
+        old = config["providers"]["ux"]["baseUrl"]
+        for file in ("config.json", "creds.json"):
+            path = ui.home / file
+            path.write_text(path.read_text().replace(old, url.group(0)))
+        web = tools.run(CLI, "web", "--no-open", "--port", "0", env=env, timeout=86400)
+        ui.jobs.append(web)
+        line = await web.wait_for(re.compile(r"https?://"), timeout=180)
+        link = re.search(r"https?://\S+", line)
+        assert link
+        ui.url = link.group(0)
+        ui.browser = await tools.browser.spawn()
+        ui.page = await ui.browser.new_page()
+        await ui.page.cdp.send(
+            "Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS}
+        )
+        await ui.size(width, height)
+        await ui.media(dark=dark, reduced_motion=reduced_motion)
+        await ui.reload()
+        return ui
+    except BaseException as error:
+        try:
+            await ui.stop()
+        except Exception as cleanup_error:
+            error.add_note(f"Cleanup also failed for {run}: {cleanup_error}")
+        raise
 
 
 Build = Callable[[Review], Awaitable[None]]

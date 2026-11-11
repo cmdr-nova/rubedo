@@ -20,6 +20,12 @@ The [route guard](../test/e2e/albedo_antigravity_offline.erl) accepts only the e
 
 Run `nix develop -c python3 test/e2e/run.py antigravity_test.py` for adapter scenarios. They cover tool execution, title-request separation, usage, restart replay, cancellation, and conditional signature fallback. Fixture signatures check preservation, not Google's cryptographic validation. OAuth, Google TLS, live quotas and acceptance of genuine signatures require separate live checks.
 
+## Manual web review
+
+Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,
+scenario helpers, evidence capture, and private-resource cleanup. These manual
+checks are separate from the automated gate.
+
 ## Related pages
 
 - [All topics](README.md)
