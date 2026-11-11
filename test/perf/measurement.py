@@ -47,7 +47,9 @@ def tree(app, others=False):
         # Anonymous pages, shared ones divided among their mappers: a fork's
         # pages still shared with its zygote count once in the pair, and
         # libpython's text is not private just because nothing else maps it.
-        item["pss_anon"] = sizes.get("Pss_Anon:", 0)
+        # Swapped-out pages still belong to the process: a runner short of
+        # memory moves them to swap, and resident counts alone then fall.
+        item["pss_anon"] = sizes.get("Pss_Anon:", 0) + sizes.get("SwapPss:", 0)
         item["uss"] = sum(
             sizes.get(key, 0)
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")

@@ -406,7 +406,10 @@ def derived(runs):
             [
                 slope(
                     [
-                        (point["count"], kernel_uss(run, "turn", point["count"]))
+                        (
+                            point["count"],
+                            kernel_uss(run, "turn", point["count"], "pss_anon"),
+                        )
                         for point in run["checkpoints"]
                         if point["label"] == "turn"
                         and point["count"] >= 1 + KERNEL_WARMUP_CELLS
