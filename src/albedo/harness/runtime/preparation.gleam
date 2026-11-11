@@ -27,9 +27,10 @@ const base_instructions =
   "You are a coding agent operating inside albedo, a coding agent harness; working in the session workspace. Use the tools enabled for this session. Run tests and report real results.\n"
 
 /// Compose one session. `selected = None` reads the persisted selection; a
-/// reload supplies its proposed selection instead (it is persisted only after
-/// the composition succeeds). `required` names the extensions that must come
-/// out working. The caller owns the result's lifecycle.
+/// reload may supply a selection explicitly. `reload.reload` saves desired
+/// intent before applying it; failed application keeps that intent for retry.
+/// `required` names the extensions that must come out working. The caller owns
+/// the result's lifecycle.
 pub fn build_cached(
   inventory: session_catalog.Inventory,
   id: String,

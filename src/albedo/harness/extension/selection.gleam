@@ -222,9 +222,9 @@ pub fn change_name(change: Change) -> String {
   }
 }
 
-/// The selection a session would run after `change`. Nothing is persisted;
-/// `record` stores the change once its composition succeeds. A global change
-/// must also leave sessions without their own choices with a valid selection.
+/// Validate the selection a session would run after `change`, without writes.
+/// The caller records desired intent before applying it. A global change must
+/// also leave sessions without their own choices with a valid selection.
 pub fn propose(
   ledger: store.Store,
   installed: List(extension.Extension),

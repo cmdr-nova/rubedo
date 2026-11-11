@@ -370,12 +370,21 @@ pub type Cleaner =
 
 pub type Plugin {
   ContextPlugin(load: fn(String) -> Result(String, String))
+  /// A static session contribution: instructions, tools, Python modules, and
+  /// routes. `tools` may be empty, as in a module-only binding. Static
+  /// declarations must not do I/O or allocate resources. Functions stored in
+  /// them run later at their host boundary.
   ToolPlugin(
     instructions: String,
     tools: List(Tool),
     python_modules: List(String),
     routes: List(Route),
   )
+  /// Prepares a session contribution with the store, session ID, and prepared
+  /// workspace. Use for anything requiring preparation, including a snapshot
+  /// or resource. `empty()` supplies no-op observer and close callbacks.
+  /// A failing prepare must release anything it allocated and did not return.
+  /// The host closes only returned `Managed` values.
   ManagedPlugin(
     prepare: fn(store.Store, String, String) -> Result(Managed, String),
   )
@@ -409,7 +418,11 @@ pub type Plugin {
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
   /// is enabled globally.
   ServicePlugin(service: Service)
-  /// Starts extension-owned workers after all installed schemas commit.
+  /// Runs once per install after the schema transaction commits, in registry
+  /// and plugin order, before later core data migrations in `server.start`.
+  /// An extension ties its long-lived resources to the store lifetime itself,
+  /// for example with `store.stop_before_close`. The host does not roll back an
+  /// earlier successful startup if a later startup or dependency check fails.
   StartupPlugin(start: fn(store.Store) -> Result(Nil, String))
   /// A bounded read-only sidebar, independent of command invocation.
   GlancePlugin(
