@@ -8,19 +8,29 @@
 
 lifecycle_test_() ->
     {inorder, [
-        {"gate death stops accepted work and replies normally", fun() -> isolated(fun gate_death/0) end},
+        {"gate death stops accepted work and replies normally", fun() ->
+            isolated(fun gate_death/0)
+        end},
         {"caller death stops accepted work", fun() -> isolated(fun caller_death/0) end},
-        {"coordinator death still stops accepted work", fun() -> isolated(fun coordinator_death/0) end},
+        {"coordinator death still stops accepted work", fun() ->
+            isolated(fun coordinator_death/0)
+        end},
         {"parked coordinator dies with its gate", fun() -> isolated(fun parked_gate_death/0) end},
         {"ordinary completion preserves its result", fun() -> isolated(fun completion/0) end},
-        {"admission refuses missing duplicate and cancelled calls", fun() -> isolated(fun admission/0) end},
+        {"admission refuses missing duplicate and cancelled calls", fun() ->
+            isolated(fun admission/0)
+        end},
         {"session cap releases cancelled slots", fun() -> isolated(fun session_cap/0) end},
+        {"queued run cancellation retains capacity until termination", fun() ->
+            isolated(fun queued_cancel/0)
+        end},
         {"call ids reject terminal newlines", fun valid_ids/0}
     ]}.
 
 isolated(Run) ->
     put(image_test_pids, []),
-    try Run()
+    try
+        Run()
     after
         [stop(Pid) || Pid <- get(image_test_pids)],
         erase(image_test_pids)
@@ -38,17 +48,23 @@ start() ->
     Id = <<"active">>,
     ?assertEqual({ok, nil}, albedo_imagegen_calls:begin_call(Session, Id)),
     Gate = gate(),
-    Test = self(), Tag = make_ref(),
+    Test = self(),
+    Tag = make_ref(),
     {Caller, CallerMonitor} = spawn_monitor(fun() ->
         Reply = albedo_imagegen_calls:with_call(Session, Id, fun() ->
             Test ! {Tag, started, self()},
-            receive finish -> {ok, completed} end
+            receive
+                finish -> {ok, completed}
+            end
         end),
         Test ! {Tag, reply, Reply}
     end),
     track(Caller),
-    Worker = receive {Tag, started, Pid} -> track(Pid)
-             after 2000 -> error(work_did_not_start) end,
+    Worker =
+        receive
+            {Tag, started, Pid} -> track(Pid)
+        after 2000 -> error(work_did_not_start)
+        end,
     {links, Links} = process_info(Worker, links),
     [Coordinator] = [Pid || Pid <- Links, is_pid(Pid)],
     track(Coordinator),
@@ -100,7 +116,8 @@ completion() ->
     down(Coordinator, CoordinatorMonitor).
 
 admission() ->
-    Session = session(), Id = <<"admission">>,
+    Session = session(),
+    Id = <<"admission">>,
     MustNotRun = fun() -> {ok, unadmitted_work_ran} end,
     ?assertMatch({error, _}, albedo_imagegen_calls:with_call(Session, Id, MustNotRun)),
     gate(),
@@ -123,25 +140,96 @@ session_cap() ->
         [albedo_imagegen_calls:cancel(Session, Id) || Id <- [<<"ninth">> | Ids]]
     end.
 
+queued_cancel() ->
+    Session = session(),
+    Id = <<"queued">>,
+    ?assertEqual({ok, nil}, albedo_imagegen_calls:begin_call(Session, Id)),
+    Gate = gate(),
+    {monitors, Monitors} = process_info(Gate, monitors),
+    [Coordinator] = [Pid || {process, Pid} <- Monitors, is_pid(Pid)],
+    track(Coordinator),
+    true = erlang:suspend_process(Coordinator),
+    Test = self(),
+    Tag = make_ref(),
+    try
+        %% Queue run first, while preventing the coordinator from consuming it.
+        Coordinator !
+            {run, self(), make_ref(), fun() ->
+                Test ! {Tag, worker, self()},
+                receive
+                    finish -> {ok, completed}
+                end
+            end},
+        Canceller = track(
+            spawn(fun() ->
+                receive
+                    go -> ok
+                end,
+                Result = albedo_imagegen_calls:cancel(Session, Id),
+                Test ! {Tag, cancelled, Result}
+            end)
+        ),
+        erlang:trace(Canceller, true, ['receive']),
+        Canceller ! go,
+        receive
+            {trace, Canceller, 'receive', {_, {stopping, Coordinator}}} -> ok
+        after 2000 -> error(cancel_did_not_wait_for_coordinator)
+        end,
+        erlang:trace(Canceller, false, ['receive']),
+        %% Cancellation has reached the gate, but cleanup cannot yet finish.
+        ?assert(is_process_alive(Canceller)),
+        [
+            ?assertEqual({ok, nil}, albedo_imagegen_calls:begin_call(Session, integer_to_binary(N)))
+         || N <- lists:seq(1, 7)
+        ],
+        ?assertMatch({error, _}, albedo_imagegen_calls:begin_call(Session, <<"overflow">>)),
+        true = erlang:resume_process(Coordinator),
+        receive
+            {Tag, cancelled, nil} -> ok
+        after 2000 -> error(cancel_did_not_finish)
+        end,
+        ?assertNot(is_process_alive(Coordinator)),
+        receive
+            {Tag, worker, Worker} -> ?assertNot(is_process_alive(Worker))
+        after 0 -> ok
+        end,
+        ?assertEqual({ok, nil}, albedo_imagegen_calls:begin_call(Session, <<"replacement">>))
+    after
+        try
+            erlang:resume_process(Coordinator)
+        catch
+            error:badarg -> ok
+        end
+    end.
+
 valid_ids() ->
-    [?assertNot(albedo_imagegen_calls:valid_id(Id)) || Id <-
-        [<<>>, <<"abc\n">>, <<"abc\r\n">>, <<"a b">>, binary:copy(<<"a">>, 129)]],
+    [
+        ?assertNot(albedo_imagegen_calls:valid_id(Id))
+     || Id <-
+            [<<>>, <<"abc\n">>, <<"abc\r\n">>, <<"a b">>, binary:copy(<<"a">>, 129)]
+    ],
     ?assert(albedo_imagegen_calls:valid_id(<<"aZ09_-">>)),
     ?assert(albedo_imagegen_calls:valid_id(binary:copy(<<"a">>, 128))).
 
 session() -> integer_to_binary(erlang:unique_integer([positive, monotonic])).
 
 reply(Tag) ->
-    receive {Tag, reply, Reply} -> Reply
-    after 2000 -> error(outer_call_did_not_reply) end.
+    receive
+        {Tag, reply, Reply} -> Reply
+    after 2000 -> error(outer_call_did_not_reply)
+    end.
 
 normal_down(Pid, Monitor) ->
-    receive {'DOWN', Monitor, process, Pid, Reason} -> ?assertEqual(normal, Reason)
-    after 2000 -> error({caller_did_not_end, Pid}) end.
+    receive
+        {'DOWN', Monitor, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+    after 2000 -> error({caller_did_not_end, Pid})
+    end.
 
 down(Pid, Monitor) ->
-    receive {'DOWN', Monitor, process, Pid, _} -> ok
-    after 2000 -> error({process_survived, Pid}) end.
+    receive
+        {'DOWN', Monitor, process, Pid, _} -> ok
+    after 2000 -> error({process_survived, Pid})
+    end.
 
 stop(Pid) ->
     Monitor = monitor(process, Pid),

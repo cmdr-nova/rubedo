@@ -4,116 +4,15 @@ replays, malformed output publication, and accidental file overwrites.
 """
 
 import base64
-import http.server
 import json
 import os
 from pathlib import Path
-import select
-import socket
-import random
-import struct
 import threading
 import time
-from typing import Any
 import unittest
-import zlib
 
+from _imagegen_support import ImageService, png
 from harness import Albedo, Provider, exclusive, latest_user, operation_id, python, text
-
-
-def png(width, height, *, noise=False):
-    def chunk(kind, data):
-        body = kind + data
-        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
-
-    rng = random.Random(1)
-    rows = b"".join(
-        b"\0" + (rng.randbytes(width * 3) if noise else b"\x80\x40\x20" * width)
-        for _ in range(height)
-    )
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(rows))
-        + chunk(b"IEND", b"")
-    )
-
-
-class ImageService:
-    """Only the image upstream is faked; model, kernel and daemon use the harness."""
-
-    def __init__(self):
-        self.image = png(3, 2)
-        self.requests = []
-        self.status = 200
-        self.body: bytes | dict[str, Any] = {
-            "data": [
-                {
-                    "b64_json": base64.b64encode(self.image).decode(),
-                    "generation_id": "generation-fixture",
-                }
-            ],
-        }
-        self.drop = False
-        self.started = threading.Event()
-        self.disconnected = threading.Event()
-        self.release = threading.Event()
-        self.block = False
-        owner = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
-                pass
-
-            def do_POST(self):
-                body = self.rfile.read(int(self.headers["Content-Length"]))
-                owner.requests.append(
-                    {
-                        "path": self.path,
-                        "headers": {
-                            name.lower(): value for name, value in self.headers.items()
-                        },
-                        "body": json.loads(body),
-                    }
-                )
-                owner.started.set()
-                if owner.block:
-                    deadline = time.monotonic() + 60
-                    while not owner.release.wait(0.05) and time.monotonic() < deadline:
-                        readable, _, _ = select.select([self.connection], [], [], 0)
-                        if readable and not self.connection.recv(1, socket.MSG_PEEK):
-                            owner.disconnected.set()
-                            return
-                if owner.drop:
-                    self.connection.shutdown(socket.SHUT_RDWR)
-                    self.connection.close()
-                    return
-                payload = (
-                    owner.body
-                    if isinstance(owner.body, bytes)
-                    else json.dumps(owner.body).encode()
-                )
-                self.send_response(owner.status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.send_header("x-request-id", "request-fixture")
-                self.end_headers()
-                try:
-                    self.wfile.write(payload)
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.url = f"http://127.0.0.1:{self.server.server_port}/backend-api/codex"
-
-    def close(self):
-        self.release.set()
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
 
 
 @exclusive
@@ -138,7 +37,7 @@ class ImagegenTest(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
         def prepare(app):
-            app.write_extensions({"codex": {"imageEndpoint": self.service.url}})
+            app.env["ALBEDO_TEST_CODEX_IMAGE_ENDPOINT"] = self.service.url
             app.store_secrets(
                 "accounts",
                 {
@@ -343,8 +242,8 @@ else:
         self.assertIn(str(retained[0]), output)
         self.assertEqual(len(self.service.requests), 1)
 
-    def test_complete_image_is_retained_when_sync_or_close_fails(self):
-        for failure in ("fsync", "close"):
+    def test_storage_failures_retain_only_the_complete_generated_image(self) -> None:
+        for failure in ("fsync", "close", "flush", "buffered_flush", "partial_write"):
             with self.subTest(failure=failure):
                 directory = self.app.workspace / failure
                 directory.mkdir()
@@ -354,16 +253,27 @@ else:
 from unittest.mock import patch
 image_module = importlib.import_module('albedo_plugins.imagegen')
 real_os = image_module.os
-class FailedClose:
+class FailedFile:
     def __init__(self, file):
         self.file = file
     def __getattr__(self, name):
         return getattr(self.file, name)
+    def write(self, data):
+        if {failure!r} == 'partial_write':
+            self.file.write(data[:len(data) // 2])
+            raise OSError(5, 'injected partial_write failure')
+        return self.file.write(data)
+    def flush(self):
+        if {failure!r} == 'buffered_flush':
+            raise OSError(5, 'injected buffered_flush failure')
+        self.file.flush()
+        if {failure!r} == 'flush':
+            raise OSError(5, 'injected flush failure')
     def __enter__(self):
         return self
     def __exit__(self, kind, value, trace):
         result = self.file.__exit__(kind, value, trace)
-        if kind is None:
+        if kind is None and {failure!r} == 'close':
             raise OSError(5, 'injected close failure')
         return result
 class FailedOs:
@@ -375,7 +285,7 @@ class FailedOs:
         return real_os.fsync(descriptor)
     def fdopen(self, *args, **kwargs):
         file = real_os.fdopen(*args, **kwargs)
-        return FailedClose(file) if {failure!r} == 'close' else file
+        return FailedFile(file)
 with patch.object(image_module, 'os', FailedOs()):
     try:
         await imagegen.generate('retain completed bytes', output={str(destination)!r})
@@ -385,10 +295,14 @@ with patch.object(image_module, 'os', FailedOs()):
         raise AssertionError('injected storage failure was ignored')
 """)
                 self.assertFalse(destination.exists())
-                [retained] = directory.glob(".imagegen-*.png")
-                self.assertEqual(retained.read_bytes(), self.service.image)
-                self.assertIn(str(retained), output)
-                self.assertIn("Do not generate again", output)
+                if failure == "partial_write":
+                    self.assertEqual(list(directory.glob(".imagegen-*.png")), [])
+                    self.assertIn("No complete file was retained", output)
+                else:
+                    [retained] = directory.glob(".imagegen-*.png")
+                    self.assertEqual(retained.read_bytes(), self.service.image)
+                    self.assertIn(str(retained), output)
+                    self.assertIn("Do not generate again", output)
                 self.assertIn(f"injected {failure} failure", output)
                 self.assertEqual(len(self.service.requests), before + 1)
 

@@ -2,11 +2,9 @@
 
 import albedo/harness/settings
 import gleam/dynamic/decode
-import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 import gleam/string
-import gleam/uri
 
 pub type Config {
   Config(search_model: Option(String), endpoint: String, model: String)
@@ -23,7 +21,7 @@ pub fn section() -> settings.Section(Config) {
     settings.text(
       "imageEndpoint",
       "Image endpoint",
-      "Codex Images base URL. HTTPS, or loopback HTTP for tests; redirects are never followed.",
+      "Codex Images service URL. Only the ChatGPT Codex service is supported; redirects are never followed.",
       "https://chatgpt.com/backend-api/codex",
     )
   let model =
@@ -49,34 +47,12 @@ pub fn section() -> settings.Section(Config) {
 }
 
 fn check(config: Config) -> Result(Config, String) {
-  let valid = case uri.parse(config.endpoint) {
-    Ok(uri) -> {
-      let host = uri.host
-      let secure = uri.scheme == option.Some("https")
-      let local =
-        uri.scheme == option.Some("http")
-        && list.contains(
-          [
-            option.Some("localhost"),
-            option.Some("127.0.0.1"),
-            option.Some("::1"),
-          ],
-          host,
-        )
-      let allowed = secure || local
-      allowed
-      && host != option.None
-      && uri.userinfo == option.None
-      && uri.query == option.None
-      && uri.fragment == option.None
-    }
-    Error(_) -> False
-  }
+  let valid = config.endpoint == "https://chatgpt.com/backend-api/codex"
   case valid && string.trim(config.model) != "" {
     True -> Ok(config)
     False ->
       Error(
-        "imageEndpoint must be HTTPS or loopback HTTP without credentials, query or fragment; imageModel must be nonempty",
+        "imageEndpoint must be https://chatgpt.com/backend-api/codex; imageModel must be nonempty",
       )
   }
 }

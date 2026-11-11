@@ -151,30 +151,3 @@ else:
   process.receive(called, 0) |> should.equal(Error(Nil))
   close(host, workspace)
 }
-
-pub fn malformed_driver_output_is_rejected_without_publication_or_retry_test() -> Nil {
-  let called = process.new_subject()
-  let #(host, session, workspace) =
-    fixture([
-      driver(
-        "broken",
-        called,
-        Ok(imagegen.Output("bm90IGEgcG5n", "image/png", None, None)),
-      ),
-    ])
-  cell(
-    host,
-    session,
-    "try:
-    await imagegen.generate('invalid driver image', output='must-not-exist.png')
-except (ValueError, ImagegenError):
-    pass
-else:
-    raise AssertionError('invalid image was published')
-assert not Path('must-not-exist.png').exists()
-assert not list(Path('.').glob('.imagegen-*.png'))",
-  )
-  let assert Ok(#("broken", _)) = process.receive(called, 100)
-  process.receive(called, 0) |> should.equal(Error(Nil))
-  close(host, workspace)
-}

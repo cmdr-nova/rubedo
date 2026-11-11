@@ -134,7 +134,7 @@ def _destination(output: str | os.PathLike[str] | None) -> Path:
 
 
 class Imagegen:
-    def __init__(self, host: Host):
+    def __init__(self, host: Host) -> None:
         self._host = host
 
     @hook.reported("imagegen.providers", {})
@@ -225,6 +225,7 @@ class Imagegen:
             prefix=".imagegen-", suffix=".png", dir=destination.parent
         )
         retained = False
+        data: bytes | None = None
         call_id = uuid.uuid4().hex
         try:
             with os.fdopen(descriptor, "wb") as target:
@@ -250,19 +251,18 @@ class Imagegen:
                     payload = reply["data"]
                     if not isinstance(payload, str) or len(payload) > _OUTPUT_ENCODED:
                         raise ValueError("image response exceeds 5 MiB")
-                    data = base64.b64decode(payload, validate=True)
-                    mime, width, height = _inspect(data, _OUTPUT_BYTES)
+                    decoded = base64.b64decode(payload, validate=True)
+                    mime, width, height = _inspect(decoded, _OUTPUT_BYTES)
                     if mime != "image/png" or reply.get("mime_type") != mime:
                         raise ValueError("image service did not return PNG")
+                    data = decoded
                 except (KeyError, TypeError, ValueError, binascii.Error) as error:
                     raise ValueError(
                         f"invalid image response: {error}; generation may have used quota, not retried"
                     ) from None
-                target.write(data)
+                if target.write(data) != len(data):
+                    raise OSError("incomplete image write")
                 target.flush()
-                # The complete image is now in the file. A later fsync/close or
-                # publication failure must not delete the only recoverable copy.
-                retained = True
                 os.fsync(target.fileno())
             # Same-directory hard link publishes a complete file atomically and
             # never replaces a destination, even if it appeared during generation.
@@ -293,6 +293,14 @@ class Imagegen:
             )
             raise
         except OSError as error:
+            # Closing can finish a buffered write even when write/flush failed.
+            # Compare with the validated response before retaining any output.
+            if data is not None:
+                try:
+                    with open(temporary, "rb") as source:
+                        retained = source.read(_OUTPUT_BYTES + 1) == data
+                except OSError:
+                    retained = False
             if retained:
                 raise OSError(
                     f"complete generated image retained at {temporary}; could not finish saving "
