@@ -1,7 +1,7 @@
 //// Who named a session, and the model's own choice of name.
 ////
-//// A session shows the person's name first, then a model-chosen title.
-//// A name the model chose is marked so later
+//// A session shows the person's name first, then the title its latest
+//// message suggests. A name the model chose is that title, marked so later
 //// messages leave it alone, which makes it a write the person's configuration
 //// never sees: the etag a client holds stays valid while the model renames.
 
@@ -53,7 +53,7 @@ pub fn read(state: session_state.State(message)) -> Result(json.Json, String) {
     )
     None, False, False -> #(
       "automatic",
-      "this session has no name yet; name it with commands.rename(\"...\") once you know what it is for",
+      "nobody named this session, so it shows the title its latest message suggests; name it with commands.rename(\"...\") once you know what it is for",
     )
   }
   json.object([

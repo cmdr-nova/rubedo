@@ -13,7 +13,7 @@ export const shells = new SvelteMap<string, { cwd: string; shell: string }>();
 export function windowTitle(window: Shown): string {
   const data = window.data;
   const session = typeof data.sessionId === 'string' ? sessions.byId.get(data.sessionId) : undefined;
-  const name = session?.name || '';
+  const name = session?.name || 'untitled session';
   switch (window.type) {
     case 'settings':
       return 'settings';

@@ -51,7 +51,7 @@ pub fn extension() -> extension.Extension {
 }
 
 const naming_instructions =
-  "Session name: the session list shows what this session is called, and it stays blank until named. A background request names it alongside the first message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`. "
+  "Session name: the session list shows what this session is called, and until named it falls back to the latest message. A background request names it alongside the first message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`. "
   <> command.naming_guidance
   <> " Rename it when the work turns out to be something else, but not for small shifts. If the user has already named the session, rename keeps their name. `await commands.rename()` says who named it."
 

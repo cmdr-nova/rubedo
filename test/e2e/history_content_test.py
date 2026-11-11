@@ -479,6 +479,10 @@ class HistoryContentTests(IntegrationScenario):
                     and entry["input_id"] == continuation_id
                 )
                 self.send(app, session, "review the result")
+                self.assertEqual(
+                    self.read(app, f"/sessions/{session}")["automatic_name"],
+                    "review the result",
+                )
                 backwards = self.history(app, session)
                 trace_checkpoint = next(
                     entry

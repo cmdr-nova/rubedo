@@ -45,7 +45,7 @@
     {#each agents as agent (agent.id)}
       <li data-chip-target="session:{agent.id}">
         <button onclick={() => ((listed = false), onopen(agent))}>
-          <span class="name" title="{agent.name || ''} · {agent.model ?? 'no model yet'}" style:padding-left="{(agent.depth - own - 1) * 12}px">{agent.name || ''}</span>
+          <span class="name" title="{agent.name || 'untitled session'} · {agent.model ?? 'no model yet'}" style:padding-left="{(agent.depth - own - 1) * 12}px">{agent.name || 'untitled session'}</span>
           <span class="state" class:working={stateOf(agent) === 'working'}>{stateOf(agent)}</span>
           <span class="when">{ago(agent.activity_at)}</span>
         </button>

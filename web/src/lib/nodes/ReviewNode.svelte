@@ -71,7 +71,7 @@
 </script>
 
 <div class="review-node" bind:this={node} onpointerdowncapture={(event) => (pointerY = event.clientY)}>
-<WindowFrame {id} selected={!!selected} title="changes · {session?.name || ''}">
+<WindowFrame {id} selected={!!selected} title="changes · {session?.name || 'untitled session'}">
   {#snippet meta()}
     {#if files}
       <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>

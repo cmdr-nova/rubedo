@@ -230,15 +230,7 @@ func TestTUISessionsByFolderOpenAndStartSessions(t *testing.T) {
 			}
 		}
 	}
-	namedSession := func(workspace string) string {
-		t.Helper()
-		created, err := daemon.CreateSession(t.Context(), conn(t), daemon.CreateSessionRequest{Workspace: workspace, Provider: t.Name(), Name: "Preview session"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return created.ID
-	}
-	there := namedSession(busy)
+	there := newSession(t, busy)
 	// In the sessions view the leading slash opens the folder browser, which
 	// must be on screen before the rest of the path is typed into it.
 	typePath := func(d *tuiDriver, path string) {
@@ -255,7 +247,7 @@ func TestTUISessionsByFolderOpenAndStartSessions(t *testing.T) {
 		t.Fatalf("^f did not open the folder browser:\n%s", d.View())
 	}
 	d.Type(root + "/bu")
-	if view := d.View(); !strings.Contains(view, "d00/") || !strings.Contains(view, "Preview session") {
+	if view := d.View(); !strings.Contains(view, "d00/") || !strings.Contains(view, "Untitled session") {
 		preview, previewErr := daemon.PreviewFolder(t.Context(), conn(t), busy)
 		t.Logf("daemon preview: tree=%d more=%d repository=%+v error=%v", len(preview.Tree), preview.More, preview.Repo, previewErr)
 		listing, listErr := daemon.ListFolders(t.Context(), conn(t), busy)
@@ -274,12 +266,12 @@ func TestTUISessionsByFolderOpenAndStartSessions(t *testing.T) {
 
 	// Under a short tree the sessions fill the pane instead of a third of it.
 	for range 12 {
-		namedSession(crowded)
+		newSession(t, crowded)
 	}
 	d = driveTUI(t, nil)
 	d.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	typePath(d, root+"/cr")
-	if view := d.View(); strings.Count(view, "Preview session") != 12 {
+	if view := d.View(); strings.Count(view, "Untitled session") != 12 {
 		t.Fatalf("the preview cut the sessions short:\n%s", view)
 	}
 

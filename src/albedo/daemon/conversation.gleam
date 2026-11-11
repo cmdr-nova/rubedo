@@ -512,7 +512,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
       store.transaction(db, fn() {
         use _ <- result.try(store.exec(
           db,
-          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT '',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,fast INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0,1)),activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq); CREATE INDEX IF NOT EXISTS transcript_images ON transcript(session,seq) WHERE instr(payload,CAST('stored_data' AS BLOB))>0;"
+          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,fast INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0,1)),activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq); CREATE INDEX IF NOT EXISTS transcript_images ON transcript(session,seq) WHERE instr(payload,CAST('stored_data' AS BLOB))>0;"
             <> images.schema
             <> requests.schema
             <> usage_hours.schema
@@ -969,21 +969,22 @@ fn index_saved_entries(ledger: store.Store) -> Result(Nil, String) {
   }
 }
 
-fn recovery_decoder() -> decode.Decoder(#(String, String)) {
+fn recovery_decoder() -> decode.Decoder(#(String, String, Int)) {
   use id <- decode.field(0, decode.string)
   use title <- decode.field(1, decode.string)
-  decode.success(#(id, title))
+  use activity_seq <- decode.field(2, decode.int)
+  decode.success(#(id, title, activity_seq))
 }
 
 fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
   use sessions <- result.try(store.rows(
     db,
-    "SELECT id,COALESCE(title,'') FROM sessions WHERE activity_seq IS NULL OR title IS NULL OR title=''",
+    "SELECT id,COALESCE(title,''),COALESCE(activity_seq,-1) FROM sessions WHERE activity_seq IS NULL OR title IS NULL OR title=''",
     [],
     recovery_decoder(),
   ))
   list.try_each(sessions, fn(session) {
-    let #(id, saved_title) = session
+    let #(id, saved_title, activity_seq) = session
     use last_seq <- result.try(store.one(
       db,
       "SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?",
@@ -991,11 +992,32 @@ fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
       decode.field(0, decode.int, decode.success),
       "could not recover session activity",
     ))
+    use recovered_title <- result.try(
+      case
+        saved_title == ""
+        || { saved_title == "new session" && activity_seq < 0 }
+      {
+        False -> Ok(saved_title)
+        True ->
+          store.rows(
+            db,
+            "SELECT payload FROM transcript WHERE session=? ORDER BY seq",
+            [sqlight.text(id)],
+            decode.field(0, decode.bit_array, decode.success),
+          )
+          |> result.map(fn(rows) {
+            rows
+            |> list.filter_map(unpack(_, unread))
+            |> latest_user
+            |> title_or_default
+          })
+      },
+    )
     store.run(
       db,
       "UPDATE sessions SET title=?,activity_seq=CASE WHEN activity_seq IS NULL THEN ? ELSE activity_seq END WHERE id=?",
       [
-        sqlight.text(saved_title),
+        sqlight.text(recovered_title),
         sqlight.int(last_seq),
         sqlight.text(id),
       ],
@@ -1103,9 +1125,9 @@ pub fn assign_session_provider(
 }
 
 /// What `info_decoder` reads. A name someone gave the session outranks the
-/// model-generated title.
+/// title its latest message suggests.
 pub const info_columns =
-  "id,COALESCE(NULLIF(name,''),title,''),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast,cyber_access"
+  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast,cyber_access"
 
 /// Decodes `info_columns`.
 pub fn info_decoder() -> decode.Decoder(Info) {
@@ -1386,7 +1408,10 @@ pub fn set_model_title_in(
 }
 
 pub fn title(text: String) -> String {
-  excerpt(text, 80)
+  case excerpt(text, 80) {
+    "" -> "new session"
+    clean -> clean
+  }
 }
 
 /// One line of display-safe text: control and invisible characters become
@@ -1434,6 +1459,14 @@ pub fn latest_user(inputs: List(types.Input)) -> Option(String) {
       _ -> latest
     }
   })
+}
+
+/// The title `latest_user` suggests: its text, or the default title.
+pub fn title_or_default(user: Option(String)) -> String {
+  case user {
+    Some(text) -> title(text)
+    None -> "new session"
+  }
 }
 
 pub fn load_entries(
@@ -3113,6 +3146,16 @@ fn commit_with_letters(
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
   let read = images.reader(store)
+  let shell_offsets = set.from_list(list.map(shells, fn(shell) { shell.0 }))
+  let titled_inputs =
+    inputs
+    |> list.index_map(fn(input, index) { #(input, index) })
+    |> list.filter_map(fn(indexed) {
+      case set.contains(shell_offsets, indexed.1) {
+        True -> Error(Nil)
+        False -> Ok(indexed.0)
+      }
+    })
   store.query(store, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(case turn {
@@ -3220,12 +3263,18 @@ fn commit_with_letters(
         }),
       )
       use _ <- result.try(settle_results_in(db, id, inputs))
+      // COALESCE keeps the old title when no new user message suggests one,
+      // and a title the model chose is kept whatever the person says next.
       use _ <- result.try(
         store.run(
           db,
-          "UPDATE sessions SET stage=?,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
+          "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
           [
             sqlight.text(stage_name(stage)),
+            sqlight.nullable(
+              sqlight.text,
+              option.map(latest_user(titled_inputs), title),
+            ),
             sqlight.int(timestamp),
             sqlight.int(advances_assistant),
             sqlight.text(id),

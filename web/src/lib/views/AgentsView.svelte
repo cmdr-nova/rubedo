@@ -76,7 +76,7 @@
       return ruler!.measureText(text).width;
     };
     return (session: Session) => {
-      const name = measure(session.name || '', `600 12px ${sans}`);
+      const name = measure(session.name || 'untitled session', `600 12px ${sans}`);
       if (session.id.startsWith('fold:')) {
         const sub = measure(shortModel(session.model), `10px ${mono}`);
         return Math.max(name, sub) + CARD_PAD * 2 + 16;
@@ -288,7 +288,7 @@
           style:top="{y}px"
           style:width="{width}px"
           style:height="{height}px"
-          title={fold ? `${fold.count} closed agents` : `${session.name || ''} · ${session.model ?? 'no model yet'}`}
+          title={fold ? `${fold.count} closed agents` : `${session.name || 'untitled session'} · ${session.model ?? 'no model yet'}`}
           onmouseenter={() => (hoveredId = node.id)}
           onmouseleave={() => {
             if (hoveredId === node.id) hoveredId = null;
@@ -299,12 +299,12 @@
             <span class="name fold-name">{session.name}</span>
             <span class="fold-sub">{shortModel(fold.model)}</span>
           {:else if compact}
-            <span class="name">{session.name || ''}</span>
+            <span class="name">{session.name || 'untitled session'}</span>
             {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag">{stateOf(session)}</span>{/if}
           {:else}
             {@const topShowsModel = !isLead && working.has(session.id)}
             <span class="top-row">
-              <span class="name">{session.name || ''}</span>
+              <span class="name">{session.name || 'untitled session'}</span>
               {#if isLead && working.has(session.id)}
                 <span class="face-inline"><LiveFace {session} /></span>
               {:else}

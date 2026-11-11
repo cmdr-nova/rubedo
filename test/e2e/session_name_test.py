@@ -109,7 +109,7 @@ class SessionNameTests(unittest.TestCase):
             etag = self.configuration(app, session)
 
             self.turn(app, session, "tell me about apples")
-            self.assertEqual(self.shown(app, session)[0], "")
+            self.assertEqual(self.shown(app, session)[0], "tell me about apples")
             self.assertIn("commands.rename", json.dumps(self.provider.requests[0]))
 
             # The model names it; the same name again changes nothing.
@@ -189,8 +189,8 @@ class SessionNameTests(unittest.TestCase):
             self.turn(app, session, "try a blank name")
             self.assertIn("REFUSED", self.outputs[-1])
             self.assertIn("needs some words", self.outputs[-1])
-            # Refused names leave the session unnamed.
-            self.assertEqual(self.shown(app, session)[0], "")
+            # Refused names leave the automatic title following the messages.
+            self.assertEqual(self.shown(app, session)[0], "try a blank name")
 
 
 class GeneratedTitleTests(unittest.TestCase):
@@ -217,7 +217,9 @@ class GeneratedTitleTests(unittest.TestCase):
             app.prompt(session, "Fix the upload retry bug").close()
             self.assertTrue(started.wait(10), "title generation did not start")
             app.idle(session)
-            self.assertEqual(self.snapshot(app, session)["name"], "")
+            self.assertEqual(
+                self.snapshot(app, session)["name"], "Fix the upload retry bug"
+            )
             self.assertTrue(provider.requests, "the main request waited for the title")
             release.set()
             wait_until(
@@ -399,7 +401,10 @@ class GeneratedTitleTests(unittest.TestCase):
                             cancelled_title, 10, "Stop left title inference running"
                         )
                         release.set()
-                        self.assertEqual(self.snapshot(app, session)["name"], "")
+                        self.assertEqual(
+                            self.snapshot(app, session)["name"],
+                            "Explain upload retries",
+                        )
                     app.idle(session)
 
     @exclusive

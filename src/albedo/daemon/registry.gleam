@@ -219,7 +219,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
         let info =
           conversation.Info(
             new_id(),
-            "",
+            "new session",
             location.to_string(workspace),
             provider.name,
             model,
@@ -1544,7 +1544,7 @@ fn create_checked(
           )
           Ok(conversation.Info(
             id,
-            "",
+            "new session",
             location.to_string(workspace),
             provider.name,
             model,
@@ -1571,7 +1571,7 @@ fn create_checked(
           )
           Ok(conversation.Info(
             id,
-            "",
+            "new session",
             location.to_string(workspace),
             provider.name,
             provider.model,

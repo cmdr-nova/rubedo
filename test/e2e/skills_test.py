@@ -400,17 +400,23 @@ class SkillLoadTests(unittest.TestCase):
             [("demo", 2), ("late", 1), ("second", 1)],
         )
 
-    def test_inline_title_input_uses_the_original_message(self):
+    def test_inline_mentions_name_the_session_by_the_original_message(self):
         message = "Review with $demo."
         self.app.prompt(self.session, message).close()
         self.app.idle(self.session)
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            session = json.load(response)
+        self.assertEqual(session["name"], message)
         wait_until(lambda: self.provider.title_requests, 5, "no title request arrived")
         self.assertEqual(
             title_input(self.provider.title_requests[0]["request"])["message"], message
         )
 
-    def test_slash_title_input_uses_the_command_and_arguments(self):
+    def test_a_slash_activation_names_the_session_by_its_command(self):
         self.activate("how other daemons stream zstd")
+        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
+            session = json.load(response)
+        self.assertEqual(session["name"], "/demo how other daemons stream zstd")
         wait_until(lambda: self.provider.title_requests, 5, "no title request arrived")
         self.assertEqual(
             title_input(self.provider.title_requests[0]["request"])["message"],

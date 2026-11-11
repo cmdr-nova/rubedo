@@ -111,7 +111,7 @@ class RewindTest(IntegrationScenario):
         configuration = self.read(app, f"/sessions/{archive}?view=configuration")
         self.assertTrue(configuration["preferences"]["archived"])
         named = self.read(app, f"/sessions/{archive}?tail=0")["name"]
-        self.assertEqual(named, "Rewound conversation")
+        self.assertTrue(named.startswith("rewound: "))
 
         # The session carries on from the cut, and the model never sees the tail.
         start = len(self.provider.requests)

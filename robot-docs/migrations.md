@@ -313,4 +313,4 @@ are and remain readable, so there is no data migration. Cold-boot recovery also
 clamps a crashed capture's file and row to their common whole-UTF-8 prefix and
 sweeps capture files no row names.
 
-`session_titles` clears legacy excerpt titles without changing manual or model names. Sessions with existing history have consumed their automatic title attempt and can be named through `/retitle`. Queued submissions and display records from older daemons remain readable; old ACP records without separate original text do not supply title context.
+`session_titles` marks sessions with existing history as having consumed their automatic title attempt; they keep their excerpt or chosen title and can be renamed through `/retitle`. Startup recovery backfills any empty session title from the latest user message in its transcript. Queued submissions and display records from older daemons remain readable; old ACP records without separate original text do not supply title context.

@@ -363,7 +363,7 @@ function laneOf(session: Session, parent: string | null, depth: number, steps: S
   return {
     id: session.id,
     jobs,
-    name: session.name || '',
+    name: session.name || 'untitled session',
     model: session.model ?? '',
     parent,
     depth,

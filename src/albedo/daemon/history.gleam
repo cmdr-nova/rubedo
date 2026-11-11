@@ -68,6 +68,19 @@ pub fn fork_identified(
               append_input(db, request.branch_id, info.provider, input)
             }),
           )
+          use info <- result.try(case conversation.latest_user(request.tail) {
+            None -> Ok(info)
+            Some(text) -> {
+              let title = conversation.title(text)
+              use _ <- result.map(
+                store.run(db, "UPDATE sessions SET title=? WHERE id=?", [
+                  sqlight.text(title),
+                  sqlight.text(request.branch_id),
+                ]),
+              )
+              conversation.Info(..info, title: title)
+            }
+          })
           conversation.record_creation_in(
             db,
             request.branch_id,
@@ -119,7 +132,8 @@ fn fork_in(
     _ -> Error("checkpoint not found")
   })
   use pending <- result.try(unmatched_calls(rows))
-  use _ <- result.try(insert_session(db, source, branch_id, ""))
+  let title = prefix_title(rows)
+  use _ <- result.try(insert_session(db, source, branch_id, title))
   use _ <- result.try(copy_prefix(db, source_id, branch_id, checkpoint, rows))
   use _ <- result.try(lcm_graph.inherit_fork_prefix(
     db,
@@ -137,7 +151,7 @@ fn fork_in(
   ))
   Ok(conversation.Info(
     branch_id,
-    "",
+    title,
     source.cwd,
     source.provider,
     source.model,
@@ -200,13 +214,9 @@ fn rewind_in(
   })
   use source <- result.try(conversation.read_info(db, id))
   use _ <- result.try(fork_in(db, id, archive_id, last))
-  let archive_name = case source.title {
-    "" -> "Rewound conversation"
-    name -> conversation.title("rewound: " <> name)
-  }
   use _ <- result.try(
-    store.run(db, "UPDATE sessions SET archived=1,name=? WHERE id=?", [
-      sqlight.text(archive_name),
+    store.run(db, "UPDATE sessions SET archived=1,title=? WHERE id=?", [
+      sqlight.text(conversation.title("rewound: " <> source.title)),
       sqlight.text(archive_id),
     ]),
   )
@@ -352,6 +362,13 @@ fn read_prefix(
     row_decoder(),
   ))
   list.try_map(rows, decode_row)
+}
+
+fn prefix_title(rows: List(Row)) -> String {
+  rows
+  |> list.map(fn(row) { row.input })
+  |> conversation.latest_user
+  |> conversation.title_or_default
 }
 
 fn unmatched_calls(rows: List(Row)) -> Result(List(String), String) {

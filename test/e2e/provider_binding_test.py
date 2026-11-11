@@ -236,8 +236,20 @@ class ProviderBindingTests(IntegrationScenario):
                 sessions = {
                     s["id"]: s for s in self.read(app, "/sessions?scope=all")["items"]
                 }
-                self.assertEqual(sessions[session]["provider_profile"], "alpha")
-                self.assertEqual(sessions[third]["provider_profile"], "beta")
+                self.assertEqual(
+                    (
+                        sessions[session]["provider_profile"],
+                        sessions[session]["automatic_name"],
+                    ),
+                    ("alpha", "write and inspect a file"),
+                )
+                self.assertEqual(
+                    (
+                        sessions[third]["provider_profile"],
+                        sessions[third]["automatic_name"],
+                    ),
+                    ("beta", "hang then recover"),
+                )
                 self.assertEqual(
                     (app.workspace / "example.txt").stat().st_mtime_ns, stamp
                 )

@@ -10,7 +10,7 @@ import (
 )
 
 // SessionRenameMsg asks the app to save a session's name. A blank name hands
-// the title back to the daemon, which keeps a model-generated name when one exists.
+// the title back to the daemon, which takes it from the latest message.
 type SessionRenameMsg struct{ ID, Name, ETag string }
 
 // sessionRenamedMsg is the daemon's answer to a SessionRenameMsg: the
@@ -27,7 +27,7 @@ type renameField struct {
 	id, was, etag string
 	input         textinput.Model
 	// selected holds until the first key: typing replaces the opening
-	// draft; other keys edit it.
+	// draft, which a message title can fill to the limit; other keys edit it.
 	selected bool
 }
 
