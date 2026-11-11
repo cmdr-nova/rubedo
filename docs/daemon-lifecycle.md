@@ -4,6 +4,8 @@ Albedo's API connection and its local process launcher have separate jobs. A
 client can attach to a supplied endpoint without reading local installation
 files, starting a process, or replacing one.
 
+The [localdaemon package](../cli/internal/localdaemon/lifecycle.go) owns discovery and launch. The [API adapter](../cli/internal/daemon/server.go) owns attachment and compatibility checks. [HTTP API behavior](http-api-design.md) defines the public operations.
+
 ## Connection flow
 
 1. `Discover` reads the local record and probes its authenticated `/server` resource.
@@ -21,7 +23,7 @@ files, starting a process, or replacing one.
    interrupts active work across sessions. Scripts keep a compatible daemon and
    report incompatibility instead of replacing it.
 4. `Launch` starts a local daemon only under the application's policy. Concurrent
-   launchers coordinate through a persistent advisory `launcher.lock`; the
+   launchers coordinate through a persistent advisory `launcher.lock`. The
    daemon's storage lock remains the authority for home ownership.
 5. `Upgrade` requires the exact snapshot approved by the caller. It validates the
    replacement executable before stopping anything, rechecks the approved target,
@@ -31,13 +33,13 @@ files, starting a process, or replacing one.
 
 `albedo daemon --stop` inspects the existing daemon without prompting or starting
 one. An absent or stale daemon needs no shutdown. Discovery failures are reported.
-Its Python kernels keep running for the next daemon to attach to; `--kernels`
+Its Python kernels keep running for the next daemon to attach to. `--kernels`
 ends them as well, after each session saves its variables.
 
 SIGTERM to the PID in `daemon.json` runs the same shutdown as
 `albedo daemon --stop`: it interrupts turns and cells, stops shell commands,
 and keeps Python kernels for reconnection. Repeated SIGTERMs do not restart
-shutdown. The drain has 5 s; a fallback stops the VM within about 15 s if needed.
+shutdown. The daemon bounds the drain and has a fallback VM stop. Those deadlines do not guarantee that every external effect has stopped.
 Early in startup, SIGTERM can bypass the drain or be lost. Service managers
 that also kill the kernel processes prevent reconnection.
 
@@ -48,6 +50,8 @@ Stop that daemon with its matching client, then launch the protocol 3 client.
 The current client does not call older API routes.
 
 ## Daemon service
+
+### External declarations
 
 Home-manager and other declaration owners can supply a supported native service.
 For the default home, declarative services use `albedo.service` on Linux or
@@ -68,14 +72,16 @@ an external declaration. Reconcile or remove it through its owner. See
 On macOS, file edits do not change the loaded registration until its owner
 activates them. On Linux a changed referenced unit reports `NeedDaemonReload=yes`, and Albedo
 refuses to start it until the owner reloads. Albedo does not detect a
-declaration replaced after its last observation; the manager starts whatever it
+declaration replaced after its last observation. The manager starts whatever it
 holds. Unsupported service control still permits compatible authenticated
 attachment.
+
+### Linux services installed by the CLI
 
 On Linux, the first `albedo daemon install` creates, starts and enables a systemd user
 service. Running it again refreshes the definition without restarting the daemon
 or starting a stopped service. Installation requires a packaged daemon selected
-by `ALBEDO_DAEMON`; checkout and AppImage launchers are unsupported. Stop a running
+by `ALBEDO_DAEMON`. Checkout and AppImage launchers are unsupported. Stop a running
 standalone daemon before first installation.
 
 Clients start an installed service through systemd. `albedo daemon --stop` uses
@@ -92,15 +98,17 @@ the CLI cannot establish which build the service would start.
 
 The CLI can attach to a compatible daemon beside an edited or unsupported unit,
 but refuses lifecycle changes. Fedora's unmodified global timeout-abort drop-in
-is supported; other drop-ins are refused. On a systemd host, an unreachable user
+is supported. Other drop-ins are refused. On a systemd host, an unreachable user
 manager also prevents launch and shutdown. A host with no service file and no
-registration keeps standalone launch. Real-manager checks covered systemd 249 and 257.
+registration keeps standalone launch. The [verification sources](#implementation-and-verification) distinguish policy tests from native-manager checks.
 
 A failed or cancelled install can leave a running service or enablement links.
 Inspect its status before changing anything by hand. Before trying start or
 enable, the installer may restore its unchanged file if the original process
 is unchanged and no job appeared. After either attempt, it leaves configuration
 in place and reports what it could observe.
+
+### macOS agents installed by the CLI
 
 On macOS, `install` creates one LaunchAgent per Albedo home. It requires
 an exec-only packaged or sealed launcher and a captured `PATH`. Albedo checks
@@ -142,28 +150,28 @@ home's label. A replacement that arrives after the last check can be ended by
 that bootout, work in progress included. The checks keep every replacement
 they can see, but the last check and the removal are not atomic. A failed or
 cancelled change leaves the service file in place. Albedo does not roll it
-back by deleting state. Native verification used macOS 27.2 on arm64. Other
-releases use the same configuration checks without a version gate. Changes
-that launchd status output cannot show are outside that evidence.
+back by deleting state. The loaded-registration checks are not a guarantee against
+changes the manager does not report. Native-manager checks are platform-specific,
+as described under [verification](#implementation-and-verification).
 
 ## Authentication and defaults
 
-Bearer authentication remains the same. The daemon owns its home directory and
+The daemon owns its home directory and
 token: by default it uses `~/.albedo` and generates a random token. It publishes
 `daemon.json` atomically with mode `0600` inside the private home directory. The
 record contains the endpoint, PID, protocol, token, and optional build identity:
 an `ALBEDO_BUILD` label plus a content digest of the code tree the daemon runs
 (sha256 over the sorted relative paths and bytes of every regular file under the
-application's `ebin/` and `priv/` trees, symlinks followed; the CLI hashes its
+application's `ebin/` and `priv/` trees, symlinks followed. The CLI hashes its
 candidate build with the same recipe, pinned across both implementations by the
-fixture in `test/fixtures/build-digest`). It is a local discovery file, not an
+fixture in [build-digest fixtures](../test/fixtures/build-digest)). It is a local discovery file, not an
 API compatibility contract. Discovery checks the recorded PID against the
 authenticated `/server` response when the daemon reports one.
 
-The shared `priv/bin/albedo-daemon` bootstrap installs VM defaults before Erlang
+The shared [`priv/bin/albedo-daemon`](../priv/bin/albedo-daemon) bootstrap installs VM defaults before Erlang
 starts. Source, test snapshots, and packaged startup use that bootstrap. Deliberate
 `ALBEDO_HOME`, `ALBEDO_TOKEN`, `ALBEDO_BUILD`, and `ERL_FLAGS` overrides remain
-available; operator VM flags follow the defaults and take precedence. The local
+available. Operator VM flags follow the defaults and take precedence. The local
 launcher filters provider overrides so saved daemon configuration remains the
 source of provider settings.
 
@@ -181,6 +189,25 @@ installing it. It does not know the client's home directory or executable.
 
 Attachment requires protocol 3 and the `durable_inputs`, `session_replay`,
 `collection_invalidation`, and `tool_progress` capabilities. `session_replay`
-requires version 2; the other required capabilities use version 1. Optional
+requires version 2. The other required capabilities use version 1. Optional
 features check their own capabilities. Authentication, malformed server responses, and
 capability lookup failures propagate to callers.
+
+## Implementation and verification
+
+These sources define the behavior described above:
+
+| Boundary | Implementation and evidence |
+| --- | --- |
+| Discovery, launcher lock, approved replacement | [`localdaemon/lifecycle.go`](../cli/internal/localdaemon/lifecycle.go), [`lifecycle_test.go`](../cli/internal/localdaemon/lifecycle_test.go), and [`startup_test.go`](../cli/internal/localdaemon/startup_test.go). |
+| Compatibility and attachment | [`daemon/server.go`](../cli/internal/daemon/server.go) and [`server_test.go`](../cli/internal/daemon/server_test.go). |
+| Native service classification and safe control | [`localdaemon/service.go`](../cli/internal/localdaemon/service.go) and [`service_test.go`](../cli/internal/localdaemon/service_test.go). |
+| Declarative versus CLI-owned registrations | [`loginservice/daemon_selection.go`](../cli/internal/loginservice/daemon_selection.go) and [`daemon_selection_test.go`](../cli/internal/loginservice/daemon_selection_test.go). |
+| launchd parsing and mutation policy | [`daemon_launchd.go`](../cli/internal/loginservice/daemon_launchd.go), its [parser tests](../cli/internal/loginservice/daemon_launchd_test.go), and [launchd policy tests](../cli/internal/localdaemon/service_launchd_policy_test.go). |
+| Real CLI lifecycle workflows against controlled service managers | [`daemon_service_test.go`](../cli/test/e2e/daemon_service_test.go) and [`daemon_service_darwin_test.go`](../cli/test/e2e/daemon_service_darwin_test.go). |
+
+Controlled-manager tests establish Albedo's policy under their supplied observations. They do not prove that every systemd or macOS release produces those observations.
+
+The optional native procedures are [`service_linux.py`](../test/manual/service_linux.py) and [`service_darwin.py`](../test/manual/service_darwin.py). Their module instructions describe prerequisites and private test homes. They exercise installation, shutdown, kernel survival, and service removal against the host's real manager. A result applies to the tested host and manager version. No universal version-compatibility guarantee follows from it.
+
+For declarative activation, see [home-manager verification](home-manager.md#implementation-and-verification). For client changes, follow [Change the HTTP API](contributing-api.md) and [Client API ownership](client-api.md).

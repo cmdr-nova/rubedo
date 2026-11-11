@@ -16,7 +16,7 @@ Use [`host.Route`](../src/albedo/harness/host.gleam) for Python-to-host calls. A
 
 Follow the current route in the [run extension](../src/albedo/harness/extensions/run/extension.gleam). Its callback takes `context, method, args` and passes those values to its route handler.
 
-Resolve providers from the supplied context. Do not capture the installation registry as a substitute for the active session composition. Keep HTTP service admission separate from session host routes.
+Resolve providers from the supplied context. Do not capture the installation registry as a substitute for the active session composition. Keep HTTP service admission separate from session host routes. The [extension HTTP contract](http-extensions.md) describes caller permissions, conditional edits, and notifications.
 
 ## Declare client operations
 

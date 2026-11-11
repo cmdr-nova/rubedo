@@ -18,6 +18,8 @@ The daemon owns persisted settings groups and exposes projections for clients. S
 
 [`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) uses a home lock and a durable `.settings-recovery` record for grouped changes. Lock holders recover a committed record before reading or writing settings. Recovery publishes destination files sequentially, then removes the record. The lock coordinates participating readers. It does not make the sequence atomic to external filesystem readers. Recovery errors report the failed step without exposing journal bytes, which can contain credentials.
 
+The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines caller-visible updates. [API architecture](../docs/http-api-architecture.md#settings-crash-recovery) explains the commit and recovery sequence. [Home-manager activation](../docs/home-manager.md#activate-with-the-daemon-stopped) merges native files under a different procedure.
+
 ## Related pages
 
 - [All topics](README.md)

@@ -32,6 +32,8 @@ Use [`albedo/clock`](../src/albedo/clock.gleam) for Gleam clock access. Use `sys
 
 Use [`text_scalars.length`, `take`, `drop`, and `tail`](../src/albedo/text_scalars.gleam) for scalar-bounded names and previews. These functions scan UTF-8 and copy retained slices. Do not build a list for the entire input merely to truncate it. The [`albedo_text_scalars` rule](../tools/lint/src/albedo_lint/rules/text_scalars.gleam) checks uses of the prohibited alternatives.
 
+The [API architecture](../docs/http-api-architecture.md) explains how runtime application relates to persisted intent. [Daemon lifecycle](../docs/daemon-lifecycle.md) covers process attachment and native service ownership.
+
 ## Related pages
 
 - [All topics](README.md)

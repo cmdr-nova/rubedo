@@ -18,6 +18,8 @@ Follow [Add or change a terminal screen](tui-contributing.md) for shared compone
 
 Screen-specific models and rendering live beside the application model. For example, [`webhooks_page.go`](../cli/internal/tui/webhooks_page.go) and [`discord_page.go`](../cli/internal/tui/discord_page.go) implement their respective pages. Screenshot fixtures and tests live in the same package, including [`shot_chat_test.go`](../cli/internal/tui/shot_chat_test.go).
 
+The [Go client boundary](../docs/client-api.md) owns typed daemon operations and transport recovery. Follow [Change the HTTP API](../docs/contributing-api.md) when a screen needs a new public operation.
+
 ## Related pages
 
 - [All topics](README.md)

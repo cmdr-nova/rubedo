@@ -17,8 +17,12 @@ Start with the [project README](../README.md) for installation and usage.
 ## Develop API clients
 
 - [OpenAPI contract](openapi.yaml): request, response, and stream shapes.
-- [HTTP API design](http-api-design.md): resource behavior, ordering, retries, and recovery.
+- [HTTP API behavior](http-api-design.md): shared HTTP rules, settings, history, discovery, and runtime changes.
+- [Session lifecycle and recovery](http-sessions.md): creation, durable input, cancellation, shell commands, and side questions.
+- [HTTP streams and recovery](http-streams.md): session replay, reset, progress, collection invalidation, and overflow.
+- [Extension HTTP behavior](http-extensions.md): workspace scope, permissions, notifications, and one-time secrets.
 - [API architecture](http-api-architecture.md): state ownership and persistence boundaries.
+- [Change the HTTP API](contributing-api.md): contract ownership, implementation rules, and validation.
 - [Client API ownership](client-api.md): named operations, typed results, and transport recovery.
 
 ## Read the generated API reference

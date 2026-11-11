@@ -16,6 +16,8 @@ The browser calls `/api`. The server removes that prefix, strips browser credent
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface. Its sections include [web search](web-search.md), [webhooks](webhooks.md), and [Discord](discord.md). Their services enforce the corresponding daemon-side rules. A client view is not an authorization boundary.
 
+The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns its wire shapes.
+
 ## Related pages
 
 - [All topics](README.md)

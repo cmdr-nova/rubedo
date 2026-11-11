@@ -1,6 +1,6 @@
 # Durable operation admission
 
-Session creation and input admission use identified operations and durable receipts. Acceptance records a decision. It does not mean that a turn completed or that external tool effects happened exactly once. The request and response contract is in [`openapi.yaml`](../docs/openapi.yaml) and [`http-api-design.md`](../docs/http-api-design.md).
+Session creation and input admission use identified operations and durable receipts. Acceptance records a decision. It does not mean that a turn completed or that external tool effects happened exactly once. The request and response contract is in [`openapi.yaml`](../docs/openapi.yaml) and [session lifecycle and recovery](../docs/http-sessions.md).
 
 ## Ownership and atomicity
 
@@ -10,7 +10,7 @@ Session creation and input admission use identified operations and durable recei
 
 ## Recovery
 
-Clients retain the operation ID and request while resolving an uncertain result. The HTTP contract describes lookup, duplicate behavior, retention, and cancellation in [`http-api-design.md`](../docs/http-api-design.md). [`operations.gleam`](../src/albedo/daemon/operations.gleam) stores delivery state and provides pending input recovery and cancellation. A client stopping its wait does not itself undo an accepted operation. Session state and transcript ownership are described in [sessions](sessions.md).
+Clients retain the operation ID and request while resolving an uncertain result. The HTTP contract describes lookup, duplicate behavior, retention, and cancellation in [the input recovery contract](../docs/http-sessions.md#input-admission-and-outcomes). [`operations.gleam`](../src/albedo/daemon/operations.gleam) stores delivery state and provides pending input recovery and cancellation. A client stopping its wait does not itself undo an accepted operation. Session state and transcript ownership are described in [sessions](sessions.md).
 
 ## Human shell identity
 

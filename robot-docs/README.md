@@ -6,6 +6,15 @@ Implementation references for models and engineers working on Albedo. The pages 
 
 For documentation changes, follow the [wiki authoring instructions](AGENTS.md) and the [repository agent instructions](../AGENTS.md).
 
+## API and operator guides
+
+- [HTTP API behavior](../docs/http-api-design.md): shared rules and links to session, stream, and extension contracts.
+- [OpenAPI](../docs/openapi.yaml): exact routes, variants, fields, and bounds.
+- [Change the HTTP API](../docs/contributing-api.md): contribution rules and validation.
+- [Daemon lifecycle](../docs/daemon-lifecycle.md): attachment, local startup, and native services.
+- [Home-manager](../docs/home-manager.md): declarative settings and service ownership.
+- [Documentation index](../docs/readme.md): API, client, and operator guides.
+
 ## Runtime and sessions
 
 - [Runtime](runtime.md): startup, preparation, tool calls, and kernel ownership.
