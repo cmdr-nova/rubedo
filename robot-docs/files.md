@@ -5,6 +5,11 @@ bounded reads, exact edits, directory listings, and searches in the kernel's
 environment. Relative paths resolve in that environment's working directory. See
 [workspaces](workspaces.md).
 
+A file attached to a chat message reaches the model as a saved path under the
+daemon home. The model can read that absolute path with `files.read` or other
+kernel code. Attaching adds no plugin API and no sandbox. See
+[saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads).
+
 ## Read
 
 `files.read(path, start_line=1, end_line=None, limit=None, max_chars=16000)`

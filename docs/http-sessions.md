@@ -250,18 +250,41 @@ attachment token and preserve ordered text and resource-link blocks.
 
 Message, continuation, skill, and command inputs share durable admission. Only a
 catalog command declared for input delivery can use that variant. Field
-inventories and image limits belong to OpenAPI.
+inventories, image limits, and file limits belong to OpenAPI.
 
-A message requires nonblank text or an image. Images accept PNG, JPEG, GIF, and
-WebP, subject to decoding, dimension, and selected-provider bounds. The model
-receives the text, then the images in upload order. The CLI marks where each was
-attached with `[Image #N]` in the text, numbered from 1 in upload order. Pastes
-are marked the same way, `[Paste #N, …]` for the Nth paste. The model receives a
-paste under 100 lines and 32 KiB in place of its marker. A longer one is saved
-to `$ALBEDO_HOME/pastes/<session>/<input>-<n>.md` and its marker names that
-file. History shows the text as sent, markers intact. The daemon preserves
-original upload metadata and the full durable payload. Provider-specific fitting
-stays daemon-owned and appears in durable history.
+A message requires nonblank text, an image, or a file. Images accept PNG, JPEG,
+GIF, and WebP, subject to decoding, dimension, and selected-provider bounds. The
+model receives the text, then the images in upload order. The CLI marks where
+each was attached with `[Image #N]` in the text, numbered from 1 in upload
+order. Pastes are marked the same way, `[Paste #N, …]` for the Nth paste. The
+model receives a paste under 100 lines and 32 KiB in place of its marker. A
+longer one is saved to `$ALBEDO_HOME/pastes/<session>/<input>-<n>.md` and its
+marker names that file. History shows the text as sent, markers intact. The
+daemon preserves original upload metadata and the full durable payload.
+Provider-specific fitting stays daemon-owned and appears in durable history.
+
+A message can also carry generic `files`, each a name and base64 data. A message
+with only files needs no text. Files require a local workspace, because the
+daemon saves them on its own host. A remote workspace rejects them with
+`attachment_workspace_unsupported`, and its images keep working.
+[`uploads.check`](../src/albedo/daemon/uploads.gleam) checks the workspace, each
+name, decoding, and the decoded total before preparation saves any paste or
+file. [`uploads.expand`](../src/albedo/daemon/uploads.gleam) then saves each
+file under `$ALBEDO_HOME/pastes/<session>/`. The saved name combines the input
+ID and a content hash, with a short alphanumeric extension retained when
+present. The uploaded filename is never a path component. The model's text gains
+a system note with each quoted filename and saved path. History keeps the text
+as sent. The user entry's `files` lists each file's name and decoded size in
+upload order, without the path or bytes. Entries recorded without files omit the
+field. Do not infer attachments from text that looks like a file label.
+
+Checking before writing is not a transaction. Saves happen during preparation,
+before admission. The session actor checks the workspace again when it admits
+the input, so a workspace that became remote in between still rejects it. A
+write failure or that later rejection can leave saved files behind until the
+[age-based sweep](../robot-docs/kernel-state.md#saved-pastes-and-uploads)
+removes them. A `files` entry in history does not mean the saved bytes still
+exist.
 
 Command inputs prepare a user turn. They do not invoke arbitrary management
 handlers. Their preparation produces content, runs outside the session actor,
@@ -272,9 +295,12 @@ effects exposes its own domain operation instead.
 The first accepted PUT returns `202` with `Input`. An identical PUT returns the
 retained admission decision and current delivery state, using the original
 admission status. Changed intent under the same ID returns `409 input_conflict`.
-Echo-only `client_id` does not change identity. Lookup happens before current
-workspace, skill, provider, and queue validation. Defaults and skill content
-resolve once. Rejected decisions are durable, including `429 queue_full`.
+Echo-only `client_id` does not change identity. File names and data are part of
+intent, and a message without files keeps its earlier intent. To change
+attachments after a failure, send them under a new input ID. Lookup happens
+before current workspace, skill, provider, and queue validation. Defaults and
+skill content resolve once. Rejected decisions are durable, including
+`429 queue_full`.
 
 `GET /sessions/{session_id}/inputs/{input_id}` returns the known decision even
 after session deletion. The input resource separates its admission decision,

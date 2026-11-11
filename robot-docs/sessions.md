@@ -20,6 +20,21 @@ ACP cancellation has an additional attachment authorization check at the actor
 transition. See [ACP](acp.md) and
 [`acp_session.authorize_cancellation`](../src/albedo/daemon/acp_session.gleam).
 
+## Attached files
+
+[`http_sessions.input`](../src/albedo/daemon/http_sessions.gleam) checks the
+input's durable intent before preparation and admits it with
+`session.admit_durable` afterward. Preparation expands pastes and attached files
+before admission. [`uploads.gleam`](../src/albedo/daemon/uploads.gleam)
+validates the files, saves them for a local workspace, and adds their paths to
+the model's text only. The session actor checks the workspace again when it
+admits the input. The display text stays as submitted. The submission keeps each
+file's name and decoded size as history metadata, without the path or bytes. See
+[input admission](../docs/http-sessions.md#input-admission-and-outcomes) for
+retries and errors, and
+[saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) for
+retention.
+
 ## Observation and streams
 
 A `Cursor` contains a generation and sequence. `session.read` returns a page of

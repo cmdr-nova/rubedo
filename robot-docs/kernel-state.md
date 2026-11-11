@@ -65,9 +65,26 @@ for IDs absent from the known-session list, with a file modification time at
 least one day old. This policy is distinct from session activity retention.
 Successful state-file deletion also removes its jobs sidecar.
 
+## Saved pastes and uploads
+
+Long pastes and uploaded chat files live under `$ALBEDO_HOME/pastes/<session>/`.
+[`maintenance.prune_pastes`](../src/albedo/daemon/maintenance.gleam) runs during
+the same expiry sweep and uses the same `ALBEDO_STATE_EXPIRY_SECONDS` retention.
+[`albedo_pastes.prune`](../src/albedo/daemon/albedo_pastes.erl) deletes each
+regular file whose modification time is older than the retention, then removes
+empty session folders.
+
+This policy uses file age, not session activity. An active conversation does not
+keep an old upload. A transcript can still name a file that has been deleted, so
+retained history does not mean the bytes are available. Deleting a session does
+not itself delete these files. They remain until the age-based sweep removes
+them.
+
 ## Related pages
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [The detached kernel](kernel.md)
 - [Compaction](compaction.md)
+- [Session attachment](sessions.md)
+- [Web client](web.md)

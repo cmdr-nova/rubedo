@@ -26,6 +26,52 @@ client also renders artifacts, which have a separate `/frame/` path in
 sandbox headers and forwards artifact requests separately from authenticated
 `/api` requests. See [artifacts](artifacts.md) for their execution boundary.
 
+## Chat attachments
+
+The chat composer attaches images and other files from its picker, from paste,
+and from a drop anywhere on the chat. [`main.ts`](../web/src/main.ts) stops a
+file drop outside a chat from navigating the page. Images appear as tiles in the
+editor. Other files appear as removable cards with a name and size.
+[`Composer.svelte`](../web/src/lib/chat/Composer.svelte) and
+[`Chat.svelte`](../web/src/lib/chat/Chat.svelte) own this presentation.
+
+[`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
+the browser limits in `attachmentProblem`: ten images, ten other files, and 20
+MiB of decoded bytes for both kinds together. These limits keep a send inside
+what the daemon accepts. They are not authorization. The daemon checks its own
+bounds and can still reject a send. See
+[input admission](../docs/http-sessions.md#input-admission-and-outcomes).
+
+[`Draft`](../web/src/lib/chat/drafts.ts) owns the attachments of an unsent
+message, by session, so they survive a board switch. It reads files one at a
+time and reports the result even if the composer unmounted meanwhile.
+`Draft.reading` and `Draft.problem` block Send while a read is pending or the
+selection is over a limit. The send handler checks again before it clears the
+draft. Do not clear a draft before that check, and do not drop files to fit a
+limit. Let the user remove or split them. Moving a draft into a canvas note
+moves its prose. Image tiles and file cards stay in the chat.
+
+Attachment bytes live only in memory. The draft text is saved to `localStorage`
+without its `[Image #n]` markers, and a page reload loses its images and files.
+Other text is kept as typed. Literal text that looks like a file label, such as
+`[File #1: notes.txt]`, stays in the draft and the message.
+
+Generic files require a local workspace, because the daemon saves them on its
+own host and gives the model their path. For a remote-workspace session, the
+composer accepts images and refuses other files. The daemon rejects them too.
+
+[`Transcript`](../web/src/lib/transcript.svelte.ts) keeps a pending send's
+payloads in memory. A reload drops that copy, including a failed send that was
+waiting for retry. Retry resends the same input ID with the same text and
+attachments. When a stop cancels queued sends, `Transcript.take` returns them
+and `Draft.restore` appends their text and attachments to the draft. A restored
+selection can exceed the limits, so Send stays blocked until the user removes
+some. A committed message shows file cards only from the history entry's `files`
+metadata, never from its text. Images use the entry's image references. Saved
+bytes can expire while the history remains. See
+[saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
+[uploaded-file rules](contributing.md#handle-uploaded-files).
+
 ## Settings
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.

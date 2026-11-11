@@ -50,7 +50,9 @@ user. `artifacts.url` requires a running albedo web process and returns a URL
 for a version or the latest version. See the
 [Python binding](../priv/python/albedo_plugins/artifacts.py). Artifacts differ
 from workspace [files](files.md): saving one uploads content into the artifact
-store.
+store. Files attached to a chat message are not artifacts. They are saved beside
+pastes and expire by age. See
+[saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads).
 
 ## Related pages
 

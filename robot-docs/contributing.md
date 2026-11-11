@@ -145,6 +145,20 @@ before retrying. A missing answer does not establish that the operation did
 nothing. Keep operation identity across retries where the
 [admission contract](operations.md) requires it.
 
+## Handle uploaded files
+
+Treat client-side attachment checks as convenience. The daemon validates names,
+encoding, counts, and sizes again and decides admission. Build storage paths
+from daemon-owned identity, such as the session, input ID, and content hash. Do
+not use the uploaded filename as a path component.
+
+Record attachment metadata in the submission that owns the message. Do not infer
+that a message had an attachment from text that looks like a label. Do not
+resend changed attachments under an old input ID. A transcript can outlive the
+saved bytes, so do not promise that a file named in history is still readable.
+See [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
+[web client's attachment rules](web.md#chat-attachments).
+
 ## Test the observable change
 
 Use the shared real-daemon harness for externally visible behavior. Do not copy
