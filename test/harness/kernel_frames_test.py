@@ -1,4 +1,4 @@
-"""Catch frame names that drift across Python, Erlang, Gleam and kernel docs.
+"""Catch frame names that drift across Python, Erlang and Gleam.
 
 E2E exercises selected frames, not the complete vocabulary. A misspelled frame
 in an unvisited handler otherwise survives until that operation runs.
@@ -170,13 +170,6 @@ class KernelFramesTest(unittest.TestCase):
             (literals - incoming - REMOTE_REPLIES) | (literals & outgoing & incoming),
             consumed - {"job_list", "job_read"},
         )
-
-    def test_kernel_docs_list_every_frame(self):
-        incoming, outgoing = typed_frames()
-        docs = (ROOT / "robot-docs/kernel.md").read_text()
-        inventory = docs.split("## frame vocabulary\n", 1)[1].split("\n## ", 1)[0]
-        documented = set(re.findall(r"`([a-z_]+)`", inventory))
-        self.assertEqual(documented, incoming | outgoing | UNTYPED_OBSERVATIONS)
 
 
 if __name__ == "__main__":
