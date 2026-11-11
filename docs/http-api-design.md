@@ -709,7 +709,9 @@ settings. Skill and instruction choices additionally include the write-only
 A stale catalog returns `409 catalog_changed`.
 The session owner prepares a valid candidate before committing the patch.
 Editable session data and preferences commit together through the store owner.
-The result includes the new configuration resource and captured session state.
+The result contains the captured session and the workspace-move result, `move`.
+The session's `configuration_resource` carries the saved configuration and validator.
+For ordinary configuration edits, `move` is null.
 PATCHes set explicit values; they never toggle or increment preferences.
 
 For example, a session selection patch clears one override and disables a skill:

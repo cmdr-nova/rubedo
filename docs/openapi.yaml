@@ -10418,8 +10418,6 @@ components:
     SessionChange:
       type: object
       properties:
-        resource:
-          $ref: '#/components/schemas/SessionConfigurationResource'
         session:
           $ref: '#/components/schemas/Session'
         move:
@@ -10447,7 +10445,7 @@ components:
             required: [applied_count, deferred_count, applied_ids, deferred_ids, truncated, warnings]
             additionalProperties: false
           - type: 'null'
-      required: [resource, session, move]
+      required: [session, move]
       additionalProperties: false
     Visit:
       type: object

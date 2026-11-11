@@ -101,7 +101,10 @@ class FastModeTests(unittest.TestCase):
             ) as response:
                 saved = json.load(response)
                 etag = response.headers["ETag"]
-            self.assertFalse(saved["resource"]["value"]["fast"])
+            self.assertFalse(
+                saved["session"]["configuration_resource"]["value"]["fast"]
+            )
+            self.assertNotIn("resource", saved)
             with app.api(fast_route) as response:
                 self.assertFalse(json.load(response)["fast"])
                 self.assertEqual(response.headers["ETag"], etag)
@@ -250,7 +253,10 @@ class CodexFastModeTests(unittest.TestCase):
         saved = self.patch_configuration(
             app, session, {"cyber_access": "daybreak_blue"}
         )
-        self.assertEqual(saved["resource"]["value"]["cyber_access"], "daybreak_blue")
+        self.assertEqual(
+            saved["session"]["configuration_resource"]["value"]["cyber_access"],
+            "daybreak_blue",
+        )
         initial_id = operation_id()
         with app.api(
             f"/models?provider_profile=codex-fixture&model=fixture-codex&session={initial_id}&initial=true"
@@ -291,7 +297,9 @@ class CodexFastModeTests(unittest.TestCase):
             self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
             self.assertEqual(response.headers["ETag"], etag)
         cleared = self.patch_configuration(app, session, {"cyber_access": None})
-        self.assertIsNone(cleared["resource"]["value"]["cyber_access"])
+        self.assertIsNone(
+            cleared["session"]["configuration_resource"]["value"]["cyber_access"]
+        )
 
     def test_blue_initial_preview_matches_unpinned_account_at_creation(self):
         import hashlib

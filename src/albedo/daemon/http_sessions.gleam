@@ -1539,7 +1539,6 @@ pub fn patch(
       http_api.reply(
         200,
         json.object([
-          #("resource", http_configuration.resource(changed.0.configuration)),
           #("session", value),
           #("move", changed.1),
         ]),

@@ -95,7 +95,7 @@ func TestSessionChangeRejectsMissingNestedMembers(t *testing.T) {
 		if !valid {
 			delete(session["kernel"].(map[string]any), "live_job_count")
 		}
-		payload, err := json.Marshal(map[string]any{"session": session, "resource": session["configuration_resource"], "move": nil})
+		payload, err := json.Marshal(map[string]any{"session": session, "move": nil})
 		if err != nil {
 			t.Fatal(err)
 		}

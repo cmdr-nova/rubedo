@@ -3737,7 +3737,6 @@ export interface components {
             glances: components["schemas"]["Glance"][];
         };
         SessionChange: {
-            resource: components["schemas"]["SessionConfigurationResource"];
             session: components["schemas"]["Session"];
             move: {
                 applied_count: components["schemas"]["Counter"];

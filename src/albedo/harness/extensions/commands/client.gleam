@@ -72,7 +72,7 @@ fn configuration_edit(
       [#("view", client.Literal(json.string("configuration")))],
       [#("If-Match", client.Session("/configuration_resource/etag"))],
       body,
-      object_schema(["resource", "session", "move"]),
+      object_schema(["session", "move"]),
       Some(200),
     ),
   )

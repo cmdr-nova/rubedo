@@ -509,7 +509,7 @@ export async function createSession(workspace: string, choice: Choice, sessionId
 /** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */
 export type SessionConfigPatch = Partial<Choice> | { preferences: PreferencePatch } | { context_window: number | null } | { selection: SelectionPatch };
 
-export async function configureSession(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration | undefined> {
+export async function configureSession(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration> {
   try {
     return await patchConfiguration(sessionId, change);
   } catch (error) {
@@ -518,16 +518,16 @@ export async function configureSession(sessionId: string, change: SessionConfigP
   }
 }
 
-async function patchConfiguration(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration | undefined> {
+async function patchConfiguration(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration> {
   const url = `/sessions/${sessionId}?view=configuration`;
   const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);
   const etag = response.headers.get('etag') ?? '';
-  const resource = await request<{ value?: SessionConfiguration }>('PATCH', url, {
+  const result = await request<components['schemas']['SessionChange']>('PATCH', url, {
     body: change,
     headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
   });
-  return resource?.value;
+  return result.session.configuration_resource.value;
 }
 
 /** Moves a session to another folder, as the terminal's /cd does: on the same daemon, its kernel on that folder's host. */
