@@ -2,6 +2,7 @@
   import { listArtifacts, type Artifact } from './api';
   import { ago } from './format';
   import MenuButton from './MenuButton.svelte';
+  import ArtifactTab from './ArtifactTab.svelte';
 
   // The artifacts a session made: a page icon, with how many, that lists
   // them newest change first and opens one. Read again when the session's
@@ -32,14 +33,39 @@
         <button onclick={() => ((listed = false), onopen(artifact))}>
           <span class="title" title={artifact.title}>{artifact.title}</span>
           <span class="when">{artifact.versions > 1 ? `v${artifact.version}` : ''}</span>
-          <span class="when">{ago(new Date(artifact.updated_at).toISOString())}</span>
+          <span class="when time">{ago(new Date(artifact.updated_at).toISOString())}</span>
         </button>
+        <ArtifactTab {artifact} onclick={() => (listed = false)} />
       </li>
     {/each}
   </MenuButton>
 {/if}
 
 <style>
+  li {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  li > button {
+    flex: 1;
+    min-width: 0;
+  }
+  .time {
+    visibility: hidden;
+  }
+  li :global(.tab) {
+    position: absolute;
+    right: 6px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    li:not(:hover):not(:focus-within) .time {
+      visibility: visible;
+    }
+    li:not(:hover):not(:focus-within) :global(.tab) {
+      opacity: 0;
+    }
+  }
   .title {
     overflow: hidden;
     white-space: nowrap;

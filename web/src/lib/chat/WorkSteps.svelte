@@ -6,6 +6,7 @@
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
   import ToolStep from './ToolStep.svelte';
+  import ArtifactTab from '../ArtifactTab.svelte';
   import { traceLink } from '../tracelink.svelte';
   import { scrollToShow } from '../anchors';
 
@@ -129,12 +130,15 @@
   {/if}
   </div>
   {#each made as item (item.id)}
-    <button class="artifact" onclick={() => onartifact(item)} title="open {item.title}">
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" /></svg>
-      <span class="verb">{item.version === 1 ? 'made' : 'updated'}</span>
-      <span class="title">{item.title}</span>
-      {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
-    </button>
+    <div class="artifact-row">
+      <button class="artifact" onclick={() => onartifact(item)} title="open {item.title}">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" /></svg>
+        <span class="verb">{item.version === 1 ? 'made' : 'updated'}</span>
+        <span class="title">{item.title}</span>
+        {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
+      </button>
+      <ArtifactTab artifact={item} />
+    </div>
   {/each}
   {#each loaded as name (name)}
     <p class="skill" title="loaded the {name} skill"><span class="verb">skill</span> · <span class="name">{name}</span></p>
@@ -237,12 +241,23 @@
     background: var(--well);
     border-radius: 10px;
   }
+  .artifact-row {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    margin: 4px -6px 0;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .artifact-row:not(:hover):not(:focus-within) :global(.tab) {
+      opacity: 0;
+    }
+  }
   .artifact {
     display: flex;
     align-items: center;
     gap: 6px;
-    max-width: 100%;
-    margin: 4px -6px 0;
+    min-width: 0;
     padding: 4px 8px 4px 6px;
     color: var(--muted);
     font: inherit;
