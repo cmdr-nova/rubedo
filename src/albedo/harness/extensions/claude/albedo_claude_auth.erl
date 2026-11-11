@@ -1,6 +1,6 @@
 -module(albedo_claude_auth).
 
--export([exchange/4, account/1, access/2, access/3, profile/2, expire/2, token/1, accounts/1]).
+-export([exchange/4, identity/1, access/2, access/3, profile/2, expire/2, token/1, accounts/1]).
 
 -define(KEY, <<"anthropic">>).
 -define(CLIENT_ID, <<"9d1c250a-e61b-44d9-88ed-5944d1962f5e">>).
@@ -40,11 +40,6 @@ token_map(Response) ->
 
 %% The credential a token response buys, as the map stored in creds.json.
 token(Response) -> token_map(Response).
-
-account(Credential) when is_map(Credential) ->
-    Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    {account, identity(Credential), <<"Claude Pro/Max">>, <<>>, Selected};
-account(_) -> {account, <<>>, <<"invalid Claude account">>, <<>>, false}.
 
 identity(Credential) -> maps:get(<<"accountId">>, Credential,
     maps:get(<<"email">>, Credential, token_id(maps:get(<<"refresh">>, Credential, <<>>)))).

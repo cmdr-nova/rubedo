@@ -76,7 +76,7 @@ fn login() -> oauth.Login {
     fn(grant, code, _progress) {
       native_exchange(code, grant.state, grant.verifier, grant.redirect)
     },
-    native_account,
+    account,
   )
 }
 
@@ -330,9 +330,6 @@ fn native_exchange(
   redirect: String,
 ) -> Result(Dict(String, Dynamic), String)
 
-@external(erlang, "albedo_claude_auth", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
-
 @external(erlang, "albedo_claude_auth", "expire")
 fn native_expire(home: String, access: String) -> Nil
 
@@ -348,3 +345,21 @@ fn native_access(
   session: String,
   profile: String,
 ) -> Result(String, String)
+
+/// How /login names a stored subscription. Its id is the native identity
+/// that refresh and account selection use.
+fn account(credential: Dynamic) -> oauth.Account {
+  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> oauth.Account("", "invalid Claude account", "", False)
+    Ok(_) -> {
+      // A stored id that is not text has no name /login can show.
+      let id =
+        decode.run(native_identity(credential), decode.string)
+        |> result.unwrap("")
+      oauth.Account(id, "Claude Pro/Max", "", oauth.selected(credential))
+    }
+  }
+}
+
+@external(erlang, "albedo_claude_auth", "identity")
+fn native_identity(credential: Dynamic) -> Dynamic
