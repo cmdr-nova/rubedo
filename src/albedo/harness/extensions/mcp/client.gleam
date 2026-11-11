@@ -129,15 +129,17 @@ type Message {
   )
   Expired(id: Int)
   Watch(changed: fn() -> Nil)
+  Transfer(owner: Pid, reply: Subject(Result(Nil, Nil)))
+  OwnerDown
   Close
   FromPort(PortMessage)
   /// The session id an HTTP response assigned.
   Session(id: String)
   Received(messages: List(Incoming))
   /// A worker finished its POST; `id` is the request it carried, if any.
-  Posted(id: Option(Int), outcome: http.Outcome)
+  Posted(worker: Pid, id: Option(Int), outcome: http.Outcome)
   /// A worker's POST was refused for want of a sign-in.
-  Denied(id: Option(Int), reason: String)
+  Denied(worker: Pid, id: Option(Int), reason: String)
   /// The server's own stream ended.
   Listened(end: http.StreamEnd)
   Relisten
@@ -208,17 +210,25 @@ type State {
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
+    owner_monitor: process.Monitor,
+    /// POST workers carrying no request id; they end in `shut` too.
+    anonymous_workers: List(Pid),
   )
 }
 
 /// Connects and opens the connection within `startup_ms`. The client process
-/// is not linked to the caller; `close` ends it.
+/// is not linked to the caller; `close` ends it. The client monitors `owner`
+/// before it opens a port or starts an HTTP worker and shuts down, closing
+/// its transport and failing pending callers, when `owner` exits for any
+/// reason. If `owner` is already dead, nothing is opened.
 pub fn start(
   transport: Transport,
   startup_ms: Int,
+  owner: Pid,
 ) -> Result(Client, StartError) {
   let started = process.new_subject()
-  let pid = process.spawn_unlinked(fn() { run(transport, startup_ms, started) })
+  let pid =
+    process.spawn_unlinked(fn() { run(transport, startup_ms, started, owner) })
   let monitor = process.monitor(pid)
   let outcome =
     process.new_selector()
@@ -258,6 +268,15 @@ fn stop(
   process.demonitor_process(monitor)
   let _ = process.receive(started, 0)
   Nil
+}
+
+/// Acknowledged owner change: the client monitors `owner` first, then
+/// drops the previous owner. Error when the client is gone or the new
+/// owner is already dead. A failed call may have transferred ownership before
+/// its reply was lost, so callers must dispose of the client on Error.
+pub fn transfer(client: Client, owner: Pid) -> Result(Nil, Nil) {
+  actor_call.try_call(client.subject, 5000, fn(reply) { Transfer(owner, reply) })
+  |> result.unwrap(Error(Nil))
 }
 
 /// The client's process, for monitoring.
@@ -382,38 +401,49 @@ fn run(
   transport: Transport,
   startup_ms: Int,
   started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
+  owner: Pid,
 ) -> Nil {
-  let subject = process.new_subject()
-  let link = case transport {
-    Stdio(executable, arguments, environment) ->
-      open(executable, arguments, environment)
-      |> result.map(fn(port) { Pipe(port, bytes_tree.new(), 0) })
-    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None, dict.new()))
-  }
-  case link {
-    Error(reason) -> process.send(started, Error(Unreachable(reason)))
-    Ok(link) -> {
-      let state =
-        State(
-          subject:,
-          link:,
-          startup_ms:,
-          next_id: 0,
-          pending: dict.new(),
-          opening: Some(Opening(started, None, Unsent, None)),
-          era: None,
-          capabilities: dynamic.properties([]),
-          changed: None,
-          listener: Silent,
-          last_event: "",
-        )
-      case probe(state) {
-        Ok(state) -> loop(state)
-        Error(_) ->
-          process.send(
-            started,
-            Error(Unreachable("the MCP server could not be reached")),
-          )
+  let owner_monitor = process.monitor(owner)
+  case process.is_alive(owner) {
+    False ->
+      process.send(started, Error(Unreachable("the MCP client owner exited")))
+    True -> {
+      let subject = process.new_subject()
+      let link = case transport {
+        Stdio(executable, arguments, environment) ->
+          open(executable, arguments, environment)
+          |> result.map(fn(port) { Pipe(port, bytes_tree.new(), 0) })
+        Http(url, headers, auth) ->
+          Ok(Web(url, headers, auth, None, dict.new()))
+      }
+      case link {
+        Error(reason) -> process.send(started, Error(Unreachable(reason)))
+        Ok(link) -> {
+          let state =
+            State(
+              subject:,
+              link:,
+              startup_ms:,
+              next_id: 0,
+              pending: dict.new(),
+              opening: Some(Opening(started, None, Unsent, None)),
+              era: None,
+              capabilities: dynamic.properties([]),
+              changed: None,
+              listener: Silent,
+              last_event: "",
+              owner_monitor: owner_monitor,
+              anonymous_workers: [],
+            )
+          case probe(state) {
+            Ok(state) -> loop(state)
+            Error(_) ->
+              process.send(
+                started,
+                Error(Unreachable("the MCP server could not be reached")),
+              )
+          }
+        }
       }
     }
   }
@@ -449,6 +479,7 @@ fn loop(state: State) -> Nil {
   let selector =
     process.new_selector()
     |> process.select(state.subject)
+    |> process.select_specific_monitor(state.owner_monitor, fn(_) { OwnerDown })
   let selector = case state.link {
     Pipe(port, ..) ->
       process.select_other(selector, fn(message) {
@@ -457,8 +488,9 @@ fn loop(state: State) -> Nil {
     Web(..) -> selector
   }
   case process.selector_receive_forever(selector) {
-    Denied(id, reason) ->
-      case denied(state, id, reason) {
+    OwnerDown -> shut(state, Unreachable("the MCP client owner exited"))
+    Denied(worker, id, reason) ->
+      case denied(retire_post(state, worker, id), id, reason) {
         Ok(state) -> loop(state)
         Error(Nil) -> shut(state, NeedsSignIn(reason))
       }
@@ -470,14 +502,47 @@ fn loop(state: State) -> Nil {
   }
 }
 
+fn transfer_owner(
+  state: State,
+  new_owner: Pid,
+  reply: Subject(Result(Nil, Nil)),
+) -> Result(State, String) {
+  // Monitored before the liveness check, so an owner that dies right after
+  // is still seen; the previous owner is dropped only once the new one holds.
+  let new_monitor = process.monitor(new_owner)
+  case process.is_alive(new_owner) {
+    False -> {
+      process.demonitor_process(new_monitor)
+      process.send(reply, Error(Nil))
+      Ok(state)
+    }
+    True -> {
+      process.demonitor_process(state.owner_monitor)
+      process.send(reply, Ok(Nil))
+      Ok(State(..state, owner_monitor: new_monitor))
+    }
+  }
+}
+
+/// Retire each POST by its worker identity, including replies without an id.
+fn retire_post(state: State, worker: Pid, id: Option(Int)) -> State {
+  case id, state.link {
+    Some(id), Web(workers:, ..) as web ->
+      State(..state, link: Web(..web, workers: dict.delete(workers, id)))
+    None, _ ->
+      State(
+        ..state,
+        anonymous_workers: list.filter(state.anonymous_workers, fn(active) {
+          active != worker
+        }),
+      )
+    _, _ -> state
+  }
+}
+
 /// A request refused for want of a sign-in fails as unauthorized; while the
 /// connection is opening, the connection cannot open (Error).
 fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
-  let state = case id, state.link {
-    Some(id), Web(workers:, ..) as web ->
-      State(..state, link: Web(..web, workers: dict.delete(workers, id)))
-    _, _ -> state
-  }
   case state.opening, id {
     Some(_), _ -> Error(Nil)
     None, Some(id) ->
@@ -507,6 +572,8 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       )
     Expired(id) -> expire(state, id)
     Watch(changed) -> Ok(State(..state, changed: Some(changed)))
+    Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
+    OwnerDown -> Error("the MCP client owner exited")
     Close -> Error("the MCP connection closed")
     FromPort(Line(bytes, complete)) -> line(state, bytes, complete)
     FromPort(Exited(status)) ->
@@ -522,7 +589,8 @@ fn handle(state: State, message: Message) -> Result(State, String) {
         _, _, _ -> Ok(state)
       }
     Received(messages) -> list.try_fold(messages, state, receive)
-    Posted(id, outcome) -> posted(state, id, outcome)
+    Posted(worker, id, outcome) ->
+      posted(retire_post(state, worker, id), id, outcome)
     // `loop` answers these itself, since one can end the connection.
     Denied(..) -> Ok(state)
     Listened(end) -> listened(state, end)
@@ -671,8 +739,8 @@ fn send(
               )
             })
           process.send(owner, case posted {
-            Ok(outcome) -> Posted(id, outcome)
-            Error(reason) -> Denied(id, reason)
+            Ok(outcome) -> Posted(process.self(), id, outcome)
+            Error(reason) -> Denied(process.self(), id, reason)
           })
         })
       case id {
@@ -683,7 +751,13 @@ fn send(
               link: Web(..web, workers: dict.insert(workers, id, worker)),
             ),
           )
-        None -> Ok(state)
+        None ->
+          Ok(
+            State(..state, anonymous_workers: [
+              worker,
+              ..state.anonymous_workers
+            ]),
+          )
       }
     }
   }
@@ -1230,11 +1304,6 @@ fn posted(
   id: Option(Int),
   outcome: http.Outcome,
 ) -> Result(State, String) {
-  let state = case id, state.link {
-    Some(id), Web(workers:, ..) as web ->
-      State(..state, link: Web(..web, workers: dict.delete(workers, id)))
-    _, _ -> state
-  }
   let probing = case state.opening, id {
     Some(Opening(probe: Some(probe), ..)), Some(id) ->
       probe == id && dict.has_key(state.pending, id)
@@ -1309,6 +1378,18 @@ fn shut(state: State, failure: StartError) -> Nil {
     }
     _ -> Nil
   }
+  case state.link {
+    Web(workers:, ..) ->
+      dict.each(workers, fn(_, worker) {
+        process.unlink(worker)
+        process.kill(worker)
+      })
+    Pipe(..) -> Nil
+  }
+  list.each(state.anonymous_workers, fn(worker) {
+    process.unlink(worker)
+    process.kill(worker)
+  })
   case state.link, state.era {
     Pipe(port, ..), _ -> close_port(port)
     Web(url, headers, auth, Some(session), _), era -> {

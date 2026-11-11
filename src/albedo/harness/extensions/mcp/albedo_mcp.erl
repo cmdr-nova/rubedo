@@ -1,10 +1,10 @@
 -module(albedo_mcp).
 -export([check_candidate/3]).
 
--export([prepare_overlay/4, probe_overlay/2]).
+-export([prepare_overlay/6, probe_overlay/2]).
 
--export([prepare/5, definitions/1, context/1, offline/1, sign_in/1, observe/3, observer/1, closer/1,
-         call/3, close/1, url_allowed/1, validate_settings/3]).
+-export([prepare/7, definitions/1, context/1, offline/1, sign_in/1, observe/3, observer/1, closer/1,
+         call/3, close/1, adopt/1, url_allowed/1, validate_settings/3]).
 
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
 
@@ -19,7 +19,7 @@
 %% `Save(Name, Fingerprint, Catalogue)` replaces it. A server with a saved
 %% catalogue is advertised from it at once and dials in the background; one
 %% without connects here, since nothing else can say what it offers.
-prepare(ConfigJson, Ledger, Session, Lookup, Save) ->
+prepare(ConfigJson, Ledger, Session, Lookup, Save, Preparer, Runtime) ->
     try
         Config = json:decode(ConfigJson),
         Servers = maps:get(<<"servers">>, Config, #{}),
@@ -28,7 +28,7 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save) ->
         Candidates = lists:sort(maps:to_list(Servers)),
         Selection = case Candidates of [] -> none; _ -> {some, {Ledger, Session}} end,
         case 'albedo@harness@capabilities':load(albedo_extension_settings:home(), Selection) of
-            {ok, Preferences} -> open_servers(Candidates, Preferences, Retry, {Lookup, Save});
+            {ok, Preferences} -> open_servers(Candidates, Preferences, Retry, {Lookup, Save}, {Preparer, Runtime});
             Error -> Error
         end
     catch
@@ -40,13 +40,13 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save) ->
 %% servers, a partial overlay is a failure. `env` values are literal and stay
 %% in memory, passed through the same secrets map creds.json fills. The
 %% `mcp` binding reaches them through the editor-mcp extension's routes.
-prepare_overlay(ServersJson, Workspace, Lookup, Save) ->
+prepare_overlay(ServersJson, Workspace, Lookup, Save, Preparer, Runtime) ->
     try
         Servers = json:decode(ServersJson),
         true = is_list(Servers),
         Candidates = [overlay_candidate(Server, Workspace) || Server <- Servers],
         case join_overlay(Candidates, [], {Lookup, Save}) of
-            {ok, Joined} -> finish(Joined, [], ?DEFAULT_RETRY_MS, <<"The editor's MCP servers">>);
+            {ok, Joined} -> finish(Joined, [], ?DEFAULT_RETRY_MS, <<"The editor's MCP servers">>, {Preparer, Runtime});
             Error -> Error
         end
     catch
@@ -85,27 +85,27 @@ join_overlay([{Name, Config, Secrets} | Rest], Joined, Cache) ->
         _ -> close_joined(Joined), {error, <<"editor MCP server ", Name/binary, " did not start">>}
     end.
 
-open_servers(Candidates, Preferences, Retry, Cache) ->
-    open_servers(Candidates, [], [], Preferences, Retry, Cache).
+open_servers(Candidates, Preferences, Retry, Cache, Owners) ->
+    open_servers(Candidates, [], [], Preferences, Retry, Cache, Owners).
 
 %% A server that cannot start, or that needs the user to sign in, is left
 %% out and named; one that is badly configured still fails the whole
 %% preparation.
-open_servers([], Joined, Offline, _, Retry, _) ->
-    finish(lists:reverse(Joined), lists:reverse(Offline), Retry, <<"Configured MCP servers">>);
-open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache) ->
+open_servers([], Joined, Offline, _, Retry, _, Owners) ->
+    finish(lists:reverse(Joined), lists:reverse(Offline), Retry, <<"Configured MCP servers">>, Owners);
+open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache, Owners) ->
     case {maps:get(<<"enabled">>, Config, true),
           'albedo@harness@capabilities':enabled(Preferences, <<"mcp">>, Name)} of
         {true, {ok, true}} ->
             case join(Name, Config, Cache) of
-                {ok, Server} -> open_servers(Rest, [Server | Joined], Offline, Preferences, Retry, Cache);
-                {unavailable, _} -> open_servers(Rest, Joined, [{Name, Config, unavailable} | Offline], Preferences, Retry, Cache);
+                {ok, Server} -> open_servers(Rest, [Server | Joined], Offline, Preferences, Retry, Cache, Owners);
+                {unavailable, _} -> open_servers(Rest, Joined, [{Name, Config, unavailable} | Offline], Preferences, Retry, Cache, Owners);
                 {needs_sign_in, _, Reason} ->
-                    open_servers(Rest, Joined, [{Name, Config, {needs_sign_in, Reason}} | Offline], Preferences, Retry, Cache);
+                    open_servers(Rest, Joined, [{Name, Config, {needs_sign_in, Reason}} | Offline], Preferences, Retry, Cache, Owners);
                 {error, Reason} -> close_joined(Joined), {error, Reason}
             end;
-        {false, _} -> open_servers(Rest, Joined, Offline, Preferences, Retry, Cache);
-        {_, {ok, false}} -> open_servers(Rest, Joined, Offline, Preferences, Retry, Cache);
+        {false, _} -> open_servers(Rest, Joined, Offline, Preferences, Retry, Cache, Owners);
+        {_, {ok, false}} -> open_servers(Rest, Joined, Offline, Preferences, Retry, Cache, Owners);
         {_, {error, Reason}} -> close_joined(Joined), {error, Reason}
     end.
 
@@ -131,8 +131,11 @@ join_with_secrets(Name, Config, Secrets, {Lookup, Save}) ->
         none ->
             case connect(Name, Config, Secrets) of
                 {ok, Server, Catalogue} ->
-                    Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)),
-                    {ok, {Name, Config, Secrets, Catalogue, {connected, Server, Fingerprint, Save}}};
+                    try Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)) of
+                        _ -> {ok, {Name, Config, Secrets, Catalogue, {connected, Server, Fingerprint, Save}}}
+                    catch Class:Reason:Stack ->
+                        close_client(Server), erlang:raise(Class, Reason, Stack)
+                    end;
                 Unavailable -> Unavailable
             end
     end.
@@ -141,7 +144,7 @@ join_with_secrets(Name, Config, Secrets, {Lookup, Save}) ->
 close_joined(Joined) ->
     close_servers([Server || {_, _, _, _, {connected, Server, _, _}} <- Joined]).
 
-finish(Joined, Offline1, Retry, Label) ->
+finish(Joined, Offline1, Retry, Label, Owners) ->
     Offline0 = lists:keysort(1, Offline1),
     Offline = [{Name, Config} || {Name, Config, _} <- Offline0],
     SignIn = [{Name, Reason} || {Name, _, {needs_sign_in, Reason}} <- Offline0],
@@ -153,9 +156,8 @@ finish(Joined, Offline1, Retry, Label) ->
     Names = [maps:get(advertised, O) || O <- Operations],
     case length(Operations) =< 512 andalso length(Names) =:= length(lists:usort(Names)) of
         true ->
-            Watcher = watch(Offline, Retry),
-            Servers = [link(Name, Config, Secrets, Catalogue, Start, Watcher)
-                       || {Name, Config, Secrets, Catalogue, Start} <- Joined],
+            Watcher = watch(Offline, Retry, Owners),
+            Servers = finish_links(Joined, Watcher, Owners, []),
             {ok, #{servers => Servers, operations => Operations,
                    offline => [N || {N, _} <- Offline, not lists:keymember(N, 1, SignIn)],
                    sign_in => [N || {N, _} <- SignIn], watcher => Watcher,
@@ -163,6 +165,16 @@ finish(Joined, Offline1, Retry, Label) ->
         false ->
             close_joined(Joined),
             {error, <<"MCP catalogue is too large or ambiguous">>}
+    end.
+
+finish_links([], _, _, Servers) -> lists:reverse(Servers);
+finish_links([{Name, Config, Secrets, Catalogue, Start} | Rest], Watcher, Owners, Servers) ->
+    try link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners) of
+        Server -> finish_links(Rest, Watcher, Owners, [Server | Servers])
+    catch Class:Reason:Stack ->
+        close(#{servers => Servers, watcher => Watcher}),
+        close_joined([{Name, Config, Secrets, Catalogue, Start} | Rest]),
+        erlang:raise(Class, Reason, Stack)
     end.
 
 open_server(Name, Config) when is_binary(Name), is_map(Config) ->
@@ -177,10 +189,13 @@ open_server(Name, Config) when is_binary(Name), is_map(Config) ->
 open_server(_, _) -> {error, <<"MCP server configuration is invalid">>}.
 
 open_server_with_secrets(Name, Config, Secrets) ->
+    open_server_with_secrets(Name, Config, Secrets, self()).
+
+open_server_with_secrets(Name, Config, Secrets, Owner) ->
     try
         Startup = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)),
         Call = positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-        case ?CLIENT:start(transport(Name, Config, Secrets), Startup) of
+        case ?CLIENT:start(transport(Name, Config, Secrets), Startup, Owner) of
             {ok, Client} ->
                 {ok, #{name => Name, client => Client, pid => ?CLIENT:pid(Client),
                        call_timeout => Call, config => Config}};
@@ -193,7 +208,10 @@ open_server_with_secrets(Name, Config, Secrets) ->
 
 %% Starts the server and discovers what it offers.
 connect(Name, Config, Secrets) ->
-    case open_server_with_secrets(Name, Config, Secrets) of
+    connect(Name, Config, Secrets, self()).
+
+connect(Name, Config, Secrets, Owner) ->
+    case open_server_with_secrets(Name, Config, Secrets, Owner) of
         {ok, Server} ->
             case albedo_mcp_catalogue:discover(Server) of
                 {ok, Ops, Summary} -> {ok, Server, {Ops, Summary}};
@@ -420,45 +438,120 @@ find(Key, Name, Items) ->
         {value, Item} -> Item; false -> erlang:error(not_found)
     end.
 
+adopt(#{servers := Servers, watcher := Watcher}) ->
+    adopt_workers([maps:get(connector, Server) || Server <- Servers] ++ [Watcher]).
+
+adopt_workers([]) -> {ok, nil};
+adopt_workers([Pid | Rest]) ->
+    Alias = erlang:monitor(process, Pid, [{alias, reply_demonitor}]),
+    Pid ! {adopt, self(), Alias},
+    Answer = receive
+        {Alias, Result} -> Result;
+        {'DOWN', Alias, process, Pid, _} -> {error, <<"MCP owner exited before adoption">>}
+    after 5000 -> {error, <<"MCP adoption timed out">>}
+    end,
+    erlang:demonitor(Alias, [flush]),
+    case Answer of {ok, nil} -> adopt_workers(Rest); Error -> Error end.
+
 close(#{servers := Servers, watcher := Watcher}) ->
-    stop_watch(Watcher),
-    Stops = [{erlang:monitor(process, C), C} || #{connector := C} <- Servers],
-    [C ! stop || {_, C} <- Stops],
+    Pids = [maps:get(connector, Server) || Server <- Servers] ++ [Watcher],
+    Stops = [{erlang:monitor(process, Pid), Pid} || Pid <- Pids],
+    [Pid ! stop || {_, Pid} <- Stops],
     Deadline = now_ms() + ?CLOSE_MS + 500,
-    [receive {'DOWN', M, process, C, _} -> ok after max(0, Deadline - now_ms()) -> erlang:demonitor(M, [flush]) end
-     || {M, C} <- Stops],
+    [await_stop(Pid, Monitor, Deadline) || {Monitor, Pid} <- Stops],
     nil;
 close(_) -> nil.
 
+await_stop(Pid, Monitor, Deadline) ->
+    receive {'DOWN', Monitor, process, Pid, _} -> ok
+    after max(0, Deadline - now_ms()) ->
+        %% A killed connector's clients close asynchronously on their owner DOWN.
+        exit(Pid, kill),
+        receive {'DOWN', Monitor, process, Pid, _} -> ok
+        after ?CLOSE_MS ->
+            error_logger:error_msg("MCP cleanup unconfirmed for ~p~n", [Pid]),
+            erlang:demonitor(Monitor, [flush])
+        end
+    end.
+
+%% The monitors exist before initialization can transfer a client or report readiness.
+start_owned({Preparer, Runtime}, Initialise, Run) ->
+    Parent = self(),
+    {Pid, Monitor} = spawn_monitor(fun() ->
+        process_flag(trap_exit, true),
+        Lifetime = #{preparer => erlang:monitor(process, Preparer),
+                     runtime_monitor => erlang:monitor(process, Runtime), runtime => Runtime},
+        State = Initialise(),
+        Parent ! {ready, self()},
+        awaiting_adoption(State, Lifetime, Run)
+    end),
+    receive
+        {ready, Pid} -> erlang:demonitor(Monitor, [flush]), Pid;
+        {'DOWN', Monitor, process, Pid, Reason} -> erlang:error({mcp_start_failed, Reason})
+    after 5000 ->
+        exit(Pid, kill),
+        await_stop(Pid, Monitor, now_ms() + ?CLOSE_MS),
+        erlang:error(mcp_start_timeout)
+    end.
+
+awaiting_adoption(State, #{preparer := Preparer, runtime_monitor := RuntimeMonitor,
+                           runtime := Runtime} = Lifetime, Run) ->
+    receive
+        {adopt, Runtime, Alias} ->
+            erlang:demonitor(Preparer, [flush]),
+            Alias ! {Alias, {ok, nil}},
+            Run(State, Lifetime#{preparer := none});
+        {adopt, _, Alias} ->
+            Alias ! {Alias, {error, <<"MCP adoption caller is not its runtime">>}},
+            awaiting_adoption(State, Lifetime, Run);
+        {'DOWN', Ref, process, _, _} when Ref =:= Preparer; Ref =:= RuntimeMonitor ->
+            stop_owned(State);
+        stop -> stop_owned(State)
+    end.
+
+stop_owned(#{client := _} = State) -> stop_connector(State);
+stop_owned(_) -> ok.
+
 %% One server's connection for one handle. Calls wait while it dials; a
 %% client that drops is dialled again by the next call. A `check` start dials
-%% at once to confirm the saved catalogue, and a server that says a list
+%% once adopted to confirm the saved catalogue, and a server that says a list
 %% changed is discovered again; either saves and reports a catalogue that
 %% changed so the watcher can refresh the session.
-link(Name, Config, Secrets, Catalogue, Start, Watcher) ->
+link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners) ->
     Wait = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS))
          + positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-    Connector = spawn(fun() ->
+    Connector = start_owned(Owners, fun() ->
         {_, _, Fingerprint, Save} = Start,
-        Dial = #{name => Name, config => Config, secrets => Secrets, watcher => Watcher,
-                 known => {Catalogue, Fingerprint, Save}, refresh => idle},
-        connector(case Start of
-            {connected, Server, _, _} -> held(Dial, Server);
-            {check, _, _, _} = Check -> dial(Dial#{client => none, waiters => []}, Check)
-        end)
+        State = #{name => Name, config => Config, secrets => Secrets, watcher => Watcher,
+                  known => {Catalogue, Fingerprint, Save}, refresh => idle,
+                  client => none, waiters => [], dialler => none},
+        case Start of
+            {connected, #{client := Client} = Server, _, _} ->
+                case ?CLIENT:transfer(Client, self()) of
+                    {ok, nil} -> held(State, Server);
+                    {error, nil} -> close_client(Server), erlang:error(client_transfer_failed)
+                end;
+            _ -> State
+        end
+    end, fun(State, Lifetime) ->
+        Next = case Start of
+            {check, _, _, _} -> dial(State, Start);
+            _ -> State
+        end,
+        connector(Next#{lifetime => Lifetime})
     end),
     #{name => Name, connector => Connector, wait => Wait}.
 
 client(#{connector := Connector, wait := Wait}) ->
     Alias = erlang:monitor(process, Connector, [{alias, reply_demonitor}]),
     Connector ! {client, Alias},
-    receive
-        {Alias, Answer} -> Answer;
+    Answer = receive
+        {Alias, Result} -> Result;
         {'DOWN', Alias, process, Connector, _} -> unavailable
-    after Wait ->
-        erlang:demonitor(Alias, [flush]),
-        unavailable
-    end.
+    after Wait -> unavailable
+    end,
+    erlang:demonitor(Alias, [flush]),
+    Answer.
 
 held(State, #{client := Client, pid := Pid} = Server) ->
     Self = self(),
@@ -466,11 +559,14 @@ held(State, #{client := Client, pid := Pid} = Server) ->
     State#{client => {Server, erlang:monitor(process, Pid)}, waiters => [], dialler => none}.
 
 %% Discovers the held server again in the background; a change reported
-%% meanwhile runs it once more afterwards.
+%% meanwhile runs it once more afterwards. Dial and refresh workers are linked
+%% to the trapping connector so none outlives a killed one, and monitored so a
+%% worker that dies without a result still settles its attempt.
 refresh(#{refresh := idle, client := {Server, _}, known := {Expected, Fingerprint, Save},
           name := Name, watcher := Watcher} = State) ->
     Self = self(),
-    spawn(fun() ->
+    Attempt = make_ref(),
+    {Pid, Monitor} = spawn_opt(fun() ->
         Found = case albedo_mcp_catalogue:discover(Server) of
             {ok, Ops, Summary} when {Ops, Summary} =:= Expected -> none;
             {ok, Ops, Summary} ->
@@ -479,10 +575,11 @@ refresh(#{refresh := idle, client := {Server, _}, known := {Expected, Fingerprin
                 {Ops, Summary};
             {error, _} -> none
         end,
-        Self ! {refreshed, Found}
-    end),
-    State#{refresh := running};
-refresh(#{refresh := running} = State) -> State#{refresh := again};
+        Self ! {refreshed, Attempt, Found}
+    end, [link, monitor]),
+    State#{refresh := {Attempt, Pid, Monitor, false}};
+refresh(#{refresh := {Attempt, Pid, Monitor, _}} = State) ->
+    State#{refresh := {Attempt, Pid, Monitor, true}};
 refresh(State) -> State.
 
 refreshed(none, State) -> State;
@@ -491,70 +588,135 @@ refreshed(Catalogue, #{known := {_, Fingerprint, Save}} = State) ->
 
 dial(State, Purpose) ->
     Self = self(),
+    Attempt = make_ref(),
     #{name := Name, config := Config, secrets := Secrets, watcher := Watcher} = State,
-    Dialler = spawn(fun() -> Self ! {dialled, self(), dialled(Name, Config, Secrets, Purpose, Watcher)} end),
-    State#{dialler => Dialler}.
+    {Pid, Monitor} = spawn_opt(fun() ->
+        ConnectorMonitor = erlang:monitor(process, Self),
+        %% Until accepted, the client must die with this attempt, not wait
+        %% for the longer-lived connector to end.
+        Result = dialled(Name, Config, Secrets, Purpose, Watcher, self()),
+        Self ! {dialled, Attempt, Result},
+        receive
+            {dial_accepted, Attempt} -> erlang:demonitor(ConnectorMonitor, [flush]);
+            {'DOWN', ConnectorMonitor, process, Self, _} -> ok
+        end
+    end, [link, monitor]),
+    State#{dialler => {Attempt, Pid, Monitor}}.
 
-dialled(Name, Config, Secrets, {check, Expected, Fingerprint, Save}, Watcher) ->
-    case connect(Name, Config, Secrets) of
+dialled(Name, Config, Secrets, {check, Expected, Fingerprint, Save}, Watcher, Owner) ->
+    case connect(Name, Config, Secrets, Owner) of
         {ok, Server, Expected} -> {ok, Server, Expected};
         {ok, Server, Catalogue} ->
-            Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)),
-            Watcher ! {changed, Name},
-            {ok, Server, Catalogue};
+            try Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)) of
+                _ -> Watcher ! {changed, Name}, {ok, Server, Catalogue}
+            catch Class:Reason:Stack ->
+                close_client(Server), erlang:raise(Class, Reason, Stack)
+            end;
         _ -> unavailable
     end;
-dialled(Name, Config, Secrets, redial, _) ->
-    open_server_with_secrets(Name, Config, Secrets).
+dialled(Name, Config, Secrets, redial, _, Owner) ->
+    open_server_with_secrets(Name, Config, Secrets, Owner).
 
-connector(#{client := Client, waiters := Waiters, dialler := Dialler} = State) ->
-    Monitor = case Client of {_, M} -> M; none -> none end,
+connector(#{client := Client, waiters := Waiters, dialler := Dialler,
+            lifetime := #{preparer := Preparer, runtime_monitor := RuntimeMonitor,
+                          runtime := Runtime}} = State) ->
+    ClientMonitor = case Client of {_, M} -> M; none -> none end,
+    DialMonitor = case Dialler of {_, _, DM} -> DM; none -> none end,
+    RefreshMonitor = case maps:get(refresh, State) of {_, _, RM, _} -> RM; idle -> none end,
     receive
+        {adopt, Runtime, Alias} ->
+            Alias ! {Alias, {ok, nil}}, connector(State);
+        {adopt, _, Alias} ->
+            Alias ! {Alias, {error, <<"MCP adoption caller is not its runtime">>}}, connector(State);
+        {'DOWN', Ref, process, _, _} when Ref =:= Preparer; Ref =:= RuntimeMonitor ->
+            stop_connector(State);
         {client, Alias} ->
             case {Client, Dialler} of
                 {{Server, _}, _} -> Alias ! {Alias, {ok, Server}}, connector(State);
                 {none, none} -> connector(dial(State#{waiters => [Alias]}, redial));
                 {none, _} -> connector(State#{waiters => [Alias | Waiters]})
             end;
-        {dialled, Dialler, {ok, Server}} ->
-            [Alias ! {Alias, {ok, Server}} || Alias <- Waiters],
-            connector(held(State, Server));
-        {dialled, Dialler, {ok, Server, Catalogue}} ->
-            [Alias ! {Alias, {ok, Server}} || Alias <- Waiters],
-            connector(held(refreshed(Catalogue, State), Server));
+        {dialled, Attempt, Result} ->
+            case Dialler of
+                {Attempt, DiallerPid, Monitor} ->
+                    Accepted = transfer_dial_client(Result),
+                    DiallerPid ! {dial_accepted, Attempt},
+                    erlang:demonitor(Monitor, [flush]),
+                    connector(install_dial(Accepted, State));
+                _ -> close_dial_result(Result), connector(State)
+            end;
+        {'DOWN', DialMonitor, process, _, _} ->
+            answer_waiters(Waiters, unavailable),
+            connector(State#{waiters := [], dialler := none});
+        {'DOWN', ClientMonitor, process, _, _} ->
+            stop_attempt(maps:get(refresh, State)),
+            connector(State#{client => none, refresh := idle});
         {list_changed, Pid} ->
             case Client of
                 {#{pid := Pid}, _} -> connector(refresh(State));
                 _ -> connector(State)
             end;
-        {refreshed, Found} ->
-            Next = refreshed(Found, State),
+        {refreshed, Attempt, Found} ->
             case maps:get(refresh, State) of
-                again -> connector(refresh(Next#{refresh := idle}));
-                _ -> connector(Next#{refresh := idle})
+                {Attempt, _, Monitor, Again} ->
+                    erlang:demonitor(Monitor, [flush]),
+                    Next = refreshed(Found, State#{refresh := idle}),
+                    connector(case Again of true -> refresh(Next); false -> Next end);
+                _ -> connector(State)
             end;
-        {dialled, Dialler, Failed} ->
-            Answer = case Failed of
-                {needs_sign_in, _, Reason} -> {needs_sign_in, Reason};
-                _ -> unavailable
-            end,
-            [Alias ! {Alias, Answer} || Alias <- Waiters],
-            connector(State#{waiters => [], dialler => none});
-        {'DOWN', Monitor, process, _, _} ->
-            connector(State#{client => none});
-        stop ->
-            case Client of {Server, _} -> close_client(Server); none -> ok end,
-            drain(Dialler)
+        {'DOWN', RefreshMonitor, process, _, _} -> connector(State#{refresh := idle});
+        {'EXIT', _, _} -> connector(State);
+        stop -> stop_connector(State)
     end.
 
-%% A dial still running when the handle closed hands its client over here,
-%% to be closed rather than leaked.
-drain(none) -> ok;
-drain(Dialler) ->
-    receive
-        {dialled, Dialler, {ok, Server}} -> close_client(Server);
-        {dialled, Dialler, {ok, Server, _}} -> close_client(Server);
-        {dialled, Dialler, _} -> ok
+%% Keep the attempt alive until its client has acknowledged its new owner.
+transfer_dial_client({ok, Server, Catalogue}) ->
+    case transfer_dial_client({ok, Server}) of
+        {ok, Server} -> {ok, Server, Catalogue};
+        Failed -> Failed
+    end;
+transfer_dial_client({ok, #{client := Client} = Server}) ->
+    case ?CLIENT:transfer(Client, self()) of
+        {ok, nil} -> {ok, Server};
+        {error, nil} -> close_client(Server), unavailable
+    end;
+transfer_dial_client(Result) -> Result.
+
+install_dial({ok, Server}, State) ->
+    answer_waiters(maps:get(waiters, State), {ok, Server}), held(State, Server);
+install_dial({ok, Server, Catalogue}, State) ->
+    install_dial({ok, Server}, refreshed(Catalogue, State));
+install_dial(Failed, State) ->
+    Answer = case Failed of
+        {needs_sign_in, _, Reason} -> {needs_sign_in, Reason};
+        _ -> unavailable
+    end,
+    answer_waiters(maps:get(waiters, State), Answer),
+    State#{waiters := [], dialler := none}.
+
+answer_waiters(Waiters, Answer) -> [Alias ! {Alias, Answer} || Alias <- Waiters].
+
+close_dial_result({ok, Server}) -> close_client(Server);
+close_dial_result({ok, Server, _}) -> close_client(Server);
+close_dial_result(_) -> ok.
+
+stop_connector(#{client := Client, dialler := Dialler, refresh := Refresh, waiters := Waiters}) ->
+    answer_waiters(Waiters, unavailable),
+    stop_attempt(Dialler),
+    stop_attempt(Refresh),
+    case Client of {Server, _} -> close_client(Server); none -> ok end,
+    close_pending_dials().
+
+stop_attempt(none) -> ok;
+stop_attempt(idle) -> ok;
+stop_attempt({_, Pid, Monitor, _}) -> stop_attempt({unused, Pid, Monitor});
+stop_attempt({_, Pid, Monitor}) ->
+    exit(Pid, kill),
+    await_stop(Pid, Monitor, now_ms() + ?CLOSE_MS).
+
+close_pending_dials() ->
+    receive {dialled, _, Result} -> close_dial_result(Result), close_pending_dials()
+    after 0 -> ok
     end.
 
 close_servers(Servers) -> lists:foreach(fun close_client/1, Servers).
@@ -565,7 +727,8 @@ close_client(#{client := Client, pid := Pid}) ->
     receive {'DOWN', Monitor, process, Pid, _} -> ok
     after ?CLOSE_MS ->
         exit(Pid, kill),
-        receive {'DOWN', Monitor, process, Pid, _} -> ok after 100 -> ok end
+        receive {'DOWN', Monitor, process, Pid, _} -> ok
+        after ?CLOSE_MS -> error_logger:error_msg("MCP client cleanup unconfirmed for ~p~n", [Pid]) end
     end,
     erlang:demonitor(Monitor, [flush]),
     ok.
@@ -627,15 +790,25 @@ observe(_, _, _) -> nil.
 %% connector found its catalogue changed, waits for a turn to end and then
 %% asks for the refresh, repeating until the session takes it (which closes
 %% this handle and with it the watcher).
-watch(Offline, Retry) ->
-    spawn(fun() -> watch(Offline, Retry, [], 0, now_ms() + Retry) end).
+watch(Offline, Retry, Owners) ->
+    start_owned(Owners, fun() -> watcher end, fun(_, Lifetime) ->
+        watch(Offline, Retry, [], 0, now_ms() + Retry, Lifetime)
+    end).
 
-watch(Offline, Retry, Reasons, Failures, Next) ->
+watch(Offline, Retry, Reasons, Failures, Next,
+      #{preparer := Preparer, runtime_monitor := RuntimeMonitor, runtime := Runtime} = Lifetime) ->
     receive
+        {'DOWN', Ref, process, _, _} when Ref =:= Preparer; Ref =:= RuntimeMonitor -> ok;
+        {adopt, Runtime, Alias} ->
+            Alias ! {Alias, {ok, nil}},
+            watch(Offline, Retry, Reasons, Failures, Next, Lifetime);
+        {adopt, _, Alias} ->
+            Alias ! {Alias, {error, <<"MCP adoption caller is not its runtime">>}},
+            watch(Offline, Retry, Reasons, Failures, Next, Lifetime);
         stop -> ok;
         {changed, Name} ->
             Reason = <<"MCP server ", Name/binary, " changed what it offers">>,
-            watch(Offline, Retry, Reasons ++ [Reason], Failures, Next);
+            watch(Offline, Retry, Reasons ++ [Reason], Failures, Next, Lifetime);
         {event, TurnEnded, Refresh} ->
             Ended = folded_events(TurnEnded),
             {Reasons1, Failures1, Next1} = maybe_probe(Offline, Retry, Reasons, Failures, Next),
@@ -643,7 +816,7 @@ watch(Offline, Retry, Reasons, Failures, Next) ->
                 true -> Refresh(hd(Reasons1));
                 false -> ok
             end,
-            watch(Offline, Retry, Reasons1, Failures1, Next1)
+            watch(Offline, Retry, Reasons1, Failures1, Next1, Lifetime)
     end.
 
 %% Folds the events already queued into one, so a burst costs one probe; the
@@ -668,8 +841,6 @@ maybe_probe(Offline, Retry, [], Failures, Next) ->
                 Back -> {[<<"MCP server ", N/binary, " is reachable again">> || N <- Back], 0, now_ms()}
             end
     end.
-
-stop_watch(Watcher) -> Watcher ! stop, ok.
 
 now_ms() -> erlang:monotonic_time(millisecond).
 

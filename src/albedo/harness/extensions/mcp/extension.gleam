@@ -15,6 +15,7 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process.{type Pid}
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -175,9 +176,9 @@ pub fn configured_extension() -> extension.Extension {
       extension.TransferPlugin(transfer.adapter()),
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.LoginResolverPlugin(sign_in.resolve),
-      extension.ManagedPlugin(fn(ledger, session, workspace) {
+      extension.OwnedManagedPlugin(fn(owner, ledger, session, workspace) {
         use config <- result.try(settings.load_section(config_section()))
-        prepare(config, ledger, session, workspace)
+        prepare(owner, config, ledger, session, workspace)
       }),
     ],
     initialise_catalogues,
@@ -194,7 +195,7 @@ pub fn editor_extension() -> extension.Extension {
     "editor-mcp",
     "MCP servers an ACP editor supplies for its session",
     [],
-    [extension.ManagedPlugin(prepare_editor)],
+    [extension.OwnedManagedPlugin(prepare_editor)],
     fn(_) { Ok(Nil) },
   )
 }
@@ -211,6 +212,7 @@ pub fn configured_names() -> Result(List(String), String) {
 }
 
 fn prepare_editor(
+  owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
   workspace: String,
@@ -220,7 +222,7 @@ fn prepare_editor(
   use overlay <- result.try(acp_session.resolve_overlay(marker, session, True))
   case overlay {
     None -> Ok(extension.empty())
-    Some(overlay) -> open_editor(session, overlay, workspace)
+    Some(overlay) -> open_editor(owner, session, overlay, workspace)
   }
 }
 
@@ -239,29 +241,30 @@ fn native_probe_overlay(
 ) -> Result(acp_attachments.Catalogues, String)
 
 fn open_editor(
+  owner: extension.PreparationOwner,
   session: String,
   overlay: acp_attachments.Overlay,
   workspace: String,
 ) -> Result(extension.Managed, String) {
-  use handle <- result.try(
-    native_prepare_overlay(
-      encode_editor(overlay.servers),
-      workspace,
-      fn(server, fingerprint) {
-        dict.get(overlay.catalogues, #(server, fingerprint))
-        |> option.from_result
-      },
-      fn(server, fingerprint, catalogue) {
-        acp_attachments.save_catalogue(
-          session,
-          overlay.revision,
-          server,
-          fingerprint,
-          catalogue,
-        )
-      },
-    ),
-  )
+  use handle <- result.try(native_prepare_overlay(
+    encode_editor(overlay.servers),
+    workspace,
+    fn(server, fingerprint) {
+      dict.get(overlay.catalogues, #(server, fingerprint))
+      |> option.from_result
+    },
+    fn(server, fingerprint, catalogue) {
+      acp_attachments.save_catalogue(
+        session,
+        overlay.revision,
+        server,
+        fingerprint,
+        catalogue,
+      )
+    },
+    extension.preparer(owner),
+    extension.runtime_owner(owner),
+  ))
   case decode_definitions(native_definitions(handle)) {
     Error(error) -> {
       native_close(handle)
@@ -279,6 +282,7 @@ fn open_editor(
             #("editor_mcp", fn(_, method, args) { route(handle, method, args) }),
           ],
           close: fn() { native_close(closer) },
+          adopt: fn() { native_adopt(closer) },
         ),
       )
     }
@@ -311,6 +315,8 @@ fn native_prepare_overlay(
   workspace: String,
   lookup: fn(String, String) -> Option(BitArray),
   save: fn(String, String, BitArray) -> Nil,
+  preparer: Pid,
+  runtime: Pid,
 ) -> Result(Handle, String)
 
 /// The last catalogue each server answered, under the fingerprint of the
@@ -357,22 +363,23 @@ fn save_catalogue(
 }
 
 fn prepare(
+  owner: extension.PreparationOwner,
   config: Config,
   ledger: store.Store,
   session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  use handle <- result.try(
-    native_prepare(
-      encode_config(config),
-      ledger,
-      session,
-      fn(server, fingerprint) { saved_catalogue(ledger, server, fingerprint) },
-      fn(server, fingerprint, catalogue) {
-        save_catalogue(ledger, server, fingerprint, catalogue)
-      },
-    ),
-  )
+  use handle <- result.try(native_prepare(
+    encode_config(config),
+    ledger,
+    session,
+    fn(server, fingerprint) { saved_catalogue(ledger, server, fingerprint) },
+    fn(server, fingerprint, catalogue) {
+      save_catalogue(ledger, server, fingerprint, catalogue)
+    },
+    extension.preparer(owner),
+    extension.runtime_owner(owner),
+  ))
   case decode_definitions(native_definitions(handle)) {
     Error(error) -> {
       native_close(handle)
@@ -414,6 +421,7 @@ fn prepare(
             }
           },
           close: fn() { native_close(closer) },
+          adopt: fn() { native_adopt(closer) },
         ),
       )
     }
@@ -586,6 +594,8 @@ fn native_prepare(
   session: String,
   saved: fn(String, String) -> Option(BitArray),
   save: fn(String, String, BitArray) -> Nil,
+  preparer: Pid,
+  runtime: Pid,
 ) -> Result(Handle, String)
 
 @external(erlang, "albedo_mcp", "definitions")
@@ -622,3 +632,6 @@ fn native_call(
 
 @external(erlang, "albedo_mcp", "close")
 fn native_close(handle: Handle) -> Nil
+
+@external(erlang, "albedo_mcp", "adopt")
+fn native_adopt(handle: Handle) -> Result(Nil, String)

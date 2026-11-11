@@ -52,6 +52,8 @@ With editor MCP enabled, publication awaiting reload blocks execution; new promp
 
 `acp_attachments` tracks `Ready`, `ReloadPending`, and `ReattachRequired` separately. Its module-keyed VM-lifetime started bit distinguishes daemon startup from a supervised attachment-owner restart. A fresh daemon has no cached editor tools, so an absent empty overlay is ready. An attachment-owner restart can leave cached runtimes alive, so even an empty overlay requires reattachment and reload before execution. Failed publication reloads retain `ReloadPending` and report `overlay_installed_reload_failed`.
 
+Overlay servers follow the ownership rules for configured servers in [MCP ownership and close](mcp.md#ownership-and-close). The connector and watcher are adopted by the runtime, and their clients are owned from the moment they start. A kernel restart or release drops the kernel and keeps the session composition, so the same overlay server keeps serving. Forgetting or deleting the session, disabling `editor-mcp`, or stopping the daemon retires the composition and ends the local stdio server process. That is the local part only. It makes no claim about processes the server itself started outside the launcher's group, and it does not undo anything a server already did.
+
 ## Implementation
 
 `cli/internal/acp` owns framing, session state, replay, and output. `cli/internal/app` owns workflows; `cli/internal/daemon` owns HTTP calls. The pinned ACP schema is under `cli/internal/acp/testdata`.
