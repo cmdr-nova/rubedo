@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { linkHorizontal } from 'd3-shape';
   import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { cubicOut } from 'svelte/easing';
   import { slide } from 'svelte/transition';
   import { getSession, readContentBatch, type Session } from '../api';
+  import { horizontalLink } from '../scale';
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
   import { commandName, oneLine, type Trace as CallTrace } from '../burst';
@@ -631,7 +631,6 @@
     return () => observer.disconnect();
   });
 
-  const curve = linkHorizontal<{ source: [number, number]; target: [number, number] }, [number, number]>();
   const links = $derived.by(() => {
     if (!trace) return [];
     return trace.links.flatMap((link) => {
@@ -643,7 +642,7 @@
       // A spawn leaves the call that made the agent; a reply leaves the agent's last step.
       const x1 = PAD + fraction(link.kind === 'spawn' ? Math.min(target.start, source.end) : source.end) * width - left;
       const x2 = PAD + fraction(target.start) * width - left;
-      return [{ ...link, at: fraction(target.start), d: curve({ source: [x1, y1 + STRIP_MID], target: [x2, y2 + STRIP_MID] }) ?? '' }];
+      return [{ ...link, at: fraction(target.start), d: horizontalLink([x1, y1 + STRIP_MID], [x2, y2 + STRIP_MID]) }];
     });
   });
 

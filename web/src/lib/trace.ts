@@ -1,7 +1,7 @@
 import { ApiError, listChildren, listJobs, readContentBatch, readHistory, readRequests, type HistoryEntry, type Job, type RequestRecord, type Session } from './api';
 import type { Trace as CallTrace } from './burst';
-import { scaleLinear } from 'd3-scale';
 import { busy } from './live.svelte';
+import { piecewise, ticks } from './scale';
 import { failedTool, jsonField } from './transcript.svelte';
 
 // A task's trace: every model call and tool call of a session, and of the
@@ -155,7 +155,7 @@ function inputOf(title: string | null | undefined, args: unknown): Input | null 
  * person has started `turns` turns, or every later turn when `turns` is
  * null. `newest` says no later message from the person came after them.
  */
-export async function readTask(sessionId: string, from: number, turns: number | null, signal?: AbortSignal, onstart?: (time: number) => void): Promise<{ entries: HistoryEntry[]; newest: boolean }> {
+async function readTask(sessionId: string, from: number, turns: number | null, signal?: AbortSignal, onstart?: (time: number) => void): Promise<{ entries: HistoryEntry[]; newest: boolean }> {
   const entries: HistoryEntry[] = [];
   let after = from - 1;
   let turn: string | null = null;
@@ -733,7 +733,7 @@ export function clockOf(trace: Trace, horizon = trace.end): Clock {
     domain.push(start, Math.max(end, start + 1));
     range.push(length, (length += Math.max(end - start, 1)));
   }
-  const scale = scaleLinear().domain(domain).range(range).clamp(true);
+  const scale = piecewise(domain, range);
   const total = Math.max(1, length);
   return {
     at: (time) => scale(time) / total,
@@ -747,7 +747,7 @@ export function clockOf(trace: Trace, horizon = trace.end): Clock {
         const last = scale(end) / total;
         if (last < from || first > to) continue;
         const count = Math.max(1, Math.round((last - first) / every));
-        for (const value of scaleLinear().domain([start - trace.start, end - trace.start]).ticks(count)) {
+        for (const value of ticks(start - trace.start, end - trace.start, count)) {
           const at = scale(trace.start + value) / total;
           if (at >= from && at <= to && (!found.length || at - found.at(-1)!.at >= every * 0.6)) found.push({ value, at });
         }

@@ -3,7 +3,7 @@ import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { defineConfig, type ProxyOptions } from 'vite';
+import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
 
 // In development the page talks to the running daemon through Vite: the proxy
 // reads the daemon's port and token the way the CLI does, so the browser never
@@ -81,12 +81,56 @@ function daemonEndpoint(): Endpoint | null {
   }
 }
 
+// @pierre/diffs can highlight with Shiki's regex or WASM engine or with its
+// own WASM highlighter, and reaches every theme each of them ships through
+// dynamic imports, so the build would emit them all (about 3 MB). The client
+// uses Shiki's regex engine and pierre-dark and pierre-light (DiffView,
+// FileView): the rest resolves to modules that throw if anything asks for them.
+const UNUSED = ['@pierre/highlights', '@pierre/highlights/themes/loader', 'shiki/engine/oniguruma', 'shiki/wasm'];
+const UNAVAILABLE = `const fail = () => { throw new Error('not in this build: see web/vite.config.ts'); };
+export const LiveTokenizer = fail, codeToTokens = fail, isSupportedLanguage = fail, createOnigurumaEngine = fail, themes = {};
+export default fail;`;
+const PIERRE_THEMES = `import { createThemeCollection } from '@pierre/theming';
+const theme = (name, colorScheme, load) => ({
+  name,
+  colorScheme,
+  collection: 'pierre',
+  load: async () => {
+    const [raw, { normalizeTheme }] = await Promise.all([load(), import('shiki/core')]);
+    return normalizeTheme(raw.default ?? raw);
+  },
+});
+export const themes = createThemeCollection({
+  themes: [theme('pierre-dark', 'dark', () => import('@pierre/theme/pierre-dark')), theme('pierre-light', 'light', () => import('@pierre/theme/pierre-light'))],
+});`;
+
+function trimBundle(): Plugin {
+  return {
+    name: 'albedo-trim-bundle',
+    enforce: 'pre',
+    resolveId(id) {
+      if (UNUSED.includes(id)) return `\0unused:${id}`;
+      if (id === '@pierre/theming/themes') return '\0pierre-themes';
+    },
+    load(id) {
+      if (id.startsWith('\0unused:')) return UNAVAILABLE;
+      if (id === '\0pierre-themes') return PIERRE_THEMES;
+    },
+    // Every browser the client targets reads woff2, so KaTeX's woff and ttf
+    // copies of each font are never fetched; leaving them out of its CSS keeps
+    // them out of the build.
+    transform(code, id) {
+      if (id.endsWith('katex.min.css')) return code.replace(/,url\([^)]*\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, '');
+    },
+  };
+}
+
 // Only the dev server talks to a daemon, so a build (in the Nix sandbox, say)
 // never needs daemon.json.
 export default defineConfig(({ command }) => {
   const daemon = command === 'serve' ? daemonEndpoint() : null;
   return {
-    plugins: [svelte()],
+    plugins: [trimBundle(), svelte()],
     // Open to the local network, so other devices at home can try the client.
     // Only this machine's own names (and Tailscale's MagicDNS ones) pass as Host:
     // the proxy holds the daemon token, so any name a page could rebind must not.
@@ -100,6 +144,6 @@ export default defineConfig(({ command }) => {
           }
         : undefined,
     },
-    build: { target: 'es2022', cssCodeSplit: false, reportCompressedSize: true },
+    build: { target: 'es2022', reportCompressedSize: true },
   };
 });
