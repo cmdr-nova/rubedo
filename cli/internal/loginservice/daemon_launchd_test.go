@@ -41,6 +41,14 @@ func TestLaunchdParsesNativeLifecycleStates(t *testing.T) {
 	if err != nil || running.State != "running" || running.PID != 47506 || !running.NeverExited {
 		t.Fatalf("running: %+v %v", running, err)
 	}
+	// macOS 26 prints no sanitizer flags.
+	older, err := fixtureUnit.parseLaunchd(strings.Replace(nativeCapture(t, "running"), "\tsanitizer flags = 0x0\n", "", 1))
+	if err != nil || older.State != "running" || older.PID != 47506 {
+		t.Fatalf("macOS 26: %+v %v", older, err)
+	}
+	if _, flagged := fixtureUnit.parseLaunchd(strings.Replace(nativeCapture(t, "running"), "sanitizer flags = 0x0", "sanitizer flags = 0x1", 1)); flagged == nil {
+		t.Fatal("a sanitizer flag was accepted")
+	}
 	// Captured on the same host during a bootstrap: the instant before exec.
 	spawning, err := fixtureUnit.parseLaunchd(strings.Replace(nativeCapture(t, "running"), "state = running", "state = xpcproxy", 1))
 	if err != nil || spawning.State != "xpcproxy" || spawning.PID != 47506 {

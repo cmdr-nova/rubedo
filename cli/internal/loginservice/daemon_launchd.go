@@ -340,7 +340,6 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		"jetsamproperties category":      "daemon",
 		"jetsam thread limit":            "32",
 		"cpumon":                         "default",
-		"sanitizer flags":                "0x0",
 	}
 	for key, value := range expected {
 		if scalars[key] != value {
@@ -351,7 +350,12 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 	for key := range expected {
 		allowed[key] = true
 	}
+	// macOS 26 does not print sanitizer flags; later releases print 0x0.
+	if value, ok := scalars["sanitizer flags"]; ok && value != "0x0" {
+		return invalid("sanitizer flags")
+	}
 	for _, key := range []string{
+		"sanitizer flags",
 		"program",
 		"state",
 		"runs",
